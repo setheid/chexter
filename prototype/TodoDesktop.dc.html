@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=DM+Sans:opsz,wght@9..40,400..700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+.dscrl::-webkit-scrollbar{width:8px;height:8px;}
+.dscrl::-webkit-scrollbar-thumb{background:rgba(26,20,16,.18);border-radius:99px;}
+.dscrl{scrollbar-width:thin;}
+@keyframes dpop{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}
+</style>
+</helmet>
+<div style="{{ winStyle }}">
+  <div style="flex:1;display:flex;min-height:0;">
+
+    <div style="{{ sideStyle }}" class="dscrl">
+      <div style="{{ brandStyle }}"><span style="{{ brandMark }}">✓</span> My to-dos</div>
+
+      <div style="{{ navLabel }}">Views</div>
+      <div style="{{ navP }}" onClick="{{ goPrio }}"><span>⚑</span> Priorities</div>
+      <div style="{{ navB }}" onClick="{{ goBucket }}"><span>▦</span> Buckets</div>
+      <div style="{{ navD }}" onClick="{{ goDue }}"><span>◷</span> Due date</div>
+
+      <div style="{{ navLabel }}">Buckets</div>
+      <sc-for list="{{ sidebarBuckets }}" as="b" hint-placeholder-count="4">
+        <div style="{{ b.row }}" onClick="{{ b.onClick }}"><span style="{{ b.dot }}"></span><span style="flex:1;min-width:0;">{{ b.name }}</span><span style="{{ b.count }}">{{ b.n }}</span></div>
+      </sc-for>
+
+      <div style="{{ sbNewChip }}" onClick="{{ toggleSb }}">{{ sbChipLabel }}</div>
+      <sc-if value="{{ sbCreating }}" hint-placeholder-val="{{ false }}">
+        <div style="{{ sbBox }}">
+          <input style="{{ sbInput }}" placeholder="Bucket name" value="{{ sbName }}" onInput="{{ onSbName }}" />
+          <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:10px;">
+            <sc-for list="{{ sbPalette }}" as="p" hint-placeholder-count="8">
+              <div style="{{ p.style }}" onClick="{{ p.onPick }}"></div>
+            </sc-for>
+          </div>
+          <div style="{{ sbCreateBtn }}" onClick="{{ createSbFn }}">Create</div>
+        </div>
+      </sc-if>
+    </div>
+
+    <div style="flex:1;min-width:0;display:flex;flex-direction:column;background:{{ bg }};">
+      <div style="{{ headStyle }}">
+        <div>
+          <div style="{{ dateStyle }}">MONDAY · JUNE 29</div>
+          <div style="{{ h1Style }}">{{ headTitle }}</div>
+        </div>
+        <div style="display:flex;gap:12px;align-items:center;">
+          <div style="{{ remPill }}">{{ remaining }} left</div>
+          <div style="{{ newBtn }}" onClick="{{ openFab }}"><span style="font-size:18px;margin-right:4px;">＋</span> New to-do</div>
+        </div>
+      </div>
+
+      <div style="flex:1;overflow:auto;padding:26px 28px;" class="dscrl">
+
+        <sc-if value="{{ isPrio }}" hint-placeholder-val="{{ true }}">
+          <div style="{{ prioHint }}">Drag the ⠿ grip to set this week’s order</div>
+          <div ref="{{ setList }}" style="max-width:600px;display:flex;flex-direction:column;gap:12px;">
+            <sc-for list="{{ priRows }}" as="t" hint-placeholder-count="6">
+              <div data-tid="{{ t.id }}" style="{{ t.dragWrap }}">
+                <div style="{{ t.cardStyle }}">
+                  <div style="{{ t.rank }}">{{ t.rankNum }}</div>
+                  <div style="{{ t.boxStyle }}" onClick="{{ t.onToggle }}"><span style="{{ t.glyphStyle }}">✓</span></div>
+                  <div style="flex:1;min-width:0;">
+                    <div style="{{ t.titleStyle }}">{{ t.text }}</div>
+                    <div style="{{ metaWrap }}"><span style="{{ t.dotStyle }}"></span><span>{{ t.bucketName }}</span><span style="{{ t.dueStyle }}">{{ t.dueLabel }}</span></div>
+                  </div>
+                  <div style="{{ handleStyle }}" onPointerDown="{{ t.onDown }}" onPointerMove="{{ t.onMove }}" onPointerUp="{{ t.onUp }}" onPointerCancel="{{ t.onUp }}">⠿</div>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isBucket }}" hint-placeholder-val="{{ true }}">
+          <div style="display:flex;gap:16px;align-items:flex-start;overflow-x:auto;padding-bottom:10px;" class="dscrl">
+            <sc-for list="{{ bucketCols }}" as="g" hint-placeholder-count="4">
+              <div style="{{ colStyle }}">
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;"><span style="{{ g.pill }}">{{ g.name }}</span><span style="{{ g.count }}">{{ g.n }}</span></div>
+                <div style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;" class="dscrl">
+                  <sc-for list="{{ g.items }}" as="t" hint-placeholder-count="2">
+                    <div style="{{ t.cardStyle }}">
+                      <div style="{{ t.boxStyle }}" onClick="{{ t.onToggle }}"><span style="{{ t.glyphStyle }}">✓</span></div>
+                      <div style="flex:1;min-width:0;"><div style="{{ t.titleStyle }}">{{ t.text }}</div><div style="{{ metaWrap }}"><span style="{{ t.dueStyle }}">{{ t.dueLabel }}</span></div></div>
+                    </div>
+                  </sc-for>
+                  <div style="{{ g.addRow }}" onClick="{{ g.onAdd }}">＋ Add</div>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{ isDue }}" hint-placeholder-val="{{ true }}">
+          <div style="display:flex;gap:16px;align-items:flex-start;overflow-x:auto;padding-bottom:10px;" class="dscrl">
+            <sc-for list="{{ dueCols }}" as="g" hint-placeholder-count="4">
+              <div style="{{ colStyle }}">
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;"><span style="{{ g.pill }}">{{ g.name }}</span><span style="{{ g.count }}">{{ g.n }}</span></div>
+                <div style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;" class="dscrl">
+                  <sc-for list="{{ g.items }}" as="t" hint-placeholder-count="2">
+                    <div style="{{ t.cardStyle }}">
+                      <div style="{{ t.boxStyle }}" onClick="{{ t.onToggle }}"><span style="{{ t.glyphStyle }}">✓</span></div>
+                      <div style="flex:1;min-width:0;"><div style="{{ t.titleStyle }}">{{ t.text }}</div><div style="{{ metaWrap }}"><span style="{{ t.dotStyle }}"></span><span>{{ t.bucketName }}</span></div></div>
+                    </div>
+                  </sc-for>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+
+      </div>
+    </div>
+  </div>
+
+  <sc-if value="{{ composer }}" hint-placeholder-val="{{ false }}">
+    <div style="{{ backdropStyle }}" onClick="{{ closeFab }}">
+      <div style="{{ modalStyle }}" onClick="{{ stop }}">
+        <div style="{{ sheetTitle }}">New to-do</div>
+        <input style="{{ inputStyle }}" placeholder="What needs doing?" value="{{ ctext }}" onInput="{{ onText }}" />
+        <div style="{{ secLabel }}">Bucket</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <sc-for list="{{ cbuckets }}" as="b" hint-placeholder-count="4">
+            <div style="{{ b.chipStyle }}" onClick="{{ b.onPick }}"><span style="{{ b.dot }}"></span>{{ b.name }}</div>
+          </sc-for>
+          <div style="{{ newChipStyle }}" onClick="{{ toggleNewBucket }}">{{ newChipLabel }}</div>
+        </div>
+        <sc-if value="{{ creatingBucket }}" hint-placeholder-val="{{ false }}">
+          <div style="{{ newBucketBox }}">
+            <input style="{{ newNameInput }}" placeholder="Bucket name, e.g. Garden" value="{{ newName }}" onInput="{{ onNewName }}" />
+            <div style="display:flex;gap:9px;flex-wrap:wrap;margin-top:12px;">
+              <sc-for list="{{ palette }}" as="p" hint-placeholder-count="8"><div style="{{ p.style }}" onClick="{{ p.onPick }}"></div></sc-for>
+            </div>
+            <div style="{{ createBtn }}" onClick="{{ createBucketFn }}">Create bucket</div>
+          </div>
+        </sc-if>
+        <div style="{{ secLabel }}">Due</div>
+        <div style="display:flex;gap:8px;">
+          <sc-for list="{{ dueOpts }}" as="d" hint-placeholder-count="3"><div style="{{ d.chipStyle }}" onClick="{{ d.onPick }}">{{ d.label }}</div></sc-for>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:22px;justify-content:flex-end;">
+          <div style="{{ cancelStyle }}" onClick="{{ closeFab }}">Cancel</div>
+          <div style="{{ addStyle }}" onClick="{{ submitFn }}">Add to-do</div>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1080,&quot;height&quot;:720},&quot;priorities&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;any[]&quot;},&quot;byBucket&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;any[]&quot;},&quot;byDue&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;any[]&quot;},&quot;buckets&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;any[]&quot;},&quot;onToggle&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;(id:number)=&gt;void&quot;},&quot;onReorder&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;(ids:number[])=&gt;void&quot;},&quot;onAdd&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;(t:object)=&gt;void&quot;},&quot;onCreateBucket&quot;:{&quot;editor&quot;:null,&quot;tsType&quot;:&quot;(b:object)=&gt;string&quot;}}">
+class Component extends DCLogic {
+  state = { view:'prio', dragId:null, composer:false, ctext:'', cbucket:null, coff:0,
+    creatingBucket:false, newName:'', newColor:'#9B5CFF', sbCreating:false, sbName:'', sbColor:'#9B5CFF' };
+
+  goView(v){ this.setState({ view:v }); }
+  onDown(e,id){ try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(_){ } this.setState({ dragId:id }); }
+  onMove(e){
+    if(this.state.dragId==null) return; if(e.cancelable) e.preventDefault();
+    const cont=this.listEl; if(!cont) return;
+    const rows=[...cont.querySelectorAll('[data-tid]')]; if(!rows.length) return;
+    const y=e.clientY; let target=rows.length-1;
+    for(let i=0;i<rows.length;i++){ const r=rows[i].getBoundingClientRect(); if(y < r.top + r.height/2){ target=i; break; } }
+    const ids=(this.props.priorities||[]).map(t=>t.id); const cur=ids.indexOf(this.state.dragId); if(cur===-1) return;
+    if(cur!==target){ ids.splice(cur,1); ids.splice(target,0,this.state.dragId); this.props.onReorder && this.props.onReorder(ids); }
+  }
+  onUp(){ if(this.state.dragId!=null) this.setState({ dragId:null }); }
+
+  openComposer(bucketKey){ const bks=this.props.buckets||[]; this.setState({ composer:true, ctext:'', coff:0, cbucket:bucketKey||(bks[0]&&bks[0].key)||null, creatingBucket:false, newName:'' }); }
+  closeComposer(){ this.setState({ composer:false }); }
+  submit(){ const t=(this.state.ctext||'').trim(); if(!t) return; this.props.onAdd && this.props.onAdd({ text:t, bucket:this.state.cbucket, off:this.state.coff }); this.setState({ composer:false, ctext:'' }); }
+  toggleNew(){ this.setState(s=>({ creatingBucket:!s.creatingBucket, newName:'' })); }
+  createModalBucket(){ const n=(this.state.newName||'').trim(); if(!n) return; const key=this.props.onCreateBucket && this.props.onCreateBucket({ name:n, color:this.state.newColor }); this.setState({ creatingBucket:false, newName:'', cbucket:key||this.state.cbucket }); }
+  toggleSb(){ this.setState(s=>({ sbCreating:!s.sbCreating, sbName:'' })); }
+  createSb(){ const n=(this.state.sbName||'').trim(); if(!n) return; this.props.onCreateBucket && this.props.onCreateBucket({ name:n, color:this.state.sbColor }); this.setState({ sbCreating:false, sbName:'' }); }
+
+  dueColorOf(g){ return g==='overdue'?'#FF3B3B':(g==='today'?'#FF8A00':null); }
+
+  renderVals(){
+    const line='#1A1410', bg='#FFF7ED', surf='#FFFFFF', accent='#FFC23D', onAccent='#1A1410', muted='#9A8C7C';
+    const fontDisp="'Bricolage Grotesque', sans-serif", fontBody="'DM Sans', sans-serif";
+    const v=this.state.view, dragId=this.state.dragId;
+    const paletteCols=['#FF6B3D','#FF3D8B','#3D6BFF','#00B36B','#9B5CFF','#FF9F1C','#00B8C4','#E84855'];
+
+    const box=(t)=>({ flex:'0 0 auto', width:'26px', height:'26px', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', borderRadius:'8px', border:'2.5px solid '+line, background:t.done?t.color:'#fff', transition:'background .2s' });
+    const glyph=(t)=>({ fontSize:'14px', fontWeight:800, lineHeight:1, color:line, transform:t.done?'scale(1)':'scale(0)', opacity:t.done?1:0, transition:'transform .22s cubic-bezier(.34,1.56,.64,1), opacity .15s' });
+    const title=(t,big)=>({ fontFamily:fontBody, fontSize:(big?'15px':'13.5px'), fontWeight:600, lineHeight:1.25, color:line, textDecoration:t.done?'line-through':'none', textDecorationThickness:'2px', opacity:t.done?0.45:1, transition:'opacity .2s', textWrap:'pretty' });
+    const due=(t)=>{ const c=t.dueColor||muted; return { fontSize:'11px', fontWeight:700, color:c }; };
+    const dot=(t)=>({ width:'7px', height:'7px', borderRadius:'2px', background:t.color, flex:'0 0 auto', display:'inline-block' });
+
+    const enrich=(list,mini)=> (list||[]).map((t,i)=>({
+      ...t,
+      cardStyle: mini
+        ? { display:'flex', alignItems:'center', gap:'10px', padding:'11px 12px', background:'#fff', border:'2px solid '+line, borderRadius:'12px' }
+        : { display:'flex', alignItems:'center', gap:'13px', padding:'14px 16px', background:'#fff', border:'2.5px solid '+line, borderRadius:'15px', boxShadow:'3px 3px 0 '+line },
+      rank:{ flex:'0 0 auto', width:'26px', height:'26px', borderRadius:'8px', background:bg, border:'2px solid '+line, display:'flex', alignItems:'center', justifyContent:'center', fontFamily:fontDisp, fontWeight:800, fontSize:'12px', color:line },
+      rankNum:i+1,
+      boxStyle:box(t), glyphStyle:glyph(t), titleStyle:title(t,!mini), dueStyle:due(t), dotStyle:dot(t),
+      dragWrap:(t.id===dragId)?{ transform:'scale(1.02)', boxShadow:'0 16px 34px rgba(20,12,40,.30)', borderRadius:'15px', zIndex:9, position:'relative', cursor:'grabbing' }:{ transition:'transform .16s, box-shadow .16s' },
+      onToggle:()=>this.props.onToggle && this.props.onToggle(t.id),
+      onDown:(e)=>this.onDown(e,t.id), onMove:(e)=>this.onMove(e), onUp:()=>this.onUp(),
+    }));
+
+    const pill=(c)=>({ display:'inline-flex', alignItems:'center', padding:'5px 12px', background:c, color:'#fff', borderRadius:'999px', border:'2px solid '+line, fontWeight:800, fontFamily:fontDisp, fontSize:'12px', boxShadow:'2px 2px 0 '+line });
+    const colCount=()=>({ fontSize:'12px', fontWeight:700, color:line, border:'2px solid '+line, borderRadius:'999px', padding:'1px 9px' });
+    const colStyle={ flex:'0 0 264px', width:'264px', maxHeight:'440px', background:'#FFFBF2', border:'2.5px solid '+line, borderRadius:'16px', boxShadow:'4px 4px 0 '+line, padding:'14px', display:'flex', flexDirection:'column' };
+    const addRow={ marginTop:'2px', padding:'9px 0', textAlign:'center', borderRadius:'10px', border:'2px dashed '+line, color:line, fontWeight:700, fontSize:'12.5px', cursor:'pointer', opacity:.7 };
+
+    const bucketCols=(this.props.byBucket||[]).map(g=>({ ...g, n:g.items.length, items:enrich(g.items,true), pill:pill(g.color), count:colCount(), onAdd:()=>this.openComposer(g.key), addRow }));
+    const dueCols=(this.props.byDue||[]).map(g=>({ ...g, n:g.items.length, items:enrich(g.items,true), pill:pill(g.color), count:colCount() }));
+
+    const sidebarBuckets=(this.props.byBucket||[]).map(g=>({ key:g.key, name:g.name, color:g.color, n:g.items.length,
+      onClick:()=>this.goView('bucket'),
+      row:{ display:'flex', alignItems:'center', gap:'9px', padding:'8px 10px', borderRadius:'10px', cursor:'pointer', fontSize:'13px', fontWeight:600, color:line },
+      dot:{ width:'11px', height:'11px', borderRadius:'3px', background:g.color, border:'1.5px solid '+line, flex:'0 0 auto' },
+      count:{ fontSize:'11px', fontWeight:700, color:muted } }));
+
+    const nav=(active)=> active
+      ? { display:'flex', alignItems:'center', gap:'10px', padding:'9px 12px', borderRadius:'11px', background:accent, border:'2px solid '+line, color:line, fontWeight:800, fontSize:'13.5px', cursor:'pointer', boxShadow:'2px 2px 0 '+line, marginBottom:'6px' }
+      : { display:'flex', alignItems:'center', gap:'10px', padding:'9px 12px', borderRadius:'11px', background:'transparent', border:'2px solid transparent', color:muted, fontWeight:700, fontSize:'13.5px', cursor:'pointer', marginBottom:'6px' };
+
+    const swatch=(sel,c,onPick)=>({ color:c, onPick, style:{ width:'26px', height:'26px', borderRadius:'8px', background:c, cursor:'pointer', border:sel?'3px solid '+line:'2px solid rgba(0,0,0,.12)', boxShadow:sel?'2px 2px 0 '+line:'none', transition:'border .12s' } });
+    const sbPalette=paletteCols.map(c=>swatch(this.state.sbColor===c,c,()=>this.setState({sbColor:c})));
+    const palette=paletteCols.map(c=>swatch(this.state.newColor===c,c,()=>this.setState({newColor:c})));
+
+    const chip=(active,color)=>({ display:'inline-flex', alignItems:'center', gap:'6px', padding:'7px 12px', borderRadius:'999px', border:'2.5px solid '+line, background:active?(color||accent):'#fff', color:line, fontWeight:700, fontSize:'12.5px', cursor:'pointer', boxShadow:active?'2px 2px 0 '+line:'none' });
+    const cbuckets=(this.props.buckets||[]).map(b=>({ ...b, onPick:()=>this.setState({cbucket:b.key}), chipStyle:chip(this.state.cbucket===b.key,b.color), dot:{ width:'8px', height:'8px', borderRadius:'2px', background:b.color, display:'inline-block' } }));
+    const dueDefs=[{label:'Today',off:0},{label:'Tomorrow',off:1},{label:'This week',off:4}];
+    const dueOpts=dueDefs.map(d=>({ label:d.label, onPick:()=>this.setState({coff:d.off}), chipStyle:chip(this.state.coff===d.off,accent) }));
+    const canAdd=!!(this.state.ctext||'').trim();
+    const dashChip=(active)=> active
+      ? { display:'inline-flex', alignItems:'center', padding:'7px 12px', borderRadius:'999px', border:'2px solid '+line, background:line, color:'#fff', fontWeight:700, fontSize:'12.5px', cursor:'pointer' }
+      : { display:'inline-flex', alignItems:'center', padding:'7px 12px', borderRadius:'999px', border:'2.5px dashed '+line, background:'transparent', color:line, fontWeight:700, fontSize:'12.5px', cursor:'pointer' };
+
+    const remaining=(this.props.priorities||[]).filter(t=>!t.done).length;
+
+    return {
+      winStyle:{ position:'relative', width:'1080px', height:'720px', background:surf, borderRadius:'20px', border:'3px solid '+line, boxShadow:'10px 10px 0 '+line, overflow:'hidden', display:'flex', flexDirection:'column', fontFamily:fontBody, color:line },
+      barStyle:{ height:'42px', flex:'0 0 auto', display:'flex', alignItems:'center', justifyContent:'space-between', padding:'0 16px', borderBottom:'2.5px solid '+line, background:'#fff' },
+      d1:{ width:'13px', height:'13px', borderRadius:'50%', background:'#FF6B3D', border:'2px solid '+line }, d2:{ width:'13px', height:'13px', borderRadius:'50%', background:'#FFC23D', border:'2px solid '+line }, d3:{ width:'13px', height:'13px', borderRadius:'50%', background:'#00B36B', border:'2px solid '+line },
+      barTitle:{ fontFamily:fontBody, fontWeight:700, fontSize:'12.5px', color:muted, letterSpacing:'.02em' },
+      bg,
+      sideStyle:{ width:'248px', flex:'0 0 auto', borderRight:'2.5px solid '+line, background:'#fff', display:'flex', flexDirection:'column', padding:'18px 14px', overflowY:'auto' },
+      brandStyle:{ display:'flex', alignItems:'center', gap:'9px', fontFamily:fontDisp, fontWeight:800, fontSize:'19px', color:line, marginBottom:'18px', padding:'0 4px' },
+      brandMark:{ width:'26px', height:'26px', borderRadius:'8px', background:accent, border:'2.5px solid '+line, display:'flex', alignItems:'center', justifyContent:'center', fontSize:'15px', fontWeight:800 },
+      navLabel:{ fontSize:'10px', fontWeight:800, letterSpacing:'.14em', textTransform:'uppercase', color:muted, margin:'12px 6px 9px' },
+      navP:nav(v==='prio'), navB:nav(v==='bucket'), navD:nav(v==='due'),
+      goPrio:()=>this.goView('prio'), goBucket:()=>this.goView('bucket'), goDue:()=>this.goView('due'),
+      sidebarBuckets,
+      sbNewChip:{ marginTop:'8px', padding:'9px 12px', borderRadius:'11px', border:'2.5px dashed '+line, color:line, fontWeight:700, fontSize:'13px', cursor:'pointer', textAlign:'center' },
+      sbChipLabel:this.state.sbCreating?'✕ Cancel':'＋ New bucket',
+      toggleSb:()=>this.toggleSb(), sbCreating:this.state.sbCreating, sbName:this.state.sbName, onSbName:(e)=>this.setState({sbName:e.target.value}), createSbFn:()=>this.createSb(), sbPalette,
+      sbBox:{ marginTop:'10px', padding:'12px', borderRadius:'12px', background:bg, border:'2.5px solid '+line },
+      sbInput:{ width:'100%', padding:'9px 11px', borderRadius:'9px', border:'2.5px solid '+line, background:'#fff', color:line, fontFamily:fontBody, fontSize:'13px', fontWeight:600, outline:'none' },
+      sbCreateBtn:{ marginTop:'10px', padding:'8px 0', textAlign:'center', borderRadius:'9px', background:accent, color:onAccent, border:'2.5px solid '+line, fontWeight:800, fontFamily:fontDisp, fontSize:'12.5px', cursor:'pointer', boxShadow:'2px 2px 0 '+line },
+
+      headStyle:{ flex:'0 0 auto', display:'flex', justifyContent:'space-between', alignItems:'flex-end', padding:'22px 28px 18px', borderBottom:'2.5px solid '+line, background:'#fff' },
+      dateStyle:{ fontSize:'10.5px', fontWeight:800, letterSpacing:'.15em', color:muted, textTransform:'uppercase' },
+      h1Style:{ fontFamily:fontDisp, fontSize:'30px', fontWeight:800, letterSpacing:'-.02em', color:line, marginTop:'4px' },
+      headTitle:'My to-dos', remaining,
+      remPill:{ display:'inline-flex', alignItems:'center', padding:'8px 13px', borderRadius:'999px', background:accent, border:'2.5px solid '+line, color:line, fontWeight:700, fontSize:'13px' },
+      newBtn:{ display:'inline-flex', alignItems:'center', padding:'9px 16px', borderRadius:'12px', background:line, color:'#fff', fontWeight:800, fontFamily:fontDisp, fontSize:'13.5px', cursor:'pointer', boxShadow:'3px 3px 0 rgba(26,20,16,.25)' },
+
+      isPrio:v==='prio', isBucket:v==='bucket', isDue:v==='due',
+      prioHint:{ fontSize:'12.5px', color:muted, fontWeight:600, marginBottom:'14px' },
+      setList:(el)=>{ this.listEl=el; }, priRows:enrich(this.props.priorities,false),
+      metaWrap:{ display:'flex', alignItems:'center', gap:'6px', marginTop:'4px', fontSize:'11px', color:muted, fontWeight:500 },
+      handleStyle:{ flex:'0 0 auto', width:'26px', height:'36px', display:'flex', alignItems:'center', justifyContent:'center', cursor:'grab', color:muted, touchAction:'none', fontSize:'19px', userSelect:'none' },
+      colStyle, bucketCols, dueCols,
+
+      openFab:()=>this.openComposer(), closeFab:()=>this.closeComposer(), submitFn:()=>this.submit(), stop:(e)=>e.stopPropagation(), composer:this.state.composer,
+      backdropStyle:{ position:'absolute', inset:0, background:'rgba(20,12,40,.36)', zIndex:50, display:'flex', alignItems:'center', justifyContent:'center', padding:'24px' },
+      modalStyle:{ width:'460px', maxHeight:'88%', overflowY:'auto', background:'#fff', borderRadius:'20px', border:'3px solid '+line, boxShadow:'8px 8px 0 '+line, padding:'24px', animation:'dpop .2s ease' },
+      sheetTitle:{ fontFamily:fontDisp, fontSize:'21px', fontWeight:800, color:line, marginBottom:'14px' },
+      inputStyle:{ width:'100%', padding:'13px 14px', borderRadius:'12px', border:'2.5px solid '+line, background:'#FFFDF8', color:line, fontFamily:fontBody, fontSize:'15px', fontWeight:600, outline:'none', marginBottom:'18px' },
+      secLabel:{ fontSize:'10px', fontWeight:800, letterSpacing:'.12em', textTransform:'uppercase', color:muted, margin:'4px 0 10px' },
+      cbuckets, dueOpts, ctext:this.state.ctext, onText:(e)=>this.setState({ctext:e.target.value}),
+      newChipStyle:dashChip(this.state.creatingBucket), newChipLabel:this.state.creatingBucket?'✕ Cancel':'＋ New bucket', toggleNewBucket:()=>this.toggleNew(),
+      creatingBucket:this.state.creatingBucket, newName:this.state.newName, onNewName:(e)=>this.setState({newName:e.target.value}), createBucketFn:()=>this.createModalBucket(), palette,
+      newBucketBox:{ marginTop:'12px', padding:'14px', borderRadius:'14px', background:'#FFFDF8', border:'2.5px solid '+line },
+      newNameInput:{ width:'100%', padding:'11px 12px', borderRadius:'10px', border:'2.5px solid '+line, background:'#fff', color:line, fontFamily:fontBody, fontSize:'14px', fontWeight:600, outline:'none' },
+      createBtn:{ marginTop:'12px', padding:'10px 0', textAlign:'center', borderRadius:'10px', background:accent, color:onAccent, border:'2.5px solid '+line, fontWeight:800, fontFamily:fontDisp, fontSize:'13px', cursor:'pointer', boxShadow:'2px 2px 0 '+line },
+      cancelStyle:{ padding:'12px 20px', borderRadius:'12px', background:'transparent', border:'2.5px solid '+line, color:line, fontWeight:700, fontSize:'14px', cursor:'pointer' },
+      addStyle:{ padding:'12px 26px', borderRadius:'12px', background:canAdd?accent:muted, color:onAccent, border:'2.5px solid '+line, fontWeight:800, fontFamily:fontDisp, fontSize:'14px', cursor:canAdd?'pointer':'default', boxShadow:canAdd?'3px 3px 0 '+line:'none', opacity:canAdd?1:.6, transition:'opacity .15s, background .15s' },
+    };
+  }
+}
+</script>
+</body>
+</html>

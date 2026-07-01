@@ -1,0 +1,757 @@
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700;800&family=DM+Sans:wght@400;500;700&display=swap");
+
+:root {
+  --ink: #1a1410;
+  --paper: #fffdf6;
+  --cream: #fff7ed;
+  --line: #1a1410;
+  --muted: #8f8171;
+  --accent: #ffc23d;
+  --danger: #e84855;
+  color: var(--ink);
+  font-family: "DM Sans", sans-serif;
+  background: #efe9df;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: #efe9df;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.screen-center,
+.auth-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.auth-card,
+.card,
+.todo-card {
+  border: 1px solid rgba(31, 41, 55, 0.08);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 20px 45px rgba(111, 76, 35, 0.08);
+}
+
+.auth-card {
+  width: min(520px, 100%);
+  border-radius: 28px;
+  padding: 32px;
+}
+
+.app-shell {
+  width: min(1120px, calc(100vw - 32px));
+  min-height: calc(100vh - 32px);
+  margin: 16px auto;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  border: 3px solid var(--line);
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 10px 10px 0 var(--line);
+  background: var(--paper);
+}
+
+.sidebar {
+  border-right: 2.5px solid var(--line);
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 14px;
+}
+
+.content-shell {
+  display: flex;
+  flex-direction: column;
+  background: var(--cream);
+}
+
+.eyebrow {
+  margin: 8px 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 0.66rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  border: 2px solid var(--line);
+  background: var(--accent);
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.brand-title {
+  margin: 0;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 32px;
+  letter-spacing: -0.02em;
+}
+
+.view-nav {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.nav-button,
+.ghost-button,
+.stack-form button,
+.composer-grid button {
+  border: 2px solid transparent;
+  border-radius: 11px;
+  padding: 9px 12px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-button.active,
+.stack-form button {
+  background: var(--accent);
+  border-color: var(--line);
+  color: var(--line);
+  box-shadow: 2px 2px 0 var(--line);
+}
+
+.card,
+.composer,
+.column {
+  border-radius: 16px;
+  padding: 14px;
+  background: #fff;
+  border: 2.5px solid var(--line);
+  box-shadow: 3px 3px 0 var(--line);
+}
+
+.stack-form,
+.composer-grid {
+  display: grid;
+  gap: 12px;
+}
+
+input,
+select,
+textarea {
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: white;
+}
+
+textarea {
+  resize: vertical;
+  min-height: 104px;
+}
+
+.composer-grid {
+  grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr) minmax(150px, 1fr) auto;
+  align-items: center;
+}
+
+.composer-grid button {
+  border: 2.5px solid var(--line);
+  border-radius: 12px;
+  justify-content: center;
+  padding: 10px 18px;
+  background: var(--accent);
+  color: var(--line);
+  box-shadow: 2px 2px 0 var(--line);
+}
+
+.desk-header {
+  padding: 20px 24px 16px;
+  border-bottom: 2.5px solid var(--line);
+  background: #fff;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+
+.date-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+  font-weight: 700;
+}
+
+.page-title {
+  margin: 6px 0 0;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 2rem;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.remaining-pill {
+  border: 2.5px solid var(--line);
+  background: var(--accent);
+  border-radius: 999px;
+  padding: 8px 12px;
+  font-weight: 700;
+  font-size: 0.84rem;
+}
+
+.new-todo-button {
+  border: 2.5px solid var(--line);
+  background: var(--line);
+  color: #fff;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.composer-strip {
+  margin: 18px 24px 10px;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(26, 20, 16, 0.38);
+}
+
+.composer-modal {
+  width: min(720px, 100%);
+  padding: 22px;
+  box-shadow: 10px 10px 0 var(--line);
+}
+
+.composer-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.modal-close-button {
+  width: 40px;
+  height: 40px;
+  border: 2.5px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--line);
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+.composer-modal-form {
+  display: grid;
+  gap: 16px;
+}
+
+.field-stack {
+  display: grid;
+  gap: 8px;
+  font-weight: 700;
+}
+
+.field-stack span {
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.composer-grid-modal {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: flex-end;
+}
+
+.inline-builder {
+  display: grid;
+  gap: 12px;
+}
+
+.inline-builder-toggle,
+.inline-action-button {
+  margin-top: 0;
+}
+
+.bucket-builder {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  background: rgba(255, 247, 237, 0.9);
+}
+
+.bucket-builder button {
+  justify-content: center;
+}
+
+.composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.primary-button {
+  border: 2.5px solid var(--line);
+  border-radius: 12px;
+  justify-content: center;
+  padding: 10px 18px;
+  background: var(--accent);
+  color: var(--line);
+  box-shadow: 2px 2px 0 var(--line);
+  font-weight: 700;
+}
+
+.primary-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.board {
+  display: grid;
+  gap: 16px;
+  padding: 8px 24px 24px;
+}
+
+.single-column {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.multi-column {
+  grid-template-columns: repeat(3, minmax(240px, 1fr));
+  align-items: start;
+  overflow-x: auto;
+}
+
+.column-stack {
+  display: grid;
+  gap: 12px;
+}
+
+.column-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.bucket-header-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bucket-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.todo-card {
+  border-radius: 15px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+  border: 2.5px solid var(--line);
+  box-shadow: 3px 3px 0 var(--line);
+  background: #fff;
+}
+
+.todo-card.compact {
+  padding: 14px;
+}
+
+.todo-card.completed {
+  opacity: 0.72;
+}
+
+.single-column .todo-card {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.todo-rank {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--cream);
+  border: 2px solid var(--line);
+  font-weight: 700;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 0.78rem;
+}
+
+.todo-title-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  font-weight: 600;
+}
+
+.todo-main {
+  display: grid;
+  gap: 8px;
+}
+
+.todo-notes {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.92rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.todo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: #6b7280;
+}
+
+.todo-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.todo-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bucket-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 3px 10px;
+  color: white;
+  font-size: 0.72rem;
+  font-weight: 700;
+  border: 2px solid var(--line);
+}
+
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1.5px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: rgba(255, 194, 61, 0.18);
+  color: var(--line);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.drag-handle {
+  color: var(--muted);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.color-row {
+  display: flex;
+  gap: 10px;
+}
+
+.color-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  border: 2px solid rgba(0, 0, 0, 0.15);
+}
+
+.color-swatch.active {
+  border-color: var(--line);
+  box-shadow: 2px 2px 0 var(--line);
+}
+
+.banner,
+.error-text {
+  margin: 0;
+}
+
+.error-text {
+  color: var(--danger);
+}
+
+.priority-hint {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.84rem;
+}
+
+.sidebar-buckets {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.sidebar-bucket-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  font-size: 0.9rem;
+}
+
+.sidebar-bucket-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1.5px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.sidebar-bucket-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-bucket-count {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.bucket-create {
+  margin-top: 6px;
+  padding: 10px;
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  background: transparent;
+}
+
+.bucket-create button {
+  justify-content: center;
+}
+
+.ghost-button {
+  margin-top: auto;
+  justify-content: center;
+  border: 2px solid var(--line);
+  color: var(--line);
+}
+
+.bucket-action-button,
+.todo-delete-button {
+  margin-top: 0;
+}
+
+.todo-delete-button {
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+}
+
+.meal-layout {
+  grid-template-columns: 1fr;
+}
+
+.meal-section {
+  display: grid;
+  gap: 14px;
+}
+
+.meal-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.meal-section-header h3 {
+  margin: 0;
+}
+
+.meal-subsection {
+  display: grid;
+  gap: 10px;
+}
+
+.ingredient-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ingredient-list,
+.recipe-list,
+.meal-entry-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+
+.ingredient-list {
+  padding-left: 18px;
+}
+
+.recipe-card,
+.meal-entry-card {
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  padding: 10px 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.recipe-card p,
+.meal-entry-card p {
+  margin: 4px 0 0;
+}
+
+.flag-button {
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: #fff;
+  color: var(--line);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.flag-button.active {
+  background: var(--accent);
+}
+
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+code {
+  background: rgba(31, 41, 55, 0.08);
+  border-radius: 8px;
+  padding: 0.15rem 0.4rem;
+}
+
+@media (max-width: 1100px) {
+  .app-shell {
+    width: calc(100vw - 20px);
+    margin: 10px auto;
+    min-height: auto;
+    grid-template-columns: 1fr;
+    box-shadow: none;
+  }
+
+  .sidebar {
+    border-right: 0;
+    border-bottom: 2.5px solid var(--line);
+  }
+
+  .desk-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .composer-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .multi-column {
+    grid-template-columns: repeat(2, minmax(240px, 1fr));
+  }
+
+  .composer-grid-modal {
+    grid-template-columns: 1fr;
+  }
+
+  .ingredient-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .multi-column {
+    grid-template-columns: 1fr;
+  }
+
+  .single-column .todo-card {
+    grid-template-columns: 1fr;
+  }
+
+  .composer-strip,
+  .board {
+    padding-left: 14px;
+    padding-right: 14px;
+    margin-left: 0;
+    margin-right: 0;
+  }
+
+  .modal-backdrop {
+    padding: 14px;
+  }
+
+  .composer-modal {
+    padding: 18px;
+  }
+
+  .composer-actions {
+    flex-direction: column-reverse;
+  }
+}

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=DM+Sans:opsz,wght@9..40,400..700&family=Outfit:wght@400..800&display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box;}</style>
+</helmet>
+
+<div style="position:absolute;left:80px;top:44px;width:880px;">
+  <div style="font-family:'Bricolage Grotesque',sans-serif;font-size:34px;font-weight:800;letter-spacing:-.02em;color:#1A1410;">Mobile to-do app · three directions</div>
+  <div style="font-family:'DM Sans',sans-serif;font-size:14.5px;color:#6B6258;margin-top:6px;line-height:1.5;max-width:640px;">Same to-dos, three personalities. Every phone is live — switch the <b>Priorities / Buckets / Due date</b> tabs, tap a circle to check off, drag the ⠿ grip to reorder priorities, and hit <b>+</b> to add. State is shared, so a change in one shows up in all three.</div>
+</div>
+
+<div style="position:absolute;left:1100px;top:60px;width:230px;background:#FFE56B;padding:14px 16px;font-family:'DM Sans',sans-serif;font-size:12.5px;line-height:1.5;color:#3A3220;box-shadow:0 2px 10px rgba(0,0,0,.10);transform:rotate(-1.4deg);border-radius:2px;">
+  <b>A</b> = sticker / neo-pop (light) · <b>B</b> = soft pop (light) · <b>C</b> = editorial (dark). Pick the vibe; any one can be themed light or dark.
+</div>
+
+<div style="position:absolute;left:80px;top:212px;width:300px;">
+  <div data-drags-parent="1" style="position:absolute;top:-30px;left:2px;font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:15px;color:#1A1410;">A · Sticker pop <span style="font-family:'DM Sans';font-weight:600;font-size:11px;color:#9A8C7C;letter-spacing:.04em;">LIGHT</span></div>
+  <dc-import name="TodoPhone" variant="sticker" theme="{{ themeA }}" priorities="{{ priorities }}" by-bucket="{{ byBucket }}" by-due="{{ byDue }}" buckets="{{ bucketList }}" on-toggle="{{ toggle }}" on-reorder="{{ reorder }}" on-add="{{ addTodo }}" hint-size="300px,620px"></dc-import>
+</div>
+
+<div style="position:absolute;left:460px;top:212px;width:300px;">
+  <div data-drags-parent="1" style="position:absolute;top:-30px;left:2px;font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:15px;color:#1A1410;">B · Soft pop <span style="font-family:'DM Sans';font-weight:600;font-size:11px;color:#9A8C7C;letter-spacing:.04em;">LIGHT</span></div>
+  <dc-import name="TodoPhone" variant="soft" theme="{{ themeB }}" priorities="{{ priorities }}" by-bucket="{{ byBucket }}" by-due="{{ byDue }}" buckets="{{ bucketList }}" on-toggle="{{ toggle }}" on-reorder="{{ reorder }}" on-add="{{ addTodo }}" hint-size="300px,620px"></dc-import>
+</div>
+
+<div style="position:absolute;left:840px;top:212px;width:300px;">
+  <div data-drags-parent="1" style="position:absolute;top:-30px;left:2px;font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:15px;color:#1A1410;">C · Editorial <span style="font-family:'DM Sans';font-weight:600;font-size:11px;color:#9A8C7C;letter-spacing:.04em;">DARK</span></div>
+  <dc-import name="TodoPhone" variant="editorial" theme="{{ themeC }}" priorities="{{ priorities }}" by-bucket="{{ byBucket }}" by-due="{{ byDue }}" buckets="{{ bucketList }}" on-toggle="{{ toggle }}" on-reorder="{{ reorder }}" on-add="{{ addTodo }}" hint-size="300px,620px"></dc-import>
+</div>
+
+<div style="position:absolute;left:80px;top:892px;display:flex;gap:18px;align-items:center;font-family:'DM Sans',sans-serif;font-size:12.5px;font-weight:600;color:#6B6258;">
+  <span style="font-weight:800;color:#1A1410;">Buckets:</span>
+  <sc-for list="{{ bucketList }}" as="b" hint-placeholder-count="4">
+    <span style="display:inline-flex;align-items:center;gap:7px;"><span style="{{ b.swatch }}"></span>{{ b.name }}</span>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  buckets = {
+    house:{ key:'house', name:'House updates', color:'#FF6B3D' },
+    kids:{  key:'kids',  name:'Kids',          color:'#FF3D8B' },
+    tasks:{ key:'tasks', name:'Tasks',         color:'#3D6BFF' },
+    sched:{ key:'sched', name:'Scheduling',    color:'#00B36B' },
+  };
+
+  state = { todos:[
+    { id:1, text:'Fix the leaky kitchen faucet', bucket:'house', off:0,  done:false },
+    { id:6, text:'Pack lunches for camp',         bucket:'kids',  off:0,  done:false },
+    { id:3, text:'Submit Q3 budget report',       bucket:'tasks', off:-1, done:false },
+    { id:7, text:'Call plumber for a quote',      bucket:'sched', off:0,  done:false },
+    { id:2, text:'Sign Mia up for swim lessons',  bucket:'kids',  off:1,  done:false },
+    { id:8, text:'Renew the car registration',    bucket:'tasks', off:-2, done:false },
+    { id:4, text:'Book dentist appointments',     bucket:'sched', off:4,  done:false },
+    { id:5, text:'Replace hallway lightbulbs',    bucket:'house', off:3,  done:true  },
+  ]};
+  nextId = 100;
+
+  toggle = (id)=> this.setState(s=>({ todos:s.todos.map(t=>t.id===id?{...t,done:!t.done}:t) }));
+  reorder = (ids)=>{ const m=Object.fromEntries(this.state.todos.map(t=>[t.id,t])); this.setState({ todos:ids.map(id=>m[id]).filter(Boolean) }); };
+  addTodo = ({text,bucket,off})=> this.setState(s=>({ todos:[{ id:this.nextId++, text, bucket:bucket||'tasks', off:off||0, done:false }, ...s.todos] }));
+
+  dueInfo(off, done){
+    if(done) return { group:'done', label:'Done' };
+    if(off<0) return { group:'overdue', label: off===-1?'Yesterday' : Math.abs(off)+' days late' };
+    if(off===0) return { group:'today', label:'Today' };
+    if(off===1) return { group:'upcoming', label:'Tomorrow' };
+    return { group:'upcoming', label:'In '+off+' days' };
+  }
+  vt(t){
+    const b=this.buckets[t.bucket]||this.buckets.tasks;
+    const di=this.dueInfo(t.off, t.done);
+    return { id:t.id, text:t.text, done:!!t.done, color:b.color, bucketName:b.name, dueLabel:di.label, dueGroup:di.group,
+      dueColor: di.group==='overdue'?'#FF3B3B':(di.group==='today'?b.color:null) };
+  }
+
+  renderVals(){
+    const todos=this.state.todos;
+    const priorities=todos.map(t=>this.vt(t));
+
+    const order=['house','kids','tasks','sched'];
+    const byBucket=order.map(k=>{ const b=this.buckets[k]; const items=todos.filter(t=>t.bucket===k).map(t=>this.vt(t)); return { key:k, name:b.name, color:b.color, items }; }).filter(g=>g.items.length);
+
+    const od=todos.filter(t=>!t.done && t.off<0).sort((a,b)=>a.off-b.off);
+    const td=todos.filter(t=>!t.done && t.off===0);
+    const up=todos.filter(t=>!t.done && t.off>0).sort((a,b)=>a.off-b.off);
+    const dn=todos.filter(t=>t.done);
+    const mk=(key,name,color,arr)=> arr.length?{ key, name, color, items:arr.map(t=>this.vt(t)) }:null;
+    const byDue=[ mk('od','Overdue','#FF3B3B',od), mk('td','Today','#FF8A00',td), mk('up','Upcoming','#3D6BFF',up), mk('dn','Completed','#9AA0AA',dn) ].filter(Boolean);
+
+    const bucketList=order.map(k=>({ ...this.buckets[k], swatch:{ width:'12px', height:'12px', borderRadius:'3px', background:this.buckets[k].color, display:'inline-block' } }));
+
+    return {
+      priorities, byBucket, byDue, bucketList,
+      toggle:this.toggle, reorder:this.reorder, addTodo:this.addTodo,
+      themeA:{ variant:'sticker', dark:false, bg:'#FFF7ED', surface:'#FFFFFF', text:'#1A1410', muted:'#9A8C7C', line:'#1A1410', accent:'#FFC23D', onAccent:'#1A1410', bezel:'#1A1410', fontDisp:"'Bricolage Grotesque', sans-serif", fontBody:"'DM Sans', sans-serif" },
+      themeB:{ variant:'soft', dark:false, bg:'#F3F0FB', surface:'#FFFFFF', text:'#26212F', muted:'#9C95AB', line:'#E8E2F4', accent:'#7C5CFF', onAccent:'#FFFFFF', bezel:'#26212F', fontDisp:"'Outfit', sans-serif", fontBody:"'Outfit', sans-serif" },
+      themeC:{ variant:'editorial', dark:true, bg:'#141019', surface:'#1E1828', text:'#F4F0FA', muted:'#8B8298', line:'#2C2538', accent:'#CCFF44', onAccent:'#141019', bezel:'#000000', fontDisp:"'Bricolage Grotesque', sans-serif", fontBody:"'DM Sans', sans-serif" },
+    };
+  }
+}
+</script>
+</body>
+</html>

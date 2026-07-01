@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=DM+Sans:opsz,wght@9..40,400..700&display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box;}</style>
+</helmet>
+
+<div style="position:absolute;left:80px;top:44px;width:900px;">
+  <div style="font-family:'Bricolage Grotesque',sans-serif;font-size:34px;font-weight:800;letter-spacing:-.02em;color:#1A1410;">Sticker pop · mobile + desktop</div>
+  <div style="font-family:'DM Sans',sans-serif;font-size:14.5px;color:#6B6258;margin-top:6px;line-height:1.5;max-width:680px;">One shared set of to-dos and buckets across both devices. Switch <b>Priorities / Buckets / Due date</b>, tap to check off, drag the ⠿ grip to reorder priorities, and hit <b>+ New to-do</b>. Make a brand-new bucket from the composer (＋ New bucket) or the desktop sidebar — it shows up everywhere instantly.</div>
+</div>
+
+<div style="position:absolute;left:80px;top:214px;width:1080px;">
+  <div data-drags-parent="1" style="position:absolute;top:-30px;left:2px;font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:15px;color:#1A1410;">Desktop <span style="font-family:'DM Sans';font-weight:600;font-size:11px;color:#9A8C7C;letter-spacing:.04em;">SIDEBAR + BOARDS</span></div>
+  <dc-import name="TodoDesktop" priorities="{{ priorities }}" by-bucket="{{ byBucketAll }}" by-due="{{ byDue }}" buckets="{{ bucketList }}" on-toggle="{{ toggle }}" on-reorder="{{ reorder }}" on-add="{{ addTodo }}" on-create-bucket="{{ createBucket }}" hint-size="1080px,720px"></dc-import>
+</div>
+
+<div style="position:absolute;left:1260px;top:214px;width:300px;">
+  <div data-drags-parent="1" style="position:absolute;top:-30px;left:2px;font-family:'Bricolage Grotesque',sans-serif;font-weight:800;font-size:15px;color:#1A1410;">Mobile <span style="font-family:'DM Sans';font-weight:600;font-size:11px;color:#9A8C7C;letter-spacing:.04em;">TABS</span></div>
+  <dc-import name="TodoPhone" variant="sticker" theme="{{ themeA }}" priorities="{{ priorities }}" by-bucket="{{ byBucket }}" by-due="{{ byDue }}" buckets="{{ bucketList }}" on-toggle="{{ toggle }}" on-reorder="{{ reorder }}" on-add="{{ addTodo }}" on-create-bucket="{{ createBucket }}" hint-size="300px,620px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = {
+    buckets:[
+      { key:'house', name:'House updates', color:'#FF6B3D' },
+      { key:'kids',  name:'Kids',          color:'#FF3D8B' },
+      { key:'tasks', name:'Tasks',         color:'#3D6BFF' },
+      { key:'sched', name:'Scheduling',    color:'#00B36B' },
+    ],
+    todos:[
+      { id:1, text:'Fix the leaky kitchen faucet', bucket:'house', off:0,  done:false },
+      { id:6, text:'Pack lunches for camp',         bucket:'kids',  off:0,  done:false },
+      { id:3, text:'Submit Q3 budget report',       bucket:'tasks', off:-1, done:false },
+      { id:7, text:'Call plumber for a quote',      bucket:'sched', off:0,  done:false },
+      { id:2, text:'Sign Mia up for swim lessons',  bucket:'kids',  off:1,  done:false },
+      { id:8, text:'Renew the car registration',    bucket:'tasks', off:-2, done:false },
+      { id:4, text:'Book dentist appointments',     bucket:'sched', off:4,  done:false },
+      { id:5, text:'Replace hallway lightbulbs',    bucket:'house', off:3,  done:true  },
+    ],
+  };
+  nextId = 100; bnext = 1;
+
+  toggle = (id)=> this.setState(s=>({ todos:s.todos.map(t=>t.id===id?{...t,done:!t.done}:t) }));
+  reorder = (ids)=>{ const m=Object.fromEntries(this.state.todos.map(t=>[t.id,t])); this.setState({ todos:ids.map(id=>m[id]).filter(Boolean) }); };
+  addTodo = ({text,bucket,off})=> this.setState(s=>({ todos:[{ id:this.nextId++, text, bucket:bucket||(s.buckets[0]&&s.buckets[0].key)||'tasks', off:off||0, done:false }, ...s.todos] }));
+  createBucket = ({name,color})=>{ const key='b'+(this.bnext++); this.setState(s=>({ buckets:[...s.buckets, { key, name, color }] })); return key; };
+
+  bmap(){ return Object.fromEntries(this.state.buckets.map(b=>[b.key,b])); }
+  dueInfo(off, done){
+    if(done) return { group:'done', label:'Done' };
+    if(off<0) return { group:'overdue', label: off===-1?'Yesterday' : Math.abs(off)+' days late' };
+    if(off===0) return { group:'today', label:'Today' };
+    if(off===1) return { group:'upcoming', label:'Tomorrow' };
+    return { group:'upcoming', label:'In '+off+' days' };
+  }
+  vt(t, bm){
+    const b=bm[t.bucket]||{ name:'—', color:'#9AA0AA' };
+    const di=this.dueInfo(t.off, t.done);
+    return { id:t.id, text:t.text, done:!!t.done, color:b.color, bucketName:b.name, dueLabel:di.label, dueGroup:di.group,
+      dueColor: di.group==='overdue'?'#FF3B3B':(di.group==='today'?b.color:null) };
+  }
+
+  renderVals(){
+    const bm=this.bmap();
+    const todos=this.state.todos;
+    const priorities=todos.map(t=>this.vt(t,bm));
+
+    const groups=this.state.buckets.map(b=>({ key:b.key, name:b.name, color:b.color, items:todos.filter(t=>t.bucket===b.key).map(t=>this.vt(t,bm)) }));
+    const byBucket=groups.filter(g=>g.items.length);
+    const byBucketAll=groups;
+
+    const od=todos.filter(t=>!t.done && t.off<0).sort((a,b)=>a.off-b.off);
+    const td=todos.filter(t=>!t.done && t.off===0);
+    const up=todos.filter(t=>!t.done && t.off>0).sort((a,b)=>a.off-b.off);
+    const dn=todos.filter(t=>t.done);
+    const mk=(key,name,color,arr)=> arr.length?{ key, name, color, items:arr.map(t=>this.vt(t,bm)) }:null;
+    const byDue=[ mk('od','Overdue','#FF3B3B',od), mk('td','Today','#FF8A00',td), mk('up','Upcoming','#3D6BFF',up), mk('dn','Completed','#9AA0AA',dn) ].filter(Boolean);
+
+    return {
+      priorities, byBucket, byBucketAll, byDue, bucketList:this.state.buckets,
+      toggle:this.toggle, reorder:this.reorder, addTodo:this.addTodo, createBucket:this.createBucket,
+      themeA:{ variant:'sticker', dark:false, bg:'#FFF7ED', surface:'#FFFFFF', text:'#1A1410', muted:'#9A8C7C', line:'#1A1410', accent:'#FFC23D', onAccent:'#1A1410', bezel:'#1A1410', fontDisp:"'Bricolage Grotesque', sans-serif", fontBody:"'DM Sans', sans-serif" },
+    };
+  }
+}
+</script>
+</body>
+</html>

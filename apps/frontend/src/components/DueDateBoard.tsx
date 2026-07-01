@@ -1,0 +1,44 @@
+import type { Bucket, Todo } from "@todo-app/shared";
+
+type DueDateBoardProps = {
+  sections: Array<{ label: string; todos: Todo[] }>;
+  bucketMap: Map<string, Bucket>;
+  onToggleComplete: (todo: Todo) => Promise<void>;
+  formatDueLabel: (value: string | null) => string;
+};
+
+export function DueDateBoard({ sections, bucketMap, onToggleComplete, formatDueLabel }: DueDateBoardProps) {
+  return (
+    <section className="board multi-column">
+      {sections.map(({ label, todos: dueTodos }) => (
+        <div key={label} className="column card">
+          <div className="column-header">
+            <h3>{label}</h3>
+            <strong>{dueTodos.length}</strong>
+          </div>
+          <div className="column-stack">
+            {dueTodos.map((todo) => {
+              const bucket = todo.bucketId ? bucketMap.get(todo.bucketId) : null;
+              return (
+                <article key={todo.id} className={todo.status === "completed" ? "todo-card compact completed" : "todo-card compact"}>
+                  <label className="todo-title-row">
+                    <input type="checkbox" checked={todo.status === "completed"} onChange={() => void onToggleComplete(todo)} />
+                    <span>{todo.title}</span>
+                  </label>
+                  <div className="todo-meta">
+                    {bucket ? (
+                      <span className="bucket-pill" style={{ backgroundColor: bucket.color }}>
+                        {bucket.name}
+                      </span>
+                    ) : null}
+                    <span>{formatDueLabel(todo.dueDate)}</span>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}

@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  aggregateShoppingList,
+  formatNumber,
+  isPackagedUnit,
+  mergeScaledQuantities,
+  renderQuantity,
+  scaleStoreQuantity,
+  type ShoppingSource,
+} from "../src/modules/meal-plans/service";
+
+function line(name: string, bestStore: string | null, storeQuantity: string) {
+  return { name, bestStore, storeQuantity };
+}
+
+describe("formatNumber", () => {
+  it("renders whole numbers without decimals", () => {
+    expect(formatNumber(3)).toBe("3");
+  });
+
+  it("trims trailing zeros from fractional values", () => {
+    expect(formatNumber(1.5)).toBe("1.5");
+    expect(formatNumber(1.25)).toBe("1.25");
+    expect(formatNumber(2.1)).toBe("2.1");
+  });
+});
+
+describe("isPackagedUnit", () => {
+  it("recognizes packaged units", () => {
+    for (const unit of ["bag", "box", "can", "jar", "bottle", "bunch", "head", "clove", "loaf", "stick"]) {
+      expect(isPackagedUnit(unit)).toBe(true);
+    }
+  });
+
+  it("treats weight/volume units as divisible", () => {
+    for (const unit of ["lbs", "oz", "cup", "g", "ml"]) {
+      expect(isPackagedUnit(unit)).toBe(false);
+    }
+  });
+});
+
+describe("scaleStoreQuantity", () => {
+  it("scales a parseable divisible amount proportionally (PRD: 2 lbs -> 3 lbs at 1.5x)", () => {
+    const scaled = scaleStoreQuantity("2 lbs", 1.5);
+    expect(renderQuantity(scaled)).toBe("3 lbs");
+  });
+
+  it("defers packaging round-up rather than rounding eagerly", () => {
+    // Half a bag on its own still renders as a whole bag...
+    const scaled = scaleStoreQuantity("1 bag", 0.5);
+    expect(scaled.numeric).toBe(0.5);
+    expect(scaled.packaged).toBe(true);
+    expect(renderQuantity(scaled)).toBe("1 bag");
+  });
+
+  it("rounds up packaged amounts at render time", () => {
+    expect(renderQuantity(scaleStoreQuantity("1 bag", 1.5))).toBe("2 bag");
+  });
+
+  it("rounds up non-parseable amounts to whole multiples", () => {
+    expect(renderQuantity(scaleStoreQuantity("a pinch", 1))).toBe("a pinch");
+    expect(renderQuantity(scaleStoreQuantity("a pinch", 1.2))).toBe("2 x a pinch");
+  });
+});
+
+describe("mergeScaledQuantities", () => {
+  it("sums matching divisible units", () => {
+    const merged = mergeScaledQuantities(scaleStoreQuantity("2 lbs", 1), scaleStoreQuantity("1 lbs", 1));
+    expect(renderQuantity(merged)).toBe("3 lbs");
+  });
+
+  it("sums fractional packages BEFORE rounding up (packaging edge case)", () => {
+    // Two recipes each needing half a bag must total one bag, not two.
+    const merged = mergeScaledQuantities(scaleStoreQuantity("1 bag", 0.5), scaleStoreQuantity("1 bag", 0.5));
+    expect(renderQuantity(merged)).toBe("1 bag");
+  });
+
+  it("rounds the summed package total up when it lands on a fraction", () => {
+    // 0.5 + 0.75 = 1.25 bags -> round up to 2 bags once, at the end.
+    const merged = mergeScaledQuantities(scaleStoreQuantity("1 bag", 0.5), scaleStoreQuantity("1 bag", 0.75));
+    expect(renderQuantity(merged)).toBe("2 bag");
+  });
+
+  it("concatenates mismatched units (unit-aware reconciliation is v2)", () => {
+    const merged = mergeScaledQuantities(scaleStoreQuantity("8 oz", 1), scaleStoreQuantity("1 lbs", 1));
+    expect(renderQuantity(merged)).toBe("8 oz + 1 lbs");
+  });
+
+  it("chains multiple mismatched units without losing earlier parts", () => {
+    let merged = mergeScaledQuantities(scaleStoreQuantity("8 oz", 1), scaleStoreQuantity("1 lbs", 1));
+    merged = mergeScaledQuantities(merged, scaleStoreQuantity("2 cup", 1));
+    expect(renderQuantity(merged)).toBe("8 oz + 1 lbs + 2 cup");
+  });
+
+  it("merges case-insensitive matching units", () => {
+    const merged = mergeScaledQuantities(scaleStoreQuantity("1 Bag", 1), scaleStoreQuantity("1 bag", 1));
+    expect(renderQuantity(merged)).toBe("2 Bag");
+  });
+});
+
+describe("aggregateShoppingList", () => {
+  it("merges the same ingredient across recipes by name (case-insensitive)", () => {
+    const sources: ShoppingSource[] = [
+      { factor: 1, ingredients: [line("Chicken thighs", "Kroger", "2 lbs")] },
+      { factor: 1, ingredients: [line("chicken THIGHS", null, "1 lbs")] },
+    ];
+
+    const lines = aggregateShoppingList(sources);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].display).toBe("3 lbs");
+    expect(lines[0].detail).toBe("3 lbs · Kroger");
+  });
+
+  it("scales by servingsPlanned / recipe.servings (PRD example)", () => {
+    // 1.5x servings: "2 lbs" -> "3 lbs".
+    const lines = aggregateShoppingList([{ factor: 1.5, ingredients: [line("Chicken thighs", null, "2 lbs")] }]);
+    expect(lines[0].detail).toBe("3 lbs");
+  });
+
+  it("does not over-count whole packages when split across recipes", () => {
+    const sources: ShoppingSource[] = [
+      { factor: 0.5, ingredients: [line("Tortillas", "Aldi", "1 bag")] },
+      { factor: 0.5, ingredients: [line("Tortillas", "Aldi", "1 bag")] },
+    ];
+
+    const lines = aggregateShoppingList(sources);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].display).toBe("1 bag");
+  });
+
+  it("keeps distinct ingredients separate and carries best store", () => {
+    const lines = aggregateShoppingList([
+      {
+        factor: 1,
+        ingredients: [line("Eggs", "Whole Foods", "1 dozen"), line("Milk", null, "1 carton")],
+      },
+    ]);
+
+    const byName = Object.fromEntries(lines.map((entry) => [entry.normalizedName, entry]));
+    expect(Object.keys(byName).sort()).toEqual(["eggs", "milk"]);
+    expect(byName.eggs.detail).toBe("1 dozen · Whole Foods");
+    expect(byName.milk.detail).toBe("1 carton");
+  });
+
+  it("backfills bestStore from a later occurrence when the first is missing", () => {
+    const lines = aggregateShoppingList([
+      { factor: 1, ingredients: [line("Onion", null, "1 each")] },
+      { factor: 1, ingredients: [line("onion", "Aldi", "1 each")] },
+    ]);
+
+    expect(lines[0].bestStore).toBe("Aldi");
+    expect(lines[0].display).toBe("2 each");
+  });
+});
