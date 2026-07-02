@@ -31,6 +31,19 @@ export const listBucketsResponseSchema = z.object({
   buckets: z.array(bucketSchema),
 });
 
+// PRD §1: generated shopping lists land in a dedicated teal "Groceries"
+// bucket. Both the backend (which creates it) and the frontend (which renders
+// it) resolve the bucket through this single definition.
+export const GROCERIES_BUCKET = {
+  name: "Groceries",
+  type: "shopping",
+  color: "#00B8C4",
+} as const;
+
+export function isGroceriesBucket(bucket: { name: string; type: string }): boolean {
+  return bucket.name === GROCERIES_BUCKET.name && bucket.type === GROCERIES_BUCKET.type;
+}
+
 export type Bucket = z.infer<typeof bucketSchema>;
 export type BucketType = z.infer<typeof bucketTypeSchema>;
 export type CreateBucketRequest = z.infer<typeof createBucketRequestSchema>;

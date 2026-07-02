@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useState } from "react";
+
+import type {
+  CreateRecipeRequest,
+  MealPlanDay,
+  MealPlanEntry,
+  MealSlot,
+  Recipe,
+  UpdateMealPlanEntryRequest,
+  UpdateRecipeRequest,
+} from "@todo-app/shared";
+
+import * as api from "../lib/api";
+import { startOfWeekIso } from "../lib/date";
+import { toErrorMessage } from "../lib/errors";
+
+type ErrorReporter = (message: string | null) => void;
+
+/**
+ * Owns recipes, the weekly plan, and the selected week. Generating a shopping
+ * list writes into the Groceries bucket, so the caller supplies
+ * `onGroceriesChanged` (typically the todos refresh) to sync that state.
+ */
+export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroceriesChanged: () => Promise<void>) {
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [entries, setEntries] = useState<MealPlanEntry[]>([]);
+  const [weekOf, setWeekOf] = useState(startOfWeekIso);
+
+  const refresh = useCallback(async (): Promise<void> => {
+    try {
+      const [recipeResponse, entriesResponse] = await Promise.all([api.listRecipes(), api.listMealPlanEntries()]);
+      setRecipes(recipeResponse.recipes);
+      setEntries(entriesResponse.entries);
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to load meal planning data"));
+    }
+  }, [onError]);
+
+  useEffect(() => {
+    if (!enabled) {
+      setRecipes([]);
+      setEntries([]);
+      return;
+    }
+
+    void refresh();
+  }, [enabled, refresh]);
+
+  async function createRecipe(input: CreateRecipeRequest): Promise<void> {
+    try {
+      const recipe = await api.createRecipe(input);
+      setRecipes((current) => [recipe, ...current]);
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to create recipe"));
+    }
+  }
+
+  async function updateRecipe(recipeId: string, input: UpdateRecipeRequest): Promise<void> {
+    try {
+      const updated = await api.updateRecipe(recipeId, input);
+      setRecipes((current) => current.map((recipe) => (recipe.id === recipeId ? updated : recipe)));
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to update recipe"));
+    }
+  }
+
+  async function deleteRecipe(recipeId: string): Promise<void> {
+    try {
+      await api.deleteRecipe(recipeId);
+      setRecipes((current) => current.filter((recipe) => recipe.id !== recipeId));
+      setEntries((current) => current.filter((entry) => entry.recipeId !== recipeId));
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to delete recipe"));
+    }
+  }
+
+  async function addEntry(input: { recipeId: string; dayOfWeek: MealPlanDay; slot: MealSlot; servingsPlanned: number }): Promise<void> {
+    try {
+      const entry = await api.createMealPlanEntry({
+        recipeId: input.recipeId,
+        weekOf: new Date(weekOf).toISOString(),
+        dayOfWeek: input.dayOfWeek,
+        slot: input.slot,
+        servingsPlanned: input.servingsPlanned,
+      });
+      setEntries((current) => [...current, entry]);
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to add the meal"));
+    }
+  }
+
+  async function updateEntry(entryId: string, input: UpdateMealPlanEntryRequest): Promise<void> {
+    try {
+      const updated = await api.updateMealPlanEntry(entryId, input);
+      setEntries((current) => current.map((entry) => (entry.id === entryId ? updated : entry)));
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to update the meal"));
+    }
+  }
+
+  async function deleteEntry(entryId: string): Promise<void> {
+    try {
+      await api.deleteMealPlanEntry(entryId);
+      setEntries((current) => current.filter((entry) => entry.id !== entryId));
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to remove the meal"));
+    }
+  }
+
+  async function generateShoppingList(): Promise<void> {
+    try {
+      await api.generateShoppingList({ weekOf: new Date(weekOf).toISOString() });
+      await onGroceriesChanged();
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to generate the shopping list"));
+    }
+  }
+
+  return {
+    recipes,
+    entries,
+    weekOf,
+    setWeekOf,
+    createRecipe,
+    updateRecipe,
+    deleteRecipe,
+    addEntry,
+    updateEntry,
+    deleteEntry,
+    generateShoppingList,
+  };
+}

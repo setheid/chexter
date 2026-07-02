@@ -3,49 +3,49 @@ import {
   authErrorResponseSchema,
   authSessionResponseSchema,
   bucketSchema,
-  createMealPlanEntryRequestSchema,
   createBucketRequestSchema,
+  createMealPlanEntryRequestSchema,
   createRecipeRequestSchema,
   createTodoRequestSchema,
   generateShoppingListRequestSchema,
   generateShoppingListResponseSchema,
-  listMealPlanEntriesResponseSchema,
-  mealPlanEntrySchema,
   listBucketsResponseSchema,
+  listMealPlanEntriesResponseSchema,
   listRecipesResponseSchema,
   listTodosResponseSchema,
-  reorderTodosRequestSchema,
+  mealPlanEntrySchema,
   recipeSchema,
+  reorderTodosRequestSchema,
   todoSchema,
-  updateMealPlanEntryRequestSchema,
   updateBucketRequestSchema,
+  updateMealPlanEntryRequestSchema,
   updateRecipeRequestSchema,
   updateTodoRequestSchema,
   type AuthSessionResponse,
   type Bucket,
-  type CreateMealPlanEntryRequest,
   type CreateBucketRequest,
+  type CreateMealPlanEntryRequest,
   type CreateRecipeRequest,
   type CreateTodoRequest,
   type GenerateShoppingListRequest,
   type GenerateShoppingListResponse,
-  type ListMealPlanEntriesResponse,
   type ListBucketsResponse,
+  type ListMealPlanEntriesResponse,
   type ListRecipesResponse,
   type ListTodosResponse,
   type MealPlanEntry,
-  type ReorderTodosRequest,
   type Recipe,
+  type ReorderTodosRequest,
   type Todo,
-  type UpdateMealPlanEntryRequest,
   type UpdateBucketRequest,
+  type UpdateMealPlanEntryRequest,
   type UpdateRecipeRequest,
   type UpdateTodoRequest,
 } from "@todo-app/shared";
 
 const apiBaseUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
 
-async function request<T>(path: string, init: RequestInit, parser: { parse: (input: unknown) => T }): Promise<T> {
+async function requestJson(path: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
     credentials: "include",
@@ -63,11 +63,11 @@ async function request<T>(path: string, init: RequestInit, parser: { parse: (inp
     throw new Error(error.success ? error.data.message : `Request failed with status ${response.status}`);
   }
 
-  if (!parser || typeof parser.parse !== "function") {
-    return payload as T;
-  }
+  return payload;
+}
 
-  return parser.parse(payload);
+async function request<T>(path: string, init: RequestInit, schema: { parse: (input: unknown) => T }): Promise<T> {
+  return schema.parse(await requestJson(path, init));
 }
 
 export async function getSession(): Promise<AuthSessionResponse> {
@@ -84,13 +84,7 @@ export async function logout(): Promise<AuthSessionResponse> {
 }
 
 export async function listBuckets(): Promise<ListBucketsResponse> {
-  const payload = await request("/buckets", { method: "GET" }, { parse: (input) => input as unknown });
-  const parsed = listBucketsResponseSchema.safeParse(payload);
-  if (parsed.success) {
-    return parsed.data;
-  }
-
-  return { buckets: [] };
+  return request("/buckets", { method: "GET" }, listBucketsResponseSchema);
 }
 
 export async function createBucket(input: CreateBucketRequest): Promise<Bucket> {
@@ -104,17 +98,11 @@ export async function updateBucket(id: string, input: UpdateBucketRequest): Prom
 }
 
 export async function deleteBucket(id: string): Promise<void> {
-  await request(`/buckets/${id}`, { method: "DELETE" }, { parse: () => undefined });
+  await requestJson(`/buckets/${id}`, { method: "DELETE" });
 }
 
 export async function listTodos(): Promise<ListTodosResponse> {
-  const payload = await request("/todos", { method: "GET" }, { parse: (input) => input as unknown });
-  const parsed = listTodosResponseSchema.safeParse(payload);
-  if (parsed.success) {
-    return parsed.data;
-  }
-
-  return { todos: [] };
+  return request("/todos", { method: "GET" }, listTodosResponseSchema);
 }
 
 export async function createTodo(input: CreateTodoRequest): Promise<Todo> {
@@ -128,7 +116,7 @@ export async function updateTodo(id: string, input: UpdateTodoRequest): Promise<
 }
 
 export async function deleteTodo(id: string): Promise<void> {
-  await request(`/todos/${id}`, { method: "DELETE" }, { parse: () => undefined });
+  await requestJson(`/todos/${id}`, { method: "DELETE" });
 }
 
 export async function reorderTodos(input: ReorderTodosRequest): Promise<ListTodosResponse> {
@@ -137,13 +125,7 @@ export async function reorderTodos(input: ReorderTodosRequest): Promise<ListTodo
 }
 
 export async function listRecipes(): Promise<ListRecipesResponse> {
-  const payload = await request("/recipes", { method: "GET" }, { parse: (input) => input as unknown });
-  const parsed = listRecipesResponseSchema.safeParse(payload);
-  if (parsed.success) {
-    return parsed.data;
-  }
-
-  return { recipes: [] };
+  return request("/recipes", { method: "GET" }, listRecipesResponseSchema);
 }
 
 export async function createRecipe(input: CreateRecipeRequest): Promise<Recipe> {
@@ -157,17 +139,11 @@ export async function updateRecipe(id: string, input: UpdateRecipeRequest): Prom
 }
 
 export async function deleteRecipe(id: string): Promise<void> {
-  await request(`/recipes/${id}`, { method: "DELETE" }, { parse: () => undefined });
+  await requestJson(`/recipes/${id}`, { method: "DELETE" });
 }
 
 export async function listMealPlanEntries(): Promise<ListMealPlanEntriesResponse> {
-  const payload = await request("/meal-plans", { method: "GET" }, { parse: (input) => input as unknown });
-  const parsed = listMealPlanEntriesResponseSchema.safeParse(payload);
-  if (parsed.success) {
-    return parsed.data;
-  }
-
-  return { entries: [] };
+  return request("/meal-plans", { method: "GET" }, listMealPlanEntriesResponseSchema);
 }
 
 export async function createMealPlanEntry(input: CreateMealPlanEntryRequest): Promise<MealPlanEntry> {
@@ -181,7 +157,7 @@ export async function updateMealPlanEntry(id: string, input: UpdateMealPlanEntry
 }
 
 export async function deleteMealPlanEntry(id: string): Promise<void> {
-  await request(`/meal-plans/${id}`, { method: "DELETE" }, { parse: () => undefined });
+  await requestJson(`/meal-plans/${id}`, { method: "DELETE" });
 }
 
 export async function generateShoppingList(input: GenerateShoppingListRequest): Promise<GenerateShoppingListResponse> {

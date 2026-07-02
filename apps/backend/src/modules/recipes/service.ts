@@ -1,0 +1,66 @@
+import { randomUUID } from "node:crypto";
+
+import { ObjectId } from "mongodb";
+
+import type { CreateRecipeRequest, IngredientInput, Recipe, UpdateRecipeRequest } from "@todo-app/shared";
+
+import { recipesCollection, type IngredientDocument } from "../../db/collections";
+import { mapRecipe } from "./mapper";
+
+function buildIngredients(recipeId: string, ingredients: IngredientInput[]): IngredientDocument[] {
+  return ingredients.map((ingredient) => ({
+    id: randomUUID(),
+    recipeId,
+    name: ingredient.name,
+    quantity: ingredient.quantity,
+    bestStore: ingredient.bestStore,
+    storeQuantity: ingredient.storeQuantity,
+  }));
+}
+
+export async function listRecipes(): Promise<Recipe[]> {
+  const recipes = await recipesCollection().find().sort({ createdAt: -1 }).toArray();
+  return recipes.map(mapRecipe);
+}
+
+export async function createRecipe(input: CreateRecipeRequest): Promise<Recipe> {
+  const now = new Date();
+  const recipeId = new ObjectId();
+  const doc = {
+    _id: recipeId,
+    name: input.name,
+    servings: input.servings,
+    instructions: input.instructions,
+    ingredients: buildIngredients(recipeId.toHexString(), input.ingredients),
+    slot: input.slot ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await recipesCollection().insertOne(doc);
+  return mapRecipe(doc);
+}
+
+export async function updateRecipe(id: ObjectId, input: UpdateRecipeRequest): Promise<Recipe | null> {
+  const existing = await recipesCollection().findOne({ _id: id });
+  if (!existing) {
+    return null;
+  }
+
+  const next = {
+    name: input.name ?? existing.name,
+    servings: input.servings ?? existing.servings,
+    instructions: input.instructions ?? existing.instructions,
+    ingredients: input.ingredients ? buildIngredients(id.toHexString(), input.ingredients) : existing.ingredients,
+    slot: input.slot !== undefined ? input.slot : existing.slot,
+    updatedAt: new Date(),
+  };
+
+  await recipesCollection().updateOne({ _id: existing._id }, { $set: next });
+  return mapRecipe({ ...existing, ...next });
+}
+
+export async function deleteRecipe(id: ObjectId): Promise<boolean> {
+  const result = await recipesCollection().deleteOne({ _id: id });
+  return result.deletedCount > 0;
+}

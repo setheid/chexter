@@ -1,17 +1,98 @@
 import { ObjectId } from "mongodb";
 
-import { aggregateShoppingList, todoSchema, type GenerateShoppingListResponse, type ShoppingSource } from "@todo-app/shared";
+import {
+  aggregateShoppingList,
+  GROCERIES_BUCKET,
+  type CreateMealPlanEntryRequest,
+  type GenerateShoppingListResponse,
+  type MealPlanEntry,
+  type ShoppingSource,
+  type UpdateMealPlanEntryRequest,
+} from "@todo-app/shared";
 
-import { bucketsCollection, mealPlansCollection, recipesCollection, todosCollection, type RecipeDocument } from "../../db/collections";
+import {
+  bucketsCollection,
+  mealPlansCollection,
+  recipesCollection,
+  todosCollection,
+  type MealPlanEntryDocument,
+  type RecipeDocument,
+} from "../../db/collections";
+import { mapTodo } from "../todos/mapper";
+import { mapMealPlanEntry } from "./mapper";
 
-const DEFAULT_GROCERIES_BUCKET_NAME = "Groceries";
-// PRD §1: Groceries bucket color is teal.
-const DEFAULT_GROCERIES_BUCKET_COLOR = "#00B8C4";
+async function recipeExists(recipeId: string): Promise<boolean> {
+  if (!ObjectId.isValid(recipeId)) {
+    return false;
+  }
+
+  return (await recipesCollection().findOne({ _id: new ObjectId(recipeId) })) !== null;
+}
+
+export async function listMealPlanEntries(): Promise<MealPlanEntry[]> {
+  const entries = await mealPlansCollection().find().sort({ weekOf: 1, dayOfWeek: 1, createdAt: 1 }).toArray();
+  return entries.map(mapMealPlanEntry);
+}
+
+export async function createMealPlanEntry(
+  input: CreateMealPlanEntryRequest,
+): Promise<MealPlanEntry | "recipe-not-found"> {
+  if (!(await recipeExists(input.recipeId))) {
+    return "recipe-not-found";
+  }
+
+  const now = new Date();
+  const doc: MealPlanEntryDocument = {
+    recipeId: new ObjectId(input.recipeId),
+    weekOf: new Date(input.weekOf),
+    dayOfWeek: input.dayOfWeek,
+    slot: input.slot,
+    servingsPlanned: input.servingsPlanned,
+    include: input.include ?? true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const result = await mealPlansCollection().insertOne(doc);
+  return mapMealPlanEntry({ ...doc, _id: result.insertedId });
+}
+
+export async function updateMealPlanEntry(
+  id: ObjectId,
+  input: UpdateMealPlanEntryRequest,
+): Promise<MealPlanEntry | "recipe-not-found" | null> {
+  const existing = await mealPlansCollection().findOne({ _id: id });
+  if (!existing) {
+    return null;
+  }
+
+  if (input.recipeId && !(await recipeExists(input.recipeId))) {
+    return "recipe-not-found";
+  }
+
+  const next = {
+    recipeId: input.recipeId ? new ObjectId(input.recipeId) : existing.recipeId,
+    weekOf: input.weekOf ? new Date(input.weekOf) : existing.weekOf,
+    dayOfWeek: input.dayOfWeek ?? existing.dayOfWeek,
+    slot: input.slot ?? existing.slot,
+    servingsPlanned: input.servingsPlanned ?? existing.servingsPlanned,
+    include: input.include ?? existing.include,
+    updatedAt: new Date(),
+  };
+
+  await mealPlansCollection().updateOne({ _id: existing._id }, { $set: next });
+  return mapMealPlanEntry({ ...existing, ...next });
+}
+
+export async function deleteMealPlanEntry(id: ObjectId): Promise<boolean> {
+  const result = await mealPlansCollection().deleteOne({ _id: id });
+  return result.deletedCount > 0;
+}
 
 async function ensureGroceriesBucket() {
   const existing = await bucketsCollection().findOne({
-    name: DEFAULT_GROCERIES_BUCKET_NAME,
-    type: "shopping",
+    name: GROCERIES_BUCKET.name,
+    type: GROCERIES_BUCKET.type,
     archivedAt: null,
   });
   if (existing) {
@@ -19,27 +100,18 @@ async function ensureGroceriesBucket() {
   }
 
   const now = new Date();
-  const sortOrder = await bucketsCollection().countDocuments();
-  const result = await bucketsCollection().insertOne({
-    name: DEFAULT_GROCERIES_BUCKET_NAME,
-    type: "shopping",
-    color: DEFAULT_GROCERIES_BUCKET_COLOR,
-    sortOrder,
-    archivedAt: null,
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  return {
-    _id: result.insertedId,
-    name: DEFAULT_GROCERIES_BUCKET_NAME,
-    type: "shopping" as const,
-    color: DEFAULT_GROCERIES_BUCKET_COLOR,
-    sortOrder,
+  const doc = {
+    name: GROCERIES_BUCKET.name,
+    type: GROCERIES_BUCKET.type,
+    color: GROCERIES_BUCKET.color,
+    sortOrder: await bucketsCollection().countDocuments(),
     archivedAt: null,
     createdAt: now,
     updatedAt: now,
   };
+
+  const result = await bucketsCollection().insertOne(doc);
+  return { ...doc, _id: result.insertedId };
 }
 
 /**
@@ -126,21 +198,6 @@ export async function generateShoppingListForWeek(weekOfIso: string): Promise<Ge
 
   return {
     bucketId: bucketId.toHexString(),
-    todos: bucketTodos.map((todo) =>
-      todoSchema.parse({
-        id: todo._id!.toHexString(),
-        title: todo.title,
-        notes: todo.notes ?? null,
-        bucketId: todo.bucketId ? todo.bucketId.toHexString() : null,
-        status: todo.status,
-        isFlagged: todo.isFlagged ?? false,
-        source: todo.source ?? "manual",
-        dueDate: todo.dueDate ? todo.dueDate.toISOString() : null,
-        priorityOrder: todo.priorityOrder,
-        completedAt: todo.completedAt ? todo.completedAt.toISOString() : null,
-        createdAt: todo.createdAt.toISOString(),
-        updatedAt: todo.updatedAt.toISOString(),
-      }),
-    ),
+    todos: bucketTodos.map(mapTodo),
   };
 }

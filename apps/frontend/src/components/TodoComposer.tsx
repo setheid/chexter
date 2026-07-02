@@ -1,46 +1,27 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import type { Bucket } from "@todo-app/shared";
+import type { Bucket, CreateTodoRequest, Todo } from "@todo-app/shared";
+
+import { PRESET_BUCKET_COLORS } from "../lib/constants";
 
 type TodoComposerProps = {
   isOpen: boolean;
-  title: string;
-  notes: string;
-  selectedBucketId: string;
-  dueDate: string;
   buckets: Bucket[];
-  presetColors: string[];
-  titleInputRef: RefObject<HTMLInputElement | null>;
-  onTitleChange: (value: string) => void;
-  onNotesChange: (value: string) => void;
-  onSelectedBucketChange: (value: string) => void;
-  onDueDateChange: (value: string) => void;
   onClose: () => void;
-  onCreateBucket: (name: string, color: string) => Promise<Bucket>;
-  onCreateTodo: (event: React.SubmitEvent<HTMLFormElement>) => Promise<void>;
+  onCreateBucket: (name: string, color: string) => Promise<Bucket | null>;
+  onCreateTodo: (input: CreateTodoRequest) => Promise<Todo | null>;
 };
 
-export function TodoComposer({
-  isOpen,
-  title,
-  notes,
-  selectedBucketId,
-  dueDate,
-  buckets,
-  presetColors,
-  titleInputRef,
-  onTitleChange,
-  onNotesChange,
-  onSelectedBucketChange,
-  onDueDateChange,
-  onClose,
-  onCreateBucket,
-  onCreateTodo,
-}: TodoComposerProps) {
+export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreateTodo }: TodoComposerProps) {
+  const [title, setTitle] = useState("");
+  const [notes, setNotes] = useState("");
+  const [selectedBucketId, setSelectedBucketId] = useState("");
+  const [dueDate, setDueDate] = useState("");
   const [isBucketBuilderOpen, setIsBucketBuilderOpen] = useState(false);
   const [newBucketName, setNewBucketName] = useState("");
-  const [newBucketColor, setNewBucketColor] = useState(presetColors[0] ?? "#F97316");
+  const [newBucketColor, setNewBucketColor] = useState(PRESET_BUCKET_COLORS[0]);
   const [isCreatingBucket, setIsCreatingBucket] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -49,8 +30,16 @@ export function TodoComposer({
 
     setIsBucketBuilderOpen(false);
     setNewBucketName("");
-    setNewBucketColor(presetColors[0] ?? "#F97316");
-  }, [isOpen, presetColors]);
+    setNewBucketColor(PRESET_BUCKET_COLORS[0]);
+
+    const frame = window.requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -69,6 +58,30 @@ export function TodoComposer({
     };
   }, [isOpen, onClose]);
 
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!title.trim()) {
+      return;
+    }
+
+    const created = await onCreateTodo({
+      title: title.trim(),
+      notes: notes.trim() || null,
+      bucketId: selectedBucketId || null,
+      dueDate: dueDate ? new Date(dueDate).toISOString() : null,
+    });
+
+    if (!created) {
+      return;
+    }
+
+    setTitle("");
+    setNotes("");
+    setSelectedBucketId("");
+    setDueDate("");
+    onClose();
+  }
+
   async function handleCreateBucketClick() {
     if (!newBucketName.trim() || isCreatingBucket) {
       return;
@@ -76,9 +89,14 @@ export function TodoComposer({
 
     setIsCreatingBucket(true);
     try {
-      await onCreateBucket(newBucketName.trim(), newBucketColor);
+      const created = await onCreateBucket(newBucketName.trim(), newBucketColor);
+      if (!created) {
+        return;
+      }
+
+      setSelectedBucketId(created.id);
       setNewBucketName("");
-      setNewBucketColor(presetColors[0] ?? "#F97316");
+      setNewBucketColor(PRESET_BUCKET_COLORS[0]);
       setIsBucketBuilderOpen(false);
     } finally {
       setIsCreatingBucket(false);
@@ -102,13 +120,13 @@ export function TodoComposer({
           </button>
         </div>
 
-        <form onSubmit={onCreateTodo} className="composer-modal-form">
+        <form onSubmit={(event) => void handleSubmit(event)} className="composer-modal-form">
           <label className="field-stack">
             <span>Task</span>
             <input
               ref={titleInputRef}
               value={title}
-              onChange={(event) => onTitleChange(event.target.value)}
+              onChange={(event) => setTitle(event.target.value)}
               placeholder="What needs to happen?"
             />
           </label>
@@ -117,7 +135,7 @@ export function TodoComposer({
             <span>Notes</span>
             <textarea
               value={notes}
-              onChange={(event) => onNotesChange(event.target.value)}
+              onChange={(event) => setNotes(event.target.value)}
               placeholder="Add context, ingredients, or reminders"
               rows={4}
             />
@@ -126,7 +144,7 @@ export function TodoComposer({
           <div className="composer-grid composer-grid-modal">
             <label className="field-stack">
               <span>Bucket</span>
-              <select value={selectedBucketId} onChange={(event) => onSelectedBucketChange(event.target.value)}>
+              <select value={selectedBucketId} onChange={(event) => setSelectedBucketId(event.target.value)}>
                 <option value="">No bucket</option>
                 {buckets.map((bucket) => (
                   <option key={bucket.id} value={bucket.id}>
@@ -138,7 +156,7 @@ export function TodoComposer({
 
             <label className="field-stack">
               <span>Due date</span>
-              <input type="date" value={dueDate} onChange={(event) => onDueDateChange(event.target.value)} />
+              <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
             </label>
           </div>
 
@@ -161,7 +179,7 @@ export function TodoComposer({
                 <div className="field-stack">
                   <span>Color</span>
                   <div className="color-row">
-                    {presetColors.map((color) => (
+                    {PRESET_BUCKET_COLORS.map((color) => (
                       <button
                         key={color}
                         type="button"

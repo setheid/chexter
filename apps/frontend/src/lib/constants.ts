@@ -1,0 +1,1 @@
+export const PRESET_BUCKET_COLORS = ["#F97316", "#22C55E", "#06B6D4", "#F43F5E", "#A855F7"];

@@ -1,12 +1,13 @@
 import type { Bucket, Todo } from "@todo-app/shared";
 
+import { formatDueLabel } from "../lib/format";
+
 type PrioritiesBoardProps = {
   flaggedTodos: Todo[];
   bucketMap: Map<string, Bucket>;
   onToggleComplete: (todo: Todo) => Promise<void>;
   onDragStart: (todoId: string) => void;
   onDrop: (todoId: string) => Promise<void>;
-  formatDueLabel: (value: string | null) => string;
 };
 
 export function PrioritiesBoard({
@@ -15,7 +16,6 @@ export function PrioritiesBoard({
   onToggleComplete,
   onDragStart,
   onDrop,
-  formatDueLabel,
 }: PrioritiesBoardProps) {
   if (!flaggedTodos.length) {
     return (

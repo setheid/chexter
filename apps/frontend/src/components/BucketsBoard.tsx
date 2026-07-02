@@ -1,12 +1,13 @@
 import type { Bucket, Todo } from "@todo-app/shared";
 
+import { formatDueLabel } from "../lib/format";
+
 type BucketsBoardProps = {
   groupedByBucket: Array<{ bucket: Bucket; todos: Todo[] }>;
   onToggleComplete: (todo: Todo) => Promise<void>;
   onToggleFlag: (todo: Todo) => Promise<void>;
   onDeleteTodo: (todo: Todo) => Promise<void>;
-  onDeleteBucket: (bucket: Bucket) => Promise<void>;
-  formatDueLabel: (value: string | null) => string;
+  onDeleteBucket: (bucket: Bucket) => void;
 };
 
 export function BucketsBoard({
@@ -15,7 +16,6 @@ export function BucketsBoard({
   onToggleFlag,
   onDeleteTodo,
   onDeleteBucket,
-  formatDueLabel,
 }: BucketsBoardProps) {
   return (
     <section className="board multi-column">
@@ -29,7 +29,7 @@ export function BucketsBoard({
               <strong>{bucketTodos.length}</strong>
             </div>
             <div className="bucket-action-row">
-              <button type="button" className="ghost-button bucket-action-button" onClick={() => void onDeleteBucket(bucket)}>
+              <button type="button" className="ghost-button bucket-action-button" onClick={() => onDeleteBucket(bucket)}>
                 Delete
               </button>
             </div>

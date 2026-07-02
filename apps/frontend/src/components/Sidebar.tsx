@@ -1,6 +1,6 @@
 import type { Bucket, Todo } from "@todo-app/shared";
 
-type View = "priorities" | "buckets" | "due-date" | "meal-planning";
+import type { View } from "../lib/views";
 
 type SidebarProps = {
   view: View;

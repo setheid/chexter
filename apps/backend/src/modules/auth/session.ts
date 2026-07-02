@@ -6,6 +6,14 @@ import { sessionsCollection } from "../../db/collections";
 
 const sessionCookieName = "todo_app_session";
 
+const cookieOptions = {
+  path: "/",
+  httpOnly: true,
+  signed: true,
+  sameSite: "lax",
+  secure: isProduction,
+} as const;
+
 export async function createSession(reply: FastifyReply): Promise<string> {
   const token = randomUUID();
   const createdAt = new Date();
@@ -18,14 +26,7 @@ export async function createSession(reply: FastifyReply): Promise<string> {
     expiresAt,
   });
 
-  reply.setCookie(sessionCookieName, token, {
-    path: "/",
-    httpOnly: true,
-    signed: true,
-    sameSite: isProduction ? "lax" : "lax",
-    secure: isProduction,
-    expires: expiresAt,
-  });
+  reply.setCookie(sessionCookieName, token, { ...cookieOptions, expires: expiresAt });
 
   return expiresAt.toISOString();
 }
@@ -61,11 +62,5 @@ export async function clearSession(request: FastifyRequest, reply: FastifyReply)
     await sessionsCollection().deleteOne({ _id: session._id });
   }
 
-  reply.clearCookie(sessionCookieName, {
-    path: "/",
-    httpOnly: true,
-    signed: true,
-    sameSite: isProduction ? "lax" : "lax",
-    secure: isProduction,
-  });
+  reply.clearCookie(sessionCookieName, cookieOptions);
 }

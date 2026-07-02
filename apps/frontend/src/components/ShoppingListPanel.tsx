@@ -1,6 +1,14 @@
 import { useMemo } from "react";
 
-import { aggregateShoppingList, type Bucket, type MealPlanEntry, type Recipe, type ShoppingSource, type Todo } from "@todo-app/shared";
+import {
+  aggregateShoppingList,
+  isGroceriesBucket,
+  type Bucket,
+  type MealPlanEntry,
+  type Recipe,
+  type ShoppingSource,
+  type Todo,
+} from "@todo-app/shared";
 
 import { dayShort, slotLabel } from "../lib/mealPlanLabels";
 
@@ -30,7 +38,7 @@ export function ShoppingListPanel({
   const recipeById = useMemo(() => new Map(recipes.map((recipe) => [recipe.id, recipe])), [recipes]);
   const entriesForWeek = useMemo(() => entries.filter((entry) => entry.weekOf.slice(0, 10) === weekOf), [entries, weekOf]);
 
-  const groceriesBucket = useMemo(() => buckets.find((bucket) => bucket.name === "Groceries" && bucket.type === "shopping") ?? null, [buckets]);
+  const groceriesBucket = useMemo(() => buckets.find(isGroceriesBucket) ?? null, [buckets]);
   const groceryTodos = useMemo(
     () => (groceriesBucket ? todos.filter((todo) => todo.bucketId === groceriesBucket.id && todo.source === "mealPlan") : []),
     [groceriesBucket, todos],

@@ -1,10 +1,15 @@
+import { useMemo } from "react";
+
+import { formatHeaderDate } from "../lib/format";
+
 type DeskHeaderProps = {
-  headerDate: string;
   remainingCount: number;
   onCreateNewTodo: () => void;
 };
 
-export function DeskHeader({ headerDate, remainingCount, onCreateNewTodo }: DeskHeaderProps) {
+export function DeskHeader({ remainingCount, onCreateNewTodo }: DeskHeaderProps) {
+  const headerDate = useMemo(() => formatHeaderDate(), []);
+
   return (
     <section className="desk-header">
       <div>

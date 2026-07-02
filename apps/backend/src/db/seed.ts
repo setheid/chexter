@@ -1,3 +1,5 @@
+import { ObjectId } from "mongodb";
+
 import { recipesCollection, mealPlansCollection, type IngredientDocument, type MealPlanEntryDocument, type RecipeDocument } from "./collections";
 
 type SeedIngredient = { name: string; quantity: string; storeQuantity: string };
@@ -162,16 +164,18 @@ export async function seedMealPlanningData(): Promise<void> {
   const idByKey = new Map<string, RecipeDocument["_id"]>();
 
   for (const seedRecipe of SEED_RECIPES) {
+    const recipeId = new ObjectId();
     const ingredients: IngredientDocument[] = seedRecipe.ingredients.map((ingredient, index) => ({
       id: `${seedRecipe.key}-ingredient-${index}`,
-      recipeId: "",
+      recipeId: recipeId.toHexString(),
       name: ingredient.name,
       quantity: ingredient.quantity,
       bestStore: null,
       storeQuantity: ingredient.storeQuantity,
     }));
 
-    const result = await recipesCollection().insertOne({
+    await recipesCollection().insertOne({
+      _id: recipeId,
       name: seedRecipe.name,
       servings: seedRecipe.servings,
       instructions: seedRecipe.instructions,
@@ -181,12 +185,7 @@ export async function seedMealPlanningData(): Promise<void> {
       updatedAt: now,
     });
 
-    const recipeId = result.insertedId.toHexString();
-    await recipesCollection().updateOne(
-      { _id: result.insertedId },
-      { $set: { ingredients: ingredients.map((ingredient) => ({ ...ingredient, recipeId })) } },
-    );
-    idByKey.set(seedRecipe.key, result.insertedId);
+    idByKey.set(seedRecipe.key, recipeId);
   }
 
   const weekOf = startOfWeekUtc(now);

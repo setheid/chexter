@@ -1,13 +1,14 @@
 import type { Bucket, Todo } from "@todo-app/shared";
 
+import { formatDueLabel } from "../lib/format";
+
 type DueDateBoardProps = {
   sections: Array<{ label: string; todos: Todo[] }>;
   bucketMap: Map<string, Bucket>;
   onToggleComplete: (todo: Todo) => Promise<void>;
-  formatDueLabel: (value: string | null) => string;
 };
 
-export function DueDateBoard({ sections, bucketMap, onToggleComplete, formatDueLabel }: DueDateBoardProps) {
+export function DueDateBoard({ sections, bucketMap, onToggleComplete }: DueDateBoardProps) {
   return (
     <section className="board multi-column">
       {sections.map(({ label, todos: dueTodos }) => (
