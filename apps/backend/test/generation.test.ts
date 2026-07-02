@@ -8,7 +8,7 @@ import {
   renderQuantity,
   scaleStoreQuantity,
   type ShoppingSource,
-} from "../src/modules/meal-plans/service";
+} from "@todo-app/shared";
 
 function line(name: string, bestStore: string | null, storeQuantity: string) {
   return { name, bestStore, storeQuantity };
@@ -27,16 +27,21 @@ describe("formatNumber", () => {
 });
 
 describe("isPackagedUnit", () => {
-  it("recognizes packaged units", () => {
-    for (const unit of ["bag", "box", "can", "jar", "bottle", "bunch", "head", "clove", "loaf", "stick"]) {
+  it("recognizes packaged/discrete units (PRD §5 step 6)", () => {
+    for (const unit of ["bag", "box", "can", "jar", "bottle", "bunch", "head", "clove", "loaf", "stick", "dozen", "block"]) {
       expect(isPackagedUnit(unit)).toBe(true);
     }
   });
 
-  it("treats weight/volume units as divisible", () => {
-    for (const unit of ["lbs", "oz", "cup", "g", "ml"]) {
+  it("treats weight/volume units as continuous", () => {
+    for (const unit of ["lbs", "oz", "cup", "g", "ml", "tbsp", "tsp", "pinch"]) {
       expect(isPackagedUnit(unit)).toBe(false);
     }
+  });
+
+  it("treats any unrecognized unit as discrete/packaged", () => {
+    expect(isPackagedUnit("sprigs")).toBe(true);
+    expect(isPackagedUnit("carton")).toBe(true);
   });
 });
 
@@ -44,6 +49,23 @@ describe("scaleStoreQuantity", () => {
   it("scales a parseable divisible amount proportionally (PRD: 2 lbs -> 3 lbs at 1.5x)", () => {
     const scaled = scaleStoreQuantity("2 lbs", 1.5);
     expect(renderQuantity(scaled)).toBe("3 lbs");
+  });
+
+  it("parses fractions (PRD §5 step 3)", () => {
+    expect(renderQuantity(scaleStoreQuantity("1/2 cup", 2))).toBe("1 cup");
+  });
+
+  it("parses mixed numbers (PRD §5 step 3)", () => {
+    expect(renderQuantity(scaleStoreQuantity("1 1/2 lbs", 2))).toBe("3 lbs");
+  });
+
+  it("parses the article a/an as 1 (PRD §5 step 3)", () => {
+    expect(renderQuantity(scaleStoreQuantity("a bunch", 1))).toBe("1 bunch");
+    expect(renderQuantity(scaleStoreQuantity("an onion", 2))).toBe("2 onion");
+  });
+
+  it("treats a bare unit with no number as 1", () => {
+    expect(renderQuantity(scaleStoreQuantity("pinch", 1.2))).toBe("1.2 pinch");
   });
 
   it("defers packaging round-up rather than rounding eagerly", () => {
@@ -58,9 +80,8 @@ describe("scaleStoreQuantity", () => {
     expect(renderQuantity(scaleStoreQuantity("1 bag", 1.5))).toBe("2 bag");
   });
 
-  it("rounds up non-parseable amounts to whole multiples", () => {
-    expect(renderQuantity(scaleStoreQuantity("a pinch", 1))).toBe("a pinch");
-    expect(renderQuantity(scaleStoreQuantity("a pinch", 1.2))).toBe("2 x a pinch");
+  it("rounds a discrete worked example (PRD: 2 blocks tofu at 1.5x)", () => {
+    expect(renderQuantity(scaleStoreQuantity("1 block", 1.5))).toBe("2 block");
   });
 });
 
@@ -151,5 +172,14 @@ describe("aggregateShoppingList", () => {
 
     expect(lines[0].bestStore).toBe("Aldi");
     expect(lines[0].display).toBe("2 each");
+  });
+
+  it("merges a mix of whole numbers, fractions, and mixed numbers for one ingredient (PRD worked example)", () => {
+    // Ground turkey: recipe base 6, planned 4 + 6, storeQuantity "1 lbs" -> 1.67 lbs.
+    const lines = aggregateShoppingList([
+      { factor: 4 / 6, ingredients: [line("Ground turkey", null, "1 lbs")] },
+      { factor: 1, ingredients: [line("Ground turkey", null, "1 lbs")] },
+    ]);
+    expect(lines[0].display).toBe("1.67 lbs");
   });
 });

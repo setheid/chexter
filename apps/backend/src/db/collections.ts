@@ -39,8 +39,7 @@ export type IngredientDocument = {
   id: string;
   recipeId: string;
   name: string;
-  quantity: number;
-  unit: string;
+  quantity: string;
   bestStore: string | null;
   storeQuantity: string;
 };
@@ -51,6 +50,7 @@ export type RecipeDocument = {
   servings: number;
   instructions: string[];
   ingredients: IngredientDocument[];
+  slot: "breakfast" | "lunch" | "dinner" | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -60,7 +60,9 @@ export type MealPlanEntryDocument = {
   recipeId: ObjectId;
   weekOf: Date;
   dayOfWeek: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+  slot: "breakfast" | "lunch" | "dinner";
   servingsPlanned: number;
+  include: boolean;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -94,7 +96,7 @@ export async function ensureIndexes(): Promise<void> {
     todosCollection().createIndex({ isFlagged: 1, priorityOrder: 1 }),
     todosCollection().createIndex({ status: 1, dueDate: 1 }),
     recipesCollection().createIndex({ createdAt: -1 }),
-    mealPlansCollection().createIndex({ weekOf: 1, dayOfWeek: 1 }),
+    mealPlansCollection().createIndex({ weekOf: 1, dayOfWeek: 1, slot: 1 }),
     mealPlansCollection().createIndex({ recipeId: 1, weekOf: 1 }),
   ]);
 }

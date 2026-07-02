@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { mealSlotSchema } from "./recipes";
 import { todoSchema } from "./todos";
 
 export const mealPlanDaySchema = z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
@@ -9,7 +10,11 @@ export const mealPlanEntrySchema = z.object({
   recipeId: z.string(),
   weekOf: z.string().datetime(),
   dayOfWeek: mealPlanDaySchema,
+  slot: mealSlotSchema,
   servingsPlanned: z.number().int().positive(),
+  // Whether this meal feeds the shopping-list preview; toggled on the
+  // Shopping List tab. Generating only ever reads meals where this is true.
+  include: z.boolean(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -18,14 +23,18 @@ export const createMealPlanEntryRequestSchema = z.object({
   recipeId: z.string(),
   weekOf: z.string().datetime(),
   dayOfWeek: mealPlanDaySchema,
+  slot: mealSlotSchema,
   servingsPlanned: z.number().int().positive(),
+  include: z.boolean().optional(),
 });
 
 export const updateMealPlanEntryRequestSchema = z.object({
   recipeId: z.string().optional(),
   weekOf: z.string().datetime().optional(),
   dayOfWeek: mealPlanDaySchema.optional(),
+  slot: mealSlotSchema.optional(),
   servingsPlanned: z.number().int().positive().optional(),
+  include: z.boolean().optional(),
 });
 
 export const listMealPlanEntriesResponseSchema = z.object({

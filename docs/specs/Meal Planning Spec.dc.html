@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=DM+Sans:opsz,wght@9..40,400..700&family=JetBrains+Mono:wght@400..600&display=swap" rel="stylesheet">
+<style>
+doc-page:not(:defined){visibility:hidden;}
+:root{ --ink:#1A1410; --muted:#7A6E62; --line:#E4D8C6; --accent:#FFC23D; --groc:#00B8C4; --cream:#FFFBF2; }
+#spec{ font-family:'DM Sans',sans-serif; color:var(--ink); font-size:11pt; line-height:1.5; }
+#spec h1,#spec h2,#spec h3,#spec h4{ font-family:'Bricolage Grotesque',sans-serif; letter-spacing:-.01em; }
+#spec h1{ font-size:30pt; font-weight:800; margin:0 0 4px; line-height:1.02; }
+#spec h2{ font-size:16pt; font-weight:800; margin:26px 0 9px; padding-top:12px; border-top:2.5px solid var(--ink); }
+#spec h3{ font-size:12pt; font-weight:800; margin:16px 0 5px; }
+#spec h4{ font-size:10.5pt; font-weight:700; margin:11px 0 3px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+#spec p{ margin:0 0 9px; }
+#spec ul,#spec ol{ margin:0 0 9px; padding-left:20px; }
+#spec li{ margin:0 0 4px; }
+#spec b,#spec strong{ font-weight:700; }
+#spec code{ font-family:'JetBrains Mono',monospace; font-size:9.5pt; background:var(--cream); border:1px solid var(--line); border-radius:4px; padding:1px 5px; color:#8A4B2A; }
+#spec .kicker{ font-family:'Bricolage Grotesque',sans-serif; font-size:10pt; font-weight:800; letter-spacing:.16em; text-transform:uppercase; color:var(--muted); }
+#spec .lede{ font-size:12.5pt; line-height:1.55; color:#4A4038; margin:12px 0 4px; }
+#spec .meta{ display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 6px; }
+#spec .chip{ display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border-radius:999px; border:2px solid var(--ink); background:#fff; font-size:9.5pt; font-weight:700; }
+#spec .sw{ width:11px; height:11px; border-radius:3px; border:1.5px solid var(--ink); display:inline-block; }
+#spec .card{ border:2px solid var(--ink); border-radius:12px; padding:13px 15px; margin:10px 0; background:#fff; break-inside:avoid; }
+#spec .card.accent{ background:#FFFBF0; }
+#spec .grid2{ display:grid; grid-template-columns:1fr 1fr; gap:11px; }
+#spec .algo{ counter-reset:step; margin:8px 0; padding:0; list-style:none; }
+#spec .algo>li{ position:relative; padding:9px 12px 9px 42px; border:2px solid var(--ink); border-radius:10px; margin:0 0 8px; background:var(--cream); break-inside:avoid; }
+#spec .algo>li::before{ counter-increment:step; content:counter(step); position:absolute; left:9px; top:9px; width:23px; height:23px; border-radius:6px; background:var(--accent); border:2px solid var(--ink); font-family:'Bricolage Grotesque',sans-serif; font-weight:800; font-size:11pt; display:flex; align-items:center; justify-content:center; }
+#spec table{ width:100%; border-collapse:collapse; margin:8px 0 12px; font-size:9.5pt; break-inside:avoid; }
+#spec th,#spec td{ text-align:left; padding:7px 9px; border:1.5px solid var(--line); vertical-align:top; }
+#spec th{ background:var(--ink); color:#fff; font-family:'Bricolage Grotesque',sans-serif; font-weight:700; font-size:8.5pt; text-transform:uppercase; letter-spacing:.05em; }
+#spec tr:nth-child(even) td{ background:var(--cream); }
+#spec .tag{ display:inline-block; padding:1px 7px; border-radius:5px; border:1.5px solid var(--ink); font-size:8pt; font-weight:800; font-family:'Bricolage Grotesque',sans-serif; background:var(--accent); }
+#spec .note{ border-left:3px solid var(--groc); padding:3px 0 3px 13px; margin:10px 0; color:#4A4038; font-size:10.5pt; }
+#spec .foot{ display:flex; justify-content:space-between; align-items:center; width:100%; font-size:8.5pt; color:var(--muted); font-weight:600; }
+</style>
+</helmet>
+<x-import component-from-global-scope="doc-page" from="./doc-page.js" size="letter" margin="0.7in" hint-size="816px,1056px">
+<div id="spec">
+
+  <div slot="footer" class="foot"><span>Meal Planning — Feature Specification</span><span>My to-dos · v1.0</span></div>
+
+  <div class="kicker">Feature Specification · My to-dos</div>
+  <h1>Meal Planning</h1>
+  <p class="lede">Saved recipes, a weekly Breakfast / Lunch / Dinner plan, and a deliberate <b>Generate shopping list</b> action that scales, merges, and rounds ingredients into a dedicated Groceries bucket. This document locks in the design system, data model, interaction model, and the shopping-list algorithm as built in v1.0.</p>
+
+  <div class="meta">
+    <span class="chip"><span class="sw" style="background:#FFC23D;"></span>Accent #FFC23D</span>
+    <span class="chip"><span class="sw" style="background:#00B8C4;"></span>Groceries #00B8C4</span>
+    <span class="chip"><span class="sw" style="background:#1A1410;"></span>Ink #1A1410</span>
+    <span class="chip">Bricolage Grotesque + DM Sans</span>
+    <span class="chip">Surfaces: Desktop + Mobile</span>
+  </div>
+
+  <h2>1 · Scope &amp; decisions</h2>
+  <p>Locked scope from the kickoff. Anything not listed here is explicitly deferred.</p>
+  <table>
+    <tr><th style="width:32%;">Decision</th><th>Resolution</th></tr>
+    <tr><td>Surfaces</td><td>Both desktop and mobile, sharing one data model and design language.</td></tr>
+    <tr><td>Placement</td><td>A single <b>Meal Planning</b> section (new primary nav item) containing all three views, not scattered across the existing to-do views.</td></tr>
+    <tr><td>Chosen layout</td><td><b>Board</b> — recipe grid + 7-column Mon–Sun week board. (The Agenda direction was explored and set aside.)</td></tr>
+    <tr><td>Meal slots</td><td>Fixed <b>Breakfast / Lunch / Dinner</b> per day.</td></tr>
+    <tr><td>Groceries bucket</td><td>New bucket, teal <code>#00B8C4</code>. Generated items land here.</td></tr>
+    <tr><td>Seed data</td><td>6 realistic recipes + a sample week, so the feature is never seen empty.</td></tr>
+    <tr><td>Deferred to v2</td><td>Unit-aware merging (reconciling oz ↔ lbs for one ingredient); nutrition; recipe photos; drag-and-drop meal moves.</td></tr>
+  </table>
+
+  <h2>2 · Design system</h2>
+  <p>The feature inherits the app's existing “sticker-pop” neo-pop language — nothing new was invented.</p>
+  <div class="grid2">
+    <div class="card">
+      <h4>Type</h4>
+      <p><b>Bricolage Grotesque</b> (700–800) for all display: titles, recipe names, numeric pills, buttons. <b>DM Sans</b> (400–700) for body, metadata, inputs.</p>
+    </div>
+    <div class="card">
+      <h4>Color</h4>
+      <p>Ink <code>#1A1410</code> lines &amp; text · Accent <code>#FFC23D</code> for active/primary · Groceries <code>#00B8C4</code> · surfaces <code>#FFF7ED</code> / <code>#FFFBF2</code>. Per-recipe swatch drawn from an 8-color palette.</p>
+    </div>
+    <div class="card">
+      <h4>Form</h4>
+      <p>2.5px ink borders, hard offset shadows (<code>3px 3px 0</code>), 11–20px radii. No gradients, no soft shadows. Dashed borders mark “add” affordances.</p>
+    </div>
+    <div class="card">
+      <h4>Motion</h4>
+      <p>Modals <code>dpop</code> (scale-in), sheets slide up, toasts rise from the bottom. All ≤ 260ms, ease-out.</p>
+    </div>
+  </div>
+  <div class="note">Recipe accent colors are assigned deterministically: <code>palette[id % palette.length]</code>, so a recipe keeps its color across sessions and both surfaces.</div>
+
+  <h2>3 · Information architecture</h2>
+  <p>Meal Planning is one section with three tabs. The Groceries bucket is surfaced in the left sidebar with a live count.</p>
+  <ul>
+    <li><b>Recipes</b> — grid of recipe cards (desktop 3-up; mobile 2-up). Primary action: <span class="tag">＋ New recipe</span>. Card → detail modal.</li>
+    <li><b>Weekly Plan</b> — Mon–Sun board, each day a column with Breakfast / Lunch / Dinner slots. Each planned meal is a chip with a servings stepper and remove control. Empty slots show a dashed ＋ that opens the recipe picker.</li>
+    <li><b>Shopping List</b> — two panels: <i>Plan selection</i> (every planned meal, includable/excludable) and <i>Pending list</i> (the live computed result) followed by the <b>Generate</b> button and the Groceries bucket contents.</li>
+  </ul>
+
+  <h2>4 · Data model</h2>
+  <p>Three record types plus the derived grocery task. All state lives in the section component; no persistence layer in v1 (seeded fresh each load).</p>
+
+  <h4>Recipe</h4>
+  <table>
+    <tr><th style="width:26%;">Field</th><th style="width:24%;">Type</th><th>Notes</th></tr>
+    <tr><td><code>id</code></td><td>number</td><td>Stable; also seeds the color.</td></tr>
+    <tr><td><code>name</code></td><td>string</td><td>Required.</td></tr>
+    <tr><td><code>servings</code></td><td>number ≥ 1</td><td>The recipe's base yield — denominator of the scale factor.</td></tr>
+    <tr><td><code>ingredients[]</code></td><td>Ingredient[]</td><td>See below.</td></tr>
+    <tr><td><code>steps[]</code></td><td>string[]</td><td>Ordered instructions; reorderable in the editor.</td></tr>
+    <tr><td><code>slot</code></td><td>string | null</td><td>Suggested meal type for the card tag.</td></tr>
+    <tr><td><code>color</code></td><td>string</td><td>Assigned from palette.</td></tr>
+  </table>
+
+  <h4>Ingredient</h4>
+  <table>
+    <tr><th style="width:26%;">Field</th><th style="width:24%;">Type</th><th>Notes</th></tr>
+    <tr><td><code>name</code></td><td>string</td><td>Merge key (case-insensitive, trimmed).</td></tr>
+    <tr><td><code>quantity</code></td><td>string</td><td>Cooking amount, e.g. <code>"14 oz"</code>, <code>"1/2 cup"</code>. Shown in the recipe.</td></tr>
+    <tr><td><code>storeQuantity</code></td><td>string</td><td>How you <i>buy</i> it, e.g. <code>"2 lbs"</code>, <code>"1 block"</code>. Drives the shopping list; falls back to <code>quantity</code> if blank.</td></tr>
+  </table>
+
+  <h4>PlannedMeal</h4>
+  <table>
+    <tr><th style="width:26%;">Field</th><th style="width:24%;">Type</th><th>Notes</th></tr>
+    <tr><td><code>uid</code></td><td>number</td><td>Unique per placement (same recipe can appear many times).</td></tr>
+    <tr><td><code>day</code> / <code>slot</code></td><td>string</td><td><code>mon…sun</code> · <code>breakfast|lunch|dinner</code>.</td></tr>
+    <tr><td><code>recipeId</code></td><td>number</td><td>Reference.</td></tr>
+    <tr><td><code>servings</code></td><td>number ≥ 1</td><td>Planned servings — numerator of the scale factor. Defaults to the recipe's own servings when added.</td></tr>
+    <tr><td><code>include</code></td><td>boolean</td><td>Whether this meal feeds the pending list. Toggled on the Shopping List tab.</td></tr>
+  </table>
+
+  <h4>GroceryTask (in the Groceries bucket)</h4>
+  <p>A task with <code>name</code>, a <code>done</code> flag, and an internal <code>units</code> map (per-unit accumulated amount) that formats to the task detail — e.g. <b>Chicken thighs — 3 lbs</b>.</p>
+
+  <h2>5 · Generate shopping list — algorithm</h2>
+  <p>This is the heart of the feature and the part most important to lock down. Generation is a <b>deliberate action</b>: toggling <code>include</code> updates the pending preview live, but nothing is written to the Groceries bucket until the user presses <b>Generate</b>.</p>
+
+  <ol class="algo">
+    <li><b>Collect included meals.</b> Take every <code>PlannedMeal</code> with <code>include = true</code> and resolve its recipe.</li>
+    <li><b>Compute the scale factor</b> per meal: <code>factor = servingsPlanned / recipe.servings</code>.</li>
+    <li><b>Parse each ingredient's <code>storeQuantity</code></b> into a leading number + unit. Handles integers, decimals, fractions (<code>1/2</code>), mixed numbers (<code>1 1/2</code>), and the article <code>"a/an"</code> → 1. A bare unit with no number (<code>"a bunch"</code>) is treated as 1.</li>
+    <li><b>Scale</b> the parsed number by <code>factor</code>.</li>
+    <li><b>Merge by ingredient name</b> (case-insensitive, trimmed) across all recipes — same name accumulates into one line rather than duplicating. Amounts are kept bucketed by their unit string.</li>
+    <li><b>Round for display by unit class.</b> Continuous measures (lb, oz, g, kg, ml, l, cup, tbsp, tsp, pinch, …) keep up to 2 decimals. Discrete / packaged units (block, bag, can, loaf, bunch, dozen, head, bottle, jar, and any unrecognized unit) <b>round up</b> to the next whole — no fractional packaging.</li>
+    <li><b>Create or increment</b> the Groceries task. If a task with that ingredient name already exists, its amount is incremented; otherwise a new task is added. Re-generating never produces duplicate lines.</li>
+  </ol>
+
+  <div class="card accent">
+    <h4>Worked examples</h4>
+    <table>
+      <tr><th>Ingredient</th><th>Recipe base</th><th>Planned</th><th>storeQuantity</th><th>Result</th></tr>
+      <tr><td>Chicken thighs</td><td>4</td><td>6</td><td>2 lbs</td><td><b>3 lbs</b> (×1.5, continuous)</td></tr>
+      <tr><td>Firm tofu</td><td>2</td><td>3</td><td>1 block</td><td><b>2 blocks</b> (1.5 → round up)</td></tr>
+      <tr><td>Kidney beans</td><td>6</td><td>4 &amp; 6 (two chilis)</td><td>2 cans</td><td><b>4 cans</b> (merged + rounded)</td></tr>
+      <tr><td>Ground turkey</td><td>6</td><td>4 + 6</td><td>1 lb</td><td><b>1.67 lbs</b> (continuous, kept fractional)</td></tr>
+    </table>
+  </div>
+
+  <div class="note"><b>v2 boundary:</b> merging is simple name-match. Two entries for the same ingredient in different units (e.g. <code>oz</code> vs <code>lbs</code>) are shown as separate additive terms joined by “+”, not reconciled. Unit-aware reconciliation is explicitly a v2 concern.</div>
+
+  <h2>6 · Recipe CRUD</h2>
+  <ul>
+    <li><b>Create / Edit</b> — one editor (modal on desktop, bottom sheet on mobile): name, a servings stepper, an ingredient table (name · recipe qty · buy qty, add/remove rows), and an ordered instruction list with move-up/down and add/remove. Save is disabled until a name exists; blank ingredient rows are dropped on save.</li>
+    <li><b>Read</b> — tapping a card opens a detail view: ingredient table (item · recipe · buy) and numbered instructions.</li>
+    <li><b>Delete</b> — from the detail view; also removes any planned meals referencing that recipe.</li>
+  </ul>
+
+  <h2>7 · Surfaces &amp; files</h2>
+  <p>The design is authored as Design Components. Two forms exist by intent:</p>
+  <table>
+    <tr><th style="width:34%;">File</th><th>Role</th></tr>
+    <tr><td><code>MealDesktop.dc.html</code></td><td>Desktop surface (both board &amp; agenda layouts via a <code>layout</code> prop). Presentational — state via props.</td></tr>
+    <tr><td><code>MealPhone.dc.html</code></td><td>Mobile companion surface, same prop contract.</td></tr>
+    <tr><td><code>Meal Planning.dc.html</code></td><td>Canvas that owns the data model + algorithm and mounts both surfaces side-by-side. Used for design review.</td></tr>
+    <tr><td><code>Meal Planning App.dc.html</code></td><td>Self-contained Board app — data, algorithm, and UI in one file, no external component dependencies.</td></tr>
+    <tr><td><code>Meal Planning (prototype).html</code></td><td>Bundled, fully offline single-file export of the app above.</td></tr>
+  </table>
+  <div class="note">The prototype was consolidated to one self-contained file so it runs offline: the offline bundler cannot resolve sibling Design Components referenced only by name, which is why the split canvas version showed only a shell when opened standalone.</div>
+
+  <h2>8 · Acceptance checklist</h2>
+  <ul>
+    <li>Recipe supports name, servings, ordered instructions, and ingredients with both recipe and buy quantities. ✓</li>
+    <li>Weekly plan: 7 days × Breakfast/Lunch/Dinner; meals addable/removable with per-meal servings. ✓</li>
+    <li>Include/exclude updates the pending list live; Groceries only changes on Generate. ✓</li>
+    <li>Amounts scale by <code>planned ÷ recipe.servings</code>; parseable <code>storeQuantity</code> scales proportionally. ✓</li>
+    <li>Same ingredient across recipes merges to one line. ✓</li>
+    <li>Non-numeric / packaged quantities round up to whole units. ✓</li>
+    <li>Re-generating increments existing Groceries tasks instead of duplicating. ✓</li>
+  </ul>
+
+</div>
+</x-import>
+</x-dc>
+</body>
+</html>

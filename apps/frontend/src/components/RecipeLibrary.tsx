@@ -1,161 +1,364 @@
 import { useState } from "react";
 
-import type { CreateRecipeRequest, Recipe } from "@todo-app/shared";
+import type { CreateRecipeRequest, MealSlot, Recipe, UpdateRecipeRequest } from "@todo-app/shared";
+
+import { SLOTS, slotLabel } from "../lib/mealPlanLabels";
 
 type RecipeLibraryProps = {
   recipes: Recipe[];
   onCreateRecipe: (input: CreateRecipeRequest) => Promise<void>;
+  onUpdateRecipe: (recipeId: string, input: UpdateRecipeRequest) => Promise<void>;
   onDeleteRecipe: (recipeId: string) => Promise<void>;
 };
 
 type IngredientDraft = {
   name: string;
   quantity: string;
-  unit: string;
   storeQuantity: string;
   bestStore: string;
 };
 
-const emptyIngredient: IngredientDraft = {
-  name: "",
-  quantity: "",
-  unit: "",
-  storeQuantity: "",
-  bestStore: "",
+type RecipeForm = {
+  name: string;
+  servings: string;
+  slot: MealSlot | "";
+  ingredients: IngredientDraft[];
+  steps: string[];
 };
 
-export function RecipeLibrary({ recipes, onCreateRecipe, onDeleteRecipe }: RecipeLibraryProps) {
-  const [name, setName] = useState("");
-  const [servings, setServings] = useState("4");
-  const [instructionsText, setInstructionsText] = useState("");
-  const [ingredientDraft, setIngredientDraft] = useState<IngredientDraft>(emptyIngredient);
-  const [ingredients, setIngredients] = useState<CreateRecipeRequest["ingredients"]>([]);
+const slotOptions: Array<{ value: MealSlot | ""; label: string }> = [
+  { value: "", label: "No suggested slot" },
+  ...SLOTS.map(({ slot, label }) => ({ value: slot, label })),
+];
 
-  function addIngredient() {
-    const quantity = Number.parseFloat(ingredientDraft.quantity);
-    if (!ingredientDraft.name.trim() || !ingredientDraft.unit.trim() || !ingredientDraft.storeQuantity.trim() || Number.isNaN(quantity)) {
-      return;
-    }
+function emptyForm(): RecipeForm {
+  return {
+    name: "",
+    servings: "4",
+    slot: "",
+    ingredients: [{ name: "", quantity: "", storeQuantity: "", bestStore: "" }],
+    steps: [""],
+  };
+}
 
-    setIngredients((current) => [
+function formFromRecipe(recipe: Recipe): RecipeForm {
+  return {
+    name: recipe.name,
+    servings: String(recipe.servings),
+    slot: recipe.slot ?? "",
+    ingredients: recipe.ingredients.map((ingredient) => ({
+      name: ingredient.name,
+      quantity: ingredient.quantity,
+      storeQuantity: ingredient.storeQuantity,
+      bestStore: ingredient.bestStore ?? "",
+    })),
+    steps: recipe.instructions.slice(),
+  };
+}
+
+export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDeleteRecipe }: RecipeLibraryProps) {
+  const [viewingId, setViewingId] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<RecipeForm>(emptyForm);
+
+  const viewingRecipe = recipes.find((recipe) => recipe.id === viewingId) ?? null;
+
+  function openCreate() {
+    setForm(emptyForm());
+    setEditingId(null);
+    setEditorOpen(true);
+  }
+
+  function openEdit(recipe: Recipe) {
+    setForm(formFromRecipe(recipe));
+    setEditingId(recipe.id);
+    setEditorOpen(true);
+    setViewingId(null);
+  }
+
+  function updateIngredient(index: number, patch: Partial<IngredientDraft>) {
+    setForm((current) => ({
       ...current,
-      {
-        name: ingredientDraft.name.trim(),
-        quantity,
-        unit: ingredientDraft.unit.trim(),
-        storeQuantity: ingredientDraft.storeQuantity.trim(),
-        bestStore: ingredientDraft.bestStore.trim() ? ingredientDraft.bestStore.trim() : null,
-      },
-    ]);
-    setIngredientDraft(emptyIngredient);
+      ingredients: current.ingredients.map((ingredient, i) => (i === index ? { ...ingredient, ...patch } : ingredient)),
+    }));
   }
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const parsedServings = Number.parseInt(servings, 10);
-    if (!name.trim() || Number.isNaN(parsedServings) || parsedServings <= 0 || !ingredients.length) {
+  function addIngredientRow() {
+    setForm((current) => ({
+      ...current,
+      ingredients: [...current.ingredients, { name: "", quantity: "", storeQuantity: "", bestStore: "" }],
+    }));
+  }
+
+  function removeIngredientRow(index: number) {
+    setForm((current) => ({ ...current, ingredients: current.ingredients.filter((_, i) => i !== index) }));
+  }
+
+  function updateStep(index: number, value: string) {
+    setForm((current) => ({ ...current, steps: current.steps.map((step, i) => (i === index ? value : step)) }));
+  }
+
+  function addStepRow() {
+    setForm((current) => ({ ...current, steps: [...current.steps, ""] }));
+  }
+
+  function removeStepRow(index: number) {
+    setForm((current) => ({ ...current, steps: current.steps.filter((_, i) => i !== index) }));
+  }
+
+  function moveStep(index: number, direction: -1 | 1) {
+    setForm((current) => {
+      const target = index + direction;
+      if (target < 0 || target >= current.steps.length) {
+        return current;
+      }
+      const steps = current.steps.slice();
+      [steps[index], steps[target]] = [steps[target], steps[index]];
+      return { ...current, steps };
+    });
+  }
+
+  async function handleSave() {
+    const name = form.name.trim();
+    if (!name) {
       return;
     }
 
-    const instructions = instructionsText
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const servings = Math.max(1, Number.parseInt(form.servings, 10) || 1);
+    const ingredients = form.ingredients
+      .filter((ingredient) => ingredient.name.trim() && (ingredient.quantity.trim() || ingredient.storeQuantity.trim()))
+      .map((ingredient) => ({
+        name: ingredient.name.trim(),
+        quantity: ingredient.quantity.trim() || ingredient.storeQuantity.trim(),
+        storeQuantity: ingredient.storeQuantity.trim() || ingredient.quantity.trim(),
+        bestStore: ingredient.bestStore.trim() ? ingredient.bestStore.trim() : null,
+      }));
+    const instructions = form.steps.map((step) => step.trim()).filter(Boolean);
+    const payload = { name, servings, instructions, ingredients, slot: form.slot || null };
 
-    await onCreateRecipe({
-      name: name.trim(),
-      servings: parsedServings,
-      instructions,
-      ingredients,
-    });
-
-    setName("");
-    setServings("4");
-    setInstructionsText("");
-    setIngredients([]);
+    if (editingId) {
+      await onUpdateRecipe(editingId, payload);
+    } else {
+      await onCreateRecipe(payload);
+    }
+    setEditorOpen(false);
   }
+
+  async function handleDelete(recipeId: string) {
+    await onDeleteRecipe(recipeId);
+    setViewingId(null);
+  }
+
+  const canSave = form.name.trim().length > 0;
 
   return (
-    <section className="card meal-section">
-      <div className="meal-section-header">
+    <div className="meal-tab-panel">
+      <div className="meal-panel-header">
         <h3>Recipes</h3>
-        <span className="muted">{recipes.length} saved</span>
+        <button type="button" className="primary-button" onClick={openCreate}>
+          + New recipe
+        </button>
       </div>
 
-      <form className="stack-form" onSubmit={handleSubmit}>
-        <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Recipe name" />
-        <input
-          type="number"
-          min={1}
-          value={servings}
-          onChange={(event) => setServings(event.target.value)}
-          placeholder="Servings"
-        />
-        <textarea
-          value={instructionsText}
-          onChange={(event) => setInstructionsText(event.target.value)}
-          placeholder="Instructions (one step per line)"
-          rows={4}
-        />
-
-        <div className="meal-subsection">
-          <strong>Ingredients</strong>
-          <div className="ingredient-grid">
-            <input
-              value={ingredientDraft.name}
-              onChange={(event) => setIngredientDraft((current) => ({ ...current, name: event.target.value }))}
-              placeholder="Name"
-            />
-            <input
-              value={ingredientDraft.quantity}
-              onChange={(event) => setIngredientDraft((current) => ({ ...current, quantity: event.target.value }))}
-              placeholder="Qty"
-            />
-            <input
-              value={ingredientDraft.unit}
-              onChange={(event) => setIngredientDraft((current) => ({ ...current, unit: event.target.value }))}
-              placeholder="Unit"
-            />
-            <input
-              value={ingredientDraft.storeQuantity}
-              onChange={(event) => setIngredientDraft((current) => ({ ...current, storeQuantity: event.target.value }))}
-              placeholder="Store qty"
-            />
-            <input
-              value={ingredientDraft.bestStore}
-              onChange={(event) => setIngredientDraft((current) => ({ ...current, bestStore: event.target.value }))}
-              placeholder="Best store (optional)"
-            />
-            <button type="button" onClick={addIngredient}>
-              Add ingredient
-            </button>
-          </div>
-
-          {ingredients.length ? (
-            <ul className="ingredient-list">
-              {ingredients.map((ingredient, index) => (
-                <li key={`${ingredient.name}-${index}`}>{ingredient.name} · {ingredient.storeQuantity}</li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-
-        <button type="submit">Save recipe</button>
-      </form>
-
-      <div className="recipe-list">
+      <div className="recipe-grid">
         {recipes.map((recipe) => (
-          <article key={recipe.id} className="recipe-card">
-            <div>
-              <strong>{recipe.name}</strong>
-              <p className="muted">{recipe.servings} servings · {recipe.ingredients.length} ingredients</p>
+          <button key={recipe.id} type="button" className="recipe-card" onClick={() => setViewingId(recipe.id)}>
+            <div className="recipe-card-top">
+              <span className="swatch-dot" style={{ background: recipe.color }} />
+              <span className="slot-tag">{slotLabel(recipe.slot)}</span>
+              <span className="servings-pill">{recipe.servings} serv</span>
             </div>
-            <button type="button" className="ghost-button inline-action-button" onClick={() => void onDeleteRecipe(recipe.id)}>
-              Delete
-            </button>
-          </article>
+            <div className="recipe-card-name">{recipe.name}</div>
+            <p className="recipe-card-meta">
+              {recipe.ingredients.length} ingredients · {recipe.instructions.length} steps
+            </p>
+            <p className="recipe-card-ingredients">
+              {recipe.ingredients
+                .slice(0, 4)
+                .map((ingredient) => ingredient.name)
+                .join(" · ")}
+              {recipe.ingredients.length > 4 ? " …" : ""}
+            </p>
+          </button>
         ))}
+        {recipes.length === 0 ? <p className="empty-note">No recipes yet — create one to get started.</p> : null}
       </div>
-    </section>
+
+      {viewingRecipe ? (
+        <div className="modal-backdrop" onClick={() => setViewingId(null)}>
+          <div className="composer-modal card" onClick={(event) => event.stopPropagation()}>
+            <div className="composer-modal-header">
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                <span className="swatch-dot" style={{ width: 16, height: 16, background: viewingRecipe.color }} />
+                <div>
+                  <h3 style={{ margin: 0 }}>{viewingRecipe.name}</h3>
+                  <p className="muted" style={{ margin: "3px 0 0" }}>
+                    {slotLabel(viewingRecipe.slot)} · serves {viewingRecipe.servings}
+                  </p>
+                </div>
+              </div>
+              <button type="button" className="modal-close-button" onClick={() => setViewingId(null)}>
+                ×
+              </button>
+            </div>
+
+            <p className="detail-section-label">Ingredients</p>
+            <div className="detail-ingredient-head">
+              <span style={{ flex: 1 }}>Item</span>
+              <span style={{ width: 90 }}>Recipe</span>
+              <span style={{ width: 90 }}>Buy</span>
+            </div>
+            {viewingRecipe.ingredients.map((ingredient) => (
+              <div key={ingredient.id} className="detail-ingredient-row">
+                <span style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>{ingredient.name}</span>
+                <span style={{ width: 90, color: "var(--muted)" }}>{ingredient.quantity}</span>
+                <span style={{ width: 90, fontWeight: 700 }}>{ingredient.storeQuantity}</span>
+              </div>
+            ))}
+
+            <p className="detail-section-label">Instructions</p>
+            {viewingRecipe.instructions.map((step, index) => (
+              <div key={index} className="detail-step-row">
+                <span className="step-index">{index + 1}</span>
+                <span style={{ fontSize: "0.87rem", lineHeight: 1.45 }}>{step}</span>
+              </div>
+            ))}
+
+            <div className="detail-actions">
+              <button type="button" className="danger-button" onClick={() => void handleDelete(viewingRecipe.id)}>
+                Delete
+              </button>
+              <div style={{ flex: 1 }} />
+              <button type="button" className="primary-button" onClick={() => openEdit(viewingRecipe)}>
+                Edit recipe
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {editorOpen ? (
+        <div className="modal-backdrop" onClick={() => setEditorOpen(false)}>
+          <div className="composer-modal card" onClick={(event) => event.stopPropagation()}>
+            <div className="composer-modal-header">
+              <h3 style={{ margin: 0 }}>{editingId ? "Edit recipe" : "New recipe"}</h3>
+              <button type="button" className="modal-close-button" onClick={() => setEditorOpen(false)}>
+                ×
+              </button>
+            </div>
+
+            <div className="composer-grid-modal composer-grid">
+              <label className="field-stack">
+                <span>Recipe name</span>
+                <input
+                  value={form.name}
+                  onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
+                  placeholder="e.g. Sheet-pan chicken"
+                />
+              </label>
+              <label className="field-stack">
+                <span>Serves</span>
+                <div className="servings-stepper">
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    onClick={() => setForm((current) => ({ ...current, servings: String(Math.max(1, (Number.parseInt(current.servings, 10) || 1) - 1)) }))}
+                  >
+                    −
+                  </button>
+                  <span className="stepper-num">{form.servings}</span>
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    onClick={() => setForm((current) => ({ ...current, servings: String(Math.max(1, (Number.parseInt(current.servings, 10) || 1) + 1)) }))}
+                  >
+                    +
+                  </button>
+                </div>
+              </label>
+              <label className="field-stack">
+                <span>Suggested slot</span>
+                <select value={form.slot} onChange={(event) => setForm((current) => ({ ...current, slot: event.target.value as MealSlot | "" }))}>
+                  {slotOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <p className="detail-section-label">Ingredients</p>
+            {form.ingredients.map((ingredient, index) => (
+              <div key={index} className="ingredient-editor-row">
+                <input
+                  value={ingredient.name}
+                  onChange={(event) => updateIngredient(index, { name: event.target.value })}
+                  placeholder="Chicken thighs"
+                />
+                <input
+                  className="qty"
+                  value={ingredient.quantity}
+                  onChange={(event) => updateIngredient(index, { quantity: event.target.value })}
+                  placeholder="8 thighs"
+                />
+                <input
+                  className="qty"
+                  value={ingredient.storeQuantity}
+                  onChange={(event) => updateIngredient(index, { storeQuantity: event.target.value })}
+                  placeholder="2 lbs"
+                />
+                <input
+                  className="qty"
+                  value={ingredient.bestStore}
+                  onChange={(event) => updateIngredient(index, { bestStore: event.target.value })}
+                  placeholder="Best store (optional)"
+                />
+                <button type="button" className="remove-row-button" onClick={() => removeIngredientRow(index)} aria-label="Remove ingredient">
+                  ×
+                </button>
+              </div>
+            ))}
+            <button type="button" className="dashed-add-line" onClick={addIngredientRow}>
+              + Add ingredient
+            </button>
+
+            <p className="detail-section-label">Instructions</p>
+            {form.steps.map((step, index) => (
+              <div key={index} className="step-editor-row">
+                <span className="step-index" style={{ marginTop: 4 }}>
+                  {index + 1}
+                </span>
+                <textarea value={step} onChange={(event) => updateStep(index, event.target.value)} rows={1} placeholder="Describe this step…" />
+                <div className="step-move-col">
+                  <button type="button" className="mini-icon-button" onClick={() => moveStep(index, -1)} aria-label="Move step up">
+                    ▲
+                  </button>
+                  <button type="button" className="mini-icon-button" onClick={() => moveStep(index, 1)} aria-label="Move step down">
+                    ▼
+                  </button>
+                </div>
+                <button type="button" className="remove-row-button" onClick={() => removeStepRow(index)} aria-label="Remove step">
+                  ×
+                </button>
+              </div>
+            ))}
+            <button type="button" className="dashed-add-line" onClick={addStepRow}>
+              + Add step
+            </button>
+
+            <div className="composer-actions" style={{ marginTop: 20 }}>
+              <button type="button" className="ghost-button" onClick={() => setEditorOpen(false)}>
+                Cancel
+              </button>
+              <button type="button" className="primary-button" disabled={!canSave} onClick={() => void handleSave()}>
+                {editingId ? "Save changes" : "Create recipe"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

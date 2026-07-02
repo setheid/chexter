@@ -13,6 +13,23 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     servings: 4,
     instructions: ["Simmer"],
     ingredients: [],
+    slot: null,
+    color: "#FF6B3D",
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeEntry(overrides: Partial<MealPlanEntry> = {}): MealPlanEntry {
+  return {
+    id: "e1",
+    recipeId: "r1",
+    weekOf: "2026-06-29T00:00:00.000Z",
+    dayOfWeek: "monday",
+    slot: "dinner",
+    servingsPlanned: 4,
+    include: true,
     createdAt: "2026-06-01T00:00:00.000Z",
     updatedAt: "2026-06-01T00:00:00.000Z",
     ...overrides,
@@ -22,8 +39,8 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
 function renderBoard(overrides: Partial<React.ComponentProps<typeof MealPlanBoard>> = {}) {
   const onWeekOfChange = vi.fn();
   const onAddEntry = vi.fn().mockResolvedValue(undefined);
+  const onUpdateEntry = vi.fn().mockResolvedValue(undefined);
   const onDeleteEntry = vi.fn().mockResolvedValue(undefined);
-  const onGenerate = vi.fn().mockResolvedValue(undefined);
   render(
     <MealPlanBoard
       weekOf="2026-06-29"
@@ -31,79 +48,65 @@ function renderBoard(overrides: Partial<React.ComponentProps<typeof MealPlanBoar
       recipes={[makeRecipe()]}
       onWeekOfChange={onWeekOfChange}
       onAddEntry={onAddEntry}
+      onUpdateEntry={onUpdateEntry}
       onDeleteEntry={onDeleteEntry}
-      onGenerate={onGenerate}
       {...overrides}
     />,
   );
-  return { onWeekOfChange, onAddEntry, onDeleteEntry, onGenerate };
+  return { onWeekOfChange, onAddEntry, onUpdateEntry, onDeleteEntry };
 }
 
-describe("MealPlanBoard day assignment", () => {
-  it("adds an entry with the chosen recipe, day, and servings", async () => {
+describe("MealPlanBoard slot picker", () => {
+  it("adds a meal to the picked day/slot, defaulting servings to the recipe's own", async () => {
     const user = userEvent.setup();
     const { onAddEntry } = renderBoard();
 
-    const [recipeSelect, daySelect] = screen.getAllByRole("combobox");
-    await user.selectOptions(recipeSelect, "r1");
-    await user.selectOptions(daySelect, "wednesday");
+    // Columns render Mon..Sun, each with Breakfast/Lunch/Dinner in order, so
+    // the first "＋" button is Monday's Breakfast slot.
+    const addButtons = screen.getAllByRole("button", { name: "＋" });
+    await user.click(addButtons[0]);
 
-    const servings = screen.getByPlaceholderText("Servings planned");
-    await user.clear(servings);
-    await user.type(servings, "6");
+    await user.click(screen.getByRole("button", { name: /Soup/ }));
 
-    await user.click(screen.getByRole("button", { name: "Add to week" }));
-
-    expect(onAddEntry).toHaveBeenCalledTimes(1);
-    expect(onAddEntry).toHaveBeenCalledWith({ recipeId: "r1", dayOfWeek: "wednesday", servingsPlanned: 6 });
+    expect(onAddEntry).toHaveBeenCalledWith({ recipeId: "r1", dayOfWeek: "monday", slot: "breakfast", servingsPlanned: 4 });
   });
 
-  it("does not add an entry when no recipe is selected", async () => {
+  it("closes the picker without adding when dismissed", async () => {
     const user = userEvent.setup();
     const { onAddEntry } = renderBoard();
 
-    await user.click(screen.getByRole("button", { name: "Add to week" }));
+    await user.click(screen.getAllByRole("button", { name: "＋" })[0]);
+    await user.click(screen.getByRole("button", { name: "×" }));
 
     expect(onAddEntry).not.toHaveBeenCalled();
   });
-
-  it("renders entries for the selected week sorted by day", () => {
-    const entries: MealPlanEntry[] = [
-      {
-        id: "e1",
-        recipeId: "r1",
-        weekOf: "2026-06-29T00:00:00.000Z",
-        dayOfWeek: "friday",
-        servingsPlanned: 4,
-        createdAt: "2026-06-01T00:00:00.000Z",
-        updatedAt: "2026-06-01T00:00:00.000Z",
-      },
-      {
-        id: "e2",
-        recipeId: "r1",
-        weekOf: "2026-06-29T00:00:00.000Z",
-        dayOfWeek: "monday",
-        servingsPlanned: 2,
-        createdAt: "2026-06-01T00:00:00.000Z",
-        updatedAt: "2026-06-01T00:00:00.000Z",
-      },
-    ];
-
-    renderBoard({ entries });
-
-    const days = screen.getAllByText(/servings$/).map((node) => node.textContent);
-    expect(days[0]).toContain("Monday");
-    expect(days[1]).toContain("Friday");
-  });
 });
 
-describe("MealPlanBoard generate flow", () => {
-  it("triggers generation when the generate button is clicked", async () => {
+describe("MealPlanBoard planned meal chip", () => {
+  it("renders the chip and adjusts servings via the stepper", async () => {
     const user = userEvent.setup();
-    const { onGenerate } = renderBoard();
+    const { onUpdateEntry } = renderBoard({ entries: [makeEntry()] });
 
-    await user.click(screen.getByRole("button", { name: "Generate shopping list" }));
+    expect(screen.getByText("Soup")).toBeInTheDocument();
+    expect(screen.getByText("4")).toBeInTheDocument();
 
-    expect(onGenerate).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "+" }));
+    expect(onUpdateEntry).toHaveBeenCalledWith("e1", { servingsPlanned: 5 });
+
+    await user.click(screen.getByRole("button", { name: "−" }));
+    expect(onUpdateEntry).toHaveBeenCalledWith("e1", { servingsPlanned: 3 });
+  });
+
+  it("removes the meal when the remove control is clicked", async () => {
+    const user = userEvent.setup();
+    const { onDeleteEntry } = renderBoard({ entries: [makeEntry()] });
+
+    await user.click(screen.getByRole("button", { name: "Remove meal" }));
+    expect(onDeleteEntry).toHaveBeenCalledWith("e1");
+  });
+
+  it("only shows entries for the selected week", () => {
+    renderBoard({ entries: [makeEntry({ weekOf: "2026-07-06T00:00:00.000Z" })] });
+    expect(screen.queryByText("Soup")).not.toBeInTheDocument();
   });
 });

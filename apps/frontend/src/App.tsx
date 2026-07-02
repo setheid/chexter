@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { deriveDueGroup, type Bucket, type CreateRecipeRequest, type MealPlanDay, type MealPlanEntry, type Recipe, type Todo } from "@todo-app/shared";
+import {
+  deriveDueGroup,
+  type Bucket,
+  type CreateRecipeRequest,
+  type MealPlanDay,
+  type MealPlanEntry,
+  type MealSlot,
+  type Recipe,
+  type Todo,
+  type UpdateRecipeRequest,
+} from "@todo-app/shared";
 
 import {
   claimSession,
@@ -20,18 +30,17 @@ import {
   listTodos,
   logout,
   reorderTodos,
-  updateBucket,
+  updateMealPlanEntry,
+  updateRecipe,
   updateTodo,
 } from "./lib/api";
 import { AuthGate } from "./components/AuthGate";
 import { BucketsBoard } from "./components/BucketsBoard";
 import { DeskHeader } from "./components/DeskHeader";
 import { DueDateBoard } from "./components/DueDateBoard";
-import { MealPlanBoard } from "./components/MealPlanBoard";
+import { MealPlanningView } from "./components/MealPlanningView";
 import { PrioritiesBoard } from "./components/PrioritiesBoard";
-import { RecipeLibrary } from "./components/RecipeLibrary";
 import { Sidebar } from "./components/Sidebar";
-import { ShoppingPreview } from "./components/ShoppingPreview";
 import { TodoComposer } from "./components/TodoComposer";
 
 type AuthState = "loading" | "authenticated" | "unauthenticated";
@@ -69,7 +78,6 @@ export default function App() {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [mealPlanEntries, setMealPlanEntries] = useState<MealPlanEntry[]>([]);
   const [weekOf, setWeekOf] = useState(startOfWeekIso);
-  const [generatedShoppingTodos, setGeneratedShoppingTodos] = useState<Todo[]>([]);
   const [sessionCompletedFlaggedIds, setSessionCompletedFlaggedIds] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
@@ -141,11 +149,6 @@ export default function App() {
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : "Unable to load app data");
     }
-  }
-
-  async function refreshTodosOnly() {
-    const response = await listTodos();
-    setTodos(response.todos);
   }
 
   async function handleManualClaim(event: React.SubmitEvent<HTMLFormElement>) {
@@ -232,14 +235,6 @@ export default function App() {
     setSessionCompletedFlaggedIds((current) => current.filter((id) => id !== todo.id));
   }
 
-  async function handleArchiveBucket(bucket: Bucket) {
-    const updated = await updateBucket(bucket.id, { archivedAt: new Date().toISOString() });
-    setBuckets((current) => current.map((item) => (item.id === bucket.id ? updated : item)));
-    if (selectedBucketId === bucket.id) {
-      setSelectedBucketId("");
-    }
-  }
-
   async function handleDeleteBucket(bucket: Bucket) {
     if (!window.confirm(`Delete bucket "${bucket.name}" and all tasks in it?`)) {
       return;
@@ -294,12 +289,16 @@ export default function App() {
     setBuckets([]);
     setRecipes([]);
     setMealPlanEntries([]);
-    setGeneratedShoppingTodos([]);
   }
 
   async function handleCreateRecipe(input: CreateRecipeRequest) {
     const recipe = await createRecipe(input);
     setRecipes((current) => [recipe, ...current]);
+  }
+
+  async function handleUpdateRecipe(recipeId: string, input: UpdateRecipeRequest) {
+    const updated = await updateRecipe(recipeId, input);
+    setRecipes((current) => current.map((recipe) => (recipe.id === recipeId ? updated : recipe)));
   }
 
   async function handleDeleteRecipe(recipeId: string) {
@@ -308,14 +307,20 @@ export default function App() {
     setMealPlanEntries((current) => current.filter((entry) => entry.recipeId !== recipeId));
   }
 
-  async function handleAddMealPlanEntry(input: { recipeId: string; dayOfWeek: MealPlanDay; servingsPlanned: number }) {
+  async function handleAddMealPlanEntry(input: { recipeId: string; dayOfWeek: MealPlanDay; slot: MealSlot; servingsPlanned: number }) {
     const entry = await createMealPlanEntry({
       recipeId: input.recipeId,
       weekOf: new Date(weekOf).toISOString(),
       dayOfWeek: input.dayOfWeek,
+      slot: input.slot,
       servingsPlanned: input.servingsPlanned,
     });
     setMealPlanEntries((current) => [...current, entry]);
+  }
+
+  async function handleUpdateMealPlanEntry(entryId: string, input: { servingsPlanned?: number; include?: boolean }) {
+    const updated = await updateMealPlanEntry(entryId, input);
+    setMealPlanEntries((current) => current.map((entry) => (entry.id === entryId ? updated : entry)));
   }
 
   async function handleDeleteMealPlanEntry(entryId: string) {
@@ -324,9 +329,15 @@ export default function App() {
   }
 
   async function handleGenerateShoppingList() {
-    const response = await generateShoppingList({ weekOf: new Date(weekOf).toISOString() });
-    setGeneratedShoppingTodos(response.todos);
-    await refreshTodosOnly();
+    await generateShoppingList({ weekOf: new Date(weekOf).toISOString() });
+    const [bucketResponse, todoResponse] = await Promise.all([listBuckets(), listTodos()]);
+    setBuckets(bucketResponse.buckets);
+    setTodos(todoResponse.todos);
+  }
+
+  async function handleClearGroceries(groceryTodos: Todo[]) {
+    await Promise.all(groceryTodos.map((todo) => deleteTodo(todo.id)));
+    setTodos((current) => current.filter((todo) => !groceryTodos.some((groceryTodo) => groceryTodo.id === todo.id)));
   }
 
   const bucketMap = useMemo(() => new Map(buckets.map((bucket) => [bucket.id, bucket])), [buckets]);
@@ -460,17 +471,23 @@ export default function App() {
 
         {view === "meal-planning" ? (
           <section className="board single-column meal-layout">
-            <RecipeLibrary recipes={recipes} onCreateRecipe={handleCreateRecipe} onDeleteRecipe={handleDeleteRecipe} />
-            <MealPlanBoard
+            <MealPlanningView
               weekOf={weekOf}
               entries={mealPlanEntries}
               recipes={recipes}
+              buckets={activeBuckets}
+              todos={todos}
               onWeekOfChange={setWeekOf}
+              onCreateRecipe={handleCreateRecipe}
+              onUpdateRecipe={handleUpdateRecipe}
+              onDeleteRecipe={handleDeleteRecipe}
               onAddEntry={handleAddMealPlanEntry}
+              onUpdateEntry={handleUpdateMealPlanEntry}
               onDeleteEntry={handleDeleteMealPlanEntry}
               onGenerate={handleGenerateShoppingList}
+              onToggleGroceryDone={handleToggleComplete}
+              onClearGroceries={handleClearGroceries}
             />
-            <ShoppingPreview generatedTodos={generatedShoppingTodos} />
           </section>
         ) : null}
       </main>

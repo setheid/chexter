@@ -12,8 +12,8 @@ function recipePayload(overrides: Record<string, unknown> = {}) {
     servings: 4,
     instructions: ["Brown the beef", "Warm the tortillas"],
     ingredients: [
-      { name: "Ground beef", quantity: 1, unit: "lb", bestStore: "Kroger", storeQuantity: "1 lb" },
-      { name: "Tortillas", quantity: 8, unit: "each", bestStore: null, storeQuantity: "1 bag" },
+      { name: "Ground beef", quantity: "1 lb", bestStore: "Kroger", storeQuantity: "1 lb" },
+      { name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" },
     ],
     ...overrides,
   };
@@ -45,9 +45,28 @@ describe("recipes routes", () => {
     const body = response.json();
     expect(body.name).toBe("Tacos");
     expect(body.servings).toBe(4);
+    expect(body.slot).toBeNull();
+    expect(body.color).toMatch(/^#[0-9A-F]{6}$/i);
     expect(body.ingredients).toHaveLength(2);
     expect(body.ingredients[0].id).toBeTruthy();
     expect(body.ingredients[0].recipeId).toBe(body.id);
+  });
+
+  it("assigns the same color to the same recipe across requests", async () => {
+    const created = (await app.inject({ method: "POST", url: "/recipes", cookies, payload: recipePayload() })).json();
+    const fetched = (await app.inject({ method: "GET", url: "/recipes", cookies })).json().recipes[0];
+    expect(fetched.color).toBe(created.color);
+  });
+
+  it("accepts a suggested meal slot", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/recipes",
+      cookies,
+      payload: recipePayload({ slot: "dinner" }),
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.json().slot).toBe("dinner");
   });
 
   it("rejects invalid recipe payloads", async () => {
@@ -79,7 +98,7 @@ describe("recipes routes", () => {
       cookies,
       payload: {
         name: "Tacos Deluxe",
-        ingredients: [{ name: "Cheese", quantity: 2, unit: "cup", bestStore: null, storeQuantity: "8 oz" }],
+        ingredients: [{ name: "Cheese", quantity: "2 cups", bestStore: null, storeQuantity: "8 oz" }],
       },
     });
 

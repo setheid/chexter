@@ -43,20 +43,22 @@ describe("meal-plan entry CRUD", () => {
     expect(response.statusCode).toBe(401);
   });
 
-  it("creates an entry with a day assignment", async () => {
+  it("creates an entry with a day and slot assignment, defaulting include to true", async () => {
     const recipe = await createRecipe({
       name: "Soup",
       servings: 4,
       instructions: ["Simmer"],
-      ingredients: [{ name: "Carrot", quantity: 3, unit: "each", bestStore: null, storeQuantity: "3 each" }],
+      ingredients: [{ name: "Carrot", quantity: "3 each", bestStore: null, storeQuantity: "3 each" }],
     });
 
-    const response = await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", servingsPlanned: 4 });
+    const response = await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
     expect(response.statusCode).toBe(201);
     const body = response.json();
     expect(body.recipeId).toBe(recipe.id);
     expect(body.dayOfWeek).toBe("monday");
+    expect(body.slot).toBe("dinner");
     expect(body.servingsPlanned).toBe(4);
+    expect(body.include).toBe(true);
   });
 
   it("rejects an entry for a missing recipe", async () => {
@@ -64,32 +66,67 @@ describe("meal-plan entry CRUD", () => {
       recipeId: "507f1f77bcf86cd799439011",
       weekOf: WEEK_OF,
       dayOfWeek: "tuesday",
+      slot: "lunch",
       servingsPlanned: 2,
     });
     expect(response.statusCode).toBe(404);
   });
 
-  it("updates an entry's day and servings", async () => {
+  it("rejects an entry with no slot", async () => {
+    const recipe = await createRecipe({
+      name: "Soup",
+      servings: 4,
+      instructions: ["Simmer"],
+      ingredients: [{ name: "Carrot", quantity: "3 each", bestStore: null, storeQuantity: "3 each" }],
+    });
+    const response = await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", servingsPlanned: 4 });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it("updates an entry's day, slot, and servings", async () => {
     const recipe = await createRecipe({
       name: "Pasta",
       servings: 2,
       instructions: ["Boil"],
-      ingredients: [{ name: "Pasta", quantity: 1, unit: "box", bestStore: null, storeQuantity: "1 box" }],
+      ingredients: [{ name: "Pasta", quantity: "1 box", bestStore: null, storeQuantity: "1 box" }],
     });
-    const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", servingsPlanned: 2 })).json();
+    const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 })).json();
 
     const response = await app.inject({
       method: "PATCH",
       url: `/meal-plans/${entry.id}`,
       cookies,
-      payload: { dayOfWeek: "friday", servingsPlanned: 6 },
+      payload: { dayOfWeek: "friday", slot: "dinner", servingsPlanned: 6 },
     });
 
     expect(response.statusCode).toBe(200);
     const body = response.json();
     expect(body.dayOfWeek).toBe("friday");
+    expect(body.slot).toBe("dinner");
     expect(body.servingsPlanned).toBe(6);
     expect(body.recipeId).toBe(recipe.id); // unchanged
+  });
+
+  it("toggles include without touching other fields", async () => {
+    const recipe = await createRecipe({
+      name: "Pasta",
+      servings: 2,
+      instructions: ["Boil"],
+      ingredients: [{ name: "Pasta", quantity: "1 box", bestStore: null, storeQuantity: "1 box" }],
+    });
+    const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 })).json();
+
+    const response = await app.inject({
+      method: "PATCH",
+      url: `/meal-plans/${entry.id}`,
+      cookies,
+      payload: { include: false },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.include).toBe(false);
+    expect(body.servingsPlanned).toBe(2);
   });
 
   it("deletes an entry", async () => {
@@ -97,9 +134,9 @@ describe("meal-plan entry CRUD", () => {
       name: "Salad",
       servings: 1,
       instructions: ["Toss"],
-      ingredients: [{ name: "Lettuce", quantity: 1, unit: "head", bestStore: null, storeQuantity: "1 head" }],
+      ingredients: [{ name: "Lettuce", quantity: "1 head", bestStore: null, storeQuantity: "1 head" }],
     });
-    const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "sunday", servingsPlanned: 1 })).json();
+    const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "sunday", slot: "dinner", servingsPlanned: 1 })).json();
 
     const response = await app.inject({ method: "DELETE", url: `/meal-plans/${entry.id}`, cookies });
     expect(response.statusCode).toBe(204);
@@ -123,10 +160,10 @@ describe("generate shopping list", () => {
       name: "Chicken bake",
       servings: 4,
       instructions: ["Bake"],
-      ingredients: [{ name: "Chicken thighs", quantity: 2, unit: "lb", bestStore: "Kroger", storeQuantity: "2 lbs" }],
+      ingredients: [{ name: "Chicken thighs", quantity: "2 lb", bestStore: "Kroger", storeQuantity: "2 lbs" }],
     });
     // 6 planned / 4 base = 1.5x -> "2 lbs" becomes "3 lbs".
-    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", servingsPlanned: 6 });
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 });
 
     const response = await generate();
     expect(response.statusCode).toBe(200);
@@ -137,21 +174,37 @@ describe("generate shopping list", () => {
     expect(todos[0].notes).toBe("3 lbs · Kroger");
   });
 
+  it("excludes entries with include=false from generation", async () => {
+    const recipe = await createRecipe({
+      name: "Chicken bake",
+      servings: 4,
+      instructions: ["Bake"],
+      ingredients: [{ name: "Chicken thighs", quantity: "2 lb", bestStore: "Kroger", storeQuantity: "2 lbs" }],
+    });
+    const entry = (
+      await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 })
+    ).json();
+    await app.inject({ method: "PATCH", url: `/meal-plans/${entry.id}`, cookies, payload: { include: false } });
+
+    const response = await generate();
+    expect(response.json().todos).toHaveLength(0);
+  });
+
   it("merges a shared ingredient across recipes into one task", async () => {
     const a = await createRecipe({
       name: "Stir fry",
       servings: 2,
       instructions: ["Fry"],
-      ingredients: [{ name: "Onion", quantity: 1, unit: "each", bestStore: "Aldi", storeQuantity: "1 each" }],
+      ingredients: [{ name: "Onion", quantity: "1 each", bestStore: "Aldi", storeQuantity: "1 each" }],
     });
     const b = await createRecipe({
       name: "Chili",
       servings: 2,
       instructions: ["Stew"],
-      ingredients: [{ name: "onion", quantity: 2, unit: "each", bestStore: null, storeQuantity: "2 each" }],
+      ingredients: [{ name: "onion", quantity: "2 each", bestStore: null, storeQuantity: "2 each" }],
     });
-    await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", servingsPlanned: 2 });
-    await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", servingsPlanned: 2 });
+    await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 2 });
+    await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
 
     const todos = (await generate()).json().todos;
     const onion = todos.filter((todo: { title: string }) => todo.title.toLowerCase() === "onion");
@@ -165,16 +218,16 @@ describe("generate shopping list", () => {
       name: "Tacos",
       servings: 4,
       instructions: ["Assemble"],
-      ingredients: [{ name: "Tortillas", quantity: 8, unit: "each", bestStore: null, storeQuantity: "1 bag" }],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
     });
     const b = await createRecipe({
       name: "Quesadillas",
       servings: 4,
       instructions: ["Grill"],
-      ingredients: [{ name: "Tortillas", quantity: 8, unit: "each", bestStore: null, storeQuantity: "1 bag" }],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
     });
-    await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", servingsPlanned: 2 });
-    await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", servingsPlanned: 2 });
+    await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 });
+    await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
 
     const todos = (await generate()).json().todos;
     const tortillas = todos.filter((todo: { title: string }) => todo.title.toLowerCase() === "tortillas");
@@ -187,9 +240,11 @@ describe("generate shopping list", () => {
       name: "Omelette",
       servings: 2,
       instructions: ["Cook"],
-      ingredients: [{ name: "Eggs", quantity: 4, unit: "each", bestStore: null, storeQuantity: "4 each" }],
+      ingredients: [{ name: "Eggs", quantity: "4 each", bestStore: null, storeQuantity: "4 each" }],
     });
-    const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", servingsPlanned: 2 })).json();
+    const entry = (
+      await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "breakfast", servingsPlanned: 2 })
+    ).json();
 
     const first = (await generate()).json().todos;
     expect(first).toHaveLength(1);

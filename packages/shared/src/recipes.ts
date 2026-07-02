@@ -1,19 +1,40 @@
 import { z } from "zod";
 
+export const mealSlotSchema = z.enum(["breakfast", "lunch", "dinner"]);
+
+// Per PRD §2: recipe accent color is assigned deterministically from the
+// recipe id so it stays stable across sessions and both surfaces.
+export const RECIPE_COLOR_PALETTE = [
+  "#FF6B3D",
+  "#FF3D8B",
+  "#3D6BFF",
+  "#00B36B",
+  "#9B5CFF",
+  "#FF9F1C",
+  "#00B8C4",
+  "#E84855",
+];
+
+export function colorForRecipeId(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return RECIPE_COLOR_PALETTE[hash % RECIPE_COLOR_PALETTE.length];
+}
+
 export const ingredientSchema = z.object({
   id: z.string(),
   recipeId: z.string(),
   name: z.string().min(1).max(120),
-  quantity: z.number().positive(),
-  unit: z.string().min(1).max(40),
+  quantity: z.string().min(1).max(60).describe('Cooking amount shown in the recipe, e.g. "8 thighs", "1/2 cup".'),
   bestStore: z.string().min(1).max(120).nullable(),
-  storeQuantity: z.string().min(1).max(120),
+  storeQuantity: z.string().min(1).max(120).describe('How you buy it, e.g. "2 lbs", "1 block". Drives the shopping list.'),
 });
 
 export const ingredientInputSchema = z.object({
   name: z.string().min(1).max(120),
-  quantity: z.number().positive(),
-  unit: z.string().min(1).max(40),
+  quantity: z.string().min(1).max(60),
   bestStore: z.string().min(1).max(120).nullable(),
   storeQuantity: z.string().min(1).max(120),
 });
@@ -24,6 +45,8 @@ export const recipeSchema = z.object({
   servings: z.number().int().positive(),
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientSchema).max(100),
+  slot: mealSlotSchema.nullable().describe("Suggested meal type for the card tag; null when not categorized."),
+  color: z.string(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -33,6 +56,7 @@ export const createRecipeRequestSchema = z.object({
   servings: z.number().int().positive(),
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientInputSchema).max(100),
+  slot: mealSlotSchema.nullable().optional(),
 });
 
 export const updateRecipeRequestSchema = z.object({
@@ -40,12 +64,14 @@ export const updateRecipeRequestSchema = z.object({
   servings: z.number().int().positive().optional(),
   instructions: z.array(z.string().min(1).max(2000)).max(100).optional(),
   ingredients: z.array(ingredientInputSchema).max(100).optional(),
+  slot: mealSlotSchema.nullable().optional(),
 });
 
 export const listRecipesResponseSchema = z.object({
   recipes: z.array(recipeSchema),
 });
 
+export type MealSlot = z.infer<typeof mealSlotSchema>;
 export type Ingredient = z.infer<typeof ingredientSchema>;
 export type IngredientInput = z.infer<typeof ingredientInputSchema>;
 export type Recipe = z.infer<typeof recipeSchema>;

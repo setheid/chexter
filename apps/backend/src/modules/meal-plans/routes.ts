@@ -31,7 +31,9 @@ function mapEntry(entry: MealPlanEntryDocument) {
     recipeId: entry.recipeId.toHexString(),
     weekOf: entry.weekOf.toISOString(),
     dayOfWeek: entry.dayOfWeek,
+    slot: entry.slot,
     servingsPlanned: entry.servingsPlanned,
+    include: entry.include,
     createdAt: entry.createdAt.toISOString(),
     updatedAt: entry.updatedAt.toISOString(),
   });
@@ -66,26 +68,19 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
     }
 
     const now = new Date();
-    const result = await mealPlansCollection().insertOne({
+    const doc: MealPlanEntryDocument = {
       recipeId: new ObjectId(body.recipeId),
       weekOf: new Date(body.weekOf),
       dayOfWeek: body.dayOfWeek,
+      slot: body.slot,
       servingsPlanned: body.servingsPlanned,
+      include: body.include ?? true,
       createdAt: now,
       updatedAt: now,
-    });
+    };
+    const result = await mealPlansCollection().insertOne(doc);
 
-    reply.code(201).send(
-      mapEntry({
-        _id: result.insertedId,
-        recipeId: new ObjectId(body.recipeId),
-        weekOf: new Date(body.weekOf),
-        dayOfWeek: body.dayOfWeek,
-        servingsPlanned: body.servingsPlanned,
-        createdAt: now,
-        updatedAt: now,
-      }),
-    );
+    reply.code(201).send(mapEntry({ ...doc, _id: result.insertedId }));
   });
 
   app.patch("/:id", async (request, reply) => {
@@ -118,7 +113,9 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
       recipeId: body.recipeId ? new ObjectId(body.recipeId) : existing.recipeId,
       weekOf: body.weekOf ? new Date(body.weekOf) : existing.weekOf,
       dayOfWeek: body.dayOfWeek ?? existing.dayOfWeek,
+      slot: body.slot ?? existing.slot,
       servingsPlanned: body.servingsPlanned ?? existing.servingsPlanned,
+      include: body.include ?? existing.include,
       updatedAt: new Date(),
     };
 

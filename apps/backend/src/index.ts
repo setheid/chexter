@@ -3,11 +3,13 @@ import { MongoServerSelectionError } from "mongodb";
 import { env } from "./config/env";
 import { ensureIndexes } from "./db/collections";
 import { connectMongo } from "./db/mongo";
+import { seedMealPlanningData } from "./db/seed";
 import { buildApp } from "./app";
 
 async function main() {
   await connectMongo(env.MONGODB_URI, env.MONGODB_DB_NAME);
   await ensureIndexes();
+  await seedMealPlanningData();
 
   const app = buildApp();
   await app.listen({ port: env.PORT, host: "0.0.0.0" });

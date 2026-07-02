@@ -1,107 +1,125 @@
 import { useMemo, useState } from "react";
 
-import type { MealPlanDay, MealPlanEntry, Recipe } from "@todo-app/shared";
+import type { MealPlanDay, MealPlanEntry, MealSlot, Recipe } from "@todo-app/shared";
+
+import { DAYS, SLOTS } from "../lib/mealPlanLabels";
 
 type MealPlanBoardProps = {
   weekOf: string;
   entries: MealPlanEntry[];
   recipes: Recipe[];
   onWeekOfChange: (value: string) => void;
-  onAddEntry: (input: { recipeId: string; dayOfWeek: MealPlanDay; servingsPlanned: number }) => Promise<void>;
+  onAddEntry: (input: { recipeId: string; dayOfWeek: MealPlanDay; slot: MealSlot; servingsPlanned: number }) => Promise<void>;
+  onUpdateEntry: (entryId: string, input: { servingsPlanned: number }) => Promise<void>;
   onDeleteEntry: (entryId: string) => Promise<void>;
-  onGenerate: () => Promise<void>;
 };
 
-const dayOptions: MealPlanDay[] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+export function MealPlanBoard({ weekOf, entries, recipes, onWeekOfChange, onAddEntry, onUpdateEntry, onDeleteEntry }: MealPlanBoardProps) {
+  const [picker, setPicker] = useState<{ day: MealPlanDay; slot: MealSlot } | null>(null);
 
-function dayLabel(day: MealPlanDay) {
-  return day[0].toUpperCase() + day.slice(1);
-}
+  const recipeById = useMemo(() => new Map(recipes.map((recipe) => [recipe.id, recipe])), [recipes]);
 
-export function MealPlanBoard({ weekOf, entries, recipes, onWeekOfChange, onAddEntry, onDeleteEntry, onGenerate }: MealPlanBoardProps) {
-  const [recipeId, setRecipeId] = useState("");
-  const [dayOfWeek, setDayOfWeek] = useState<MealPlanDay>("monday");
-  const [servingsPlanned, setServingsPlanned] = useState("4");
+  const entriesForWeek = useMemo(() => entries.filter((entry) => entry.weekOf.slice(0, 10) === weekOf), [entries, weekOf]);
 
-  const entriesForWeek = useMemo(() => {
-    return entries.filter((entry) => entry.weekOf.slice(0, 10) === weekOf).sort((a, b) => {
-      return dayOptions.indexOf(a.dayOfWeek) - dayOptions.indexOf(b.dayOfWeek);
-    });
-  }, [entries, weekOf]);
+  function mealsFor(day: MealPlanDay, slot: MealSlot) {
+    return entriesForWeek.filter((entry) => entry.dayOfWeek === day && entry.slot === slot);
+  }
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const servings = Number.parseInt(servingsPlanned, 10);
-    if (!recipeId || Number.isNaN(servings) || servings <= 0) {
+  async function handlePick(recipe: Recipe) {
+    if (!picker) {
       return;
     }
-
-    await onAddEntry({ recipeId, dayOfWeek, servingsPlanned: servings });
-    setRecipeId("");
-    setDayOfWeek("monday");
-    setServingsPlanned("4");
+    await onAddEntry({
+      recipeId: recipe.id,
+      dayOfWeek: picker.day,
+      slot: picker.slot,
+      servingsPlanned: recipe.servings,
+    });
+    setPicker(null);
   }
 
   return (
-    <section className="card meal-section">
-      <div className="meal-section-header">
+    <div className="meal-tab-panel">
+      <div className="meal-panel-header">
         <h3>Weekly plan</h3>
-        <button type="button" onClick={() => void onGenerate()}>
-          Generate shopping list
-        </button>
+        <label className="field-stack" style={{ margin: 0 }}>
+          <span>Week of</span>
+          <input type="date" value={weekOf} onChange={(event) => onWeekOfChange(event.target.value)} />
+        </label>
       </div>
 
-      <label className="field-stack">
-        <span>Week of</span>
-        <input type="date" value={weekOf} onChange={(event) => onWeekOfChange(event.target.value)} />
-      </label>
-
-      <form className="stack-form" onSubmit={handleSubmit}>
-        <select value={recipeId} onChange={(event) => setRecipeId(event.target.value)}>
-          <option value="">Select recipe</option>
-          {recipes.map((recipe) => (
-            <option key={recipe.id} value={recipe.id}>
-              {recipe.name}
-            </option>
-          ))}
-        </select>
-
-        <select value={dayOfWeek} onChange={(event) => setDayOfWeek(event.target.value as MealPlanDay)}>
-          {dayOptions.map((day) => (
-            <option key={day} value={day}>
-              {dayLabel(day)}
-            </option>
-          ))}
-        </select>
-
-        <input
-          type="number"
-          min={1}
-          value={servingsPlanned}
-          onChange={(event) => setServingsPlanned(event.target.value)}
-          placeholder="Servings planned"
-        />
-        <button type="submit">Add to week</button>
-      </form>
-
-      <div className="meal-entry-list">
-        {entriesForWeek.map((entry) => {
-          const recipe = recipes.find((item) => item.id === entry.recipeId);
-          return (
-            <article key={entry.id} className="meal-entry-card">
-              <div>
-                <strong>{recipe?.name ?? "Unknown recipe"}</strong>
-                <p className="muted">
-                  {dayLabel(entry.dayOfWeek)} · {entry.servingsPlanned} servings
-                </p>
+      <div className="week-board">
+        {DAYS.map(({ day, short }) => (
+          <div key={day} className="week-day-column">
+            <div className="week-day-head">{short}</div>
+            {SLOTS.map(({ slot, label }) => (
+              <div key={slot} className="week-slot">
+                <div className="week-slot-label">{label}</div>
+                {mealsFor(day, slot).map((entry) => {
+                  const recipe = recipeById.get(entry.recipeId);
+                  return (
+                    <div key={entry.id} className="meal-chip">
+                      <span className="meal-chip-stripe" style={{ background: recipe?.color ?? "var(--muted)" }} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="meal-chip-name">{recipe?.name ?? "Unknown recipe"}</div>
+                        <div className="meal-chip-stepper">
+                          <button
+                            type="button"
+                            className="stepper-btn"
+                            onClick={() => void onUpdateEntry(entry.id, { servingsPlanned: Math.max(1, entry.servingsPlanned - 1) })}
+                          >
+                            −
+                          </button>
+                          <span className="stepper-num">{entry.servingsPlanned}</span>
+                          <button
+                            type="button"
+                            className="stepper-btn"
+                            onClick={() => void onUpdateEntry(entry.id, { servingsPlanned: entry.servingsPlanned + 1 })}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      <button type="button" className="remove-row-button" aria-label="Remove meal" onClick={() => void onDeleteEntry(entry.id)}>
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+                <button type="button" className="add-slot-button" onClick={() => setPicker({ day, slot })}>
+                  ＋
+                </button>
               </div>
-              <button type="button" className="ghost-button inline-action-button" onClick={() => void onDeleteEntry(entry.id)}>
-                Remove
-              </button>
-            </article>
-          );
-        })}
+            ))}
+          </div>
+        ))}
       </div>
-    </section>
+
+      {picker ? (
+        <div className="modal-backdrop" onClick={() => setPicker(null)}>
+          <div className="composer-modal card" style={{ width: "min(420px, 100%)" }} onClick={(event) => event.stopPropagation()}>
+            <div className="composer-modal-header">
+              <h3 style={{ margin: 0 }}>
+                Add to {DAYS.find((d) => d.day === picker.day)?.short} · {SLOTS.find((s) => s.slot === picker.slot)?.label}
+              </h3>
+              <button type="button" className="modal-close-button" onClick={() => setPicker(null)}>
+                ×
+              </button>
+            </div>
+            <p className="muted">Pick a recipe for this slot.</p>
+            <div className="picker-list">
+              {recipes.map((recipe) => (
+                <button key={recipe.id} type="button" className="picker-row" onClick={() => void handlePick(recipe)}>
+                  <span className="swatch-dot" style={{ background: recipe.color }} />
+                  <span style={{ flex: 1, minWidth: 0, fontWeight: 700, textAlign: "left" }}>{recipe.name}</span>
+                  <span className="servings-pill">{recipe.servings} serv</span>
+                </button>
+              ))}
+              {recipes.length === 0 ? <p className="empty-note">No recipes yet — add one on the Recipes tab.</p> : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

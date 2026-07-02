@@ -726,6 +726,600 @@ code {
   }
 }
 
+/* ---- Meal Planning ---- */
+
+.meal-planning {
+  display: grid;
+  gap: 0;
+  padding: 0;
+}
+
+.meal-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 14px 24px;
+  border-bottom: 2.5px solid var(--line);
+  background: #fff;
+}
+
+.meal-tab {
+  border: 2.5px solid transparent;
+  border-radius: 11px;
+  padding: 8px 16px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.meal-tab.active {
+  background: var(--accent);
+  border-color: var(--line);
+  color: var(--line);
+  box-shadow: 2px 2px 0 var(--line);
+}
+
+.meal-tab-panel {
+  padding: 20px 24px 28px;
+  display: grid;
+  gap: 16px;
+}
+
+.meal-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.meal-panel-header h3 {
+  font-family: "Bricolage Grotesque", sans-serif;
+}
+
+.recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.recipe-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 15px;
+  background: #fff;
+  border: 2.5px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 3px 3px 0 var(--line);
+  cursor: pointer;
+  min-height: 120px;
+  text-align: left;
+}
+
+.recipe-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.swatch-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1.5px solid var(--line);
+  flex: 0 0 auto;
+  display: inline-block;
+}
+
+.slot-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1.5px solid var(--line);
+  font-weight: 700;
+  font-size: 0.62rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.servings-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--cream);
+  border: 2px solid var(--line);
+  font-weight: 800;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 0.66rem;
+  white-space: nowrap;
+}
+
+.recipe-card-name {
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-weight: 800;
+  font-size: 1rem;
+  line-height: 1.1;
+}
+
+.recipe-card-meta {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.recipe-card-ingredients {
+  font-size: 0.72rem;
+  color: #6b6258;
+  line-height: 1.4;
+  margin-top: auto;
+}
+
+.detail-section-label {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 18px 0 10px;
+}
+
+.detail-ingredient-row,
+.detail-ingredient-head {
+  display: flex;
+  gap: 8px;
+  padding: 8px 2px;
+  font-size: 0.85rem;
+}
+
+.detail-ingredient-head {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-bottom: 7px;
+}
+
+.detail-ingredient-row {
+  border-top: 1px solid rgba(26, 20, 16, 0.1);
+}
+
+.detail-step-row {
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
+  margin-bottom: 9px;
+}
+
+.step-index {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--cream);
+  border: 2px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-weight: 800;
+  font-size: 0.72rem;
+}
+
+.detail-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.danger-button {
+  padding: 11px 18px;
+  border-radius: 11px;
+  background: #fff;
+  border: 2.5px solid var(--line);
+  color: var(--danger);
+  font-weight: 800;
+  font-size: 0.85rem;
+}
+
+.ingredient-editor-row,
+.step-editor-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.step-editor-row {
+  align-items: flex-start;
+}
+
+.ingredient-editor-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ingredient-editor-row input.qty {
+  flex: 0 0 110px;
+}
+
+.step-editor-row textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  min-height: 42px;
+}
+
+.step-move-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mini-icon-button {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  border: 1.5px solid var(--line);
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  color: var(--line);
+}
+
+.remove-row-button {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dashed-add-line {
+  padding: 9px 0;
+  text-align: center;
+  border-radius: 10px;
+  border: 2px dashed var(--line);
+  color: var(--line);
+  font-weight: 700;
+  font-size: 0.78rem;
+  background: transparent;
+  opacity: 0.75;
+  width: 100%;
+}
+
+.servings-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 2.5px solid var(--line);
+  background: #fffdf8;
+}
+
+.stepper-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1.5px solid var(--line);
+  background: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.stepper-num {
+  min-width: 26px;
+  text-align: center;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-weight: 800;
+  font-size: 0.95rem;
+}
+
+.week-board {
+  display: flex;
+  gap: 13px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+}
+
+.week-day-column {
+  flex: 0 0 172px;
+  width: 172px;
+  background: var(--cream);
+  border: 2.5px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 3px 3px 0 var(--line);
+  padding: 11px 10px;
+}
+
+.week-day-head {
+  text-align: center;
+  padding-bottom: 9px;
+  margin-bottom: 9px;
+  border-bottom: 2px solid var(--line);
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-weight: 800;
+  font-size: 0.85rem;
+}
+
+.week-slot {
+  margin-bottom: 9px;
+}
+
+.week-slot-label {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+
+.meal-chip {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 9px;
+  background: #fff;
+  border: 2px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 2px 2px 0 var(--line);
+  margin-bottom: 6px;
+}
+
+.meal-chip-stripe {
+  width: 4px;
+  align-self: stretch;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+.meal-chip-name {
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-weight: 800;
+  font-size: 0.78rem;
+  line-height: 1.15;
+}
+
+.meal-chip-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.meal-chip-stepper .stepper-btn {
+  width: 18px;
+  height: 18px;
+}
+
+.meal-chip-stepper .stepper-num {
+  min-width: 20px;
+  font-size: 0.65rem;
+  font-family: inherit;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.add-slot-button {
+  padding: 6px 0;
+  text-align: center;
+  border: 2px dashed var(--line);
+  border-radius: 9px;
+  color: var(--line);
+  font-weight: 800;
+  font-size: 0.85rem;
+  background: transparent;
+  opacity: 0.65;
+  width: 100%;
+}
+
+.picker-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  background: #fff;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+}
+
+.shopping-panels {
+  display: flex;
+  gap: 22px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.shopping-panel {
+  flex: 1;
+  min-width: 300px;
+  max-width: 430px;
+  display: grid;
+  gap: 8px;
+}
+
+.plan-select-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  background: #fff;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-select-row.excluded {
+  opacity: 0.5;
+}
+
+.check-box {
+  width: 21px;
+  height: 21px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  border: 2.5px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: #fff;
+  padding: 0;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+.check-box.checked {
+  background: var(--accent);
+}
+
+.check-box.checked.groc {
+  background: var(--groc);
+  color: #fff;
+}
+
+.pending-box {
+  margin-top: 4px;
+  padding: 6px;
+  background: var(--cream);
+  border: 2.5px solid var(--line);
+  border-radius: 14px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.pending-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(26, 20, 16, 0.08);
+  font-size: 0.85rem;
+}
+
+.pending-row-detail {
+  font-weight: 800;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 0.78rem;
+  color: var(--groc);
+  white-space: nowrap;
+}
+
+.generate-button {
+  margin-top: 6px;
+  padding: 13px 0;
+  text-align: center;
+  border-radius: 13px;
+  background: var(--accent);
+  color: var(--line);
+  border: 2.5px solid var(--line);
+  font-weight: 800;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 0.92rem;
+  box-shadow: 3px 3px 0 var(--line);
+  width: 100%;
+}
+
+.generate-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.groceries-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 12px;
+  padding-top: 18px;
+  border-top: 2px dashed var(--line);
+  font-size: 0.95rem;
+}
+
+.groceries-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  background: #fff;
+  border: 2px solid var(--line);
+  border-radius: 11px;
+}
+
+.groceries-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.groceries-row-name.done {
+  text-decoration: line-through;
+  opacity: 0.5;
+}
+
+.groceries-row-detail {
+  font-weight: 800;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 0.78rem;
+  color: var(--groc);
+  white-space: nowrap;
+}
+
+.empty-note {
+  padding: 14px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: center;
+  font-style: italic;
+}
+
+@media (max-width: 1100px) {
+  .recipe-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .recipe-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .shopping-panels {
+    flex-direction: column;
+  }
+}
+
 @media (max-width: 720px) {
   .multi-column {
     grid-template-columns: 1fr;

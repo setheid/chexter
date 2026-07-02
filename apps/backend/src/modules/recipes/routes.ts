@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ObjectId } from "mongodb";
 
 import {
+  colorForRecipeId,
   createRecipeRequestSchema,
   listRecipesResponseSchema,
   recipeSchema,
@@ -35,6 +36,8 @@ function mapRecipe(recipe: RecipeDocument) {
       ...ingredient,
       recipeId,
     })),
+    slot: recipe.slot ?? null,
+    color: colorForRecipeId(recipeId),
     createdAt: recipe.createdAt.toISOString(),
     updatedAt: recipe.updatedAt.toISOString(),
   });
@@ -46,7 +49,6 @@ function buildIngredients(recipeId: string, ingredients: Array<Omit<IngredientDo
     recipeId,
     name: ingredient.name,
     quantity: ingredient.quantity,
-    unit: ingredient.unit,
     bestStore: ingredient.bestStore,
     storeQuantity: ingredient.storeQuantity,
   }));
@@ -84,6 +86,7 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
       servings: body.servings,
       instructions: body.instructions,
       ingredients,
+      slot: body.slot ?? null,
       createdAt: now,
       updatedAt: now,
     });
@@ -95,6 +98,7 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
         servings: body.servings,
         instructions: body.instructions,
         ingredients,
+        slot: body.slot ?? null,
         createdAt: now,
         updatedAt: now,
       }),
@@ -125,6 +129,7 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
       servings: body.servings ?? existing.servings,
       instructions: body.instructions ?? existing.instructions,
       ingredients: body.ingredients ? buildIngredients(recipeId, body.ingredients) : existing.ingredients,
+      slot: body.slot !== undefined ? body.slot : existing.slot,
       updatedAt: new Date(),
     };
 
