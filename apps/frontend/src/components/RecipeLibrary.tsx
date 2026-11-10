@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 
 import type { CreateRecipeRequest, MealSlot, Recipe, UpdateRecipeRequest } from "@todo-app/shared";
 
@@ -16,6 +17,7 @@ type IngredientDraft = {
   quantity: string;
   storeQuantity: string;
   bestStore: string;
+  bulk: boolean;
 };
 
 type RecipeForm = {
@@ -36,7 +38,7 @@ function emptyForm(): RecipeForm {
     name: "",
     servings: "4",
     slot: "",
-    ingredients: [{ name: "", quantity: "", storeQuantity: "", bestStore: "" }],
+    ingredients: [{ name: "", quantity: "", storeQuantity: "", bestStore: "", bulk: false }],
     steps: [""],
   };
 }
@@ -51,6 +53,7 @@ function formFromRecipe(recipe: Recipe): RecipeForm {
       quantity: ingredient.quantity,
       storeQuantity: ingredient.storeQuantity,
       bestStore: ingredient.bestStore ?? "",
+      bulk: ingredient.bulk ?? false,
     })),
     steps: recipe.instructions.slice(),
   };
@@ -87,7 +90,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   function addIngredientRow() {
     setForm((current) => ({
       ...current,
-      ingredients: [...current.ingredients, { name: "", quantity: "", storeQuantity: "", bestStore: "" }],
+      ingredients: [...current.ingredients, { name: "", quantity: "", storeQuantity: "", bestStore: "", bulk: false }],
     }));
   }
 
@@ -133,6 +136,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
         quantity: ingredient.quantity.trim() || ingredient.storeQuantity.trim(),
         storeQuantity: ingredient.storeQuantity.trim() || ingredient.quantity.trim(),
         bestStore: ingredient.bestStore.trim() ? ingredient.bestStore.trim() : null,
+        ...(ingredient.bulk ? { bulk: true } : {}),
       }));
     const instructions = form.steps.map((step) => step.trim()).filter(Boolean);
     const payload = { name, servings, instructions, ingredients, slot: form.slot || null };
@@ -185,7 +189,8 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
         {recipes.length === 0 ? <p className="empty-note">No recipes yet — create one to get started.</p> : null}
       </div>
 
-      {viewingRecipe ? (
+      {viewingRecipe && typeof document !== "undefined"
+        ? createPortal(
         <div className="modal-backdrop" onClick={() => setViewingId(null)}>
           <div className="composer-modal card" onClick={(event) => event.stopPropagation()}>
             <div className="composer-modal-header">
@@ -211,7 +216,10 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
             </div>
             {viewingRecipe.ingredients.map((ingredient) => (
               <div key={ingredient.id} className="detail-ingredient-row">
-                <span style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>{ingredient.name}</span>
+                <span style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>
+                  {ingredient.name}
+                  {ingredient.bulk ? <span className="meta-chip" style={{ marginLeft: 6 }}>Bulk</span> : null}
+                </span>
                 <span style={{ width: 90, color: "var(--muted)" }}>{ingredient.quantity}</span>
                 <span style={{ width: 90, fontWeight: 700 }}>{ingredient.storeQuantity}</span>
               </div>
@@ -235,10 +243,12 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       ) : null}
 
-      {editorOpen ? (
+      {editorOpen && typeof document !== "undefined"
+        ? createPortal(
         <div className="modal-backdrop" onClick={() => setEditorOpen(false)}>
           <div className="composer-modal card" onClick={(event) => event.stopPropagation()}>
             <div className="composer-modal-header">
@@ -315,6 +325,17 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
                   onChange={(event) => updateIngredient(index, { bestStore: event.target.value })}
                   placeholder="Best store (optional)"
                 />
+                <label
+                  style={{ display: "flex", alignItems: "center", gap: 5, fontSize: "0.68rem", fontWeight: 700, color: "var(--muted)", flex: "0 0 auto" }}
+                  title="Buy once regardless of how many recipes call for it (spices, oil, milk, etc.)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={ingredient.bulk}
+                    onChange={(event) => updateIngredient(index, { bulk: event.target.checked })}
+                  />
+                  Bulk
+                </label>
                 <button type="button" className="remove-row-button" onClick={() => removeIngredientRow(index)} aria-label="Remove ingredient">
                   ×
                 </button>
@@ -357,7 +378,8 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

@@ -63,6 +63,9 @@ export type ShoppingSourceIngredient = {
   name: string;
   bestStore: string | null;
   storeQuantity: string;
+  /** Pantry staples (spices, oil, milk): cap the merged total at whatever the
+   * single largest recipe request is, instead of summing across recipes. */
+  bulk?: boolean;
 };
 
 export type ShoppingSource = {
@@ -179,11 +182,13 @@ function canMerge(left: ScaledQuantity, right: ScaledQuantity) {
  * Combine two scaled quantities. Same-unit amounts are summed and kept
  * fractional; mismatched units fall back to a concatenated display string
  * (unit-aware reconciliation such as oz<->lbs is a v2 concern per the PRD).
+ * Bulk ingredients take the larger of the two instead of summing, so a
+ * pantry staple requested by several recipes doesn't multiply.
  */
-export function mergeScaledQuantities(left: ScaledQuantity, right: ScaledQuantity): ScaledQuantity {
+export function mergeScaledQuantities(left: ScaledQuantity, right: ScaledQuantity, bulk = false): ScaledQuantity {
   if (canMerge(left, right)) {
     return {
-      numeric: left.numeric + right.numeric,
+      numeric: bulk ? Math.max(left.numeric, right.numeric) : left.numeric + right.numeric,
       unit: left.unit || right.unit,
       packaged: left.packaged || right.packaged,
       displayOverride: null,
@@ -208,7 +213,7 @@ export function renderQuantity(quantity: ScaledQuantity): string {
   return quantity.unit ? `${formatNumber(value)} ${quantity.unit}` : formatNumber(value);
 }
 
-function ingredientLine(display: string, bestStore: string | null) {
+export function ingredientLine(display: string, bestStore: string | null) {
   return bestStore ? `${display} · ${bestStore}` : display;
 }
 
@@ -217,6 +222,7 @@ type AggregatedIngredient = {
   normalizedName: string;
   quantity: ScaledQuantity;
   bestStore: string | null;
+  bulk: boolean;
 };
 
 /**
@@ -228,10 +234,22 @@ type AggregatedIngredient = {
 export function aggregateShoppingList(sources: ShoppingSource[]): ShoppingLine[] {
   const aggregated = new Map<string, AggregatedIngredient>();
 
+  // A name is bulk if any source marks it so; decide up front so merging
+  // doesn't depend on recipe order.
+  const bulkNames = new Set<string>();
+  for (const source of sources) {
+    for (const ingredient of source.ingredients) {
+      if (ingredient.bulk) {
+        bulkNames.add(normalizeIngredientName(ingredient.name));
+      }
+    }
+  }
+
   for (const source of sources) {
     for (const ingredient of source.ingredients) {
       const normalizedName = normalizeIngredientName(ingredient.name);
       const scaledQuantity = scaleStoreQuantity(ingredient.storeQuantity, source.factor);
+      const bulk = bulkNames.has(normalizedName);
       const existing = aggregated.get(normalizedName);
 
       if (!existing) {
@@ -240,11 +258,12 @@ export function aggregateShoppingList(sources: ShoppingSource[]): ShoppingLine[]
           normalizedName,
           quantity: scaledQuantity,
           bestStore: ingredient.bestStore,
+          bulk,
         });
         continue;
       }
 
-      existing.quantity = mergeScaledQuantities(existing.quantity, scaledQuantity);
+      existing.quantity = mergeScaledQuantities(existing.quantity, scaledQuantity, bulk);
       if (!existing.bestStore && ingredient.bestStore) {
         existing.bestStore = ingredient.bestStore;
       }

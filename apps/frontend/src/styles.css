@@ -58,7 +58,7 @@ button {
 }
 
 .app-shell {
-  width: min(1120px, calc(100vw - 32px));
+  width: min(1400px, calc(100vw - 32px));
   min-height: calc(100vh - 32px);
   margin: 16px auto;
   display: grid;
@@ -262,16 +262,20 @@ textarea {
   position: fixed;
   inset: 0;
   z-index: 20;
-  display: grid;
-  place-items: center;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
   padding: 24px;
   background: rgba(26, 20, 16, 0.38);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .composer-modal {
   width: min(720px, 100%);
   padding: 22px;
   box-shadow: 10px 10px 0 var(--line);
+  margin: 0 0 40px;
 }
 
 .composer-modal-header {
@@ -549,8 +553,36 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 4px;
+  width: 100%;
+  padding: 7px 8px;
   font-size: 0.9rem;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.sidebar-bucket-row:hover {
+  background: var(--cream);
+}
+
+.sidebar-bucket-row.active {
+  background: var(--accent);
+  border-color: var(--line);
+  box-shadow: 2px 2px 0 var(--line);
+}
+
+.sidebar-new-bucket-button {
+  margin-top: 2px;
+}
+
+.bucket-create-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .sidebar-bucket-dot {
@@ -732,6 +764,7 @@ code {
   display: grid;
   gap: 0;
   padding: 0;
+  overflow: hidden;
 }
 
 .meal-tabs {
@@ -1202,11 +1235,6 @@ code {
   background: var(--accent);
 }
 
-.check-box.checked.groc {
-  background: var(--groc);
-  color: #fff;
-}
-
 .pending-box {
   margin-top: 4px;
   padding: 6px;
@@ -1227,12 +1255,31 @@ code {
   font-size: 0.85rem;
 }
 
-.pending-row-detail {
+.pending-row.ignored {
+  opacity: 0.5;
+}
+
+.pending-qty-input {
+  width: 100px;
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: right;
+}
+
+.groceries-link-button {
+  margin-top: 10px;
+  padding: 12px 0;
+  text-align: center;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--line);
+  border: 2.5px solid var(--line);
   font-weight: 800;
   font-family: "Bricolage Grotesque", sans-serif;
-  font-size: 0.78rem;
-  color: var(--groc);
-  white-space: nowrap;
+  font-size: 0.85rem;
+  width: 100%;
 }
 
 .generate-button {
@@ -1253,46 +1300,6 @@ code {
 .generate-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-.groceries-head {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin-top: 12px;
-  padding-top: 18px;
-  border-top: 2px dashed var(--line);
-  font-size: 0.95rem;
-}
-
-.groceries-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  background: #fff;
-  border: 2px solid var(--line);
-  border-radius: 11px;
-}
-
-.groceries-row-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-weight: 700;
-  font-size: 0.85rem;
-}
-
-.groceries-row-name.done {
-  text-decoration: line-through;
-  opacity: 0.5;
-}
-
-.groceries-row-detail {
-  font-weight: 800;
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-size: 0.78rem;
-  color: var(--groc);
-  white-space: nowrap;
 }
 
 .empty-note {

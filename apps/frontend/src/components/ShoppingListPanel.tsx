@@ -1,13 +1,13 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   aggregateShoppingList,
   isGroceriesBucket,
   type Bucket,
+  type GenerateShoppingListRequest,
   type MealPlanEntry,
   type Recipe,
   type ShoppingSource,
-  type Todo,
 } from "@todo-app/shared";
 
 import { dayShort, slotLabel } from "../lib/mealPlanLabels";
@@ -17,11 +17,9 @@ type ShoppingListPanelProps = {
   entries: MealPlanEntry[];
   recipes: Recipe[];
   buckets: Bucket[];
-  todos: Todo[];
   onToggleInclude: (entryId: string, include: boolean) => Promise<void>;
-  onGenerate: () => Promise<void>;
-  onToggleGroceryDone: (todo: Todo) => Promise<void>;
-  onClearGroceries: (todos: Todo[]) => Promise<void>;
+  onGenerate: (overrides: Omit<GenerateShoppingListRequest, "weekOf">) => Promise<void>;
+  onNavigateToGroceries: (bucket: Bucket) => void;
 };
 
 export function ShoppingListPanel({
@@ -29,20 +27,35 @@ export function ShoppingListPanel({
   entries,
   recipes,
   buckets,
-  todos,
   onToggleInclude,
   onGenerate,
-  onToggleGroceryDone,
-  onClearGroceries,
+  onNavigateToGroceries,
 }: ShoppingListPanelProps) {
   const recipeById = useMemo(() => new Map(recipes.map((recipe) => [recipe.id, recipe])), [recipes]);
   const entriesForWeek = useMemo(() => entries.filter((entry) => entry.weekOf.slice(0, 10) === weekOf), [entries, weekOf]);
-
   const groceriesBucket = useMemo(() => buckets.find(isGroceriesBucket) ?? null, [buckets]);
-  const groceryTodos = useMemo(
-    () => (groceriesBucket ? todos.filter((todo) => todo.bucketId === groceriesBucket.id && todo.source === "mealPlan") : []),
-    [groceriesBucket, todos],
-  );
+
+  // Ignore/override state lives here — it only shapes what Generate sends,
+  // nothing is persisted until that button is pressed.
+  const [ignoredNames, setIgnoredNames] = useState<Set<string>>(new Set());
+  const [quantityOverrides, setQuantityOverrides] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setIgnoredNames(new Set());
+    setQuantityOverrides({});
+  }, [weekOf]);
+
+  function toggleIgnored(normalizedName: string) {
+    setIgnoredNames((current) => {
+      const next = new Set(current);
+      if (next.has(normalizedName)) {
+        next.delete(normalizedName);
+      } else {
+        next.add(normalizedName);
+      }
+      return next;
+    });
+  }
 
   // Live preview: mirrors the backend's Generate algorithm exactly (shared
   // package), but nothing here is persisted until the Generate button below
@@ -50,7 +63,7 @@ export function ShoppingListPanel({
   const pending = useMemo(() => {
     const sources: ShoppingSource[] = entriesForWeek
       .filter((entry) => entry.include)
-      .map((entry) => {
+      .map((entry): ShoppingSource | null => {
         const recipe = recipeById.get(entry.recipeId);
         if (!recipe) {
           return null;
@@ -61,6 +74,7 @@ export function ShoppingListPanel({
             name: ingredient.name,
             bestStore: ingredient.bestStore,
             storeQuantity: ingredient.storeQuantity,
+            bulk: ingredient.bulk ?? false,
           })),
         };
       })
@@ -68,6 +82,13 @@ export function ShoppingListPanel({
 
     return aggregateShoppingList(sources);
   }, [entriesForWeek, recipeById]);
+
+  async function handleGenerateClick() {
+    const ingredientQuantityOverrides = Object.fromEntries(
+      Object.entries(quantityOverrides).filter(([, value]) => value.trim().length > 0),
+    );
+    await onGenerate({ excludedIngredientNames: Array.from(ignoredNames), ingredientQuantityOverrides });
+  }
 
   return (
     <div className="meal-tab-panel">
@@ -113,54 +134,47 @@ export function ShoppingListPanel({
             </h3>
           </div>
           <p className="muted" style={{ margin: "-6px 0 0" }}>
-            Scaled to your servings and merged across recipes.
+            Scaled to your servings and merged across recipes. Ignore an item or edit its amount before generating.
           </p>
           <div className="pending-box">
-            {pending.map((line) => (
-              <div key={line.normalizedName} className="pending-row">
-                <div style={{ fontWeight: 700, fontSize: "0.85rem" }}>{line.name}</div>
-                <div className="pending-row-detail">{line.detail}</div>
-              </div>
-            ))}
+            {pending.map((line) => {
+              const isIgnored = ignoredNames.has(line.normalizedName);
+              return (
+                <div key={line.normalizedName} className={isIgnored ? "pending-row ignored" : "pending-row"}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={!isIgnored}
+                    aria-label={`Include ${line.name}`}
+                    className={isIgnored ? "check-box" : "check-box checked"}
+                    onClick={() => toggleIgnored(line.normalizedName)}
+                  >
+                    {isIgnored ? "" : "✓"}
+                  </button>
+                  <div style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: "0.85rem" }}>{line.name}</div>
+                  <input
+                    className="pending-qty-input"
+                    value={quantityOverrides[line.normalizedName] ?? ""}
+                    placeholder={line.detail}
+                    onChange={(event) =>
+                      setQuantityOverrides((current) => ({ ...current, [line.normalizedName]: event.target.value }))
+                    }
+                    aria-label={`Amount for ${line.name}`}
+                  />
+                </div>
+              );
+            })}
             {pending.length === 0 ? <p className="empty-note">Nothing selected.</p> : null}
           </div>
-          <button type="button" className="generate-button" disabled={pending.length === 0} onClick={() => void onGenerate()}>
+          <button type="button" className="generate-button" disabled={pending.length === 0} onClick={() => void handleGenerateClick()}>
             Generate shopping list →
           </button>
 
-          <div className="groceries-head">
-            <span className="swatch-dot" style={{ width: 13, height: 13, background: "var(--groc)" }} />
-            <span style={{ flex: 1, minWidth: 0, fontWeight: 800, fontFamily: "'Bricolage Grotesque', sans-serif" }}>Groceries bucket</span>
-            <span className="servings-pill">{groceryTodos.length}</span>
-            {groceryTodos.length > 0 ? (
-              <button
-                type="button"
-                className="ghost-button"
-                style={{ margin: 0, padding: "4px 8px", fontSize: "0.7rem" }}
-                onClick={() => void onClearGroceries(groceryTodos)}
-              >
-                Clear
-              </button>
-            ) : null}
-          </div>
-          <div style={{ display: "grid", gap: 7, marginTop: 10 }}>
-            {groceryTodos.map((todo) => (
-              <div key={todo.id} className="groceries-row">
-                <button
-                  type="button"
-                  aria-pressed={todo.status === "completed"}
-                  aria-label={`Mark "${todo.title}" as ${todo.status === "completed" ? "not done" : "done"}`}
-                  className={todo.status === "completed" ? "check-box checked groc" : "check-box"}
-                  onClick={() => void onToggleGroceryDone(todo)}
-                >
-                  {todo.status === "completed" ? "✓" : ""}
-                </button>
-                <span className={todo.status === "completed" ? "groceries-row-name done" : "groceries-row-name"}>{todo.title}</span>
-                <span className="groceries-row-detail">{todo.notes}</span>
-              </div>
-            ))}
-            {groceryTodos.length === 0 ? <p className="empty-note">Empty — generate a list to fill it.</p> : null}
-          </div>
+          {groceriesBucket ? (
+            <button type="button" className="groceries-link-button" onClick={() => onNavigateToGroceries(groceriesBucket)}>
+              Go to Groceries List →
+            </button>
+          ) : null}
         </div>
       </div>
     </div>

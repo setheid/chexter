@@ -42,6 +42,7 @@ export type IngredientDocument = {
   quantity: string;
   bestStore: string | null;
   storeQuantity: string;
+  bulk?: boolean;
 };
 
 export type RecipeDocument = {

@@ -235,6 +235,74 @@ describe("generate shopping list", () => {
     expect(tortillas[0].notes).toBe("1 bag"); // 0.5 + 0.5 = 1 bag, NOT 2
   });
 
+  it("excludes an ignored ingredient from generation", async () => {
+    const recipe = await createRecipe({
+      name: "Chili",
+      servings: 4,
+      instructions: ["Simmer"],
+      ingredients: [
+        { name: "Ground beef", quantity: "1 lb", bestStore: null, storeQuantity: "1 lb" },
+        { name: "Chili powder", quantity: "2 tbsp", bestStore: null, storeQuantity: "1 jar", bulk: true },
+      ],
+    });
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/meal-plans/generate-shopping-list",
+      cookies,
+      payload: { weekOf: WEEK_OF, excludedIngredientNames: ["chili powder"] },
+    });
+
+    const titles = response.json().todos.map((todo: { title: string }) => todo.title);
+    expect(titles).toEqual(["Ground beef"]);
+  });
+
+  it("removes a previously generated task when it's ignored on a later regenerate", async () => {
+    const recipe = await createRecipe({
+      name: "Chili",
+      servings: 4,
+      instructions: ["Simmer"],
+      ingredients: [
+        { name: "Ground beef", quantity: "1 lb", bestStore: null, storeQuantity: "1 lb" },
+        { name: "Chili powder", quantity: "2 tbsp", bestStore: null, storeQuantity: "1 jar", bulk: true },
+      ],
+    });
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    const first = await generate();
+    expect(first.json().todos.map((todo: { title: string }) => todo.title).sort()).toEqual(["Chili powder", "Ground beef"]);
+
+    const second = await app.inject({
+      method: "POST",
+      url: "/meal-plans/generate-shopping-list",
+      cookies,
+      payload: { weekOf: WEEK_OF, excludedIngredientNames: ["chili powder"] },
+    });
+
+    expect(second.json().todos.map((todo: { title: string }) => todo.title)).toEqual(["Ground beef"]);
+  });
+
+  it("applies a manual quantity override to the generated task", async () => {
+    const recipe = await createRecipe({
+      name: "Chili",
+      servings: 4,
+      instructions: ["Simmer"],
+      ingredients: [{ name: "Chili powder", quantity: "2 tbsp", bestStore: "Aldi", storeQuantity: "1 jar", bulk: true }],
+    });
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/meal-plans/generate-shopping-list",
+      cookies,
+      payload: { weekOf: WEEK_OF, ingredientQuantityOverrides: { "chili powder": "2 jars" } },
+    });
+
+    const todo = response.json().todos[0];
+    expect(todo.notes).toBe("2 jars · Aldi");
+  });
+
   it("regenerating updates the owned task in place rather than duplicating", async () => {
     const recipe = await createRecipe({
       name: "Omelette",

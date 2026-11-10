@@ -56,12 +56,14 @@ export type ReorderTodosRequest = z.infer<typeof reorderTodosRequestSchema>;
 export type ListTodosResponse = z.infer<typeof listTodosResponseSchema>;
 
 export function deriveDueGroup(todo: Todo, now = new Date()): DueGroup {
-  if (todo.status === "completed") {
-    return "completed";
-  }
-
+  // A todo with no due date never belongs on the Due date board, completed
+  // or not — the "Completed" section there is due-date-completions only.
   if (!todo.dueDate) {
     return "none";
+  }
+
+  if (todo.status === "completed") {
+    return "completed";
   }
 
   const due = new Date(todo.dueDate);

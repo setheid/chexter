@@ -80,7 +80,11 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
       return;
     }
 
-    const response = await generateShoppingListForWeek(body.weekOf);
+    const response = await generateShoppingListForWeek(
+      body.weekOf,
+      body.excludedIngredientNames,
+      body.ingredientQuantityOverrides,
+    );
     reply.send(generateShoppingListResponseSchema.parse(response));
   });
 }

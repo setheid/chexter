@@ -14,7 +14,7 @@ This repository now contains a pnpm workspace with:
 4. Start MongoDB with `pnpm mongo:up`.
 5. Run the backend with `pnpm --filter @todo-app/backend dev`.
 6. Run the frontend with `pnpm --filter @todo-app/frontend dev`.
-7. Open the app with `http://localhost:5173/?pass=0219planner`.
+7. Open the app with `http://localhost:5173`.
 
 ## MongoDB helper commands
 

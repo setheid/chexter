@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Bucket } from "@todo-app/shared";
 
 import { AuthGate } from "./components/AuthGate";
-import { BucketsBoard } from "./components/BucketsBoard";
+import { BucketBoard } from "./components/BucketBoard";
 import { DeskHeader } from "./components/DeskHeader";
 import { DueDateBoard } from "./components/DueDateBoard";
 import { MealPlanningView } from "./components/MealPlanningView";
@@ -17,6 +17,7 @@ import type { View } from "./lib/views";
 
 export default function App() {
   const [view, setView] = useState<View>("priorities");
+  const [selectedBucketId, setSelectedBucketId] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -25,9 +26,18 @@ export default function App() {
   const todoStore = useTodos(isAuthenticated, setErrorMessage);
   const mealPlanning = useMealPlanning(isAuthenticated, setErrorMessage, todoStore.refresh);
 
+  function handleSelectBucket(bucket: Bucket) {
+    setSelectedBucketId(bucket.id);
+    setView("bucket");
+  }
+
   function handleDeleteBucket(bucket: Bucket) {
     if (window.confirm(`Delete bucket "${bucket.name}" and all tasks in it?`)) {
       void todoStore.deleteBucket(bucket);
+      if (selectedBucketId === bucket.id) {
+        setSelectedBucketId(null);
+        setView("priorities");
+      }
     }
   }
 
@@ -35,17 +45,45 @@ export default function App() {
     return <AuthGate authState={auth.authState} errorMessage={errorMessage} onClaim={(pass) => void auth.claim(pass)} />;
   }
 
+  const selectedBucketEntry = selectedBucketId
+    ? todoStore.groupedByBucket.find((entry) => entry.bucket.id === selectedBucketId) ?? null
+    : null;
+
+  const headerTitle =
+    view === "priorities"
+      ? "Priorities"
+      : view === "due-date"
+        ? "Due date"
+        : view === "meal-planning"
+          ? "Meal Planning"
+          : selectedBucketEntry?.bucket.name ?? "Bucket";
+
+  const showHeaderActions = view === "priorities" || view === "bucket";
+  const headerRemainingCount = !showHeaderActions
+    ? null
+    : view === "priorities"
+      ? todoStore.flaggedTodos.filter((todo) => todo.status !== "completed").length
+      : (selectedBucketEntry?.todos.filter((todo) => todo.status !== "completed").length ?? 0);
+
   return (
     <div className="app-shell">
       <Sidebar
         view={view}
+        selectedBucketId={selectedBucketId}
         groupedByBucket={todoStore.groupedByBucket}
         onViewChange={setView}
+        onSelectBucket={handleSelectBucket}
+        onCreateBucket={todoStore.createBucket}
         onLogout={auth.signOut}
       />
 
       <main className="content-shell">
-        <DeskHeader remainingCount={todoStore.remainingCount} onCreateNewTodo={() => setIsComposerOpen(true)} />
+        <DeskHeader
+          title={headerTitle}
+          remainingCount={headerRemainingCount}
+          showActions={showHeaderActions}
+          onCreateNewTodo={() => setIsComposerOpen(true)}
+        />
 
         <TodoComposer
           isOpen={isComposerOpen}
@@ -68,9 +106,14 @@ export default function App() {
           />
         ) : null}
 
-        {view === "buckets" ? (
-          <BucketsBoard
-            groupedByBucket={todoStore.groupedByBucket}
+        {view === "bucket" && !selectedBucketEntry ? (
+          <p className="empty-note">This bucket is no longer available. Pick another from the sidebar.</p>
+        ) : null}
+
+        {view === "bucket" && selectedBucketEntry ? (
+          <BucketBoard
+            bucket={selectedBucketEntry.bucket}
+            todos={selectedBucketEntry.todos}
             onToggleComplete={todoStore.toggleComplete}
             onToggleFlag={todoStore.toggleFlag}
             onDeleteTodo={todoStore.deleteTodo}
@@ -93,7 +136,6 @@ export default function App() {
               entries={mealPlanning.entries}
               recipes={mealPlanning.recipes}
               buckets={todoStore.activeBuckets}
-              todos={todoStore.todos}
               onWeekOfChange={mealPlanning.setWeekOf}
               onCreateRecipe={mealPlanning.createRecipe}
               onUpdateRecipe={mealPlanning.updateRecipe}
@@ -102,8 +144,7 @@ export default function App() {
               onUpdateEntry={mealPlanning.updateEntry}
               onDeleteEntry={mealPlanning.deleteEntry}
               onGenerate={mealPlanning.generateShoppingList}
-              onToggleGroceryDone={todoStore.toggleComplete}
-              onClearGroceries={todoStore.clearGroceries}
+              onNavigateToGroceries={handleSelectBucket}
             />
           </section>
         ) : null}

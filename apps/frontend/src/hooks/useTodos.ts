@@ -82,8 +82,6 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
 
     return sections;
   }, [sortedTodos]);
-  const remainingCount = useMemo(() => sortedTodos.filter((todo) => todo.status !== "completed").length, [sortedTodos]);
-
   async function createTodo(input: CreateTodoRequest): Promise<Todo | null> {
     try {
       const created = await api.createTodo(input);
@@ -193,15 +191,6 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     }
   }
 
-  async function clearGroceries(groceryTodos: Todo[]): Promise<void> {
-    try {
-      await Promise.all(groceryTodos.map((todo) => api.deleteTodo(todo.id)));
-      setTodos((current) => current.filter((todo) => !groceryTodos.some((groceryTodo) => groceryTodo.id === todo.id)));
-    } catch (error) {
-      onError(toErrorMessage(error, "Unable to clear the groceries list"));
-    }
-  }
-
   return {
     todos,
     activeBuckets,
@@ -209,7 +198,6 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     flaggedTodos,
     groupedByBucket,
     dueDateSections,
-    remainingCount,
     isSyncing,
     refresh,
     createTodo,
@@ -220,6 +208,5 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     deleteBucket,
     startDrag: setDraggedTodoId,
     dropOnTodo,
-    clearGroceries,
   };
 }

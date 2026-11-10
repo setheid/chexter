@@ -5,7 +5,20 @@ import type { CreateTodoRequest, Todo, UpdateTodoRequest } from "@todo-app/share
 import { todosCollection, type TodoDocument } from "../../db/collections";
 import { mapTodo } from "./mapper";
 
+const COMPLETED_DUE_TODO_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+// The Due date board only ever shows completed items that have a due date;
+// once one has sat completed for 7 days it's cleared out for good.
+async function purgeExpiredCompletedTodos(): Promise<void> {
+  await todosCollection().deleteMany({
+    status: "completed",
+    dueDate: { $ne: null },
+    completedAt: { $ne: null, $lt: new Date(Date.now() - COMPLETED_DUE_TODO_RETENTION_MS) },
+  });
+}
+
 export async function listTodos(): Promise<Todo[]> {
+  await purgeExpiredCompletedTodos();
   const todos = await todosCollection().find().sort({ priorityOrder: 1, createdAt: 1 }).toArray();
   return todos.map(mapTodo);
 }

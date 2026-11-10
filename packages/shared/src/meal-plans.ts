@@ -43,6 +43,10 @@ export const listMealPlanEntriesResponseSchema = z.object({
 
 export const generateShoppingListRequestSchema = z.object({
   weekOf: z.string().datetime(),
+  // Ingredients the user ignored on the pending-list preview, keyed by
+  // normalized name, plus any manual quantity overrides they typed in.
+  excludedIngredientNames: z.array(z.string()).optional(),
+  ingredientQuantityOverrides: z.record(z.string(), z.string()).optional(),
 });
 
 export const generateShoppingListResponseSchema = z.object({

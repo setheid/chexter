@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 
 import type { MealPlanDay, MealPlanEntry, MealSlot, Recipe } from "@todo-app/shared";
 
@@ -95,7 +96,8 @@ export function MealPlanBoard({ weekOf, entries, recipes, onWeekOfChange, onAddE
         ))}
       </div>
 
-      {picker ? (
+      {picker && typeof document !== "undefined"
+        ? createPortal(
         <div className="modal-backdrop" onClick={() => setPicker(null)}>
           <div className="composer-modal card" style={{ width: "min(420px, 100%)" }} onClick={(event) => event.stopPropagation()}>
             <div className="composer-modal-header">
@@ -118,7 +120,8 @@ export function MealPlanBoard({ weekOf, entries, recipes, onWeekOfChange, onAddE
               {recipes.length === 0 ? <p className="empty-note">No recipes yet — add one on the Recipes tab.</p> : null}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

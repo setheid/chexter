@@ -1,6 +1,6 @@
 ## Plan: PRD-Driven UX + Feature Upgrade
 
-Ship a PRD-aligned upgrade in sequenced phases: first correct the Home/Buckets task model (flagging, modal create flow, bucket-in-modal creation, archive-ready buckets), then add Meal Planning (recipes, weekly planning with day assignment, shopping list generation), and finally deliver deferred recurrence automation. This ordering minimizes schema churn risk, keeps UX wins visible early, and gives the coding agent explicit dependency boundaries.
+Ship a PRD-aligned upgrade in sequenced phases: first correct the Priorities/Buckets task model (prioritizing, modal create flow, bucket-in-modal creation, archive-ready buckets), then add Meal Planning (recipes, weekly planning with day assignment, shopping list generation), and finally deliver deferred recurrence automation. This ordering minimizes schema churn risk, keeps UX wins visible early, and gives the coding agent explicit dependency boundaries.
 
 **Steps**
 1. Phase 0: Baseline and migration guardrails.
@@ -8,7 +8,7 @@ Define schema/versioning approach before feature work so existing todo records r
 Depends on: none.
 Can run parallel with step 2 prep.
 
-2. Phase 1: Core task model alignment for Home + Buckets.
+2. Phase 1: Core task model alignment for Priorities + Buckets.
 Add missing task/bucket fields from PRD to shared contracts and backend documents, then update read/write routes and frontend state mappings.
 Depends on 1.
 
@@ -20,12 +20,12 @@ Depends on 2.
 Add bucket type and archivedAt, default type=general, archivedAt=null; update create/list/update contracts.
 Depends on 2.
 
-5. Phase 2: Home view behavior fix.
-Change Home/Priorities query and rendering to show only flagged tasks ordered by priorityOrder; preserve completed items in-session and drop them on full reload (confirmed decision).
+5. Phase 2: Priorities view behavior fix.
+Change Priorities query and rendering to show only prioritized (`isFlagged`) tasks ordered by priorityOrder; preserve completed items in-session and drop them on full reload (confirmed decision).
 Depends on 3.
 
-6. Phase 2 details: Inline flag UX in Buckets.
-Add flag/unflag control on bucket task rows/cards and optimistic mutation flow.
+6. Phase 2 details: Inline prioritize UX in Buckets.
+Add prioritize/unprioritize control on bucket task rows/cards and optimistic mutation flow.
 Depends on 5.
 Can run parallel with step 7.
 
@@ -56,7 +56,7 @@ Implement completion hook: when completing a task with recurrence rule, create n
 Depends on 3 and completion-flow stability from phase 2.
 
 13. Phase 5: QA, hardening, and rollout.
-Add tests for new route contracts and core UX flows, execute end-to-end smoke checks across auth, bucket workflows, Home behavior, meal planning generation, and recurrence generation.
+Add tests for new route contracts and core UX flows, execute end-to-end smoke checks across auth, bucket workflows, Priorities behavior, meal planning generation, and recurrence generation.
 Depends on all prior phases.
 
 **Relevant files**
@@ -66,17 +66,17 @@ Depends on all prior phases.
 - /Users/sethmoore/Code/todo-app/packages/shared/src/recipes.ts — new Recipe/Ingredient schemas and API payloads.
 - /Users/sethmoore/Code/todo-app/packages/shared/src/meal-plans.ts — new MealPlanEntry schemas and generation request/response contracts.
 - /Users/sethmoore/Code/todo-app/apps/backend/src/db/collections.ts — extend TodoDocument/BucketDocument and register recipe/meal plan collections.
-- /Users/sethmoore/Code/todo-app/apps/backend/src/modules/todos/routes.ts — add flag filtering, notes/source/recurrence updates, delete route, recurrence completion hook integration.
+- /Users/sethmoore/Code/todo-app/apps/backend/src/modules/todos/routes.ts — add prioritized-task filtering, notes/source/recurrence updates, delete route, recurrence completion hook integration.
 - /Users/sethmoore/Code/todo-app/apps/backend/src/modules/buckets/routes.ts — archive/unarchive operations and type handling.
 - /Users/sethmoore/Code/todo-app/apps/backend/src/modules/recipes/routes.ts — new recipe CRUD module.
 - /Users/sethmoore/Code/todo-app/apps/backend/src/modules/meal-plans/routes.ts — new weekly plan + generate shopping list module.
 - /Users/sethmoore/Code/todo-app/apps/backend/src/modules/meal-plans/service.ts — ingredient scaling/merge/grocery-task creation logic.
 - /Users/sethmoore/Code/todo-app/apps/backend/src/app.ts — register new modules.
 - /Users/sethmoore/Code/todo-app/apps/frontend/src/App.tsx — route/view orchestration, modal state, meal-planning navigation, mutation handlers.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/lib/api.ts — typed client additions for flags, archive, recipes, meal plans, generation endpoint.
+- /Users/sethmoore/Code/todo-app/apps/frontend/src/lib/api.ts — typed client additions for prioritizing, archive, recipes, meal plans, generation endpoint.
 - /Users/sethmoore/Code/todo-app/apps/frontend/src/components/TodoComposer.tsx — remove capture quickly usage path or replace with modal trigger shell.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/BucketsBoard.tsx — inline flag/edit/delete actions and updated task rendering.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/PrioritiesBoard.tsx — flagged-only Home rendering and reorder behavior.
+- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/BucketsBoard.tsx — inline prioritize/edit/delete actions and updated task rendering.
+- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/PrioritiesBoard.tsx — prioritized-only Priorities rendering and reorder behavior.
 - /Users/sethmoore/Code/todo-app/apps/frontend/src/components/RecipeLibrary.tsx — new recipe CRUD UI.
 - /Users/sethmoore/Code/todo-app/apps/frontend/src/components/MealPlanBoard.tsx — new day-assignment weekly planner.
 - /Users/sethmoore/Code/todo-app/apps/frontend/src/components/ShoppingPreview.tsx — pending generated list review prior to commit.
@@ -87,10 +87,10 @@ Depends on all prior phases.
 Run workspace typecheck and ensure frontend/backend compile against updated shared schemas.
 
 2. Task model regression checks.
-Create, edit, flag/unflag, reorder flagged tasks, complete tasks, delete tasks, and refresh to verify expected persistence and Home filtering.
+Create, edit, prioritize/unprioritize, reorder prioritized tasks, complete tasks, delete tasks, and refresh to verify expected persistence and Priorities filtering.
 
-3. Home completed visibility behavior.
-Complete flagged task on Home; verify strikethrough remains during session and item disappears after reload.
+3. Priorities completed visibility behavior.
+Complete prioritized task on Priorities; verify strikethrough remains during session and item disappears after reload.
 
 4. Modal create flow checks.
 Open New to-do modal from primary entry point; create new bucket inline; save task into new bucket; verify both entities and selection state.
@@ -108,12 +108,12 @@ Validate scaling math for parseable storeQuantity, round-up for non-parseable qu
 Complete recurring task and verify new next-occurrence row is created with advanced dueDate while completed instance remains in history.
 
 9. End-to-end smoke.
-Authenticate, create bucket/task via modal, flag/reorder on Home, run meal-plan generation, then refresh and verify all persisted outcomes.
+Authenticate, create bucket/task via modal, prioritize/reorder on Priorities, run meal-plan generation, then refresh and verify all persisted outcomes.
 
 **Decisions**
-- Included scope: Home/Buckets UX corrections, modal new-to-do with inline bucket creation, meal planning with day assignment in v1, shopping-list generation, archive support, and deferred recurrence automation in a follow-up phase.
+- Included scope: Priorities/Buckets UX corrections, modal new-to-do with inline bucket creation, meal planning with day assignment in v1, shopping-list generation, archive support, and deferred recurrence automation in a follow-up phase.
 - Explicitly deferred from first wave: recurrence auto-generation implementation (planned after meal planning delivery).
-- Home completed-item behavior: keep visible in-session, remove on next load.
+- Priorities completed-item behavior: keep visible in-session, remove on next load.
 - Meal planning structure: day-assignment supported in v1 rather than flat list-only.
 
 **Further Considerations**

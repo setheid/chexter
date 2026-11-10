@@ -1,8 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Bucket, MealPlanEntry, Recipe, Todo } from "@todo-app/shared";
+import type { Bucket, MealPlanEntry, Recipe } from "@todo-app/shared";
 
 import { ShoppingListPanel } from "../src/components/ShoppingListPanel";
 
@@ -50,51 +50,30 @@ function makeBucket(overrides: Partial<Bucket> = {}): Bucket {
   };
 }
 
-function makeTodo(overrides: Partial<Todo> = {}): Todo {
-  return {
-    id: "t1",
-    title: "Chicken thighs",
-    notes: "3 lbs · Kroger",
-    bucketId: "b1",
-    status: "active",
-    isFlagged: false,
-    source: "mealPlan",
-    dueDate: null,
-    priorityOrder: 0,
-    completedAt: null,
-    createdAt: "2026-06-01T00:00:00.000Z",
-    updatedAt: "2026-06-01T00:00:00.000Z",
-    ...overrides,
-  };
-}
-
 function renderPanel(overrides: Partial<React.ComponentProps<typeof ShoppingListPanel>> = {}) {
   const onToggleInclude = vi.fn().mockResolvedValue(undefined);
   const onGenerate = vi.fn().mockResolvedValue(undefined);
-  const onToggleGroceryDone = vi.fn().mockResolvedValue(undefined);
-  const onClearGroceries = vi.fn().mockResolvedValue(undefined);
+  const onNavigateToGroceries = vi.fn();
   render(
     <ShoppingListPanel
       weekOf="2026-06-29"
       entries={[makeEntry()]}
       recipes={[makeRecipe()]}
       buckets={[]}
-      todos={[]}
       onToggleInclude={onToggleInclude}
       onGenerate={onGenerate}
-      onToggleGroceryDone={onToggleGroceryDone}
-      onClearGroceries={onClearGroceries}
+      onNavigateToGroceries={onNavigateToGroceries}
       {...overrides}
     />,
   );
-  return { onToggleInclude, onGenerate, onToggleGroceryDone, onClearGroceries };
+  return { onToggleInclude, onGenerate, onNavigateToGroceries };
 }
 
 describe("ShoppingListPanel pending preview", () => {
   it("scales and shows the pending line for an included meal", () => {
     renderPanel();
     // 6 planned / 4 base = 1.5x -> "2 lbs" becomes "3 lbs".
-    expect(screen.getByText("3 lbs · Kroger")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("3 lbs · Kroger")).toBeInTheDocument();
   });
 
   it("removes a meal from the pending preview immediately on toggle, without a network call", async () => {
@@ -108,7 +87,7 @@ describe("ShoppingListPanel pending preview", () => {
 
   it("excludes a meal already marked include=false from the pending preview", () => {
     renderPanel({ entries: [makeEntry({ include: false })] });
-    expect(screen.queryByText("3 lbs · Kroger")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("3 lbs · Kroger")).not.toBeInTheDocument();
     expect(screen.getByText("Nothing selected.")).toBeInTheDocument();
   });
 
@@ -117,43 +96,55 @@ describe("ShoppingListPanel pending preview", () => {
     expect(screen.getByRole("button", { name: "Generate shopping list →" })).toBeDisabled();
   });
 
-  it("triggers generation when Generate is clicked", async () => {
+  it("triggers generation with no exclusions or overrides when Generate is clicked as-is", async () => {
     const user = userEvent.setup();
     const { onGenerate } = renderPanel();
 
     await user.click(screen.getByRole("button", { name: "Generate shopping list →" }));
-    expect(onGenerate).toHaveBeenCalledTimes(1);
+    expect(onGenerate).toHaveBeenCalledWith({ excludedIngredientNames: [], ingredientQuantityOverrides: {} });
+  });
+
+  it("ignoring a pending line excludes it from the generate call", async () => {
+    const user = userEvent.setup();
+    const { onGenerate } = renderPanel();
+
+    await user.click(screen.getByRole("checkbox", { name: "Include Chicken thighs" }));
+    await user.click(screen.getByRole("button", { name: "Generate shopping list →" }));
+
+    expect(onGenerate).toHaveBeenCalledWith({
+      excludedIngredientNames: ["chicken thighs"],
+      ingredientQuantityOverrides: {},
+    });
+  });
+
+  it("editing a pending line's amount sends it as an override on generate", async () => {
+    const user = userEvent.setup();
+    const { onGenerate } = renderPanel();
+
+    await user.type(screen.getByLabelText("Amount for Chicken thighs"), "5 lbs");
+    await user.click(screen.getByRole("button", { name: "Generate shopping list →" }));
+
+    expect(onGenerate).toHaveBeenCalledWith({
+      excludedIngredientNames: [],
+      ingredientQuantityOverrides: { "chicken thighs": "5 lbs" },
+    });
   });
 });
 
-describe("ShoppingListPanel groceries bucket", () => {
-  it("shows only mealPlan-sourced todos from the Groceries bucket", () => {
-    renderPanel({
-      entries: [],
-      buckets: [makeBucket()],
-      todos: [makeTodo(), makeTodo({ id: "t2", title: "Manual todo", source: "manual" })],
-    });
-
-    const groceriesList = document.querySelector(".groceries-head")?.parentElement as HTMLElement;
-    expect(within(groceriesList).getByText("Chicken thighs")).toBeInTheDocument();
-    expect(within(groceriesList).queryByText("Manual todo")).not.toBeInTheDocument();
+describe("ShoppingListPanel Groceries List link", () => {
+  it("does not show a link before a Groceries bucket exists", () => {
+    renderPanel({ buckets: [] });
+    expect(screen.queryByRole("button", { name: "Go to Groceries List →" })).not.toBeInTheDocument();
   });
 
-  it("toggles a grocery item done", async () => {
+  it("shows a link to the Groceries list once the bucket exists, and navigates on click", async () => {
     const user = userEvent.setup();
-    const { onToggleGroceryDone } = renderPanel({ entries: [], buckets: [makeBucket()], todos: [makeTodo()] });
+    const bucket = makeBucket();
+    const { onNavigateToGroceries } = renderPanel({ buckets: [bucket] });
 
-    const row = screen.getByText("Chicken thighs").closest(".groceries-row") as HTMLElement;
-    await user.click(within(row).getByText("", { selector: ".check-box" }));
-    expect(onToggleGroceryDone).toHaveBeenCalledWith(makeTodo());
-  });
+    const link = screen.getByRole("button", { name: "Go to Groceries List →" });
+    await user.click(link);
 
-  it("clears all grocery items", async () => {
-    const user = userEvent.setup();
-    const todo = makeTodo();
-    const { onClearGroceries } = renderPanel({ buckets: [makeBucket()], todos: [todo] });
-
-    await user.click(screen.getByRole("button", { name: "Clear" }));
-    expect(onClearGroceries).toHaveBeenCalledWith([todo]);
+    expect(onNavigateToGroceries).toHaveBeenCalledWith(bucket);
   });
 });

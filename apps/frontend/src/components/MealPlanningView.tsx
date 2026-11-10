@@ -3,11 +3,11 @@ import { useState } from "react";
 import type {
   Bucket,
   CreateRecipeRequest,
+  GenerateShoppingListRequest,
   MealPlanDay,
   MealPlanEntry,
   MealSlot,
   Recipe,
-  Todo,
   UpdateRecipeRequest,
 } from "@todo-app/shared";
 
@@ -20,7 +20,6 @@ type MealPlanningViewProps = {
   entries: MealPlanEntry[];
   recipes: Recipe[];
   buckets: Bucket[];
-  todos: Todo[];
   onWeekOfChange: (value: string) => void;
   onCreateRecipe: (input: CreateRecipeRequest) => Promise<void>;
   onUpdateRecipe: (recipeId: string, input: UpdateRecipeRequest) => Promise<void>;
@@ -28,9 +27,8 @@ type MealPlanningViewProps = {
   onAddEntry: (input: { recipeId: string; dayOfWeek: MealPlanDay; slot: MealSlot; servingsPlanned: number }) => Promise<void>;
   onUpdateEntry: (entryId: string, input: { servingsPlanned?: number; include?: boolean }) => Promise<void>;
   onDeleteEntry: (entryId: string) => Promise<void>;
-  onGenerate: () => Promise<void>;
-  onToggleGroceryDone: (todo: Todo) => Promise<void>;
-  onClearGroceries: (todos: Todo[]) => Promise<void>;
+  onGenerate: (overrides: Omit<GenerateShoppingListRequest, "weekOf">) => Promise<void>;
+  onNavigateToGroceries: (bucket: Bucket) => void;
 };
 
 type Tab = "recipes" | "week" | "list";
@@ -40,7 +38,6 @@ export function MealPlanningView({
   entries,
   recipes,
   buckets,
-  todos,
   onWeekOfChange,
   onCreateRecipe,
   onUpdateRecipe,
@@ -49,8 +46,7 @@ export function MealPlanningView({
   onUpdateEntry,
   onDeleteEntry,
   onGenerate,
-  onToggleGroceryDone,
-  onClearGroceries,
+  onNavigateToGroceries,
 }: MealPlanningViewProps) {
   const [tab, setTab] = useState<Tab>("recipes");
 
@@ -90,11 +86,9 @@ export function MealPlanningView({
           entries={entries}
           recipes={recipes}
           buckets={buckets}
-          todos={todos}
           onToggleInclude={(entryId, include) => onUpdateEntry(entryId, { include })}
           onGenerate={onGenerate}
-          onToggleGroceryDone={onToggleGroceryDone}
-          onClearGroceries={onClearGroceries}
+          onNavigateToGroceries={onNavigateToGroceries}
         />
       ) : null}
     </section>

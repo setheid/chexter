@@ -182,4 +182,32 @@ describe("aggregateShoppingList", () => {
     ]);
     expect(lines[0].display).toBe("1.67 lbs");
   });
+
+  it("caps a bulk pantry staple at the largest single-recipe request instead of summing", () => {
+    const lines = aggregateShoppingList([
+      { factor: 1, ingredients: [{ ...line("Chili powder", null, "1 jar"), bulk: true }] },
+      { factor: 1, ingredients: [{ ...line("chili powder", null, "1 jar"), bulk: true }] },
+      { factor: 1, ingredients: [{ ...line("Chili Powder", null, "1 jar"), bulk: true }] },
+    ]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].display).toBe("1 jar");
+  });
+
+  it("still bumps a bulk ingredient up when a single recipe needs more than one package", () => {
+    const lines = aggregateShoppingList([
+      { factor: 1, ingredients: [{ ...line("Olive oil", null, "1 bottle"), bulk: true }] },
+      { factor: 2, ingredients: [{ ...line("Olive oil", null, "1 bottle"), bulk: true }] },
+    ]);
+    expect(lines[0].display).toBe("2 bottle");
+  });
+
+  it("sums non-bulk ingredients as before even when other lines are bulk", () => {
+    const lines = aggregateShoppingList([
+      { factor: 1, ingredients: [{ ...line("Flour", null, "1 lbs") }, { ...line("Salt", null, "1 jar"), bulk: true }] },
+      { factor: 1, ingredients: [{ ...line("Flour", null, "1 lbs") }, { ...line("Salt", null, "1 jar"), bulk: true }] },
+    ]);
+    const byName = Object.fromEntries(lines.map((entry) => [entry.normalizedName, entry]));
+    expect(byName.flour.display).toBe("2 lbs");
+    expect(byName.salt.display).toBe("1 jar");
+  });
 });

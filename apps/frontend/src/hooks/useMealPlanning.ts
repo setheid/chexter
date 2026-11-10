@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import type {
   CreateRecipeRequest,
+  GenerateShoppingListRequest,
   MealPlanDay,
   MealPlanEntry,
   MealSlot,
@@ -107,9 +108,9 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
     }
   }
 
-  async function generateShoppingList(): Promise<void> {
+  async function generateShoppingList(overrides: Omit<GenerateShoppingListRequest, "weekOf"> = {}): Promise<void> {
     try {
-      await api.generateShoppingList({ weekOf: new Date(weekOf).toISOString() });
+      await api.generateShoppingList({ weekOf: new Date(weekOf).toISOString(), ...overrides });
       await onGroceriesChanged();
     } catch (error) {
       onError(toErrorMessage(error, "Unable to generate the shopping list"));

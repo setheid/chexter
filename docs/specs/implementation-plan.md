@@ -1,6 +1,6 @@
 ## Plan: Todo App Monorepo Buildout
 
-Build a pnpm workspace monorepo with three first-class packages: a React frontend, a Node.js + TypeScript backend, and a shared Zod contract package. Recreate the prototype closely for v1, use MongoDB for persistence, and implement simple auth as a backend-validated shared-secret login flow triggered by the `?pass=0219planner` query parameter. For v1, prefer a signed, httpOnly cookie session over JWT because there is no user identity model, token delegation, or third-party API boundary that benefits from JWT complexity.
+Build a pnpm workspace monorepo with three first-class packages: a React frontend, a Node.js + TypeScript backend, and a shared Zod contract package. Recreate the prototype closely for v1, use MongoDB for persistence, and implement simple auth as a backend-validated shared-secret login flow triggered by the `?pass=<secret>` query parameter. For v1, prefer a signed, httpOnly cookie session over JWT because there is no user identity model, token delegation, or third-party API boundary that benefits from JWT complexity.
 
 **Steps**
 1. Phase 1: Establish the monorepo foundation. Convert the current root package into a workspace root, add a workspace manifest, add a shared base TypeScript configuration, define root scripts for dev, build, lint, typecheck, and test, and preserve the existing prototype folder as source reference rather than runtime code.
@@ -49,7 +49,7 @@ Build a pnpm workspace monorepo with three first-class packages: a React fronten
 **Verification**
 1. Verify workspace bootstrapping by installing from the root and confirming root scripts run all packages successfully.
 2. Verify backend startup against a real MongoDB instance or local container and confirm indexes are created without runtime schema errors.
-3. Verify auth end-to-end: load the frontend with `?pass=0219planner`, confirm one backend exchange occurs, the cookie is set, the URL is cleaned, and subsequent refreshes hydrate from `GET /auth/session` without reusing the query param.
+3. Verify auth end-to-end: load the frontend with `?pass=<secret>`, confirm one backend exchange occurs, the cookie is set, the URL is cleaned, and subsequent refreshes hydrate from `GET /auth/session` without reusing the query param.
 4. Verify failed auth behavior: wrong passphrase does not set a cookie, returns a typed error shape, and repeated attempts are rate limited.
 5. Verify credentialed cross-origin requests work in local development and in the intended deployment model with HTTPS and correct cookie attributes.
 6. Verify todo lifecycle: create bucket, create todo, reorder in priorities, toggle completion, reload, and confirm data persistence plus correct grouping in Buckets and Due Date views.

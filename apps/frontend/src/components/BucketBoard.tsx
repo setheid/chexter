@@ -1,0 +1,58 @@
+import type { Bucket, Todo } from "@todo-app/shared";
+
+import { formatDueLabel } from "../lib/format";
+
+type BucketBoardProps = {
+  bucket: Bucket;
+  todos: Todo[];
+  onToggleComplete: (todo: Todo) => Promise<void>;
+  onToggleFlag: (todo: Todo) => Promise<void>;
+  onDeleteTodo: (todo: Todo) => Promise<void>;
+  onDeleteBucket: (bucket: Bucket) => void;
+};
+
+export function BucketBoard({ bucket, todos, onToggleComplete, onToggleFlag, onDeleteTodo, onDeleteBucket }: BucketBoardProps) {
+  return (
+    <section className="board single-column">
+      <div className="column-header">
+        <div className="bucket-header-main">
+          <span className="bucket-pill" style={{ backgroundColor: bucket.color }}>
+            {bucket.name}
+          </span>
+          <strong>{todos.length}</strong>
+        </div>
+        <div className="bucket-action-row">
+          <button type="button" className="ghost-button bucket-action-button" onClick={() => onDeleteBucket(bucket)}>
+            Delete bucket
+          </button>
+        </div>
+      </div>
+      <div className="column-stack">
+        {todos.map((todo) => (
+          <article key={todo.id} className={todo.status === "completed" ? "todo-card compact completed" : "todo-card compact"}>
+            <label className="todo-title-row">
+              <input type="checkbox" checked={todo.status === "completed"} onChange={() => void onToggleComplete(todo)} />
+              <span>{todo.title}</span>
+            </label>
+            {todo.notes ? <p className="todo-notes">{todo.notes}</p> : null}
+            <div className="todo-footer-row">
+              <div className="todo-meta">
+                <span>{formatDueLabel(todo.dueDate)}</span>
+                {todo.source === "mealPlan" ? <span className="meta-chip">From meal plan</span> : null}
+              </div>
+              <div className="todo-action-row">
+                <button type="button" className={todo.isFlagged ? "flag-button active" : "flag-button"} onClick={() => void onToggleFlag(todo)}>
+                  {todo.isFlagged ? "Unprioritize" : "Prioritize"}
+                </button>
+                <button type="button" className="ghost-button todo-delete-button" onClick={() => void onDeleteTodo(todo)}>
+                  Delete
+                </button>
+              </div>
+            </div>
+          </article>
+        ))}
+        {todos.length === 0 ? <p className="empty-note">No to-dos in this bucket yet.</p> : null}
+      </div>
+    </section>
+  );
+}

@@ -15,6 +15,7 @@ function buildIngredients(recipeId: string, ingredients: IngredientInput[]): Ing
     quantity: ingredient.quantity,
     bestStore: ingredient.bestStore,
     storeQuantity: ingredient.storeQuantity,
+    bulk: ingredient.bulk ?? false,
   }));
 }
 

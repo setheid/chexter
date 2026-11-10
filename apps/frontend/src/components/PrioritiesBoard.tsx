@@ -20,7 +20,7 @@ export function PrioritiesBoard({
   if (!flaggedTodos.length) {
     return (
       <section className="board single-column">
-        <p className="priority-hint">Flag tasks from Buckets to build your Home list.</p>
+        <p className="priority-hint">Prioritize tasks from Buckets to build your Priorities list.</p>
       </section>
     );
   }

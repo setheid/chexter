@@ -5,7 +5,7 @@
 A web app that goes beyond a simple to-do list to handle any checklist-shaped activity: household and work tasks, travel packing lists, shopping lists, and meal planning that generates a shopping list from selected recipes.
  
 Three core surfaces:
-- **Home** — flagged priority items, manually reorderable.
+- **Priorities** — prioritized items, manually reorderable.
 - **Buckets** — all tasks grouped by an arbitrary, user-created bucket (e.g. "Hardware store", "Camping trip packing").
 - **Meal Planning** — a recipe library and weekly meal plan that auto-generates a shopping list.
 
@@ -34,8 +34,8 @@ type Task = {
   title: string;
   notes: string | null;
   isComplete: boolean;
-  isFlagged: boolean;       // drives Home screen visibility
-  priorityOrder: number;    // manual drag-and-drop order among flagged tasks
+  isFlagged: boolean;       // drives Priorities screen visibility
+  priorityOrder: number;    // manual drag-and-drop order among prioritized tasks
   dueDate: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -73,24 +73,24 @@ type MealPlanEntry = {
 ```
  
 Notes:
-- `Task.isFlagged` + `priorityOrder` together drive the Home screen. There's no cap on flagged tasks — the user can flag as many as they want; `priorityOrder` is only meaningful among flagged tasks and is set via drag-and-drop.
+- `Task.isFlagged` + `priorityOrder` together drive the Priorities screen. `isFlagged` is the stored field name; in the UI it is surfaced as "Prioritize" / "Unprioritize". There's no cap on prioritized tasks — the user can prioritize as many as they want; `priorityOrder` is only meaningful among prioritized tasks and is set via drag-and-drop.
 - Shopping-list items generated from meal planning are still just `Task` rows in a bucket (e.g. an auto-created or designated "Groceries" bucket), tagged with `source: "mealPlan"` so the UI can show a small "from meal plan" indicator and so regenerating the list can identify which items it owns.
 
 ## 3. Screens & Behavior
  
-### 3.1 Home Screen
+### 3.1 Priorities Screen
 - Shows all tasks where `isFlagged = true`, across all buckets, ordered by `priorityOrder`.
 - Drag-and-drop reordering updates `priorityOrder` for affected tasks (persist on drop, optimistic update in UI).
-- No display cap — list grows as long as the user keeps flagging things.
+- No display cap — list grows as long as the user keeps prioritizing things.
 - Completing a task here behaves the same as completing it in its bucket (`isComplete` + `completedAt` set); decide whether completed items disappear immediately or stay struck-through until the user dismisses them (recommend: stay visible for the session, then drop off on next load).
-- Each task shows which bucket it belongs to, since Home aggregates across buckets.
+- Each task shows which bucket it belongs to, since Priorities aggregates across buckets.
 
 ### 3.2 Bucket View
 - Lists all buckets as a navigable list/sidebar; selecting one shows its tasks.
 - Users can create new buckets on the fly (name + optional type).
-- Within a bucket: add task, mark complete, flag/unflag (toggles Home visibility), edit, delete.
+- Within a bucket: add task, mark complete, prioritize/unprioritize (toggles Priorities visibility), edit, delete.
 - Buckets can be archived rather than deleted outright, so completed trip/packing lists aren't lost.
-- Flag toggle is available inline here too, not just from Home — flagging shouldn't require navigating away from the bucket.
+- Prioritize toggle is available inline here too, not just from Priorities — prioritizing shouldn't require navigating away from the bucket.
 - **Recurring tasks**: a task with a `recurrence` rule acts as a template. When the current instance is completed, generate the next occurrence as a new `Task` item with the next `dueDate` calculated from the rule, copying `bucketId`, `title`, `isFlagged`, and `recurrence`. Keep completed past instances in history rather than mutating the same item, so completion history is preserved.
 
 ### 3.3 Meal Planning

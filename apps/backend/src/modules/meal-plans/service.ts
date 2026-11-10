@@ -3,6 +3,7 @@ import { ObjectId } from "mongodb";
 import {
   aggregateShoppingList,
   GROCERIES_BUCKET,
+  ingredientLine,
   type CreateMealPlanEntryRequest,
   type GenerateShoppingListResponse,
   type MealPlanEntry,
@@ -119,7 +120,11 @@ async function ensureGroceriesBucket() {
  * still true at the moment Generate is pressed feed the aggregation, and
  * nothing is written to the Groceries bucket until this runs.
  */
-export async function generateShoppingListForWeek(weekOfIso: string): Promise<GenerateShoppingListResponse> {
+export async function generateShoppingListForWeek(
+  weekOfIso: string,
+  excludedIngredientNames: string[] = [],
+  ingredientQuantityOverrides: Record<string, string> = {},
+): Promise<GenerateShoppingListResponse> {
   const weekOf = new Date(weekOfIso);
   const entries = await mealPlansCollection().find({ weekOf, include: true }).toArray();
   if (!entries.length) {
@@ -147,16 +152,35 @@ export async function generateShoppingListForWeek(weekOfIso: string): Promise<Ge
         name: ingredient.name,
         bestStore: ingredient.bestStore,
         storeQuantity: ingredient.storeQuantity,
+        bulk: ingredient.bulk,
       })),
     });
   }
 
-  const lines = aggregateShoppingList(sources);
+  const excludedSet = new Set(excludedIngredientNames);
+  const lines = aggregateShoppingList(sources)
+    .filter((line) => !excludedSet.has(line.normalizedName))
+    .map((line) => {
+      const override = ingredientQuantityOverrides[line.normalizedName]?.trim();
+      if (!override) {
+        return line;
+      }
+      return { ...line, display: override, detail: ingredientLine(override, line.bestStore) };
+    });
 
   const groceriesBucket = await ensureGroceriesBucket();
   const bucketId = groceriesBucket._id!;
   const existingMealTasks = await todosCollection().find({ bucketId, source: "mealPlan", status: "active" }).toArray();
   const existingByName = new Map(existingMealTasks.map((todo) => [todo.title.trim().toLowerCase(), todo]));
+
+  // An ingredient ignored this round should disappear from the bucket, not
+  // just be skipped — otherwise a task generated before it was ignored lingers.
+  const excludedExistingIds = existingMealTasks
+    .filter((todo) => excludedSet.has(todo.title.trim().toLowerCase()))
+    .map((todo) => todo._id!);
+  if (excludedExistingIds.length) {
+    await todosCollection().deleteMany({ _id: { $in: excludedExistingIds } });
+  }
 
   let nextPriority = await todosCollection().countDocuments();
   const now = new Date();
