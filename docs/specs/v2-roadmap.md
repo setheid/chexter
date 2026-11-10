@@ -1,0 +1,601 @@
+# V2 Roadmap — Polished, Invite-Only, Kroger-Smart
+
+**Status:** proposed, revised 2026-11-10 after review. Sequences and extends the existing
+[Kroger Cart Builder spec](agent-shopping-spec.md) and [Weekly Savers plan](deals-meal-ideas-plan.md), picks up the
+deferred items from the [enhancement plan](enhancement-plan.md) (recurrence, e2e smoke), and is paired with the
+[Kroger API deep dive](kroger-api-deep-dive.md).
+
+## Goals
+
+1. Invite-only multi-user accounts with one-time signup links.
+2. WCAG 2.2 AA accessibility.
+3. Installable PWA, polished on mobile and desktop.
+4. Claude-suggested recipes driven by Kroger sale prices, ranked by the user's own purchase history and
+   preferences — improving with feedback.
+5. One button after weekly meal planning that loads a Kroger cart (no checkout).
+6. Personalization: recurring tasks, purchase-history tracking, food likes, quality tier, dietary rules at the
+   product level.
+7. Strong test coverage: unit + Playwright e2e, with accessibility checks in CI.
+
+## Decisions (resolved in review)
+
+- **Separate accounts.** Each user is a private tenant who shops for their own household. No shared data model.
+- **Password signup** (argon2id-hashed) via the invite link; passkeys are a possible later add. No email
+  infrastructure required for v1 — invite links are copy-paste.
+- **Preferences are soft, applied at the product level.** Recipes are never blocked by preferences. Purchase
+  history makes familiar items the *top picks*; any ingredient that fits a recipe is eligible, just ranked lower
+  and labeled "new for you". Dietary rules like gluten-free attach to **product types**, not people or recipes:
+  "pasta → always gluten-free" coexists with regular cereal in the same cart, because one household member is GF
+  but others aren't. Quality preferences ("prefers organic") apply the same way, at ingredient → product
+  resolution time.
+- **Hosting: Vercel (frontend) + Railway (backend).** The user already runs another project on them and will shut
+  that one down and move here. Railway runs a persistent Node process, which suits the in-process jobs loop (no
+  serverless time limits). **Domain: `example.com`, with the app and API on two subdomains of it** (same-site, so
+  the session cookie works; the Vercel-proxy option was not chosen). The consequences for cookies, CORS, OAuth
+  redirects and Mongo are in [Deployment topology](#deployment-topology).
+- **Purchase history is tracked in the app.** Kroger's public API exposes no order history (see the
+  [deep dive](kroger-api-deep-dive.md)), so the app keeps its own ledger, fed by cart-run sends, completed grocery
+  tasks, and manual entries.
+
+## Preference model (the core design)
+
+Three layers, weakest claim to strongest, all user-visible and editable:
+
+1. **Learned weights** (ingredients, cuisines, proteins, recipes) — move suggestion *ranking* only. Fed by saves,
+   cooks, dismissals-with-reason, and the purchase ledger. Recency-decayed so tastes drift.
+2. **Product-type rules** — applied when an ingredient resolves to a product:
+   `{ productType: "pasta", require: ["glutenFree"] }`, `{ productType: "cheese", avoidBrands: ["Kraft"] }`,
+   `{ productType: "*", qualityTier: "organic" }`. Three strengths: **always** (auto-applied, e.g. GF pasta),
+   **prefer** (rank boost), **avoid** (never auto-picked, still selectable in cart review). Per-type overrides
+   beat the global default.
+3. **Purchase history** — the strongest "what you actually buy" signal; see the ledger below. Drives top picks in
+   deal matching, recipe anchoring, and default product selection (brand memory).
+
+Nothing in this model rejects a recipe. A recipe that calls for cheese is fine; "no Kraft" means Kraft never gets
+auto-selected when the cheese line becomes a product. The LLM's drafts are *ranked and resolved* through these
+layers, and the cart review screen can always override any of it.
+
+---
+
+## Phase 1 — Accounts and invite-only signup
+
+The foundational change: replace the shared passcode with real users.
+
+### Data model
+
+- `users`: `_id`, `email`, `displayName`, `passwordHash` (argon2id), `role: "admin" | "member"`,
+  `status: "pending" | "active"` (login rejects `pending`), `createdAt`, `invitedBy`.
+- `invites`: `_id`, `tokenHash` (SHA-256 of a 256-bit random base64url token; raw token appears only in the link),
+  `createdBy`, `createdAt`, `expiresAt` (default 7 days), `reservedBy`, `reservedUntil`, `usedAt`, `usedByUserId`,
+  `revokedAt`. Single use is enforced by an atomic **reserve → create pending user → finalize → activate**
+  sequence with roll-forward/roll-back recovery, so an interrupted signup can neither leave a usable account
+  without a spent invite nor spend an invite without an account (details in
+  [phase-1-tasks.md](phase-1-tasks.md), T4/T5). The token that loses a race gets a clear "already used" screen.
+- `sessions` gain `userId`. All domain collections (`todos`, `buckets`, `recipes`, `mealPlans`, and everything added
+  later) gain `userId` + compound indexes; every service function takes the session's `userId`.
+
+### Flows
+
+- **Invite:** admin screen → "Create invite" → copyable link `https://app…/signup#invite=<token>`. The token is in the URL **fragment**, which browsers never
+  send to any server, so it stays out of static-host and API request logs. List pending /
+  used / expired; revoke button. Only admins create invites (v1: you are the only admin).
+- **Signup:** invite link → token read from the fragment and POSTed in a request body (never a query string) →
+  name, email, password → reserve/create/finalize sequence → signed in.
+  Expired / used / revoked tokens get distinct, friendly error states.
+- **Login / logout / session bootstrap** as today but identity-bearing; rate-limited.
+- **Migration:** one-time script assigns all existing data to your admin account; the passcode path is deleted.
+
+### Tests
+
+Invite lifecycle (create, use, reuse-rejected, expiry, revoke, race), per-user data isolation (a helper that runs
+every list endpoint under two users and asserts zero crossover), login/signup rate limiting.
+
+**Done when:** you send a link, a friend signs up once, the link dies, and their data is fully separate from yours.
+
+**Task breakdown:** [phase-1-tasks.md](phase-1-tasks.md) (11 tasks, T1–T11, with dependencies and acceptance criteria).
+
+---
+
+## Phase 2 — Accessibility (WCAG 2.2 AA) + e2e harness
+
+Done second so every later feature lands inside the standards and the harness, not retrofitted.
+
+### Accessibility work items
+
+- **Audit pass** with axe DevTools + keyboard-only + VoiceOver walkthrough; findings logged as a checklist here.
+- **Landmarks & structure:** `main`/`nav`/`header`, one `h1` per view, logical heading order.
+- **Modals:** focus trap, focus return to trigger, `aria-modal`, Esc to close (portals exist; the trap likely
+  doesn't).
+- **Reordering:** drag-to-reorder needs a keyboard path — move up/down buttons or keyboard-sensor DnD, plus an
+  `aria-live` announcement ("Moved to position 3 of 7").
+- **Forms:** every input labeled, errors tied via `aria-describedby` and announced.
+- **Async feedback:** list generation, cart building, suggestion loading → `aria-live="polite"` status regions.
+- **Contrast & targets:** 4.5:1 text contrast, 24×24px minimum targets, visible focus rings.
+- **Motion:** respect `prefers-reduced-motion`. **Color independence:** bucket colors and sale badges get a
+  non-color cue.
+
+### Test harness
+
+- **Playwright** at the repo root: desktop Chromium + mobile WebKit projects; seeded test DB; API-login helper.
+- **`@axe-core/playwright`** scan on every view and modal, failing CI.
+- **CI:** GitHub Actions — typecheck, unit suites, e2e (Mongo service container), axe. Add real ESLint
+  (+ `eslint-plugin-jsx-a11y`) and Prettier, retiring the `lint = typecheck` alias.
+- First e2e specs: the enhancement plan's deferred smoke (signup-via-invite → create bucket/task → prioritize →
+  reorder → meal-plan → generate list → refresh → verify).
+
+**Done when:** axe is clean everywhere, the app is fully keyboard-drivable, and CI runs units + e2e on every PR.
+
+---
+
+## Phase 3 — PWA
+
+- `vite-plugin-pwa`: manifest (name, theme colors, maskable 192/512 icons), Workbox service worker — precached app
+  shell, navigation fallback, versioned with the build.
+- **Authenticated API caching must be per-user.** The API uses cookie auth on shared URLs (`/todos`, `/recipes`), and
+  a default Workbox cache is keyed by URL only, so after an account switch on a shared browser, user B could be
+  served user A's cached response when offline. Rules: (1) `NetworkFirst` runtime caching for API GETs uses a cache
+  named per user (`api-<userId>`; the service worker learns the id from the page via `postMessage` after
+  `GET /auth/session`, since it can't read the HttpOnly cookie); (2) on logout or any change of user, delete every
+  `api-*` cache; (3) never cache `/auth/*`, `/invites`, or any non-GET; (4) API responses send
+  `Cache-Control: private` and `Vary: Cookie`; (5) 24h expiry cap. Add an e2e test: user A browses, signs out,
+  user B signs in, goes offline, and sees none of A's data.
+- Offline v1: shell loads, last-fetched lists render read-only, mutations disabled behind a clear offline banner.
+  (Offline mutation queue is future work.)
+- Install affordances: `beforeinstallprompt` on Android/desktop; iOS "Add to Home Screen" hint; verify cookie auth
+  in iOS standalone mode; `apple-touch-icon` and theme meta.
+- Lighthouse PWA + performance pass; code-split the meal-planning view if it's the heavy chunk.
+- e2e: Playwright offline-mode test for shell + banner.
+
+**Done when:** installable on iPhone, Android, desktop; Lighthouse PWA checks pass; offline shows cached data.
+
+---
+
+## Phase 4 — Personalization foundation
+
+Everything the recipe engine will consume, built first so it has signal on day one.
+
+### 4.0 Item identity (decide first; everything below joins on it)
+
+`itemKey` and `productTypeKey` appear in the ledger, the preference rules, grocery tasks, deal matching, suggestions,
+and the cart builder, so they need one definition before any of those are built:
+
+- **`itemKey`** = the normalized ingredient a person would say: lowercase, singular, without quantity, packaging or
+  preparation words ("2 lbs boneless chicken thighs, diced" → `chicken thigh`). One shared `normalizeItem()` in
+  `packages/shared`, plus a small alias table for synonyms ("scallion" = "green onion"). Free-text grocery task
+  titles go through the same function.
+- **`productTypeKey`** = the coarser shelf category a rule attaches to (`pasta`, `cheese`, `cereal`). Derived from
+  `itemKey` through a curated map, falling back to the Kroger product's `categories` for unmapped items.
+- Where the deterministic function can't decide (new ingredient, odd phrasing), Claude proposes the key once and the
+  result is cached in an `itemAliases` collection, so the same text always maps to the same key afterward.
+- Tests: a fixture list of real ingredient lines from the seed recipes and real Kroger product titles from the saved
+  fixtures, asserting stable keys.
+
+Getting this wrong fragments the ledger ("chicken thighs" and "chicken thigh" counted separately), so it's the first
+task of this phase.
+
+### 4a. Recurring tasks (the enhancement plan's deferred Phase 4)
+
+- `recurrence: { freq: "daily" | "weekly" | "monthly", interval, byWeekday? }` on tasks.
+- Completing a recurring task creates the next occurrence with advanced `dueDate`; the completed instance stays in
+  history. Edit scope: "this one" vs "all future".
+- **Recurrence suggestion:** when the same normalized title is completed ~3 times at a regular cadence, offer
+  "Make this repeat weekly?" — always confirm, never auto-convert.
+
+### 4b. Purchase-history ledger ("things I buy")
+
+The app's own substitute for the order-history API Kroger doesn't offer. Two collections:
+
+```ts
+// purchaseEvents — one row per purchase OCCURRENCE (not per signal); the authoritative record, never auto-pruned
+{ userId, occurrenceKey, itemKey, upc?, brand?, description?, quantity?, at, updatedAt, projectedAt,
+  sources: ("cartRunSent" | "taskCompleted" | "manualAdd")[],   // every signal that confirmed this occurrence
+  strongestSource }
+
+// purchaseItems — one doc per user per normalized item; a DERIVED projection rebuilt from purchaseEvents
+{
+  userId,
+  itemKey,                 // normalized: "chicken thighs"
+  displayName,
+  productTypeKey,          // joins to product-type preference rules: "pasta"
+  totalPurchases,          // lifetime count — "bought 25 times"
+  monthly: [{ month: "2026-11", count }],  // rolling 24 buckets: recency decay + seasonality
+  lastPurchasedAt,         // "last bought a year ago"
+  computedAt,
+  firstPurchasedAt,
+  products: [{ upc, description, brand, count, lastAt }],  // brand memory lives here
+}
+```
+
+- **Sources, by signal strength:** a cart run sent to Kroger (strongest — those items were really bought, pending
+  the user checking out), a completed Groceries task, a manual "I bought this" add.
+- **One occurrence, however many signals (no double counting).** The same shopping trip can emit several signals:
+  a cart line is sent for a Groceries task, and the user later completes that task. Every signal carries an
+  `occurrenceKey` identifying the occurrence and is written with an **upsert** on the unique index
+  `(userId, occurrenceKey)`:
+  - key for a meal-plan grocery line: `week:<weekIso>:<itemKey>` (stable across list regeneration, which can
+    recreate task documents); key for any other task: `task:<taskId>`; manual add: `manual:<uuid>`.
+    Cart-run lines store the same key (copied from the task's `shopping` field, 4d) so they match their tasks.
+  - A first signal inserts the event; a later signal for the same key only **enriches** it: append to `sources`,
+    raise `strongestSource`, and fill `upc`, `brand`, `description`, `quantity` if they weren't known yet (a stronger
+    source's values win). It never creates a second event.
+  - **Signals can be withdrawn.** Un-completing a task removes `taskCompleted` from the event's `sources`; an event
+    left with no sources is deleted, and the item is rebuilt. Removing an entry on the Purchase history screen
+    deletes its events the same way. A sent cart can't be un-sent, so `cartRunSent` stays even if the user removed
+    the item in the Kroger app before checkout: the ledger records "sent to cart", which is a strong hint of a
+    purchase, not proof, and the history screen is where the user corrects it.
+- **`purchaseItems` is a derived, rebuildable projection, not a second source of truth.** Mongo can't atomically write
+  two collections here (and the in-memory test server has no transactions), so incrementing the aggregate next to the
+  event write would leave a permanently missing count after a crash. Instead the **events are authoritative** and the
+  aggregate is recomputed from them:
+  1. Write (upsert) the event; it carries `updatedAt` and `projectedAt: null`.
+  2. `rebuildItem(userId, itemKey)`: aggregate that item's events (count, month buckets, first/last, per-`upc`
+     counts) and `replaceOne` the `purchaseItems` doc with `computedAt: now`. It is **idempotent and
+     order-independent**: running it twice, or after any mix of inserts and enrichments, gives the same result.
+  3. Set the event's `projectedAt = now`.
+  - **Self-healing:** a startup/periodic sweep finds events where `projectedAt` is null or older than `updatedAt` and
+    runs step 2 for their items. A crash between any two steps just leaves an event the sweep repairs; double
+    processing is harmless because the rebuild is a pure function of the events.
+  - **Cost:** one user-and-item's events (tens to low hundreds of small docs); no scan of the whole ledger.
+  - **No TTL on events** (they're a few hundred tiny rows per user per year). Pruning would corrupt lifetime counts
+    ("bought 25 times"); the 24-month window applies to the derived monthly buckets only.
+  - **Brand/product attribution is order-independent for free:** per-`upc` counts are derived from each event's
+    `upc`, so a task completed *before* its cart was sent (event with no UPC) gets its UPC when the cart signal
+    enriches the event, and the next rebuild credits that product. Occurrence totals and monthly counts are
+    unchanged by enrichment because they count events, not signals.
+  - **Tests:** (a) send a cart then complete its tasks, and the reverse: `totalPurchases` is +1 per item and the
+    product count is credited in **both** orders; (b) the same item in two different weeks counts twice; (c) kill the
+    process between the event upsert and the rebuild (and between the rebuild and `projectedAt`), run the sweep, and
+    assert the aggregate equals a from-scratch recompute with no double counting.
+- **Derived values, computed on read (cheap, from the monthly buckets):**
+  - `last30Count` — current-month + prior-month pro-rated; keeps "what's current" fresh without a nightly job.
+  - `stapleScore` — exponentially recency-weighted frequency across the buckets. Top-N by score = the staples
+    list that deal matching and recipe anchoring use.
+  - `lapsed` — high lifetime count but no purchase in 6+ months: still shown ("you used to buy this"), heavily
+    down-weighted.
+- **Cold start:** onboarding checklist of common items to tick and brand-annotate, plus a free-text "paste your
+  last receipt" box that seeds events. From then on the ledger grows itself.
+- **UI:** a "Purchase history" screen — searchable list showing "Bought 25× · last 2 weeks ago · usually
+  Simple Truth brand", with edit/remove (the correction channel that keeps learning trustworthy).
+
+### 4c. Preference profile
+
+One `profiles` doc per user, edited on a "Your preferences" screen:
+
+```ts
+{
+  userId,
+  productTypeRules: [{ productTypeKey,                 // "pasta", or "*" for every type
+                       require?: string[],             // strength "always": auto-applied, e.g. ["glutenFree"]
+                       preferTags?: string[], preferBrands?: string[],   // strength "prefer": rank boost
+                       avoidTags?: string[], avoidBrands?: string[],     // strength "avoid": never auto-picked
+                       qualityTier?: "storeBrand" | "nameBrand" | "organic" }],  // overrides the default below
+  qualityTier: { default: "storeBrand" | "nameBrand" | "organic" },
+  likes: { ingredients: Weighted[], cuisines: Weighted[], proteins: Weighted[] },   // learned, decaying
+  dislikes: Weighted[],            // soft negative weights; "never show again" is an opt-in per item
+  servingsDefault, weeknightTimeBudgetMinutes,
+  krogerLocationId,
+}
+```
+
+Updated by: recipe saves/cooks, meal-plan history, suggestion feedback ("more like this" / "not for me" + reason),
+brand swaps during cart review (two swaps to the same brand → offer to save it as a prefer-rule), and the ledger.
+Everything the model believes about the user is visible on the screen in plain language with remove buttons.
+
+### 4d. Structured quantities on grocery tasks
+
+The cart-builder prerequisite (its slice 0): `generateShoppingListForWeek` writes
+`shopping: { ingredient, itemKey, weekIso, occurrenceKey, quantity: { numeric, unit }, fromRecipeIds }` alongside
+display text (`occurrenceKey` is what links cart-run lines and task completion to one ledger event; see 4b).
+Independently useful; Phases 6 and 7 both need it.
+
+**Done when:** recurring tasks regenerate correctly, the ledger visibly accumulates from completed grocery tasks,
+and the preferences screen round-trips product-type rules.
+
+---
+
+## Phase 5 — Kroger pricing foundation
+
+Phase 0 of the [Weekly Savers plan](deals-meal-ideas-plan.md), scoped per user. Grounded by the
+[deep dive](kroger-api-deep-dive.md), whose live probes already settled the API's shape and limits; its two open
+checklist items (loyalty-card prices, usage terms) finish inside this phase.
+
+- **Kroger developer app: done.** Registered with Products, Locations and Cart access, and every probe ran against
+  the production API (`api.kroger.com`), so no separate approval step is blocking. Still to read: the Acceptable Use
+  Policy (deep-dive checklist item 7), before price data is stored at scale.
+- **Store selection:** Locations API by zip; `krogerLocationId` saved on the profile.
+- **Price snapshots:** nightly job searches Products for each user's **seed terms** — top-N staples by
+  `stapleScore` ∪ ingredients across saved recipes ∪ a small exploration set — at their store. ~100–200 terms/user
+  fits comfortably in the reported 10k/day Products budget for a small user base (math in the deep dive). Cache
+  24h; skip users with no activity that week.
+- **Deal detection:** `price.promo` present (it is absent when nothing is on sale), lower than `price.regular`, and
+  the discount ≥ threshold. Store `expirationDate` with the snapshot, convert it to the store's timezone for any
+  displayed "sale ends" date, treat far-future values as "no stated end", and drop expired promos (deep dive). Deals ranked by
+  `stapleScore` of the matched item — *sale items on things you buy* float to the top; other deals remain visible
+  below, tagged "new for you".
+- **Loyalty-card check:** one week of manual spot-checks of API promo prices vs the Kroger app before any savings
+  figure is shown in UI (deep-dive checklist item).
+- **UI:** "This week at your Kroger" panel — your-staples deals first. Useful alone, and it exercises the full
+  pipeline before any LLM enters.
+
+**Done when:** a nightly snapshot exists for your store and the deals panel shows spot-check-verified prices with
+your staples ranked first.
+
+---
+
+## Phase 6 — Claude recipe suggestions
+
+Weekly (or on-demand) suggestions anchored on deals, ranked by your history, improving with feedback.
+
+### Pipeline
+
+1. **Assemble context** (deterministic, pre-LLM): this week's deals ranked by staple score (ingredient-level:
+   "chicken thighs $1.99/lb, 33% off"); profile summary (top likes/cuisines, product-type rules phrased as
+   preferences — "pasta should be gluten-free", "prefers organic produce"); recent meal-plan history (avoid
+   repeats); servings and time budget.
+2. **Generate:** Anthropic API (`claude-sonnet-5-5`), structured output via a tool schema:
+   `title, description, cuisine, totalTimeMinutes, servings, ingredients[{name, itemKey, quantity:{numeric,unit},
+   saleAnchor?}], steps[], tags[]`. N=5 drafts anchored on distinct deals.
+3. **Verify and price — deterministic, but corrective rather than rejecting:**
+   - Resolve each ingredient toward products through the preference layers (GF pasta substitutes in at this step,
+     organic variants chosen per quality tier). Note substitutions on the card ("made GF-friendly").
+   - Price via the snapshot; compute estimated cost and savings. A draft whose sale anchor doesn't actually price
+     as a deal goes back with the reason — max 2 revision rounds, then show what passed.
+   - A draft leaning on a heavily-avoided item isn't discarded — it's down-ranked and the card says why.
+4. **Rank:** savings × like-weight overlap × staple familiarity × novelty-vs-history. Mix: mostly close to home,
+   one stretch pick labeled as such.
+5. **Present cards:** "uses chicken thighs — 33% off", est. cost/serving, familiarity cue ("you buy 7 of 9
+   ingredients regularly"), actions **Save**, **Add to this week**, **More like this**, **Not for me** (reason
+   chips: ingredient / cuisine / too long / other).
+6. **Learn:** every action is a signal event feeding the Phase 4 weights; "Not for me: cilantro" offers the
+   opt-in "never suggest cilantro again".
+7. **Save:** a saved draft becomes a normal recipe. Today's recipes store ingredients as free-text `quantity` and
+   `storeQuantity` strings, so saving maps the draft's structured quantities into that shape (and keeps the
+   structured values and `itemKey` alongside, which 4d and the cart builder then use directly).
+
+### Infrastructure
+
+- Server-side Anthropic key; per-user token metering (`llmUsage` collection) with a monthly budget guard.
+- Suggestions cached per user per week; regenerate button with cooldown. Feature-flagged: no `ANTHROPIC_API_KEY`
+  → panel hidden, everything else works.
+- `suggestions` collection keeps drafts + validation results + feedback — doubling as the eval set for prompt
+  iteration.
+
+**Done when:** weekly cards cite real deals ranked by your actual buying history, product-type rules visibly shape
+ingredient resolution (GF pasta, organic produce), and two weeks of "not for me" shifts what appears.
+
+---
+
+## Phase 7 — Load my Kroger cart
+
+The [cart-builder spec](agent-shopping-spec.md) executes here, per user, triggered from meal planning.
+
+1. **Entry:** a planned week with a generated list shows **"Build Kroger cart"** → creates a `cartRuns` doc from
+   the week's Groceries tasks (structured quantities from 4d).
+2. **Matching:** ingredient → product via snapshot/live search at the user's store; unit and package-size math;
+   preference layers pick the default variant (brand memory from the ledger wins; then product-type rules; then
+   quality tier). "Avoid" items are never auto-picked but appear among swappable candidates. Confidence below
+   threshold → `needsReview`.
+3. **Review screen:** matched product, size, price, quantity per line; swap from stored candidates; "skip —
+   already have it"; running estimated total; needs-review grouped on top; fully keyboard operable.
+4. **Send:** Kroger OAuth (authorization-code + PKCE, `cart.basic:write`, per-user tokens encrypted at rest) →
+   `PUT /v1/cart/add` with `{ items: [{ upc, quantity }] }` (verified live: returns `204`, empty body) → success
+   screen with *our* estimated total and a deep link to the Kroger app/site. **No checkout, ever.**
+   - **No cart read-back exists** (`/cart` is 404; `/carts` needs an unavailable scope), so a 204 is the only
+     confirmation. A run is marked `sentToCart`, the success screen says "added N items, review in your Kroger
+     cart", and re-sending the same run warns that it will *add again*, not sync.
+   - **Token handling:** access tokens last 30 min; refresh tokens **rotate on every refresh** (confirmed live; see
+     the deep dive). Persist the new refresh token atomically and encrypted before using the new access token, and
+     serialize refreshes per user (a per-user lock; the `krogerTokens` write is the source of truth). If a refresh
+     fails, mark the Kroger link `needsRelink` and show a "Reconnect Kroger" button instead of failing the send.
+   - Send in chunks and record each chunk as `added`, `rejected`, or `unknown`, so a mid-run failure leaves a
+     precise "N of M added" state. **Never auto-retry an ambiguous failure** (timeout, 5xx, dropped connection): the
+     add may have gone through, and a retry would add those items twice. Only a definite rejection (4xx validation)
+     is safe to retry. An `unknown` chunk stops the run and tells the user which items to check in their Kroger cart,
+     with a manual "send these again" button.
+   - To verify before building the sender: how many items one call accepts, and what `quantity` means for items
+     sold by weight (`soldBy` other than `UNIT`, e.g. meat and produce).
+5. **After send:** each line upserts a purchase event keyed by its task's `occurrenceKey` with source
+   `cartRunSent` (this is how brand memory and staple scores compound). Because completion upserts the *same* key,
+   the "mark all done" action offered on the success screen, or completing tasks later, only enriches these events
+   and never counts the purchase twice (see 4b). Tasks stay open until shopped.
+
+Tests: matching/unit math as pure-function units; e2e against the fake Kroger adapter — happy path, needs-review
+flow, OAuth-declined, double-send warning, and a timeout mid-run (no auto-retry, run ends in "check your cart").
+
+**Done when:** finish planning Sunday night, tap one button, review the lines in under two minutes, and the cart
+is waiting in the Kroger app.
+
+---
+
+## Phase 8 — Hardening and polish
+
+- **Security:** rate limits on auth + invite endpoints; secrets and per-user OAuth tokens encrypted
+  (AES-256-GCM); CSRF review for cookie auth (the Origin check from Phase 1, T5, is the main defense; verify it covers every
+  state-changing route); dependency audit.
+- **Ops:** structured logging with request IDs, health checks (`/health` already exists; point Railway's health
+  check at it), error alerting, Mongo backups, and a documented deploy for the
+  [Vercel + Railway topology](#deployment-topology).
+- **Coverage pass:** coverage reporting in CI with ratchets; the live-smoke script for real Kroger/Anthropic kept
+  opt-in and out of CI.
+- **Polish sweep:** empty states, skeleton loaders, error toasts with retry, 404/expired-invite pages, app icons,
+  reduced-motion QA.
+
+---
+
+## Technical details
+
+### Stack (current, kept)
+
+pnpm workspaces · Fastify 5 + MongoDB 6 driver (no ODM) · React 19 + Vite 7 · Zod 4 contracts in
+`packages/shared` · vitest + mongodb-memory-server (backend) · vitest + Testing Library (frontend).
+
+### New backend modules
+
+```
+apps/backend/src/modules/
+  auth/         # (existing) signup, login, sessions; argon2id via `argon2`
+  invites/      # create/list/revoke, reserve/finalize/fence, signup reconcile
+  profile/      # preference doc + product-type rules
+  purchases/    # events + aggregates + derived scores
+  kroger/       # adapter, OAuth, snapshots, deals
+  suggestions/  # context assembly, Anthropic calls, verify/price/rank
+  cart-runs/    # build, match, review state, send
+apps/backend/src/jobs/   # lease-based worker loop (see Jobs)
+```
+
+### Key libraries to add
+
+| Concern | Choice |
+|---|---|
+| Password hashing | `argon2` (argon2id, library defaults) |
+| Rate limiting | `@fastify/rate-limit` (per-IP on login/signup/invite-consume) |
+| LLM | `@anthropic-ai/sdk`, model `claude-sonnet-5-5`, structured output via tool schema |
+| PWA | `vite-plugin-pwa` (Workbox `generateSW`) |
+| e2e | `@playwright/test` + `@axe-core/playwright` |
+| Lint | ESLint flat config + `eslint-plugin-jsx-a11y` + Prettier |
+| Token crypto | Node `crypto` AES-256-GCM, per-record IV, key from `TOKEN_ENC_KEY` |
+
+No queue/broker, no Redis, no ORM — scale doesn't warrant them.
+
+### External-service adapters (the testing seam)
+
+`KrogerClient` and `SuggestionModel` interfaces in `apps/backend/src/lib/adapters/`; real implementations wrap the
+HTTP APIs, fakes serve canned fixtures. Selected by env (`KROGER_MODE=real|fake`, `LLM_MODE=real|fake`). Unit
+tests hit pure functions; e2e runs fully offline on fakes; one opt-in live-smoke script exercises the real APIs.
+
+### Jobs (no new infra)
+
+A `jobs` collection + an interval loop in the backend process with lease-based locking
+(`findOneAndUpdate({ name, lockedUntil: { $lt: now } }, { $set: { lockedUntil: now+ttl } })`) so multiple backend
+instances never double-run. Jobs: nightly price snapshot, weekly suggestion generation, the signup reconcile sweep (Phase 1), and the purchase
+projection repair sweep (4b). Purchase events are never pruned.
+
+### New collections and indexes
+
+| Collection | Key indexes |
+|---|---|
+| `users` | `email` unique |
+| `invites` | `tokenHash` unique |
+| `sessions` | `token` unique, TTL on `expiresAt` |
+| `profiles` | `userId` unique |
+| `purchaseEvents` | `(userId, occurrenceKey)` unique; `(userId, itemKey, at)`; `(projectedAt)` for the repair sweep; no TTL |
+| `purchaseItems` | `(userId, itemKey)` unique |
+| `itemAliases` | `rawText` unique |
+| `priceSnapshots` | `(locationId, term, day)` unique, TTL 7 days |
+| `suggestions` | `(userId, weekIso)` |
+| `cartRuns` | `(userId, weekIso, status)` |
+| `krogerTokens` | `userId` unique (ciphertext fields) |
+| `llmUsage` | `(userId, month)` |
+| `jobs` | `name` unique |
+| existing domain collections | add `(userId, …)` compound prefixes |
+
+### Environment variables
+
+Existing: `MONGODB_URI`, `MONGODB_DB_NAME`, `FRONTEND_ORIGIN` (also used to build invite links), `COOKIE_SECRET`,
+`SESSION_TTL_DAYS`, `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET`, `KROGER_REDIRECT_URI`. New: `SIGNUP_ENABLED`
+(default false until Phase 1's isolation suite passes), `TOKEN_ENC_KEY`, `KROGER_MODE`, `ANTHROPIC_API_KEY`,
+`LLM_MODE`, `LLM_MONTHLY_TOKEN_BUDGET`. `AUTH_PASSCODE` is deleted in Phase 1. Env schema validated at boot (as
+today).
+
+### Deployment topology
+
+**Frontend on Vercel** (static Vite build; `VITE_API_URL` is baked in at build time, so set it in Vercel's env).
+**Backend on Railway** (the Fastify process, with `PORT` provided by Railway; production env vars set in Railway,
+never committed). **Mongo** on Railway's MongoDB service or Atlas.
+
+**Cookie and CORS decision: custom domain (option A), on `example.com`.** Today the session cookie is
+`SameSite=Lax`, `httpOnly`, `secure` in production, and the frontend calls the API with `credentials: "include"`.
+On the default hosts (`*.vercel.app` and `*.up.railway.app`) those are different sites, so browsers drop the cookie
+on cross-site requests and login appears to succeed but every later request is 401. Safari and iOS PWAs are the
+strictest. Two ways to fix it:
+
+| Option | How | Pros | Cons |
+|---|---|---|---|
+| **A. Same site via custom domain (chosen)** | `app.example.com` → Vercel, `api.example.com` → Railway (both support custom domains). Same registrable domain, so `SameSite=Lax` cookies flow; CORS allows the app origin. | No proxy hop, no Vercel proxy limits, works for long-running API calls, stable PWA identity and Kroger redirect URI. | Needs a domain. |
+| **B. Proxy through Vercel (not chosen)** | `vercel.json` rewrites `/api/:path*` to the Railway URL; the browser only ever talks to the Vercel origin. | No domain needed; cookies are first-party; no CORS. | Extra hop; the Vercel proxy has request and duration limits (keep API calls short, which Phase 6 should do anyway via async generation); the PWA and Kroger redirect are tied to the `vercel.app` hostname, and changing it later breaks installed PWAs. |
+
+Setup for option A (hostnames are placeholders until you pick them; any two subdomains of `example.com` work,
+e.g. one for the app and one for the API):
+- **DNS:** add each subdomain as a custom domain in its platform (Vercel for the app, Railway for the API) and create
+  the CNAME records they ask for. Both platforms issue the HTTPS certificates. `.dev` domains are HTTPS-only by
+  browser rule, which is what we want anyway.
+- **Host-only cookies.** Do **not** set a `Domain` attribute on the session cookie (the current code sets none). A
+  `Domain=.example.com` cookie would also be sent to every other project on your subdomains, including the app
+  you're shutting down; a host-only cookie stays on the API host.
+- **Sibling subdomains are same-site, so `SameSite=Lax` does not stop them.** Another app on `*.example.com` (or a
+  compromised or forgotten one) could send credentialed requests to the API that browsers treat as same-site. Keep
+  the CORS allowlist to exactly `FRONTEND_ORIGIN`, and add an **Origin check** on every non-GET request (reject
+  unless `Origin` equals `FRONTEND_ORIGIN`; Phase 1, T5). Also avoid hosting untrusted user content on any
+  `example.com` subdomain.
+- **Environment variables:** `FRONTEND_ORIGIN=https://<app-subdomain>.example.com` on Railway, and
+  `VITE_API_URL=https://<api-subdomain>.example.com` on Vercel. Invite links use `FRONTEND_ORIGIN`.
+
+Either way:
+- **`trustProxy`.** Both platforms put a proxy in front of the backend, so Fastify must be created with `trustProxy`
+  enabled or every request looks like it came from the proxy's IP. That would make the per-IP rate limits (Phase 1,
+  T5) throttle all users together and make logs useless.
+- **Kroger production redirect URI.** Register a second redirect URI for the deployed app's HTTPS callback (option A:
+  `https://<api-subdomain>.example.com/kroger/callback`). The local
+  `http://localhost:3001/kroger/callback` can stay for development. Set `KROGER_REDIRECT_URI` per environment.
+- **Single instance first.** One Railway replica; the lease-based jobs locking already makes more safe later. Restarts
+  and deploys must be harmless: signup recovery (Phase 1) and the projection repair sweep (4b) exist for this.
+- **Backups.** Railway doesn't back up the database for you by default, so choose one: Atlas (managed backups on paid
+  tiers) or Railway Mongo plus a scheduled `mongodump` to object storage. Verify the current options on the
+  platform before relying on either. The purchase ledger and preferences are the data you can't recreate.
+- **Environments.** Keep a separate Railway/Vercel environment (or at least a separate database) for testing; never
+  point CI or local development at the production database.
+- **Moving off the other project.** Shut it down only after this one's custom domain or proxy is verified end to
+  end, and keep that project's data export, since both can't share a Railway Mongo service cleanly.
+
+### CI pipeline (GitHub Actions)
+
+`typecheck` → `lint` → unit (backend + frontend in parallel) → build → e2e (Playwright, Mongo service container,
+fake adapters) → axe gate. Coverage uploaded with ratcheted thresholds on `packages/shared` and backend services.
+
+---
+
+## Build order and sizing
+
+| Phase | Ships | Size | Depends on |
+|---|---|---|---|
+| 1 | Accounts + invites | L | — |
+| 2 | Accessibility + e2e harness | M | 1 |
+| 3 | PWA | S–M | 2 nice-to-have |
+| 4 | Recurrence + ledger + profile + quantities | M–L | 1 |
+| 5 | Kroger pricing foundation | M | 1, 4b (staple scores) |
+| 6 | Claude suggestions | L | 4, 5 |
+| 7 | Cart builder | L | 4d, 5 |
+| 8 | Hardening | M | all |
+
+Phases 2+3 and 4 parallelize after 1. The Kroger developer app is already registered and working, so approval is no
+longer a schedule risk; the loyalty-card price check is the one Kroger task that can run during Phase 1.
+
+## Open questions
+
+1. **Database hosting (deferred; decide before the first production deploy).** Railway's MongoDB service or MongoDB
+   Atlas's free tier. Either way backups have to be set up and tested before real data goes in (see Deployment
+   topology). Not needed for local development or for starting Phase 1.
+2. **Loyalty-card prices:** does API `price.promo` reflect card-only deals? Phase 5 spot-check decides whether
+   savings figures are shown.
+3. **Remaining Kroger unknowns** (the rest were settled by the live probes; see the
+   [deep dive](kroger-api-deep-dive.md)): items per cart call, `quantity` for items sold by weight, refresh-token
+   lifetime, and whether the Acceptable Use Policy restricts storing price data or personal-use apps.
+4. **Suggestion cadence:** auto-refresh when the new ad cycle starts (Wednesdays in most Kroger regions) or
+   on-demand only? And a monthly Anthropic spend cap you're comfortable with?
+5. **Per-user Kroger linking** (assumed): each user OAuth-links their own Kroger account and loads their own cart.
+
+## Other useful features (not scheduled)
+
+- **Pantry check:** pre-cart "already have it?" sweep — the biggest waste-reducer.
+- **Recipe import from URL:** paste a link, Claude extracts structured ingredients/steps.
+- **Push notifications** (PWA): due-task reminders, "new weekly deals are in", "time to plan the week".
+- **Price history & stock-up alerts:** snapshots over time → "olive oil is at a 3-month low".
+- **Budget mode:** weekly target with a running total during planning and cart review.
+- **Leftovers-aware planning:** roast chicken Monday suggests stock/tacos Wednesday.
+- **Cook mode:** step-by-step full-screen view with screen-wake lock.
+- **Nutrition estimates** per recipe/week.
+- **Household sharing** between accounts (bridge from the separate-spaces decision).
+- **Printable/plain shopping list** export for non-Kroger trips.
+- **Offline mutation queue** beyond the Phase 3 read-only cache.
+- **Barcode scan** to log purchases into the ledger.
+- **Seasonal awareness** in suggestions (the ledger's monthly buckets already hold the signal).

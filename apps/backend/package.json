@@ -8,7 +8,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "pnpm typecheck",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "kroger:probe": "tsx scripts/kroger-probe.ts",
+    "kroger:auth-probe": "tsx scripts/kroger-auth-probe.ts",
+    "kroger:promos": "tsx scripts/kroger-promos.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

@@ -1,0 +1,188 @@
+# Kroger Public API — Deep Dive
+
+**Status:** research notes plus live verification, 2026-11-10. Companion to the [V2 roadmap](v2-roadmap.md)
+(Phases 5 and 7).
+
+**How to read this:** two kinds of claims appear below. **Verified** means our own probe scripts observed it against
+the production API (`api.kroger.com`) with the real app credentials; those are in the "Verified against the live API"
+section and are the ones to build on. **Reported** means it comes from third-party mirrors and an unofficial client
+library (listed at the bottom), because developer.kroger.com is a JavaScript SPA that serves no content to plain
+fetches. Where the two disagree, verified wins. The rate limits and usage terms are still reported only.
+
+## The API surface (reported)
+
+Eight endpoints total in the public API:
+
+| Endpoint | Auth | Scope |
+|---|---|---|
+| `POST /connect/oauth2/token` | HTTP Basic (client id/secret) | — |
+| `GET /connect/oauth2/authorize` | user-facing | — |
+| `GET /products` (search) | client-credentials OK | `product.compact` |
+| `GET /products/{productId}` | client-credentials OK | `product.compact` |
+| `GET /locations` | client-credentials OK | — |
+| `GET /locations/{locationId}` | client-credentials OK | — |
+| `PUT /cart/add` | authorization-code only | `cart.basic:write` |
+| `GET /identity/profile` | authorization-code only | `profile.compact` |
+
+- Grant types: **client-credentials** (products, locations) and **authorization-code** (cart, identity). A
+  client-credentials token used on the cart returns **403**.
+- **PKCE is supported** (`code_challenge`/`code_verifier`) — use it.
+- **Redirect URI** must be registered with the app; the OAuth flow fails without one even though the registration
+  form marks it optional. Localhost URIs work for development (ours is `http://localhost:3001/kroger/callback`);
+  production needs its own HTTPS URI registered once hosting is decided.
+- Refresh tokens are issued on the authorization-code flow (lifetimes unreported — see checklist).
+- Requesting a scope the app isn't registered for fails the whole sign-in with `invalid_scope` — register the
+  Cart product on the app before requesting `cart.basic:write`.
+
+### Rate limits (reported by the unofficial client; a second source disagrees — verify)
+
+| API | Calls/day |
+|---|---|
+| Products | 10,000 |
+| Locations | 1,600 per endpoint |
+| Cart | 5,000 |
+| Identity | 5,000 |
+
+Enforced **per endpoint, not per operation**. One aggregator instead says "typically 10,000/day for the standard
+tier" with unspecified separate ceilings — the portal's own numbers win once we can read them.
+
+## What the public API does NOT offer
+
+These absences shape the roadmap; each has a mitigation already built into it.
+
+| Gap | Consequence | Mitigation in the roadmap |
+|---|---|---|
+| **No order/purchase-history endpoint.** No source lists one; capability lists omit it. | "Things I buy" can't be imported. | Phase 4b in-app purchase ledger (cart-run sends, completed tasks, manual adds, receipt-paste seeding). |
+| **No order submission.** | Can't check out — which matches the product requirement exactly. | Cart-load only, deep link to the Kroger app. |
+| **No documented cart read/update/remove.** Only `PUT /cart/add` appears. | We can't see what's in the cart, dedupe, or sync; re-sending a run *adds again*. | Cart runs are fire-and-record: status `sentToCart`, double-send warning, "adjust in the Kroger app" framing. Verify whether a GET exists before building any sync idea. |
+| **No coupons/promotions endpoint.** | "Deals" = `price.promo` on product search only; digital-coupon deals are invisible. | Deal detection via promo vs regular price; loyalty-card spot-check before showing savings figures. |
+| **No catalog export.** Search is term-based. | Can't crawl the catalog; discovery must be seeded. | Seed-term snapshots (staples ∪ recipe ingredients ∪ small exploration set). |
+
+## Rate-limit budget for our design
+
+Nightly snapshot cost per user ≈ number of seed terms (one search call per term per store; pagination rarely
+needed at `limit=50`).
+
+| Users | Terms/user | Calls/day | % of 10k Products budget |
+|---|---|---|---|
+| 5 | 150 | 750 | 7.5% |
+| 20 | 150 | 3,000 | 30% |
+| 20 | 150 + suggestions re-pricing ~50 | 4,000 | 40% |
+
+Comfortable for an invite-only user base. Guardrails worth building anyway: per-day call counter in the
+`kroger` module, snapshot skipping for inactive users, and shared snapshots when two users pick the same store
+(`priceSnapshots` is keyed by `locationId`, not user, for exactly this reason).
+
+Cart sends are negligible (≤ a few calls per user per week against 5,000/day). Locations is only hit at store
+selection.
+
+## Verified against the live API (probe: `pnpm kroger:probe` in apps/backend)
+
+Run 2026-11-10 with the real app credentials, client-credentials flow:
+
+- **Token:** HTTP 200, `expires_in=1800` (30 min). Scope isn't echoed back. Cache the token and refresh at ~25 min.
+- **Product search works without a location, but returns no price.** `items[].price` is absent when
+  `filter.locationId` is omitted, so every pricing call must carry a store id.
+- **Product records are richer than the older specs assumed.** Each product carries `allergens`,
+  `allergensDescription`, `organicClaimName`, `nonGmoClaimName`, `manufacturerDeclarations`, `categories`, `brand`,
+  `upc`, `snapEligible`, `nutritionInformation`, `itemInformation` (size/weight), `aisleLocations`, and
+  `ratingsAndReviews`. **Roadmap impact:** product-type preference rules (GF pasta, "prefers organic") can match on
+  real product metadata (`organicClaimName`, `allergens`, `manufacturerDeclarations`) instead of brittle title
+  parsing. Gluten-free detection should still be treated as best-effort, not a medical guarantee: surface it as
+  "labeled gluten-free" and let cart review confirm.
+- Response envelope: `{ data: [...], meta: { pagination: { start, limit, total } } }`.
+
+Second run, with a store (zip 45202 → nearest store `01400376`):
+
+- **Price object (confirmed):** `items[0].price = { regular, promo?, effectiveDate, expirationDate }`. `promo` is
+  **absent when nothing is on sale** and present when it is (e.g. Simple Truth Organic milk, regular 4.29 / promo
+  3.99). The promo carries `effectiveDate`/`expirationDate`, so a deal's validity window is known: snapshot jobs can
+  drop expired promos without re-querying, and the suggestion engine can say when a sale ends.
+  - **Dates are UTC instants, not calendar dates.** The saved milk promo expires at `2026-12-02T04:59:59.999Z`,
+    which is **11:59 PM on Dec 1** in the store's `America/New_York` timezone (the store record's
+    `hours.timezone`). Always convert to the store's timezone before showing a date or comparing against "today";
+    slicing the ISO string is off by a day. (`kroger:promos` does this now.)
+  - **Far-future expirations exist** (e.g. `2099-12-11` on a Cheerios promo), which look like a "no end date"
+    sentinel. Treat anything years out as "no stated end" and don't display it as a real date.
+- **Item fields:** `size` ("1/2 gal"), `soldBy` ("UNIT"), `inventory.stockLevel` ("HIGH"…), and
+  `fulfillment: { curbside, delivery, inStore, shipToHome }` booleans. Use `stockLevel`/`inStore` to avoid matching
+  out-of-stock items in the cart builder.
+- **Limits (confirmed, with error codes):**
+  - `filter.limit` ∈ 1–50 (`PRODUCT-2013`); 51+ is a 400.
+  - `filter.start` ∈ 1–250 (`PRODUCT-2021`). Reported `meta.pagination.total` is 1000 but only the first ~300
+    results (start 250 + limit 50) are reachable, so **search is not a crawl**: use specific terms, take the top 50.
+  - `filter.term`: 3–127 characters (`PRODUCT-2017`).
+- **Product lookup by id/UPC works:** `GET /products/{upc}?filter.locationId=…` returns one product with full
+  detail including `aisleLocations` (aisle, bay, shelf — a possible store-walk-order feature).
+- **Product metadata for preference rules (examples):** `organicClaimName: "ORGANIC CLAIM AND PRINTED ON PACKAGE"`,
+  `manufacturerDeclarations: ["Organic","GMO Free","Kosher"]`, `allergens: [{levelOfContainmentName:"Contains",
+  name:"Milk and its derivates"}]`. Gluten appears in the allergen list as a containment level when declared.
+- Fixtures saved to `apps/backend/test/fixtures/kroger/` for the fake adapter.
+
+Third run, authorization-code + PKCE with a real Kroger account (`pnpm kroger:auth-probe`):
+
+- **Sign-in works** with the registered redirect URI (`http://localhost:3001/kroger/callback`), scope
+  `cart.basic:write`.
+- **Tokens:** access token `expires_in=1800` (30 min). A **refresh token is issued**, and refreshing returns HTTP 200
+  with a refresh token in the response. **Rotation is confirmed:** a second probe run compared the returned token with
+  the one sent (in memory, never printed) and reported `ROTATED (new value)`, with the refreshed access token again
+  `expires_in=1800`. So every refresh returns a new refresh token that must replace the stored one. Persist it
+  atomically (encrypted) before using the new access token, and serialize refreshes per user: two concurrent
+  refreshes with the same old token would race, and the loser may hold an already-spent token and break the link.
+  The refresh token's own lifetime is still unknown: handle expiry by prompting the user to re-link Kroger.
+- **`PUT /v1/cart/add` accepts `{ "items": [{ "upc": "...", "quantity": 1 }] }` and returns `204 No Content`**
+  with an empty body. No `modality` field is needed. (The variant with `modality` was never sent because the
+  plain payload succeeded, so whether it's accepted is untested.) A 204 carries no cart state: we get no line IDs,
+  totals, or confirmation of what the cart now holds.
+- **No cart read endpoint at `/cart`** (404). `GET /carts` returns **403 `CART-2216 "required scope not found"`**:
+  that path exists but needs a scope outside the one we hold. Possibly a partner-only read scope. Unconfirmed
+  lead; requesting an unregistered scope would fail the whole sign-in with `invalid_scope`, so don't pursue it
+  unless Kroger's portal lists such a scope.
+  The later `--no-add` run returned the same 404 and 403.
+
+
+## Still unverified
+
+Everything else in the earlier "unverified" list (search parameters and caps, price shape, token lifetime, UPC
+lookup, cart payload) is now settled in the verified section above. What remains:
+
+- Whether `price.promo` reflects loyalty-card pricing (the single biggest honesty question for savings claims).
+- Daily rate limits: the table above is from an unofficial client, and nothing we ran came near a limit.
+- Whether the cart call accepts a `modality` field, and what it does. The plain payload works, so the app doesn't
+  need it.
+- How many items one `PUT /cart/add` accepts, and what `quantity` means for items sold by weight.
+- Refresh-token lifetime.
+- Usage terms: the Acceptable Use Policy at
+  `developer.kroger.com/documentation/public/getting-started/acceptable-use` couldn't be fetched. Read it in a
+  browser before storing price snapshots at scale; it may restrict caching or personal-use apps.
+
+## Verification checklist
+
+1. ~~Register the developer account and app with Products, Locations and Cart access.~~ **Done.**
+2. ~~Capture real `/products` responses with and without a store into fixtures.~~ **Done** (`kroger:probe`).
+3. ~~Probe pagination and term-length caps.~~ **Done** (limit 50, start 250, term 3–127).
+4. ~~Complete an authorization-code + PKCE flow; record token behavior.~~ **Done** (30-min access tokens, rotating
+   refresh tokens). Refresh-token lifetime still unknown.
+5. ~~`PUT /cart/add` one item and confirm it appears in the Kroger app; look for a cart read endpoint.~~ **Done**
+   (item appeared; no read-back). Not yet tested: re-send duplicate behavior, items per call, weight-sold items.
+6. **Loyalty-card week (open):** for ~15 staple items, compare API promo prices (`pnpm kroger:promos`) against the
+   Kroger app, signed in with the card attached, across one ad cycle (Wed–Tue). Decision output: show savings
+   figures, or show prices only.
+7. **Acceptable Use Policy (open):** read it in a browser; note any constraint on stored price data or
+   personal-use apps.
+
+## Fallback if Cart access is refused or revoked
+
+The feature degrades, not dies: the review screen still produces a final list with chosen products and prices →
+render as a checklist + per-item `kroger.com/search?query=<term>` links + printable list. Everything upstream
+(snapshots, deals, suggestions, matching) is unaffected. Worth knowing, not worth pre-building.
+
+## Sources (third-party; portal itself was unreadable)
+
+- [kroger-api (PyPI, unofficial Python client v0.4.0)](https://pypi.org/project/kroger-api/) and its
+  [GitHub README](https://github.com/CupOfOwls/kroger-api) — scopes, rate-limit table, PKCE, redirect-URI and
+  `invalid_scope` behavior, fulfillment codes.
+- [Jentic API summary of Kroger](https://jentic.com/apis/kroger.com/kroger.md) — endpoint list, grant-type
+  mapping, cart example, "no order submission" note, generic rate-limit claim.
+- [Val Town mirror of the Products API docs](https://www.val.town/x/bgschiller/personalShopper/code/docs/kroger-products.md)
+  (failed to render on fetch; cited by search results for the 10k/day Products figure and promo-price fields).

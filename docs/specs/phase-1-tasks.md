@@ -1,0 +1,281 @@
+# Phase 1 Task Breakdown — Accounts and Invite-Only Signup
+
+**Status:** ready to start. Written 2026-11-10. Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 1). Written so it can be
+picked up with no prior conversation context.
+
+**Goal:** replace the shared-passcode auth with real users; add one-time invite links; make every piece of data
+per-user. After this phase you can send a link, a friend signs up once, the link dies, and their data is fully
+separate from yours.
+
+**Decisions already made (don't re-litigate):** each account is a fully separate private space; password signup
+(argon2id); invite links are copy-paste (no email sending); only admins create invites, and you are the only admin
+for now.
+
+**Rule for every task:** never read, print, or commit `.env` values. See `.env.example` for variable names only.
+
+## What exists today (read before starting)
+
+- Backend: Fastify 5 + MongoDB driver, no ORM. Wiring in [app.ts](../../apps/backend/src/app.ts); each module has
+  `routes.ts` (HTTP only), `service.ts` (logic), `mapper.ts`. Collections and types are all in
+  [collections.ts](../../apps/backend/src/db/collections.ts) (`ensureIndexes` lives there too).
+- Auth: [modules/auth/](../../apps/backend/src/modules/auth/): `routes.ts` has `GET /auth/session`,
+  `POST /auth/claim` (compares `pass` to `AUTH_PASSCODE`), `POST /auth/logout`. `session.ts` creates a random-UUID
+  session in the `sessions` collection plus a signed httpOnly cookie. `require-session.ts` is a `preHandler` hook
+  that returns 401; the todo, bucket, recipe and meal-plan route modules each register it.
+- **Nothing is user-scoped.** The `sessions` doc has no user. Services call `todosCollection().find()` and
+  `countDocuments()` over the whole collection.
+- Shared Zod contracts: [packages/shared/src/auth.ts](../../packages/shared/src/auth.ts) (`authClaimRequestSchema`,
+  etc.), rebuilt by `pnpm --filter @todo-app/shared build` (the backend `dev` script does this).
+- Frontend: React 19 + Vite, **no router**. [useAuth.ts](../../apps/frontend/src/hooks/useAuth.ts) reads `?pass=`
+  from the URL, claims it, and strips it; [AuthGate.tsx](../../apps/frontend/src/components/AuthGate.tsx) renders
+  the sign-in card; API client is [lib/api.ts](../../apps/frontend/src/lib/api.ts) (`credentials: "include"`).
+- Tests: backend vitest + `mongodb-memory-server` via
+  [test/helpers/server.ts](../../apps/backend/test/helpers/server.ts) (`authenticate()` posts the passcode to
+  `/auth/claim`). **Standalone in-memory Mongo has no transactions**, so use compensating writes, not
+  `withTransaction`.
+- Scripts: `pnpm test`, `pnpm typecheck`, `pnpm -r test`. `kroger:*` scripts in `apps/backend/scripts/` show the
+  `process.loadEnvFile` + tsx pattern for one-off scripts.
+
+## Task list
+
+Dependency order. Each task = one small PR-sized commit with its own tests.
+
+### T1 — Shared contracts
+`packages/shared/src/auth.ts` (+ new `invites.ts`, `users.ts`):
+- `signupRequestSchema` `{ inviteToken, email, displayName, password }`, `loginRequestSchema` `{ email, password }`,
+  `inviteStatusResponseSchema` `{ valid, reason?: "used" | "expired" | "revoked" | "unknown" }`,
+  `createInviteResponseSchema` `{ id, url, expiresAt }`, `inviteSummarySchema` (list row: status, createdAt,
+  expiresAt, usedAt, usedByName), `meResponseSchema` `{ authenticated, user: { id, email, displayName, role } | null,
+  expiresAt }`.
+- Password rule: 12–128 chars, no other composition rules. Email: trimmed, lowercased by a `.transform`.
+- Keep `authClaimRequestSchema` until T9 removes it (so the tree builds between tasks).
+**Done when:** shared builds; schema unit tests for edge cases (case/space-normalized email, 11-char password).
+
+### T2 — Data model and indexes
+In `collections.ts`: add `UserDocument` and `InviteDocument` types, `usersCollection()`, `invitesCollection()`;
+add `userId: ObjectId` to `SessionDocument`. Indexes: `users.email` unique; `invites.tokenHash` unique; `invites`
+TTL is **not** wanted (keep used/expired rows for the admin list).
+Fields: users `{ email, displayName, passwordHash, role: "admin" | "member", status: "pending" | "active", createdAt,
+invitedBy: ObjectId | null, inviteId?: ObjectId, pendingSince?: Date }` (login rejects `pending`; `inviteId` and
+`pendingSince` are set only while pending and are what recovery keys on; see T4/T5);
+invites `{ tokenHash, createdBy, createdAt, expiresAt, reservedBy: ObjectId | null, reservedUntil: Date | null, usedAt,
+usedByUserId, revokedAt }`.
+**Done when:** typecheck passes; existing tests still pass (session `userId` made optional until T5).
+
+### T3 — Password hashing and token utilities
+`apps/backend/src/lib/passwords.ts`: argon2id via the `argon2` package (library defaults), `hashPassword`,
+`verifyPassword`. `lib/tokens.ts`: `generateInviteToken()` (32 random bytes, base64url) and `hashToken()` (SHA-256
+hex). **Login timing:** when the email is unknown, still run a verify against a fixed dummy hash so response time
+doesn't reveal which emails exist.
+**Done when:** unit tests for hash/verify round-trip, wrong password, dummy-hash path.
+
+### T4 — Invites service (the core security piece)
+`modules/invites/service.ts`:
+- `createInvite(adminId)` → returns the raw token once (only `tokenHash` is stored); expiry default 7 days.
+- `getInviteStatus(rawToken)` → valid or a specific reason.
+- **Three-step claim** (there are no transactions, so each step is an atomic single-document update and the sequence
+  has explicit recovery; see T5 for the signup order):
+  1. `reserveInvite(rawToken, userId)` — `findOneAndUpdate({ tokenHash, usedAt: null, revokedAt: null,
+     expiresAt: { $gt: now }, $or: [{ reservedUntil: null }, { reservedUntil: { $lt: now } }] },
+     { $set: { reservedBy: userId, reservedUntil: now + 2 min } })`. Returns null if dead, used, or held by someone
+     else's live reservation.
+  2. `finalizeInvite(inviteId, userId)` — `findOneAndUpdate({ _id, reservedBy: userId, usedAt: null,
+     revokedAt: null }, { $set: { usedAt: now, usedByUserId: userId } })`. Null means the reservation was lost
+     (expired and re-reserved, or revoked): the caller must roll its pending user back.
+  3. `releaseInvite(inviteId, userId)` — clears the reservation, conditioned on `reservedBy == userId` (used when
+     signup fails before finalizing, e.g. duplicate email).
+- `reconcileSignups()` — recovery, run at server start, by a periodic sweep, and **inline when a signup hits a
+  duplicate-email error on a pending account** (so a retry is never blocked by an orphan). The pending user stores
+  `inviteId` and `pendingSince` (set at insert in T5), and every decision is made from the **user's own invite
+  state**, never from the result of one fence attempt, so it is idempotent and safe after any crash:
+
+  | Invite state (for pending user U) | Meaning | Action |
+  |---|---|---|
+  | `usedByUserId == U` | finalize succeeded, activate crashed | **roll forward**: activate U |
+  | `usedAt` set by someone else, `revokedAt` set, or the invite is missing | U can never finalize | **delete U** |
+  | `reservedBy == U`, `reservedUntil > now` | signup still in flight | **skip** |
+  | `reservedBy == U`, `reservedUntil <= now`, unused | stale reservation | **fence, then delete** (below) |
+  | `reservedBy != U` (null or another user), unused | U's reservation was cleared (crash right after a fence) or replaced by a newer signup, so `finalizeInvite` can never succeed for U | **delete U** |
+  | no `inviteId`, `pendingSince` older than 10 min | malformed orphan | **delete U** |
+
+  The "stale reservation" row is the only one that needs the **fence**, because finalize could still win it:
+  `fenceInvite(inviteId, U)` = `findOneAndUpdate({ _id, reservedBy: U, usedAt: null, reservedUntil: { $lt: now } },
+  { $set: { reservedBy: null, reservedUntil: null } })`. Finalize requires `reservedBy == U`, so once the fence
+  succeeds it can never win. **Succeeded → delete U. Null → don't guess: re-read the invite and re-evaluate the table**
+  (finalize may have won, or an earlier sweep already cleared it, or another signup replaced the reservation: each
+  maps to a row above). Deleting a pending user is always safe once its invite can no longer finalize for it, and
+  deleting a user who never became active has no other side effects.
+- `listInvites(adminId)`, `revokeInvite(id)` (only if unused; revoking during an in-flight signup makes its
+  `finalizeInvite` return null, so that signup rolls itself back).
+**Done when:** tests for create; status for each reason; **two concurrent reserves → exactly one wins**;
+finalize fails after the reservation expires and is re-reserved; reconcile rolls forward and rolls back correctly;
+**recovery interleavings**, using an injectable hook between the sweep's read and its fence: (a) sweep paused
+after reading, `finalizeInvite` runs, sweep resumes → user **not** deleted, ends active, invite spent; (b) fence
+wins → a later `finalizeInvite` returns null and the signup rolls itself back; (c) **crash right after the fence,
+before the delete** → the next sweep deletes the user (row "reservation already cleared"); (d) **re-reservation**:
+signup A's reservation expires, signup B reserves, A's pending user is deleted and B completes; (e) revoke during a
+signup; (f) a retry with the same email after an orphan is created succeeds without waiting for a sweep; expired,
+revoked; raw token never stored in the DB.
+
+### T5 — Auth routes rewrite + session identity
+`modules/auth/`:
+- `POST /auth/signup` (token in the **request body**, never a query string). Order, with a pre-generated `userId`:
+  1. `reserveInvite(token, userId)`; null → "invite no longer valid".
+  2. insert the user with `status: "pending"`, `inviteId`, and `pendingSince` (**login and session creation reject
+     pending users**, so no one can sign in with a half-finished account). On a duplicate-email error: if the existing
+     account with that email is itself `pending`, run `reconcileSignups()` for it and retry the insert **once, still
+     holding the reservation** (an orphan must not block a retry). If the insert still fails, or the existing account
+     is active, **then** `releaseInvite` and return "email already in use" (or "try again in a moment" when the other
+     signup is still in flight). The invite is **not** spent either way. Do not release before the retry: finalize
+     requires the reservation.
+  3. `finalizeInvite(inviteId, userId)`; null (reservation lost) → delete the pending user, return "invite no
+     longer valid".
+  4. activate the user (`status: "active"`, unset `inviteId` and `pendingSince`), create the session, set the
+     cookie. (From T8 on, activation also seeds the new user's sample recipes.)
+  If the process dies between steps, `reconcileSignups()` (T4) rolls forward or back, so an interrupted signup can
+  never leave a usable account without a spent invite, nor a spent invite without an account. First signup ever is
+  not special: bootstrap the admin in T7.
+- **Logging:** the Fastify logger records request URLs, so no secret may travel in a URL (hence POST bodies and the
+  fragment link in T6/T10). Never log request bodies; add a test that a signup request's log output contains neither
+  the raw token nor the password.
+- `POST /auth/login`: normalized email + password, generic `"Invalid email or password"` for both unknown email and
+  bad password; new session on success.
+- `GET /auth/session` returns the `meResponse` shape; `POST /auth/logout` unchanged.
+- `createSession(reply, userId)` stores `userId`. **Rotate:** always create a new session id on login/signup (never
+  reuse a pre-auth cookie).
+- `requireSession` now attaches `request.userId` (declare via Fastify type augmentation) and returns 401 unless
+  the session's user still exists and is `active` (so deleting a user or resetting their password, T7, locks them
+  out immediately); new `requireAdmin` preHandler. Until T8, sessions without a `userId` (created by the legacy
+  claim route) are still accepted. Delete `POST /auth/claim`, `authClaimRequestSchema`, `AUTH_PASSCODE`, and the `?pass=` frontend flow
+  (done in T9/T11 so the tree stays green; this task only adds).
+- Rate limit with `@fastify/rate-limit`: login and signup, e.g. 10/min per IP, plus 5 failed logins/15 min per
+  email (in-process counter is fine for now). The per-email limit is a **delay, not a lockout**: it expires on its
+  own, so someone guessing at an address can slow that user down but not lock them out permanently. The backend runs
+  behind Vercel/Railway proxies in production, so create Fastify with `trustProxy` enabled (see the roadmap's
+  Deployment topology), or every user shares one IP and one rate limit; add a test that two requests with different
+  `X-Forwarded-For` values are limited independently.
+- **Origin check (CSRF defense).** A `preHandler` on every non-GET/HEAD request rejects with 403 unless the `Origin`
+  header equals `FRONTEND_ORIGIN` (requests with no `Origin` header are rejected too, except in `NODE_ENV=test`
+  where the helper sets it). In production the app and API are sibling subdomains of `example.com`, which count as
+  the same site, so `SameSite=Lax` alone doesn't stop another app on a sibling subdomain from making credentialed
+  requests. Also keep the cookie **host-only** (no `Domain` attribute) and the CORS allowlist to exactly
+  `FRONTEND_ORIGIN`. Tests: a POST with a wrong or missing `Origin` is 403; the right one passes.
+- **Feature flag `SIGNUP_ENABLED`** (env, default `false`): when false, `POST /auth/signup` and the invite admin
+  routes (T6) return 404. Existing admin login still works. **Reason:** until T8/T9 land, domain queries are still
+  global, so any invited member could read and edit the owner's data. The flag is turned on only after the isolation
+  suite passes (T9), and stays as a kill switch afterward. Do not enable it in any deployed environment before then.
+**Done when:** route tests: signup happy path; signup with used/expired/revoked/garbage token; duplicate email does
+not burn the invite; **interleavings**: login attempt during a pending signup is rejected, two concurrent signups
+with one token yield exactly one active user, a crash after step 2 and after step 3 recover correctly via
+reconcile, revoke during signup rolls the user back; login success/failure messages identical; cookie flags
+(httpOnly, signed, `secure` in prod); rate limit returns 429; flag-off returns 404.
+
+### T6 — Invite admin routes
+`modules/invites/routes.ts` (registered at `/invites`, `requireSession` + `requireAdmin`): `POST /` create (returns
+`{ id, url, expiresAt }` where url = `${FRONTEND_ORIGIN}/signup#invite=<token>`, a URL **fragment**, which browsers never
+send to any server, so the token stays out of static-host and API logs), `GET /` list, `DELETE /:id` revoke.
+Public (no session): `POST /auth/invite-status` with `{ token }` in the body, using `getInviteStatus`, used by the
+signup page to show the right screen before the form. Return the same shape for "never existed" as for others so
+tokens can't be probed. All routes here are behind the `SIGNUP_ENABLED` flag (T5).
+**Done when:** a member (non-admin) gets 403 on all three; admin flows tested; `url` is built from the existing
+`FRONTEND_ORIGIN` env var (already in `env.ts`, default `http://localhost:5173`; don't add a second origin variable).
+
+### T7 — Bootstrap admin and data migration (scripts)
+`apps/backend/scripts/create-admin.ts` (`pnpm create-admin`): prompts for email/name/password from stdin (no password
+on the command line; never log it); creates an admin user with `status: "active"`; **refuses if any admin already
+exists** unless `--force`.
+`scripts/reset-password.ts` (`pnpm reset-password -- --email friend@example.com`): prompts for a new password on
+stdin, updates the hash, and **deletes that user's sessions**. There is no self-service reset in v1 (it needs
+email), so this is the only way to help someone who forgets their password; build it now, not later.
+`scripts/migrate-to-users.ts` (`pnpm migrate:users -- --email you@example.com`): assigns `userId` to every existing
+doc in `todos`, `buckets`, `recipes`, `mealPlans` that lacks one; idempotent; prints counts. Dry-run flag.
+**Done when:** all three scripts have tests against the in-memory DB (migration re-run changes nothing; reset
+invalidates old sessions and the old password).
+
+### T8 — Per-user data scoping (the largest task; do it service by service)
+Add `userId: ObjectId` to `BucketDocument`, `TodoDocument`, `RecipeDocument`, `MealPlanEntryDocument` and **thread
+`userId` through every service function and query**. Known spots that will bite:
+- `todos/service.ts`: `priorityOrder: await todosCollection().countDocuments()` and `purgeExpiredCompletedTodos`
+  and `listTodos` and `reorderTodos` all assume one global list → scope by `userId`.
+- `meal-plans/service.ts`: generation does `countDocuments()` for next priority, finds/deletes "existing meal
+  tasks" by bucket, and creates the Groceries bucket (`findOne` by name/type) → all per-user; the Groceries bucket
+  is auto-created per user.
+- `db/seed.ts` seeds sample recipes/plan globally, called from `src/index.ts` at boot → remove the boot call and
+  seed **per user at signup activation** (T5 step 4). The migrated admin keeps their existing data and is not seeded.
+- `requireSession` now **rejects sessions with no `userId`** (legacy claim sessions): everyone signs in again once.
+  This is why the frontend login form (T10a) must already be live; see the sequence below.
+- **ObjectId route params** (`PATCH /todos/:id`, etc.): the query must include `userId`, and a doc owned by someone
+  else returns **404, not 403** (no existence leak).
+- Indexes: prefix existing indexes with `userId` (e.g. `{ userId: 1, priorityOrder: 1 }`).
+- Shared response mappers must not leak `userId` to the client.
+**Done when:** a two-user isolation test helper (below) passes for every list/create/update/delete/reorder/generate
+endpoint.
+
+### T9 — Test helpers and the isolation suite
+Update `test/helpers/server.ts`: `authenticate(app, { role?, email? })` creates a user directly through the service
+layer and returns cookies (no more `/auth/claim`); add `createUserSession()` for making a second user. Add
+`test/isolation.test.ts`: for each protected endpoint, user B can neither read nor mutate user A's records (expect
+empty lists and 404s). Then **delete** `/auth/claim` route, `authClaimRequestSchema`, and `AUTH_PASSCODE` from
+`env.ts` and `.env.example`; update existing route tests to the new helper. Precondition: T10a has landed, so the
+frontend no longer calls `/auth/claim`.
+**Done when:** `pnpm test` is green with the passcode path gone.
+
+### T10 — Frontend auth screens (two parts, landed at different points)
+No router exists; keep it that way. Branch on `window.location.pathname` in `App.tsx`.
+
+**T10a — login (lands right after T7, before T8):**
+- Login: replace `AuthGate`'s passcode card with email + password form; error text from the generic backend message.
+- `useAuth`: drop `?pass=` bootstrap; expose `user` from the session response; keep `signOut`.
+
+**T10b — signup and invites (lands after T9, once `SIGNUP_ENABLED` is on):**
+- `/signup`: reads the token from the URL fragment (`#invite=`), **immediately clears the fragment**
+  (`history.replaceState`) and keeps the token in memory, POSTs it to `invite-status`, then shows the form (email,
+  display name, password with the 12-char rule shown) or a friendly distinct screen for used/expired/revoked/unknown.
+  Add `<meta name="referrer" content="no-referrer">` as defense in depth.
+- **Admin invites screen** (only when `user.role === "admin"`): "Create invite" button → shows the link with a Copy
+  button (works with keyboard, announces "Copied" via an `aria-live` region), table of invites with status, revoke.
+- Build to the accessibility baseline from the start: labeled inputs, errors tied with `aria-describedby`, focus
+  moved to the first error, no color-only status (Phase 2 audits it, but don't add new debt).
+**Done when:** Testing Library tests: login success/failure, signup with each invite state, copy-link, admin-only
+visibility of the invites screen; manual run-through of signup → logout → login.
+
+### T11 — Cleanup, docs, and config
+Before the first production deploy, follow the roadmap's Deployment topology (decided: custom domain on
+`example.com`, app and API on two subdomains) and set `FRONTEND_ORIGIN` and `VITE_API_URL` accordingly. Do not
+deploy on the default `*.vercel.app` / `*.up.railway.app` hosts: login would appear to work and then fail on every
+request.
+Remove `AUTH_PASSCODE` everywhere (env schema, `.env.example`, README, docker-compose if present); document `SIGNUP_ENABLED`
+and the create-admin/migrate/reset-password commands in the README; update `docs/specs/implementation-plan.md` references to the
+old pass-link flow; note the change in the roadmap's Phase 1 status.
+**Done when:** grep for `AUTH_PASSCODE`, `/auth/claim`, and `?pass=` finds only changelog mentions.
+
+### Deferred to Phase 2 (don't build now)
+Playwright e2e of invite → signup → use, axe audit, self-service password reset/change, email verification,
+account deletion. Self-service reset needs an email provider and is intentionally out of scope for v1; the admin
+`reset-password` script (T7) covers it until then.
+
+## Suggested sequence
+
+`T1 → T2 → T3 → T4 → T5 → T6` (backend auth; signup and invite routes ship **disabled** behind
+`SIGNUP_ENABLED=false`, with the old claim route still working) → `T7` (create your admin and migrate your data) →
+`T10a` (frontend switches from the passcode to email + password login) → `T8 + T9` (scoping and the isolation suite,
+then the passcode removal, then **flip `SIGNUP_ENABLED` on**) → `T10b` (signup and invite screens) → `T11`.
+
+Why T10a comes before T8: T8 makes every request need a session tied to a user, and T9 deletes the passcode route.
+If the frontend still only knew the passcode flow at that point, nobody could sign in to the running app.
+
+Never enable `SIGNUP_ENABLED` anywhere reachable before T9's isolation suite passes. Do **T7's migration before
+deploying T8** anywhere that holds real data: T8 makes un-owned docs invisible.
+
+## Phase 1 definition of done
+
+- [ ] Admin creates an invite link; link works exactly once; used/expired/revoked links show distinct screens.
+- [ ] Concurrent use of one invite creates one account, and an interrupted signup recovers without leaving a usable
+      unspent-invite account or a spent invite with no account (tests for each interleaving).
+- [ ] Invite tokens never appear in any URL a server sees (fragment link, POST bodies) or in logs (test).
+- [ ] Two users cannot see or touch each other's data on any endpoint (isolation suite).
+- [ ] Login errors don't reveal whether an email exists; login/signup are rate-limited.
+- [ ] Passwords hashed with argon2id; invite tokens stored only as hashes.
+- [ ] `AUTH_PASSCODE` and `/auth/claim` are gone; your existing data is migrated to your admin account.
+- [ ] `SIGNUP_ENABLED` stays false until the isolation suite is green.
+- [ ] `pnpm typecheck` and `pnpm test` green; no `.env` values in git.
