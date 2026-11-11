@@ -1,11 +1,19 @@
 import { MongoMemoryServer } from "mongodb-memory-server";
 import type { FastifyInstance } from "fastify";
 
-import { buildApp } from "../../src/app";
+import { buildApp, type BuildAppOptions } from "../../src/app";
 import { closeMongo, connectMongo, getDb } from "../../src/db/mongo";
 import { ensureIndexes } from "../../src/db/collections";
 
 const TEST_DB_NAME = "todo_app_test";
+
+/**
+ * The Origin header the CSRF check expects (FRONTEND_ORIGIN in vitest.config).
+ * Every POST/PATCH/PUT/DELETE in a test must send it, as a browser would:
+ * `app.inject({ method: "POST", headers: originHeaders, ... })`.
+ */
+export const TEST_ORIGIN = "http://localhost:5173";
+export const originHeaders = { origin: TEST_ORIGIN } as const;
 
 export type TestContext = {
   app: FastifyInstance;
@@ -16,11 +24,11 @@ let mongo: MongoMemoryServer | null = null;
 let app: FastifyInstance | null = null;
 
 /** Boot an in-memory MongoDB and a ready Fastify app. Call from beforeAll. */
-export async function startTestServer(): Promise<FastifyInstance> {
+export async function startTestServer(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   mongo = await MongoMemoryServer.create();
   await connectMongo(mongo.getUri(), TEST_DB_NAME);
   await ensureIndexes();
-  app = buildApp();
+  app = buildApp(options);
   await app.ready();
   return app;
 }
@@ -52,6 +60,7 @@ export async function authenticate(instance: FastifyInstance): Promise<Record<st
   const response = await instance.inject({
     method: "POST",
     url: "/auth/claim",
+    headers: originHeaders,
     payload: { pass: "test-passcode" },
   });
 

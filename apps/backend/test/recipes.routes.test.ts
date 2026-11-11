@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { authenticate, resetDb, startTestServer, stopTestServer } from "./helpers/server";
+import { authenticate, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 let app: FastifyInstance;
 let cookies: Record<string, string>;
@@ -39,7 +39,7 @@ describe("recipes routes", () => {
   });
 
   it("creates a recipe and assigns ingredient ids", async () => {
-    const response = await app.inject({ method: "POST", url: "/recipes", cookies, payload: recipePayload() });
+    const response = await app.inject({ method: "POST", headers: originHeaders, url: "/recipes", cookies, payload: recipePayload() });
     expect(response.statusCode).toBe(201);
 
     const body = response.json();
@@ -53,14 +53,14 @@ describe("recipes routes", () => {
   });
 
   it("assigns the same color to the same recipe across requests", async () => {
-    const created = (await app.inject({ method: "POST", url: "/recipes", cookies, payload: recipePayload() })).json();
+    const created = (await app.inject({ method: "POST", headers: originHeaders, url: "/recipes", cookies, payload: recipePayload() })).json();
     const fetched = (await app.inject({ method: "GET", url: "/recipes", cookies })).json().recipes[0];
     expect(fetched.color).toBe(created.color);
   });
 
   it("accepts a suggested meal slot", async () => {
     const response = await app.inject({
-      method: "POST",
+      method: "POST", headers: originHeaders,
       url: "/recipes",
       cookies,
       payload: recipePayload({ slot: "dinner" }),
@@ -71,7 +71,7 @@ describe("recipes routes", () => {
 
   it("rejects invalid recipe payloads", async () => {
     const response = await app.inject({
-      method: "POST",
+      method: "POST", headers: originHeaders,
       url: "/recipes",
       cookies,
       payload: recipePayload({ servings: 0 }),
@@ -80,8 +80,8 @@ describe("recipes routes", () => {
   });
 
   it("lists recipes newest first", async () => {
-    await app.inject({ method: "POST", url: "/recipes", cookies, payload: recipePayload({ name: "First" }) });
-    await app.inject({ method: "POST", url: "/recipes", cookies, payload: recipePayload({ name: "Second" }) });
+    await app.inject({ method: "POST", headers: originHeaders, url: "/recipes", cookies, payload: recipePayload({ name: "First" }) });
+    await app.inject({ method: "POST", headers: originHeaders, url: "/recipes", cookies, payload: recipePayload({ name: "Second" }) });
 
     const response = await app.inject({ method: "GET", url: "/recipes", cookies });
     expect(response.statusCode).toBe(200);
@@ -90,10 +90,10 @@ describe("recipes routes", () => {
   });
 
   it("updates a recipe and rebuilds ingredients", async () => {
-    const created = (await app.inject({ method: "POST", url: "/recipes", cookies, payload: recipePayload() })).json();
+    const created = (await app.inject({ method: "POST", headers: originHeaders, url: "/recipes", cookies, payload: recipePayload() })).json();
 
     const response = await app.inject({
-      method: "PATCH",
+      method: "PATCH", headers: originHeaders,
       url: `/recipes/${created.id}`,
       cookies,
       payload: {
@@ -113,7 +113,7 @@ describe("recipes routes", () => {
 
   it("returns 404 when updating a missing recipe", async () => {
     const response = await app.inject({
-      method: "PATCH",
+      method: "PATCH", headers: originHeaders,
       url: "/recipes/507f1f77bcf86cd799439011",
       cookies,
       payload: { name: "Ghost" },
@@ -122,9 +122,9 @@ describe("recipes routes", () => {
   });
 
   it("deletes a recipe", async () => {
-    const created = (await app.inject({ method: "POST", url: "/recipes", cookies, payload: recipePayload() })).json();
+    const created = (await app.inject({ method: "POST", headers: originHeaders, url: "/recipes", cookies, payload: recipePayload() })).json();
 
-    const response = await app.inject({ method: "DELETE", url: `/recipes/${created.id}`, cookies });
+    const response = await app.inject({ method: "DELETE", headers: originHeaders, url: `/recipes/${created.id}`, cookies });
     expect(response.statusCode).toBe(204);
 
     const list = await app.inject({ method: "GET", url: "/recipes", cookies });
@@ -132,7 +132,7 @@ describe("recipes routes", () => {
   });
 
   it("returns 404 when deleting a missing recipe", async () => {
-    const response = await app.inject({ method: "DELETE", url: "/recipes/507f1f77bcf86cd799439011", cookies });
+    const response = await app.inject({ method: "DELETE", headers: originHeaders, url: "/recipes/507f1f77bcf86cd799439011", cookies });
     expect(response.statusCode).toBe(404);
   });
 });

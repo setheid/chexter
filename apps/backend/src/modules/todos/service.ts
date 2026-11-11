@@ -1,4 +1,5 @@
-import { ObjectId } from "mongodb";
+import type { FastifyBaseLogger } from "fastify";
+import { ObjectId, type Filter } from "mongodb";
 
 import type { CreateTodoRequest, Todo, UpdateTodoRequest } from "@todo-app/shared";
 
@@ -6,21 +7,70 @@ import { todosCollection, type TodoDocument } from "../../db/collections";
 import { mapTodo } from "./mapper";
 
 const COMPLETED_DUE_TODO_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const TODO_PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
 // The Due date board only ever shows completed items that have a due date;
 // once one has sat completed for 7 days it's cleared out for good.
-async function purgeExpiredCompletedTodos(): Promise<void> {
-  await todosCollection().deleteMany({
+function expiredCompletedTodos(now: Date): Filter<TodoDocument> {
+  return {
     status: "completed",
     dueDate: { $ne: null },
-    completedAt: { $ne: null, $lt: new Date(Date.now() - COMPLETED_DUE_TODO_RETENTION_MS) },
-  });
+    completedAt: { $ne: null, $lt: new Date(now.getTime() - COMPLETED_DUE_TODO_RETENTION_MS) },
+  };
 }
 
+/** Delete expired completed todos. Returns how many were deleted. */
+export async function purgeExpiredCompletedTodos(now = new Date()): Promise<number> {
+  const result = await todosCollection().deleteMany(expiredCompletedTodos(now));
+  return result.deletedCount;
+}
+
+/**
+ * Lists todos without writing anything: GET is exempt from the Origin check,
+ * so it must have no side effects. Expired todos are filtered out here and
+ * deleted by startTodoPurgeSweep.
+ */
 export async function listTodos(): Promise<Todo[]> {
-  await purgeExpiredCompletedTodos();
-  const todos = await todosCollection().find().sort({ priorityOrder: 1, createdAt: 1 }).toArray();
+  const todos = await todosCollection()
+    .find({ $nor: [expiredCompletedTodos(new Date())] })
+    .sort({ priorityOrder: 1, createdAt: 1 })
+    .toArray();
   return todos.map(mapTodo);
+}
+
+type PurgeLogger = Pick<FastifyBaseLogger, "info" | "error">;
+
+/**
+ * Purge expired completed todos at startup and then every `intervalMs`.
+ * Returns a stop function that resolves once any running pass finishes, so
+ * shutdown can await it before closing the database. The timer does not keep
+ * the process alive.
+ */
+export function startTodoPurgeSweep(log: PurgeLogger, intervalMs = TODO_PURGE_INTERVAL_MS): () => Promise<void> {
+  let inProgress: Promise<void> | null = null;
+  let stopped = false;
+
+  const run = () => {
+    if (stopped || inProgress) return;
+    inProgress = purgeExpiredCompletedTodos()
+      .then((deleted) => {
+        if (deleted > 0) log.info({ deleted }, "Purged expired completed todos");
+      })
+      .catch((error: unknown) => log.error({ err: error }, "Todo purge failed"))
+      .finally(() => {
+        inProgress = null;
+      });
+  };
+
+  run();
+  const timer = setInterval(run, intervalMs);
+  timer.unref();
+
+  return async () => {
+    stopped = true;
+    clearInterval(timer);
+    await inProgress;
+  };
 }
 
 export async function createTodo(input: CreateTodoRequest): Promise<Todo> {

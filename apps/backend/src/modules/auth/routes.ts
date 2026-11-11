@@ -2,25 +2,114 @@ import type { FastifyInstance } from "fastify";
 
 import {
   authClaimRequestSchema,
-  authErrorResponseSchema,
   authSessionResponseSchema,
+  loginRequestSchema,
+  meResponseSchema,
+  signupRequestSchema,
+  type MeResponse,
 } from "@todo-app/shared";
 
 import { env } from "../../config/env";
-import { parseInput } from "../../lib/http";
-import { clearSession, createSession, getSession } from "./session";
+import { parseInput, sendError } from "../../lib/http";
+import { mapUser } from "../users/mapper";
+import { FailedLoginThrottle, loginThrottleKey } from "./login-throttle";
+import { findLoginUser, signup, verifyLogin, type SignupFailure, type SignupHooks } from "./service";
+import { clearSession, createSession, getSessionIdentity } from "./session";
 
-export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
+export type AuthRoutesOptions = {
+  /** Registers POST /auth/signup. Off means the route does not exist (404). */
+  signupEnabled: boolean;
+  /** Test seams; see SignupHooks. */
+  signupHooks?: SignupHooks;
+};
+
+// Per client IP, on login and signup. Keyed on request.ip, which honors
+// TRUST_PROXY_HOPS. Each route counts separately.
+const AUTH_RATE_LIMIT = { max: 10, timeWindow: "1 minute" } as const;
+
+const INVALID_LOGIN_MESSAGE = "Invalid email or password";
+
+const signupFailures: Record<SignupFailure, { status: number; message: string }> = {
+  "invite-invalid": { status: 410, message: "This invite is no longer valid" },
+  "email-taken": { status: 409, message: "That email is already in use" },
+  "email-in-flight": { status: 409, message: "A signup for that email is in progress. Try again in a moment." },
+};
+
+/** `user` is null only for a legacy passcode session. */
+function signedIn(user: Parameters<typeof mapUser>[0] | null, expiresAt: Date): MeResponse {
+  return meResponseSchema.parse({
+    authenticated: true,
+    user: user ? mapUser(user) : null,
+    expiresAt: expiresAt.toISOString(),
+  });
+}
+
+// Request bodies here carry passwords and invite tokens. Never log them: the
+// Fastify logger records only method and URL, which is why every secret
+// travels in a POST body.
+export async function registerAuthRoutes(app: FastifyInstance, options: AuthRoutesOptions): Promise<void> {
+  const failedLogins = new FailedLoginThrottle();
+
   app.get("/session", async (request, reply) => {
-    const session = await getSession(request);
-    const payload = authSessionResponseSchema.parse({
-      authenticated: Boolean(session),
-      expiresAt: session ? session.expiresAt.toISOString() : null,
-    });
-
-    reply.send(payload);
+    const identity = await getSessionIdentity(request);
+    reply.send(
+      identity
+        ? signedIn(identity.user, identity.session.expiresAt)
+        : meResponseSchema.parse({ authenticated: false, user: null, expiresAt: null }),
+    );
   });
 
+  app.post("/login", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
+    const body = parseInput(reply, loginRequestSchema, request.body);
+    if (!body) {
+      return;
+    }
+
+    // Key on the matched account's stored email when there is one, so every
+    // spelling the email collation accepts for it shares one allowance.
+    const candidate = await findLoginUser(body.email);
+    const throttleKey = loginThrottleKey(candidate?.email ?? body.email);
+
+    // Counted as a failure now, before the slow password check, so concurrent
+    // attempts can't all get past the limit; cleared below on success.
+    const retryAfterMs = failedLogins.begin(throttleKey);
+    if (retryAfterMs > 0) {
+      reply.header("retry-after", Math.ceil(retryAfterMs / 1000));
+      sendError(reply, 429, "Too many failed sign-in attempts. Try again later.");
+      return;
+    }
+
+    const user = await verifyLogin(candidate, body.password);
+    if (!user) {
+      sendError(reply, 401, INVALID_LOGIN_MESSAGE);
+      return;
+    }
+
+    failedLogins.clear(throttleKey);
+    const expiresAt = await createSession(request, reply, user);
+    reply.send(signedIn(user, expiresAt));
+  });
+
+  if (options.signupEnabled) {
+    app.post("/signup", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
+      const body = parseInput(reply, signupRequestSchema, request.body);
+      if (!body) {
+        return;
+      }
+
+      const result = await signup(body, options.signupHooks);
+      if (!result.ok) {
+        const failure = signupFailures[result.reason];
+        sendError(reply, failure.status, failure.message);
+        return;
+      }
+
+      const expiresAt = await createSession(request, reply, result.user);
+      reply.send(signedIn(result.user, expiresAt));
+    });
+  }
+
+  // Legacy passcode flow; removed in T9.
   app.post("/claim", async (request, reply) => {
     const body = parseInput(reply, authClaimRequestSchema, request.body);
     if (!body) {
@@ -28,12 +117,12 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     }
 
     if (body.pass !== env.AUTH_PASSCODE) {
-      reply.code(401).send(authErrorResponseSchema.parse({ message: "Invalid passcode" }));
+      sendError(reply, 401, "Invalid passcode");
       return;
     }
 
-    const expiresAt = await createSession(reply);
-    reply.send(authSessionResponseSchema.parse({ authenticated: true, expiresAt }));
+    const expiresAt = await createSession(request, reply, null);
+    reply.send(authSessionResponseSchema.parse({ authenticated: true, expiresAt: expiresAt.toISOString() }));
   });
 
   app.post("/logout", async (request, reply) => {

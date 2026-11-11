@@ -22,6 +22,11 @@ export function parseObjectId(reply: FastifyReply, id: string): ObjectId | null 
   return new ObjectId(id);
 }
 
+/** Reply with an error status and the standard `{ message }` body. */
+export function sendError(reply: FastifyReply, status: number, message: string): void {
+  reply.code(status).send({ message });
+}
+
 export function sendNotFound(reply: FastifyReply, message: string): void {
-  reply.code(404).send({ message });
+  sendError(reply, 404, message);
 }

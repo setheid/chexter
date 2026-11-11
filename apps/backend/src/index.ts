@@ -6,16 +6,18 @@ import { closeMongo, connectMongo } from "./db/mongo";
 import { seedMealPlanningData } from "./db/seed";
 import { warmPasswordHasher } from "./lib/passwords";
 import { startReconcileSweep } from "./modules/invites/service";
+import { startTodoPurgeSweep } from "./modules/todos/service";
 import { buildApp } from "./app";
 
 let app: ReturnType<typeof buildApp> | undefined;
 let stopSweep: (() => Promise<void>) | undefined;
+let stopTodoPurge: (() => Promise<void>) | undefined;
 let shuttingDown = false;
 
-// Stop the sweep (it stops after its current row), close the server, then the
-// database. Safe at any point in startup: each step skips what never started.
+// Stop the sweeps (the reconcile stops after its current row), close the
+// server, then the database. Safe at any point in startup: each step skips what never started.
 async function cleanup(): Promise<void> {
-  await stopSweep?.();
+  await Promise.all([stopSweep?.(), stopTodoPurge?.()]);
   await app?.close();
   await closeMongo();
 }
@@ -59,6 +61,8 @@ async function main() {
   // sweeping for ones that die while this process runs. Runs in the
   // background, so a slow or failing pass never holds up listen.
   stopSweep = startReconcileSweep(app.log);
+  // Deletes expired completed todos, so GET /todos stays read-only.
+  stopTodoPurge = startTodoPurgeSweep(app.log);
 
   await app.listen({ port: env.PORT, host: "0.0.0.0" });
 }

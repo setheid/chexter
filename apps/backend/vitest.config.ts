@@ -18,6 +18,9 @@ export default defineConfig({
       AUTH_PASSCODE: "test-passcode",
       COOKIE_SECRET: "test-cookie-secret-test-cookie-secret",
       SESSION_TTL_DAYS: "14",
+      // Pinned so a developer's .env can't change it: tests set the client IP
+      // with inject's remoteAddress, and check X-Forwarded-For is ignored.
+      TRUST_PROXY_HOPS: "0",
     },
   },
 });
