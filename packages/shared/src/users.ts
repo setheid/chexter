@@ -60,6 +60,10 @@ export const displayNameSchema = z.string().trim().min(1).max(DISPLAY_NAME_MAX_L
 
 export const userRoleSchema = z.enum(["admin", "member"]);
 
+// "pending" is a signup that has not finalized its invite yet; login and
+// session creation reject it.
+export const userStatusSchema = z.enum(["pending", "active"]);
+
 export const userSchema = z.object({
   id: z.string().min(1),
   // Response contract: validate only, never rewrite what the server sent, and
@@ -70,4 +74,5 @@ export const userSchema = z.object({
 });
 
 export type UserRole = z.infer<typeof userRoleSchema>;
+export type UserStatus = z.infer<typeof userStatusSchema>;
 export type User = z.infer<typeof userSchema>;

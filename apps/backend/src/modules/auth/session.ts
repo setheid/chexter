@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import type { ObjectId } from "mongodb";
 
 import { env, isProduction } from "../../config/env";
 import { sessionsCollection } from "../../db/collections";
@@ -63,4 +64,17 @@ export async function clearSession(request: FastifyRequest, reply: FastifyReply)
   }
 
   reply.clearCookie(sessionCookieName, cookieOptions);
+}
+/**
+ * Sign a user out everywhere (password reset, user removal).
+ *
+ * Until T5/T9 removes /auth/claim, legacy passcode sessions carry no userId but
+ * act for the household, so they are revoked too rather than left valid.
+ * Drop the $exists branch when userId becomes required.
+ */
+export async function revokeUserSessions(userId: ObjectId): Promise<number> {
+  const result = await sessionsCollection().deleteMany({
+    $or: [{ userId }, { userId: { $exists: false } }],
+  });
+  return result.deletedCount;
 }
