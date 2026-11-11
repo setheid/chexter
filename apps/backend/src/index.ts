@@ -2,10 +2,47 @@ import { MongoServerSelectionError } from "mongodb";
 
 import { env } from "./config/env";
 import { ensureIndexes } from "./db/collections";
-import { connectMongo } from "./db/mongo";
+import { closeMongo, connectMongo } from "./db/mongo";
 import { seedMealPlanningData } from "./db/seed";
 import { warmPasswordHasher } from "./lib/passwords";
+import { startReconcileSweep } from "./modules/invites/service";
 import { buildApp } from "./app";
+
+let app: ReturnType<typeof buildApp> | undefined;
+let stopSweep: (() => Promise<void>) | undefined;
+let shuttingDown = false;
+
+// Stop the sweep (it stops after its current row), close the server, then the
+// database. Safe at any point in startup: each step skips what never started.
+async function cleanup(): Promise<void> {
+  await stopSweep?.();
+  await app?.close();
+  await closeMongo();
+}
+
+// Registered before any startup work, so a signal during connect, seed, the
+// startup reconcile pass or listen still shuts down cleanly. Without this,
+// SIGTERM (Railway redeploys, tsx watch restarts) kills the process outright.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    // Before buildApp there is no Fastify logger yet.
+    const appLog = app?.log;
+    const log = {
+      info: (obj: object, msg: string) => (appLog ? appLog.info(obj, msg) : console.log(msg, obj)),
+      error: (obj: object, msg: string) => (appLog ? appLog.error(obj, msg) : console.error(msg, obj)),
+    };
+    log.info({ signal }, "Shutting down");
+    cleanup().then(
+      () => process.exit(0),
+      (error: unknown) => {
+        log.error({ err: error }, "Shutdown failed");
+        process.exit(1);
+      },
+    );
+  });
+}
 
 async function main() {
   await connectMongo(env.MONGODB_URI, env.MONGODB_DB_NAME);
@@ -13,20 +50,36 @@ async function main() {
   await seedMealPlanningData();
   await warmPasswordHasher();
 
-  const app = buildApp();
+  // A signal arrived during startup and cleanup is already running.
+  if (shuttingDown) return;
+
+  app = buildApp();
+
+  // Repair signups a previous process died in the middle of, then keep
+  // sweeping for ones that die while this process runs. Runs in the
+  // background, so a slow or failing pass never holds up listen.
+  stopSweep = startReconcileSweep(app.log);
+
   await app.listen({ port: env.PORT, host: "0.0.0.0" });
 }
 
-main().catch((error: unknown) => {
+main().catch(async (error: unknown) => {
+  // Startup failed because shutdown closed things under it; the signal
+  // handler owns the exit.
+  if (shuttingDown) return;
+  shuttingDown = true;
+
   if (error instanceof MongoServerSelectionError) {
     console.error("Failed to connect to MongoDB.");
     console.error(`Connection target: ${env.MONGODB_URI}`);
     console.error("Make sure MongoDB is running, then retry the backend.");
     console.error("Quick start: run 'pnpm mongo:up' from the repository root.");
     console.error(error.message);
-    process.exit(1);
+  } else {
+    console.error(error);
   }
 
-  console.error(error);
+  // e.g. listen failed with EADDRINUSE while the startup pass is mid-batch.
+  await cleanup().catch((cleanupError: unknown) => console.error("Cleanup after failed startup failed:", cleanupError));
   process.exit(1);
 });
