@@ -18,6 +18,7 @@ import {
   reserveInvite,
   revokeInvite,
 } from "../src/modules/invites/service";
+import { resetUserPassword } from "../src/modules/users/service";
 import { TEST_ORIGIN, authenticate, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 // Mutated per test: the app reads these at call time.
@@ -40,6 +41,7 @@ beforeEach(async () => {
   await resetDb();
   delete hooks.afterInsert;
   delete hooks.afterFinalize;
+  delete hooks.afterActivate;
   ip = nextIp();
   adminId = await insertActiveUser({ email: "admin@example.com", role: "admin" });
 });
@@ -328,6 +330,20 @@ describe("POST /auth/signup", () => {
       expect(await reconcileSignups()).toMatchObject({ activated: 1 });
       expect(await usersCollection().findOne({ _id: pending!._id })).toMatchObject({ status: "active" });
       expect((await login("friend@example.com", PASSWORD)).statusCode).toBe(200);
+    });
+
+    it("creates no session when an admin resets the password just after activation", async () => {
+      const { token } = await createInvite(adminId);
+      hooks.afterActivate = async () => {
+        expect((await resetUserPassword("friend@example.com", "a brand new passphrase")).ok).toBe(true);
+      };
+
+      const response = await signup(token);
+      expect(response.statusCode).toBe(401);
+      expect(response.cookies).toHaveLength(0);
+      const user = await usersCollection().findOne({ email: "friend@example.com" });
+      expect(user).toMatchObject({ status: "active" });
+      expect(await sessionsCollection().countDocuments({ userId: user!._id })).toBe(0);
     });
 
     it("rolls the user back when the invite is revoked during the signup", async () => {
@@ -725,7 +741,7 @@ describe("requireSession", () => {
     expect((await app.inject({ method: "GET", url: "/todos", cookies })).statusCode).toBe(401);
   });
 
-  it("still accepts legacy passcode sessions until T8", async () => {
+  it("still accepts legacy passcode sessions until T9", async () => {
     const cookies = await authenticate(app);
     expect((await app.inject({ method: "GET", url: "/todos", cookies })).statusCode).toBe(200);
   });

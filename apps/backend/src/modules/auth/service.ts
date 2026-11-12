@@ -1,13 +1,13 @@
 import type { SignupRequest } from "@todo-app/shared";
-import { MongoServerError, ObjectId, type WithId } from "mongodb";
+import { ObjectId, type WithId } from "mongodb";
 
 import {
   usersCollection,
-  userEmailCollation,
   type ActiveUserDocument,
   type PendingUserDocument,
   type UserDocument,
 } from "../../db/collections";
+import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { hashPassword, verifyPassword } from "../../lib/passwords";
 import {
   finalizeInvite,
@@ -15,7 +15,7 @@ import {
   releaseInvite,
   reserveInvite,
 } from "../invites/service";
-import { activateSignup, deletePendingUser } from "../users/service";
+import { activateSignup, deletePendingUser, findUserByEmail } from "../users/service";
 
 export type SignupFailure = "invite-invalid" | "email-taken" | "email-in-flight";
 
@@ -33,13 +33,11 @@ export type SignupHooks = {
   afterInsert?: (ctx: { userId: ObjectId; inviteId: ObjectId }) => Promise<void>;
   /** After the invite is spent (step 3), before activation. */
   afterFinalize?: (ctx: { userId: ObjectId; inviteId: ObjectId }) => Promise<void>;
+  /** After activation (step 4), before the account is read back. */
+  afterActivate?: (ctx: { userId: ObjectId; inviteId: ObjectId }) => Promise<void>;
 };
 
 type InsertOutcome = "inserted" | "email-taken" | "email-in-flight";
-
-function isDuplicateKeyError(error: unknown): boolean {
-  return error instanceof MongoServerError && error.code === 11000;
-}
 
 /**
  * Step 2: insert the pending user. On a duplicate email held by another
@@ -58,10 +56,7 @@ async function insertPendingUser(doc: PendingUserDocument & { _id: ObjectId }): 
       if (!isDuplicateKeyError(error)) throw error;
     }
 
-    const existing = await usersCollection().findOne(
-      { email: doc.email },
-      { collation: userEmailCollation, projection: { status: 1 } },
-    );
+    const existing = await findUserByEmail(doc.email);
     if (existing?.status === "active") return "email-taken";
     if (attempt > 0) return "email-in-flight"; // Still pending (or racing): only time helps.
     if (!existing) continue; // Deleted since the insert failed: retry.
@@ -101,13 +96,15 @@ export async function signup(input: SignupRequest, hooks: SignupHooks = {}): Pro
   const ctx = { userId, inviteId: invite._id };
 
   let inserted: InsertOutcome;
+  let passwordHash: string;
   try {
+    passwordHash = await hashPassword(input.password);
     const now = new Date();
     inserted = await insertPendingUser({
       _id: userId,
       email: input.email,
       displayName: input.displayName,
-      passwordHash: await hashPassword(input.password),
+      passwordHash,
       role: "member",
       status: "pending",
       createdAt: now,
@@ -139,18 +136,18 @@ export async function signup(input: SignupRequest, hooks: SignupHooks = {}): Pro
   if ((await activateSignup(userId)) === "not-found") {
     throw new Error("Signup finalized but the user is missing");
   }
+  await hooks.afterActivate?.(ctx);
   const user = (await usersCollection().findOne({ _id: userId, status: "active" })) as WithId<ActiveUserDocument> | null;
   if (!user) throw new Error("Signup finalized but the user is not active");
-  return { ok: true, user };
-}
-
-/** The account (active or pending) a login email names, or null. */
-export async function findLoginUser(email: string): Promise<WithId<UserDocument> | null> {
-  return usersCollection().findOne({ email }, { collation: userEmailCollation });
+  // Carry the hash this request created, not the stored one: it is the
+  // credential the request proved. If an admin reset the password since
+  // activation, createSession sees the mismatch and refuses the session
+  // instead of minting one that outlives the reset.
+  return { ok: true, user: { ...user, passwordHash } };
 }
 
 /**
- * `user` (from findLoginUser) if `password` is right and the account is
+ * `user` (from findUserByEmail) if `password` is right and the account is
  * active, else null. A null user (unknown email) still runs a password verify
  * (against a dummy hash), and pending users verify against their real hash
  * before being refused, so every failure costs the same time and looks the

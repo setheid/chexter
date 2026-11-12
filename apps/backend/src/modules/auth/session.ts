@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import type { ObjectId, WithId } from "mongodb";
+import type { WithId } from "mongodb";
 
 import { env, isProduction } from "../../config/env";
 import {
@@ -37,15 +37,28 @@ const cookieOptions = sessionCookieOptions(isProduction);
  * session that cookie named is deleted.
  *
  * Takes the already-loaded active user, so the type rules out pending signups
- * (which can never hold a session) without another lookup. If the user is
- * deactivated after this, getSessionIdentity rejects the session on its next
- * use. `null` is the legacy passcode session, which T9 removes.
+ * (which can never hold a session). `null` is the legacy passcode session,
+ * which T9 removes.
+ *
+ * Returns null, and sets no cookie, if the user changed after it was loaded:
+ * deactivated, deleted, or given a new password (T7 reset-password). Login
+ * reads the user, then spends hundreds of ms verifying the password, and a
+ * reset can land in that window. The check runs after the insert, so with
+ * resetUserPassword (new hash, then delete sessions) every interleaving is
+ * covered: a session inserted before the delete is deleted by it, and one
+ * inserted after sees the new hash here and is dropped.
  */
+export async function createSession(request: FastifyRequest, reply: FastifyReply, user: null): Promise<Date>;
+export async function createSession(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  user: WithId<ActiveUserDocument>,
+): Promise<Date | null>;
 export async function createSession(
   request: FastifyRequest,
   reply: FastifyReply,
   user: WithId<ActiveUserDocument> | null,
-): Promise<Date> {
+): Promise<Date | null> {
   const previous = readSessionToken(request);
   if (previous) await sessionsCollection().deleteOne({ token: previous });
 
@@ -60,6 +73,17 @@ export async function createSession(
     createdAt,
     expiresAt,
   });
+
+  if (user) {
+    const unchanged = await usersCollection().findOne(
+      { _id: user._id, status: "active", passwordHash: user.passwordHash },
+      { projection: { _id: 1 } },
+    );
+    if (!unchanged) {
+      await sessionsCollection().deleteOne({ token });
+      return null;
+    }
+  }
 
   reply.setCookie(sessionCookieName, token, { ...cookieOptions, expires: expiresAt });
 
@@ -76,7 +100,7 @@ function readSessionToken(request: FastifyRequest): string | null {
 
 export type SessionIdentity = {
   session: WithId<SessionDocument>;
-  /** null only for a legacy passcode session (no userId); T8 stops accepting those. */
+  /** null only for a legacy passcode session (no userId); T9 stops accepting those. */
   user: WithId<ActiveUserDocument> | null;
 };
 
@@ -125,18 +149,4 @@ export async function clearSession(request: FastifyRequest, reply: FastifyReply)
   }
 
   reply.clearCookie(sessionCookieName, cookieOptions);
-}
-
-/**
- * Sign a user out everywhere (password reset, user removal).
- *
- * Until T5/T9 removes /auth/claim, legacy passcode sessions carry no userId but
- * act for the household, so they are revoked too rather than left valid.
- * Drop the $exists branch when userId becomes required.
- */
-export async function revokeUserSessions(userId: ObjectId): Promise<number> {
-  const result = await sessionsCollection().deleteMany({
-    $or: [{ userId }, { userId: { $exists: false } }],
-  });
-  return result.deletedCount;
 }

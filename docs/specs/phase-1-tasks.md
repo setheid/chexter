@@ -1,6 +1,6 @@
 # Phase 1 Task Breakdown — Accounts and Invite-Only Signup
 
-**Status:** ready to start. Written 2026-11-10. Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 1). Written so it can be
+**Status:** T1–T6 done; T7 in progress (updated 2026-11-12). Written 2026-11-10. Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 1). Written so it can be
 picked up with no prior conversation context.
 
 **Goal:** replace the shared-passcode auth with real users; add one-time invite links; make every piece of data
@@ -9,7 +9,8 @@ separate from yours.
 
 **Decisions already made (don't re-litigate):** each account is a fully separate private space; password signup
 (argon2id); invite links are copy-paste (no email sending); only admins create invites, and you are the only admin
-for now.
+for now; no data migration: there is no real data to keep, so the database is reset when T10 lands (decided
+2026-11-12).
 
 **Rule for every task:** never read, print, or commit `.env` values. See `.env.example` for variable names only.
 
@@ -131,12 +132,12 @@ revoked; raw token never stored in the DB.
   3. `finalizeInvite(inviteId, userId)`; null (reservation lost) → delete the pending user, return "invite no
      longer valid".
   4. activate the user (`status: "active"`, unset `inviteId` and `pendingSince`), create the session, set the
-     cookie. (From T8 on, activation also seeds the new user's sample recipes.)
+     cookie. (From T10 on, activation also seeds the new user's sample recipes.)
   If the process dies between steps, `reconcileSignups()` (T4) rolls forward or back, so an interrupted signup can
   never leave a usable account without a spent invite, nor a spent invite without an account. First signup ever is
   not special: bootstrap the admin in T7.
 - **Logging:** the Fastify logger records request URLs, so no secret may travel in a URL (hence POST bodies and the
-  fragment link in T6/T10). Never log request bodies; add a test that a signup request's log output contains neither
+  fragment link in T6/T8). Never log request bodies; add a test that a signup request's log output contains neither
   the raw token nor the password.
 - `POST /auth/login`: normalized email + password, generic `"Invalid email or password"` for both unknown email and
   bad password; new session on success.
@@ -145,9 +146,9 @@ revoked; raw token never stored in the DB.
   reuse a pre-auth cookie).
 - `requireSession` now attaches `request.userId` (declare via Fastify type augmentation) and returns 401 unless
   the session's user still exists and is `active` (so deleting a user or resetting their password, T7, locks them
-  out immediately); new `requireAdmin` preHandler. Until T8, sessions without a `userId` (created by the legacy
+  out immediately); new `requireAdmin` preHandler. Until T9, sessions without a `userId` (created by the legacy
   claim route) are still accepted. Delete `POST /auth/claim`, `authClaimRequestSchema`, `AUTH_PASSCODE`, and the `?pass=` frontend flow
-  (done in T9/T11 so the tree stays green; this task only adds).
+  (T8 removes the frontend flow, T9 the rest, so the tree stays green; this task only adds).
 - Rate limit with `@fastify/rate-limit`: login and signup, e.g. 10/min per IP, plus 5 failed logins/15 min per
   email (in-process counter is fine for now). The per-email limit is a **delay, not a lockout**: it expires on its
   own, so someone guessing at an address can slow that user down but not lock them out permanently. The backend runs
@@ -161,9 +162,9 @@ revoked; raw token never stored in the DB.
   requests. Also keep the cookie **host-only** (no `Domain` attribute) and the CORS allowlist to exactly
   `FRONTEND_ORIGIN`. Tests: a POST with a wrong or missing `Origin` is 403; the right one passes.
 - **Feature flag `SIGNUP_ENABLED`** (env, default `false`): when false, `POST /auth/signup` and the invite admin
-  routes (T6) return 404. Existing admin login still works. **Reason:** until T8/T9 land, domain queries are still
+  routes (T6) return 404. Existing admin login still works. **Reason:** until T10 lands, domain queries are still
   global, so any invited member could read and edit the owner's data. The flag is turned on only after the isolation
-  suite passes (T9), and stays as a kill switch afterward. Do not enable it in any deployed environment before then.
+  suite passes (T10), and stays as a kill switch afterward. Do not enable it in any deployed environment before then.
 **Done when:** route tests: signup happy path; signup with used/expired/revoked/garbage token; duplicate email does
 not burn the invite; **interleavings**: login attempt during a pending signup is rejected, two concurrent signups
 with one token yield exactly one active user, a crash after step 2 and after step 3 recover correctly via
@@ -180,55 +181,27 @@ tokens can't be probed. All routes here are behind the `SIGNUP_ENABLED` flag (T5
 **Done when:** a member (non-admin) gets 403 on all three; admin flows tested; `url` is built from the existing
 `FRONTEND_ORIGIN` env var (already in `env.ts`, default `http://localhost:5173`; don't add a second origin variable).
 
-### T7 — Bootstrap admin and data migration (scripts)
+### T7 — Bootstrap admin and password reset (scripts)
 `apps/backend/scripts/create-admin.ts` (`pnpm create-admin`): prompts for email/name/password from stdin (no password
 on the command line; never log it); creates an admin user with `status: "active"`; **refuses if any admin already
 exists** unless `--force`.
 `scripts/reset-password.ts` (`pnpm reset-password -- --email friend@example.com`): prompts for a new password on
 stdin, updates the hash, and **deletes that user's sessions**. There is no self-service reset in v1 (it needs
 email), so this is the only way to help someone who forgets their password; build it now, not later.
-`scripts/migrate-to-users.ts` (`pnpm migrate:users -- --email you@example.com`): assigns `userId` to every existing
-doc in `todos`, `buckets`, `recipes`, `mealPlans` that lacks one; idempotent; prints counts. Dry-run flag.
-**Done when:** all three scripts have tests against the in-memory DB (migration re-run changes nothing; reset
-invalidates old sessions and the old password).
+No data migration script: existing docs are not carried over (the database is reset when T10 lands).
+**Done when:** both scripts have tests against the in-memory DB (reset invalidates old sessions and the old
+password; the password is never echoed or printed). After merging, run `pnpm create-admin` locally: T8 needs an
+account to sign in with.
 
-### T8 — Per-user data scoping (the largest task; do it service by service)
-Add `userId: ObjectId` to `BucketDocument`, `TodoDocument`, `RecipeDocument`, `MealPlanEntryDocument` and **thread
-`userId` through every service function and query**. Known spots that will bite:
-- `todos/service.ts`: `priorityOrder: await todosCollection().countDocuments()` and `purgeExpiredCompletedTodos`
-  and `listTodos` and `reorderTodos` all assume one global list → scope by `userId`.
-- `meal-plans/service.ts`: generation does `countDocuments()` for next priority, finds/deletes "existing meal
-  tasks" by bucket, and creates the Groceries bucket (`findOne` by name/type) → all per-user; the Groceries bucket
-  is auto-created per user.
-- `db/seed.ts` seeds sample recipes/plan globally, called from `src/index.ts` at boot → remove the boot call and
-  seed **per user at signup activation** (T5 step 4). The migrated admin keeps their existing data and is not seeded.
-- `requireSession` now **rejects sessions with no `userId`** (legacy claim sessions): everyone signs in again once.
-  This is why the frontend login form (T10a) must already be live; see the sequence below.
-- **ObjectId route params** (`PATCH /todos/:id`, etc.): the query must include `userId`, and a doc owned by someone
-  else returns **404, not 403** (no existence leak).
-- Indexes: prefix existing indexes with `userId` (e.g. `{ userId: 1, priorityOrder: 1 }`).
-- Shared response mappers must not leak `userId` to the client.
-**Done when:** a two-user isolation test helper (below) passes for every list/create/update/delete/reorder/generate
-endpoint.
-
-### T9 — Test helpers and the isolation suite
-Update `test/helpers/server.ts`: `authenticate(app, { role?, email? })` creates a user directly through the service
-layer and returns cookies (no more `/auth/claim`); add `createUserSession()` for making a second user. Add
-`test/isolation.test.ts`: for each protected endpoint, user B can neither read nor mutate user A's records (expect
-empty lists and 404s). Then **delete** `/auth/claim` route, `authClaimRequestSchema`, and `AUTH_PASSCODE` from
-`env.ts` and `.env.example`; update existing route tests to the new helper. Precondition: T10a has landed, so the
-frontend no longer calls `/auth/claim`.
-**Done when:** `pnpm test` is green with the passcode path gone.
-
-### T10 — Frontend auth screens (two parts, landed at different points)
-No router exists; keep it that way. Branch on `window.location.pathname` in `App.tsx`.
-
-**T10a — login (lands right after T7, before T8):**
-- Login: replace `AuthGate`'s passcode card with email + password form; error text from the generic backend message.
-- `useAuth`: drop `?pass=` bootstrap; expose `user` from the session response; keep `signOut`.
-
-**T10b — signup and invites (lands after T9, once `SIGNUP_ENABLED` is on):**
-- `/signup`: reads the token from the URL fragment (`#invite=`), **immediately clears the fragment**
+### T8 — Frontend auth screens (login, signup, admin invites)
+Frontend only; every backend route it needs already exists (T5, T6). No router exists; keep it that way. Branch on
+`window.location.pathname` in `App.tsx`.
+- **Login:** replace `AuthGate`'s passcode card with an email + password form (`POST /auth/login`); error text from
+  the generic backend message.
+- **`useAuth`:** drop the `?pass=` bootstrap and the `/auth/claim` call (remove `claimSession` from `lib/api.ts`, and
+  parse `GET /auth/session` with `meResponseSchema` instead of `authSessionResponseSchema`); expose `user`; keep
+  `signOut`. After this task nothing in the frontend uses the passcode, which T9 deletes.
+- **`/signup`:** reads the token from the URL fragment (`#invite=`), **immediately clears the fragment**
   (`history.replaceState`) and keeps the token in memory, POSTs it to `invite-status`, then shows the form (email,
   display name, password with the 12-char rule shown) or a friendly distinct screen for used/expired/revoked/unknown.
   Add `<meta name="referrer" content="no-referrer">` as defense in depth.
@@ -236,17 +209,60 @@ No router exists; keep it that way. Branch on `window.location.pathname` in `App
   button (works with keyboard, announces "Copied" via an `aria-live` region), table of invites with status, revoke.
 - Build to the accessibility baseline from the start: labeled inputs, errors tied with `aria-describedby`, focus
   moved to the first error, no color-only status (Phase 2 audits it, but don't add new debt).
-**Done when:** Testing Library tests: login success/failure, signup with each invite state, copy-link, admin-only
-visibility of the invites screen; manual run-through of signup → logout → login.
+- **Testing signup by hand:** the signup and invite routes return 404 while `SIGNUP_ENABLED` is false. Set it to
+  `true` in your **local** env only. Until T10, an invited account can see the admin's data; that's harmless
+  locally but is why the flag stays off anywhere deployed.
+**Done when:** Testing Library tests (API mocked): login success/failure, signup with each invite state, copy-link,
+admin-only visibility of the invites screen; manual local run-through: create invite → sign up → log out → log in.
+
+### T9 — Remove the passcode; user-based test helpers
+Backend and shared only. Safe now because T8 removed the frontend's last use of the passcode.
+- **Test helpers** (`test/helpers/server.ts`): `authenticate(app, { role?, email? })` creates an active user directly
+  and signs in through `POST /auth/login`, returning cookies; add `createUserSession()` for making a second user.
+  Move every existing route test off `/auth/claim` onto the new helper.
+- **Delete** the `POST /auth/claim` route, `authClaimRequestSchema`, `authSessionResponseSchema` (unused after T8),
+  and `AUTH_PASSCODE` from `env.ts`, `.env.example`, the vitest config, and docker-compose if present.
+- **Every session has a user:** make `SessionDocument.userId` required; `requireSession` and `GET /auth/session`
+  treat a session without a `userId` as signed out (401 / `authenticated: false`); drop the legacy branch in
+  `revokeUserSessions`; make `meResponseSchema`'s `user` non-null when `authenticated` is true. Any old passcode
+  session simply stops working; sign in again with email and password.
+**Done when:** `pnpm typecheck` and `pnpm test` green; grep of the code (not docs) for `AUTH_PASSCODE`,
+`/auth/claim`, and `?pass=` finds nothing.
+
+### T10 — Per-user data scoping and the isolation suite (the largest task; do it service by service)
+Add `userId: ObjectId` to `BucketDocument`, `TodoDocument`, `RecipeDocument`, `MealPlanEntryDocument` and **thread
+`userId` through every service function and query** (`request.userId` is always set now, from T9). Known spots that
+will bite:
+- `todos/service.ts`: `priorityOrder: await todosCollection().countDocuments()` and `purgeExpiredCompletedTodos`
+  and `listTodos` and `reorderTodos` all assume one global list → scope by `userId`.
+- `meal-plans/service.ts`: generation does `countDocuments()` for next priority, finds/deletes "existing meal
+  tasks" by bucket, and creates the Groceries bucket (`findOne` by name/type) → all per-user; the Groceries bucket
+  is auto-created per user.
+- `db/seed.ts` seeds sample recipes/plan globally, called from `src/index.ts` at boot → remove the boot call and
+  seed **per user at signup activation** (`activateSignup` in `users/service.ts`). `create-admin` (T7) must seed the
+  new admin the same way, since admins don't go through signup.
+- **ObjectId route params** (`PATCH /todos/:id`, etc.): the query must include `userId`, and a doc owned by someone
+  else returns **404, not 403** (no existence leak).
+- Indexes: prefix existing indexes with `userId` (e.g. `{ userId: 1, priorityOrder: 1 }`).
+- Shared response mappers must not leak `userId` to the client.
+- **Isolation suite** `test/isolation.test.ts`, using T9's `createUserSession()`: for every protected endpoint
+  (list/create/update/delete/reorder/generate), user B can neither read nor mutate user A's records (expect empty
+  lists and 404s).
+- **Reset the database when this lands**, locally and anywhere deployed: older docs (including the old boot-time
+  sample seed) have no `userId`, so they would sit invisible forever. Drop the database, start the new backend, then
+  re-run `pnpm create-admin`, which now seeds your sample recipes.
+**Done when:** the isolation suite passes for every endpoint; `pnpm typecheck` and `pnpm test` green. From here on
+`SIGNUP_ENABLED` may be turned on.
 
 ### T11 — Cleanup, docs, and config
 Before the first production deploy, follow the roadmap's Deployment topology (decided: custom domain on
 `example.com`, app and API on two subdomains) and set `FRONTEND_ORIGIN` and `VITE_API_URL` accordingly. Do not
 deploy on the default `*.vercel.app` / `*.up.railway.app` hosts: login would appear to work and then fail on every
 request.
-Remove `AUTH_PASSCODE` everywhere (env schema, `.env.example`, README, docker-compose if present); document `SIGNUP_ENABLED`
-and the create-admin/migrate/reset-password commands in the README; update `docs/specs/implementation-plan.md` references to the
-old pass-link flow; note the change in the roadmap's Phase 1 status.
+Remove remaining `AUTH_PASSCODE` mentions from docs (README); document `SIGNUP_ENABLED` and the
+create-admin/reset-password commands in the README; update `docs/specs/implementation-plan.md` references to the
+old pass-link flow; note the change in the roadmap's Phase 1 status. Turn `SIGNUP_ENABLED` on in the deployed
+environment.
 **Done when:** grep for `AUTH_PASSCODE`, `/auth/claim`, and `?pass=` finds only changelog mentions.
 
 ### Deferred to Phase 2 (don't build now)
@@ -254,18 +270,19 @@ Playwright e2e of invite → signup → use, axe audit, self-service password re
 account deletion. Self-service reset needs an email provider and is intentionally out of scope for v1; the admin
 `reset-password` script (T7) covers it until then.
 
-## Suggested sequence
+## Sequence
 
-`T1 → T2 → T3 → T4 → T5 → T6` (backend auth; signup and invite routes ship **disabled** behind
-`SIGNUP_ENABLED=false`, with the old claim route still working) → `T7` (create your admin and migrate your data) →
-`T10a` (frontend switches from the passcode to email + password login) → `T8 + T9` (scoping and the isolation suite,
-then the passcode removal, then **flip `SIGNUP_ENABLED` on**) → `T10b` (signup and invite screens) → `T11`.
+Do the tasks in number order, **T1 → T2 → … → T11**, one at a time. Each one lands on its own with `pnpm typecheck`
+and `pnpm test` green, and the app stays usable locally after every task.
 
-Why T10a comes before T8: T8 makes every request need a session tied to a user, and T9 deletes the passcode route.
-If the frontend still only knew the passcode flow at that point, nobody could sign in to the running app.
+Why this order: T8 moves the frontend to email + password before T9 deletes the passcode, so you can always sign in
+and T9 doesn't break the frontend build. T9 runs before T10 so every session already belongs to a user and the
+isolation suite is written with the user-based test helpers.
 
-Never enable `SIGNUP_ENABLED` anywhere reachable before T9's isolation suite passes. Do **T7's migration before
-deploying T8** anywhere that holds real data: T8 makes un-owned docs invisible.
+Two rules that span tasks:
+- Never enable `SIGNUP_ENABLED` anywhere deployed before T10's isolation suite passes (locally, for T8's manual
+  testing, is fine).
+- Reset the database when T10 lands (see T10). There is no real data to keep, so there is no migration script.
 
 ## Phase 1 definition of done
 
@@ -276,6 +293,6 @@ deploying T8** anywhere that holds real data: T8 makes un-owned docs invisible.
 - [ ] Two users cannot see or touch each other's data on any endpoint (isolation suite).
 - [ ] Login errors don't reveal whether an email exists; login/signup are rate-limited.
 - [ ] Passwords hashed with argon2id; invite tokens stored only as hashes.
-- [ ] `AUTH_PASSCODE` and `/auth/claim` are gone; your existing data is migrated to your admin account.
+- [ ] `AUTH_PASSCODE` and `/auth/claim` are gone; the database was reset when T10 landed and your admin re-created.
 - [ ] `SIGNUP_ENABLED` stays false until the isolation suite is green.
 - [ ] `pnpm typecheck` and `pnpm test` green; no `.env` values in git.

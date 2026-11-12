@@ -8,7 +8,7 @@ declare module "fastify" {
   interface FastifyRequest {
     /**
      * The signed-in user, set by requireSession. null on routes without it,
-     * and (until T8) for legacy passcode sessions, which have no user.
+     * and (until T9) for legacy passcode sessions, which have no user.
      */
     userId: ObjectId | null;
     userRole: UserRole | null;
@@ -27,7 +27,7 @@ export function decorateSessionRequest(app: FastifyInstance): void {
  * the route unless the cookie names a live session whose user still exists
  * and is active. Attaches `request.userId` and `request.userRole`.
  *
- * Until T8, sessions without a userId (legacy /auth/claim) are still accepted
+ * Until T9, sessions without a userId (legacy /auth/claim) are still accepted
  * and leave both fields null.
  */
 export async function requireSession(request: FastifyRequest, reply: FastifyReply) {

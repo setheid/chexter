@@ -11,7 +11,9 @@
     "test:watch": "vitest",
     "kroger:probe": "tsx scripts/kroger-probe.ts",
     "kroger:auth-probe": "tsx scripts/kroger-auth-probe.ts",
-    "kroger:promos": "tsx scripts/kroger-promos.ts"
+    "kroger:promos": "tsx scripts/kroger-promos.ts",
+    "create-admin": "tsx scripts/create-admin.ts",
+    "reset-password": "tsx scripts/reset-password.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

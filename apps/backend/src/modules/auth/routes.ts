@@ -15,8 +15,9 @@ import { env } from "../../config/env";
 import { parseInput, sendError } from "../../lib/http";
 import { getInviteStatus } from "../invites/service";
 import { mapUser } from "../users/mapper";
+import { findUserByEmail } from "../users/service";
 import { FailedLoginThrottle, loginThrottleKey } from "./login-throttle";
-import { findLoginUser, signup, verifyLogin, type SignupFailure, type SignupHooks } from "./service";
+import { signup, verifyLogin, type SignupFailure, type SignupHooks } from "./service";
 import { clearSession, createSession, getSessionIdentity } from "./session";
 
 export type AuthRoutesOptions = {
@@ -73,7 +74,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
 
     // Key on the matched account's stored email when there is one, so every
     // spelling the email collation accepts for it shares one allowance.
-    const candidate = await findLoginUser(body.email);
+    const candidate = await findUserByEmail(body.email);
     const throttleKey = loginThrottleKey(candidate?.email ?? body.email);
 
     // Counted as a failure now, before the slow password check, so concurrent
@@ -93,6 +94,12 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
 
     failedLogins.clear(throttleKey);
     const expiresAt = await createSession(request, reply, user);
+    if (!expiresAt) {
+      // Password reset or account removed while the password was being
+      // checked: the password just verified is no longer the account's.
+      sendError(reply, 401, INVALID_LOGIN_MESSAGE);
+      return;
+    }
     reply.send(signedIn(user, expiresAt));
   });
 
@@ -111,6 +118,12 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       }
 
       const expiresAt = await createSession(request, reply, result.user);
+      if (!expiresAt) {
+        // An admin reset or removed the account in the instant after it was
+        // created. The account exists; the user just has to sign in.
+        sendError(reply, 401, "Your account was changed while signing up. Sign in to continue.");
+        return;
+      }
       reply.send(signedIn(result.user, expiresAt));
     });
 

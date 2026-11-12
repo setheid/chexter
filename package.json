@@ -11,6 +11,8 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
+    "create-admin": "pnpm --filter @todo-app/backend create-admin",
+    "reset-password": "pnpm --filter @todo-app/backend reset-password",
     "mongo:up": "docker compose up -d mongo",
     "mongo:down": "docker compose down",
     "mongo:logs": "docker compose logs -f mongo"

@@ -41,7 +41,7 @@ export const loginRequestSchema = z.object({
 });
 
 // `user` can be null while `authenticated` is true only for legacy passcode
-// sessions, which carry no user; those stop being accepted in T8.
+// sessions, which carry no user; those stop being accepted in T9.
 export const meResponseSchema = z.discriminatedUnion("authenticated", [
   z.object({ authenticated: z.literal(false), user: z.null(), expiresAt: z.null() }),
   z.object({ authenticated: z.literal(true), user: userSchema.nullable(), expiresAt: z.iso.datetime() }),

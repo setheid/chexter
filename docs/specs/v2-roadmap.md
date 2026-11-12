@@ -83,7 +83,8 @@ The foundational change: replace the shared passcode with real users.
   name, email, password → reserve/create/finalize sequence → signed in.
   Expired / used / revoked tokens get distinct, friendly error states.
 - **Login / logout / session bootstrap** as today but identity-bearing; rate-limited.
-- **Migration:** one-time script assigns all existing data to your admin account; the passcode path is deleted.
+- **No data migration:** there is no real data to keep, so the database is reset when per-user scoping ships and
+  your admin is created with a `create-admin` script; the passcode path is deleted.
 
 ### Tests
 

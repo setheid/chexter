@@ -12,7 +12,7 @@ import {
   userEmailCollation,
   usersCollection,
 } from "../src/db/collections";
-import { revokeUserSessions } from "../src/modules/auth/session";
+import { revokeUserSessions } from "../src/modules/users/service";
 import { resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 beforeAll(async () => {
@@ -161,7 +161,7 @@ describe("ensureIndexes", () => {
 });
 
 describe("revokeUserSessions", () => {
-  it("revokes the user's sessions and legacy sessions with no user, but not other users'", async () => {
+  it("revokes only the user's sessions, not other users' or legacy passcode sessions", async () => {
     const userId = new ObjectId();
     const otherId = new ObjectId();
     const now = new Date();
@@ -172,9 +172,9 @@ describe("revokeUserSessions", () => {
       { token: "other", userId: otherId, createdAt: now, expiresAt },
     ]);
 
-    await expect(revokeUserSessions(userId)).resolves.toBe(2);
+    await expect(revokeUserSessions(userId)).resolves.toBe(1);
 
     const remaining = await sessionsCollection().find().toArray();
-    expect(remaining.map((session) => session.token)).toEqual(["other"]);
+    expect(remaining.map((session) => session.token).sort()).toEqual(["legacy", "other"]);
   });
 });
