@@ -1,21 +1,32 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import type { Bucket } from "@todo-app/shared";
+import type { Bucket, MeResponse } from "@todo-app/shared";
 
 import { AuthGate } from "./components/AuthGate";
 import { BucketBoard } from "./components/BucketBoard";
 import { DeskHeader } from "./components/DeskHeader";
 import { DueDateBoard } from "./components/DueDateBoard";
+import { InvitesPanel } from "./components/InvitesPanel";
 import { MealPlanningView } from "./components/MealPlanningView";
 import { PrioritiesBoard } from "./components/PrioritiesBoard";
 import { Sidebar } from "./components/Sidebar";
+import { SignupPage } from "./components/SignupPage";
 import { TodoComposer } from "./components/TodoComposer";
 import { useAuth } from "./hooks/useAuth";
 import { useMealPlanning } from "./hooks/useMealPlanning";
 import { useTodos } from "./hooks/useTodos";
+import { isSignupPath, locationHasInvite, takeInviteTokenFromLocation } from "./lib/inviteToken";
 import type { View } from "./lib/views";
 
-export default function App() {
+type AppProps = {
+  /** Captured from the URL fragment before the first render (see main.tsx). */
+  inviteToken?: string | null;
+};
+
+// No router: the only path besides "/" is the invite signup page.
+export default function App({ inviteToken: initialInviteToken = null }: AppProps) {
+  const [pathname, setPathname] = useState(() => window.location.pathname);
+  const [inviteToken, setInviteToken] = useState(initialInviteToken);
   const [view, setView] = useState<View>("priorities");
   const [selectedBucketId, setSelectedBucketId] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
@@ -25,6 +36,45 @@ export default function App() {
   const isAuthenticated = auth.authState === "authenticated";
   const todoStore = useTodos(isAuthenticated, setErrorMessage);
   const mealPlanning = useMealPlanning(isAuthenticated, setErrorMessage, todoStore.refresh);
+  const isAdmin = auth.user?.role === "admin";
+
+  useEffect(() => {
+    const syncPathname = () => setPathname(window.location.pathname);
+    // Pasting a new invite link into a tab that's already on /signup only
+    // changes the fragment: no reload, just a hashchange. A blank
+    // `#invite=` still replaces the old token (with none), so the page shows
+    // the missing-invite screen instead of the previous invite's form.
+    const takeNewInvite = () => {
+      if (locationHasInvite()) {
+        setInviteToken(takeInviteTokenFromLocation());
+      }
+      syncPathname();
+    };
+    window.addEventListener("popstate", syncPathname);
+    window.addEventListener("hashchange", takeNewInvite);
+    return () => {
+      window.removeEventListener("popstate", syncPathname);
+      window.removeEventListener("hashchange", takeNewInvite);
+    };
+  }, []);
+
+  function goHome() {
+    window.history.pushState(null, "", "/");
+    setPathname("/");
+  }
+
+  function handleSignedUp(session: MeResponse) {
+    auth.acceptSession(session);
+    // Replace, not push: Back shouldn't return to a spent invite.
+    window.history.replaceState(null, "", "/");
+    setPathname("/");
+  }
+
+  async function handleSignOut() {
+    await auth.signOut();
+    setView("priorities");
+    setSelectedBucketId(null);
+  }
 
   function handleSelectBucket(bucket: Bucket) {
     setSelectedBucketId(bucket.id);
@@ -41,40 +91,75 @@ export default function App() {
     }
   }
 
-  if (!isAuthenticated) {
-    return <AuthGate authState={auth.authState} errorMessage={errorMessage} onClaim={(pass) => void auth.claim(pass)} />;
+  if (isSignupPath(pathname) && auth.authState !== "loading") {
+    if (!isAuthenticated) {
+      // Keyed so a new invite starts a fresh page rather than inheriting the old one's screen.
+      return <SignupPage key={inviteToken ?? ""} inviteToken={inviteToken} onSignedUp={handleSignedUp} />;
+    }
+    // Signing up would replace the current session, so make that a choice.
+    return (
+      <div className="auth-shell">
+        <div className="auth-card">
+          <p className="eyebrow">Todo Planner</p>
+          <h1>You're already signed in</h1>
+          <p>
+            {auth.user ? `You're signed in as ${auth.user.displayName}. ` : null}
+            To create a new account with this invite, log out first.
+          </p>
+          <div className="auth-actions">
+            <button type="button" className="primary-button" onClick={() => void handleSignOut()}>
+              Log out
+            </button>
+            <button type="button" className="ghost-button" onClick={goHome}>
+              Go to my to-dos
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
+
+  if (!isAuthenticated) {
+    return <AuthGate authState={auth.authState} errorMessage={errorMessage} onSignIn={auth.signIn} />;
+  }
+
+  // A view left over from an admin session never shows to anyone else.
+  const activeView: View = view === "invites" && !isAdmin ? "priorities" : view;
 
   const selectedBucketEntry = selectedBucketId
     ? todoStore.groupedByBucket.find((entry) => entry.bucket.id === selectedBucketId) ?? null
     : null;
 
   const headerTitle =
-    view === "priorities"
+    activeView === "priorities"
       ? "Priorities"
-      : view === "due-date"
+      : activeView === "due-date"
         ? "Due date"
-        : view === "meal-planning"
+        : activeView === "meal-planning"
           ? "Meal Planning"
-          : selectedBucketEntry?.bucket.name ?? "Bucket";
+          : activeView === "invites"
+            ? "Invites"
+            : selectedBucketEntry?.bucket.name ?? "Bucket";
 
-  const showHeaderActions = view === "priorities" || view === "bucket";
+  const showHeaderActions = activeView === "priorities" || activeView === "bucket";
   const headerRemainingCount = !showHeaderActions
     ? null
-    : view === "priorities"
+    : activeView === "priorities"
       ? todoStore.flaggedTodos.filter((todo) => todo.status !== "completed").length
       : (selectedBucketEntry?.todos.filter((todo) => todo.status !== "completed").length ?? 0);
 
   return (
     <div className="app-shell">
       <Sidebar
-        view={view}
+        view={activeView}
         selectedBucketId={selectedBucketId}
         groupedByBucket={todoStore.groupedByBucket}
         onViewChange={setView}
         onSelectBucket={handleSelectBucket}
         onCreateBucket={todoStore.createBucket}
-        onLogout={auth.signOut}
+        onLogout={handleSignOut}
+        userName={auth.user?.displayName ?? null}
+        isAdmin={isAdmin}
       />
 
       <main className="content-shell">
@@ -96,7 +181,7 @@ export default function App() {
         {errorMessage ? <p className="error-text banner">{errorMessage}</p> : null}
         {todoStore.isSyncing ? <p className="muted banner">Saving new priority order…</p> : null}
 
-        {view === "priorities" ? (
+        {activeView === "priorities" ? (
           <PrioritiesBoard
             flaggedTodos={todoStore.flaggedTodos}
             bucketMap={todoStore.bucketMap}
@@ -106,11 +191,11 @@ export default function App() {
           />
         ) : null}
 
-        {view === "bucket" && !selectedBucketEntry ? (
+        {activeView === "bucket" && !selectedBucketEntry ? (
           <p className="empty-note">This bucket is no longer available. Pick another from the sidebar.</p>
         ) : null}
 
-        {view === "bucket" && selectedBucketEntry ? (
+        {activeView === "bucket" && selectedBucketEntry ? (
           <BucketBoard
             bucket={selectedBucketEntry.bucket}
             todos={selectedBucketEntry.todos}
@@ -121,7 +206,7 @@ export default function App() {
           />
         ) : null}
 
-        {view === "due-date" ? (
+        {activeView === "due-date" ? (
           <DueDateBoard
             sections={todoStore.dueDateSections}
             bucketMap={todoStore.bucketMap}
@@ -129,7 +214,7 @@ export default function App() {
           />
         ) : null}
 
-        {view === "meal-planning" ? (
+        {activeView === "meal-planning" ? (
           <section className="board single-column meal-layout">
             <MealPlanningView
               weekOf={mealPlanning.weekOf}
@@ -148,6 +233,8 @@ export default function App() {
             />
           </section>
         ) : null}
+
+        {activeView === "invites" ? <InvitesPanel /> : null}
       </main>
     </div>
   );

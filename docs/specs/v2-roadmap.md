@@ -500,7 +500,10 @@ today).
 
 ### Deployment topology
 
-**Frontend on Vercel** (static Vite build; `VITE_API_URL` is baked in at build time, so set it in Vercel's env).
+**Frontend on Vercel** (static Vite build; `VITE_API_URL` is baked in at build time, so set it in Vercel's env). Set
+the Vercel project's Root Directory to `apps/frontend` so it picks up `apps/frontend/vercel.json`, whose SPA fallback
+rewrites client-side paths such as `/signup` to `index.html`; without it, invite links 404 on Vercel. Real files
+(the built assets) are still served first.
 **Backend on Railway** (the Fastify process, with `PORT` provided by Railway; production env vars set in Railway,
 never committed). **Mongo** on Railway's MongoDB service or Atlas.
 

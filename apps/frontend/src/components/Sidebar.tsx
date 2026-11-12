@@ -13,6 +13,9 @@ type SidebarProps = {
   onSelectBucket: (bucket: Bucket) => void;
   onCreateBucket: (name: string, color: string) => Promise<Bucket | null>;
   onLogout: () => Promise<void>;
+  /** Null for a leftover legacy passcode session, which has no user. */
+  userName: string | null;
+  isAdmin: boolean;
 };
 
 export function Sidebar({
@@ -23,6 +26,8 @@ export function Sidebar({
   onSelectBucket,
   onCreateBucket,
   onLogout,
+  userName,
+  isAdmin,
 }: SidebarProps) {
   const [isCreatingBucket, setIsCreatingBucket] = useState(false);
   const [newBucketName, setNewBucketName] = useState("");
@@ -65,6 +70,7 @@ export function Sidebar({
           ["priorities", "⚑", "Priorities"],
           ["due-date", "◷", "Due date"],
           ["meal-planning", "🍳", "Meal planning"],
+          ...(isAdmin ? [["invites", "✉", "Invites"]] : []),
         ].map(([nextView, icon, label]) => (
           <button
             key={nextView}
@@ -141,9 +147,12 @@ export function Sidebar({
         </button>
       )}
 
-      <button type="button" className="ghost-button" onClick={() => void onLogout()}>
-        Log out
-      </button>
+      <div className="sidebar-account">
+        {userName ? <p className="muted signed-in-as">Signed in as {userName}</p> : null}
+        <button type="button" className="ghost-button" onClick={() => void onLogout()}>
+          Log out
+        </button>
+      </div>
     </aside>
   );
 }

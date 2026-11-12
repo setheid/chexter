@@ -1,15 +1,35 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+
+import type { LoginRequest } from "@todo-app/shared";
 
 import type { AuthState } from "../hooks/useAuth";
+import { useFormErrors } from "../hooks/useFormErrors";
+import { toErrorMessage } from "../lib/errors";
+import { FormField } from "./FormField";
 
 type AuthGateProps = {
   authState: AuthState;
+  /** A problem from outside the form, e.g. the session check couldn't reach the API. */
   errorMessage: string | null;
-  onClaim: (pass: string) => void;
+  /** Rejects with the message to show (the backend's, which is deliberately generic). */
+  onSignIn: (credentials: LoginRequest) => Promise<void>;
 };
 
-export function AuthGate({ authState, errorMessage, onClaim }: AuthGateProps) {
-  const [pass, setPass] = useState("");
+const FOCUS_ORDER = ["form", "email", "password"] as const;
+
+export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const formErrorRef = useRef<HTMLParagraphElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const { errors, showErrors, clearErrors } = useFormErrors(FOCUS_ORDER, {
+    form: formErrorRef,
+    email: emailRef,
+    password: passwordRef,
+  });
 
   if (authState === "loading") {
     return <div className="screen-center">Checking session…</div>;
@@ -19,25 +39,74 @@ export function AuthGate({ authState, errorMessage, onClaim }: AuthGateProps) {
     return null;
   }
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onClaim(pass);
+    if (isSubmitting) {
+      return;
+    }
+
+    const fieldErrors: { email?: string; password?: string } = {};
+    if (!email.trim()) {
+      fieldErrors.email = "Enter your email address";
+    }
+    if (!password) {
+      fieldErrors.password = "Enter your password";
+    }
+    if (fieldErrors.email || fieldErrors.password) {
+      showErrors(fieldErrors);
+      return;
+    }
+
+    setIsSubmitting(true);
+    clearErrors();
+    try {
+      await onSignIn({ email, password });
+    } catch (error) {
+      setPassword("");
+      showErrors({ form: toErrorMessage(error, "Unable to sign in") });
+    } finally {
+      setIsSubmitting(false);
+    }
   }
+
+  const formError = errors.form ?? errorMessage;
 
   return (
     <div className="auth-shell">
       <div className="auth-card">
         <p className="eyebrow">Todo Planner</p>
-        <h1>Open with the shared pass link</h1>
-        <p>
-          The intended sign-in flow is a URL containing <code>?pass=...</code>. A manual fallback is available below for local
-          development.
-        </p>
-        <form onSubmit={handleSubmit} className="stack-form">
-          <input value={pass} onChange={(event) => setPass(event.target.value)} placeholder="Enter shared pass" />
-          <button type="submit">Sign in</button>
+        <h1>Sign in</h1>
+        <form onSubmit={(event) => void handleSubmit(event)} className="stack-form" noValidate aria-label="Sign in">
+          {formError ? (
+            <p ref={formErrorRef} id="login-form-error" className="form-error" tabIndex={-1}>
+              {formError}
+            </p>
+          ) : null}
+          <FormField
+            ref={emailRef}
+            id="login-email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            error={errors.email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+          <FormField
+            ref={passwordRef}
+            id="login-password"
+            label="Password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            error={errors.password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          <button type="submit" disabled={isSubmitting}>
+            {isSubmitting ? "Signing in…" : "Sign in"}
+          </button>
         </form>
-        {errorMessage ? <p className="error-text">{errorMessage}</p> : null}
+        <p className="muted auth-footnote">New here? Accounts are invite-only. Open the invite link you were sent.</p>
       </div>
     </div>
   );

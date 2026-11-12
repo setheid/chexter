@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Defense in depth for invite links: never send this page's URL as a Referer.
+         The API is cross-origin, so CORS fetches still send a real Origin header (the
+         backend's CSRF check needs it); a same-origin API would get "Origin: null". -->
+    <meta name="referrer" content="no-referrer" />
     <title>Todo App</title>
   </head>
   <body>

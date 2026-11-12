@@ -1,6 +1,6 @@
 # Phase 1 Task Breakdown — Accounts and Invite-Only Signup
 
-**Status:** T1–T6 done; T7 in progress (updated 2026-11-12). Written 2026-11-10. Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 1). Written so it can be
+**Status:** T1–T7 done; T8 in progress (updated 2026-11-12). Written 2026-11-10. Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 1). Written so it can be
 picked up with no prior conversation context.
 
 **Goal:** replace the shared-passcode auth with real users; add one-time invite links; make every piece of data

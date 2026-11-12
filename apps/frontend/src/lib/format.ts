@@ -14,3 +14,7 @@ export function formatHeaderDate(now = new Date()): string {
   const month = now.toLocaleDateString(undefined, { month: "long" }).toUpperCase();
   return `${weekday} · ${month} ${now.getDate()}`;
 }
+
+export function formatDateTime(value: string): string {
+  return new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}

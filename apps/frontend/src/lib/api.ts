@@ -1,41 +1,51 @@
 import {
-  authClaimRequestSchema,
   authErrorResponseSchema,
-  authSessionResponseSchema,
   bucketSchema,
+  createInviteResponseSchema,
   createBucketRequestSchema,
   createMealPlanEntryRequestSchema,
   createRecipeRequestSchema,
   createTodoRequestSchema,
   generateShoppingListRequestSchema,
   generateShoppingListResponseSchema,
+  inviteStatusRequestSchema,
+  inviteStatusResponseSchema,
   listBucketsResponseSchema,
+  listInvitesResponseSchema,
   listMealPlanEntriesResponseSchema,
   listRecipesResponseSchema,
   listTodosResponseSchema,
+  loginRequestSchema,
   mealPlanEntrySchema,
+  meResponseSchema,
   recipeSchema,
   reorderTodosRequestSchema,
+  signupRequestSchema,
   todoSchema,
   updateBucketRequestSchema,
   updateMealPlanEntryRequestSchema,
   updateRecipeRequestSchema,
   updateTodoRequestSchema,
-  type AuthSessionResponse,
   type Bucket,
   type CreateBucketRequest,
+  type CreateInviteResponse,
   type CreateMealPlanEntryRequest,
   type CreateRecipeRequest,
   type CreateTodoRequest,
   type GenerateShoppingListRequest,
   type GenerateShoppingListResponse,
+  type InviteStatusResponse,
   type ListBucketsResponse,
+  type ListInvitesResponse,
   type ListMealPlanEntriesResponse,
   type ListRecipesResponse,
   type ListTodosResponse,
+  type LoginRequest,
   type MealPlanEntry,
+  type MeResponse,
   type Recipe,
   type ReorderTodosRequest,
+  type SignupRequest,
   type Todo,
   type UpdateBucketRequest,
   type UpdateMealPlanEntryRequest,
@@ -44,6 +54,21 @@ import {
 } from "@todo-app/shared";
 
 const apiBaseUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
+
+/**
+ * A non-2xx response. `message` is the backend's `{ message }` when it sent
+ * one; `status` lets callers branch (e.g. 404 means signup is switched off,
+ * 410 means the invite died while the form was open).
+ */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
 
 async function requestJson(path: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
@@ -60,7 +85,7 @@ async function requestJson(path: string, init: RequestInit): Promise<unknown> {
 
   if (!response.ok) {
     const error = authErrorResponseSchema.safeParse(payload);
-    throw new Error(error.success ? error.data.message : `Request failed with status ${response.status}`);
+    throw new ApiError(response.status, error.success ? error.data.message : `Request failed with status ${response.status}`);
   }
 
   return payload;
@@ -70,17 +95,49 @@ async function request<T>(path: string, init: RequestInit, schema: { parse: (inp
   return schema.parse(await requestJson(path, init));
 }
 
-export async function getSession(): Promise<AuthSessionResponse> {
-  return request("/auth/session", { method: "GET" }, authSessionResponseSchema);
+export async function getSession(): Promise<MeResponse> {
+  return request("/auth/session", { method: "GET" }, meResponseSchema);
 }
 
-export async function claimSession(pass: string): Promise<AuthSessionResponse> {
-  const body = authClaimRequestSchema.parse({ pass });
-  return request("/auth/claim", { method: "POST", body: JSON.stringify(body) }, authSessionResponseSchema);
+// Passwords and invite tokens travel only in POST bodies, never in a URL:
+// request URLs end up in server logs.
+export async function login(input: LoginRequest): Promise<MeResponse> {
+  const parsed = loginRequestSchema.safeParse(input);
+  if (!parsed.success) {
+    // E.g. an over-long password. Same answer the backend gives any bad pair.
+    throw new ApiError(401, "Invalid email or password");
+  }
+  return request("/auth/login", { method: "POST", body: JSON.stringify(parsed.data) }, meResponseSchema);
 }
 
-export async function logout(): Promise<AuthSessionResponse> {
-  return request("/auth/logout", { method: "POST" }, authSessionResponseSchema);
+/** SignupPage validates field by field first; this guard only keeps a raw ZodError away from the UI. */
+export async function signup(input: SignupRequest): Promise<MeResponse> {
+  const parsed = signupRequestSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new ApiError(400, "Check your details and try again");
+  }
+  return request("/auth/signup", { method: "POST", body: JSON.stringify(parsed.data) }, meResponseSchema);
+}
+
+export async function logout(): Promise<void> {
+  await requestJson("/auth/logout", { method: "POST" });
+}
+
+export async function getInviteStatus(token: string): Promise<InviteStatusResponse> {
+  const body = inviteStatusRequestSchema.parse({ token });
+  return request("/auth/invite-status", { method: "POST", body: JSON.stringify(body) }, inviteStatusResponseSchema);
+}
+
+export async function createInvite(): Promise<CreateInviteResponse> {
+  return request("/invites", { method: "POST" }, createInviteResponseSchema);
+}
+
+export async function listInvites(): Promise<ListInvitesResponse> {
+  return request("/invites", { method: "GET" }, listInvitesResponseSchema);
+}
+
+export async function revokeInvite(id: string): Promise<void> {
+  await requestJson(`/invites/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function listBuckets(): Promise<ListBucketsResponse> {
