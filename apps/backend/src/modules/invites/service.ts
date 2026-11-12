@@ -32,9 +32,14 @@ const SWEEP_BATCH_SIZE = 500;
 type InviteSnapshot = WithId<InviteDocument> & { dbNow: Date };
 
 /** Read matching invites plus the database's current time, in one round trip. */
-function readInviteSnapshots(match: Document, sort?: Document): Promise<InviteSnapshot[]> {
+function readInviteSnapshots(match: Document, options: { sort?: Document; limit?: number } = {}): Promise<InviteSnapshot[]> {
   return invitesCollection()
-    .aggregate<InviteSnapshot>([{ $match: match }, ...(sort ? [{ $sort: sort }] : []), { $addFields: { dbNow: "$$NOW" } }])
+    .aggregate<InviteSnapshot>([
+      { $match: match },
+      ...(options.sort ? [{ $sort: options.sort }] : []),
+      ...(options.limit !== undefined ? [{ $limit: options.limit }] : []),
+      { $addFields: { dbNow: "$$NOW" } },
+    ])
     .toArray();
 }
 
@@ -82,35 +87,66 @@ export async function createInvite(adminId: ObjectId, options: { ttlMs?: number 
  * well-formed one that never existed both answer "unknown", so the response
  * says nothing about the token format or the invite table. A reservation held
  * by another in-flight signup still reads as valid; reserveInvite decides.
+ *
+ * This backs a public endpoint, so a malformed token does not short-circuit:
+ * it is hashed and looked up like any other (its hash can never match, since
+ * only generated tokens are stored), so both cases also take the same time.
  */
 export async function getInviteStatus(rawToken: string): Promise<InviteStatusResponse> {
-  if (!isWellFormedInviteToken(rawToken)) {
-    return { valid: false, reason: "unknown" };
-  }
   const [invite] = await readInviteSnapshots({ tokenHash: hashToken(rawToken) });
-  if (!invite) return { valid: false, reason: "unknown" };
+  if (!invite || !isWellFormedInviteToken(rawToken)) return { valid: false, reason: "unknown" };
   if (invite.revokedAt) return { valid: false, reason: "revoked" };
   if (invite.usedAt) return { valid: false, reason: "used" };
   if (invite.expiresAt <= invite.dbNow) return { valid: false, reason: "expired" };
   return { valid: true };
 }
 
-/** Invites this admin created, newest first, with the name of whoever used each. */
-export async function listInvites(adminId: ObjectId): Promise<InviteSummary[]> {
-  const invites = await readInviteSnapshots({ createdBy: adminId }, { createdAt: -1 });
+/**
+ * Invites are never deleted, so the admin list shows only the newest
+ * LIST_INVITES_LIMIT. Any invite still pending is at most INVITE_TTL_MS old, so
+ * it falls off the list only if the admin created more than this many in a week.
+ */
+export const LIST_INVITES_LIMIT = 200;
 
-  const userIds = invites.flatMap((invite) => (invite.usedByUserId ? [invite.usedByUserId] : []));
+/**
+ * The newest LIST_INVITES_LIMIT invites this admin created, newest first, with
+ * the name of whoever used each. Served by the { createdBy, createdAt } index.
+ *
+ * Neither collection's types are checked at runtime, so a malformed row is
+ * contained: a usedByUserId that isn't an ObjectId, or a displayName that isn't
+ * a string, shows as no name; a row that still can't be shown (e.g. a bad
+ * date) is left out and reported to `log`.
+ */
+export async function listInvites(
+  adminId: ObjectId,
+  options: { log?: Pick<FastifyBaseLogger, "warn"> } = {},
+): Promise<InviteSummary[]> {
+  const invites = await readInviteSnapshots(
+    { createdBy: adminId },
+    { sort: { createdAt: -1 }, limit: LIST_INVITES_LIMIT },
+  );
+  const usedById = (invite: { usedByUserId: unknown }) =>
+    invite.usedByUserId instanceof ObjectId ? invite.usedByUserId : undefined;
+
+  const userIds = invites.flatMap((invite) => usedById(invite) ?? []);
   const names = new Map<string, string>();
   if (userIds.length > 0) {
     const users = await usersCollection()
       .find({ _id: { $in: userIds } }, { projection: { displayName: 1 } })
       .toArray();
-    for (const user of users) names.set(user._id.toHexString(), user.displayName);
+    for (const user of users) {
+      if (typeof user.displayName === "string") names.set(user._id.toHexString(), user.displayName);
+    }
   }
 
-  return invites.map(({ dbNow, ...invite }) =>
-    mapInviteSummary(invite, invite.usedByUserId ? (names.get(invite.usedByUserId.toHexString()) ?? null) : null, dbNow),
-  );
+  const summaries: InviteSummary[] = [];
+  for (const { dbNow, ...invite } of invites) {
+    const userId = usedById(invite);
+    const summary = mapInviteSummary(invite, userId ? (names.get(userId.toHexString()) ?? null) : null, dbNow);
+    if (summary) summaries.push(summary);
+    else options.log?.warn({ inviteId: String(invite._id) }, "Malformed invite left out of the admin list");
+  }
+  return summaries;
 }
 
 export type RevokeInviteResult = "revoked" | "not_found" | "used";

@@ -11,8 +11,8 @@ export function generateInviteToken(): string {
 
 /**
  * Whether `token` has the shape `generateInviteToken` produces. Services should treat a token that fails
- * this as "unknown" (the same answer as a well-formed token that never existed) and skip the hash and
- * DB lookup.
+ * this as "unknown" (the same answer as a well-formed token that never existed). Behind a public
+ * endpoint, still do the hash and DB lookup, so a malformed token isn't measurably faster to reject.
  */
 export function isWellFormedInviteToken(token: string): boolean {
   return INVITE_TOKEN_PATTERN.test(token);

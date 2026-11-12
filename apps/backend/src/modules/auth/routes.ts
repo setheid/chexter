@@ -3,6 +3,8 @@ import type { FastifyInstance } from "fastify";
 import {
   authClaimRequestSchema,
   authSessionResponseSchema,
+  inviteStatusRequestSchema,
+  inviteStatusResponseSchema,
   loginRequestSchema,
   meResponseSchema,
   signupRequestSchema,
@@ -11,19 +13,23 @@ import {
 
 import { env } from "../../config/env";
 import { parseInput, sendError } from "../../lib/http";
+import { getInviteStatus } from "../invites/service";
 import { mapUser } from "../users/mapper";
 import { FailedLoginThrottle, loginThrottleKey } from "./login-throttle";
 import { findLoginUser, signup, verifyLogin, type SignupFailure, type SignupHooks } from "./service";
 import { clearSession, createSession, getSessionIdentity } from "./session";
 
 export type AuthRoutesOptions = {
-  /** Registers POST /auth/signup. Off means the route does not exist (404). */
+  /**
+   * Registers POST /auth/signup and POST /auth/invite-status. Off means the
+   * routes do not exist (404).
+   */
   signupEnabled: boolean;
   /** Test seams; see SignupHooks. */
   signupHooks?: SignupHooks;
 };
 
-// Per client IP, on login and signup. Keyed on request.ip, which honors
+// Per client IP, on login, signup and invite-status. Keyed on request.ip, which honors
 // TRUST_PROXY_HOPS. Each route counts separately.
 const AUTH_RATE_LIMIT = { max: 10, timeWindow: "1 minute" } as const;
 
@@ -106,6 +112,21 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
 
       const expiresAt = await createSession(request, reply, result.user);
       reply.send(signedIn(result.user, expiresAt));
+    });
+
+    // Public: the signup page asks this before showing the form, so it can
+    // show the right screen for a used, expired or revoked link. The token is
+    // in the body, never the URL. Any string token, even one that is empty,
+    // huge or not well-formed, gets the same 200 "unknown" as one that never
+    // existed, after the same DB lookup, so neither the answer nor its timing
+    // can be used to probe the token format or the invite table.
+    app.post("/invite-status", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
+      const body = parseInput(reply, inviteStatusRequestSchema, request.body);
+      if (!body) {
+        return;
+      }
+
+      reply.send(inviteStatusResponseSchema.parse(await getInviteStatus(body.token)));
     });
   }
 

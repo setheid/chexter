@@ -1,4 +1,4 @@
-import type { InviteListStatus, InviteSummary } from "@todo-app/shared";
+import { inviteSummarySchema, type InviteListStatus, type InviteSummary } from "@todo-app/shared";
 
 import type { InviteDocument } from "../../db/collections";
 
@@ -13,16 +13,26 @@ export function inviteListStatus(invite: InviteDocument, now: Date): InviteListS
   return "pending";
 }
 
-// Built from our own typed documents, so the InviteSummary return type checks
-// the shape at compile time. No runtime parse: one odd row must not fail the
-// whole list.
-export function mapInviteSummary(invite: InviteDocument, usedByName: string | null, now: Date): InviteSummary {
-  return {
-    id: invite._id!.toHexString(),
-    status: inviteListStatus(invite, now),
-    createdAt: invite.createdAt.toISOString(),
-    expiresAt: invite.expiresAt.toISOString(),
-    usedAt: invite.usedAt ? invite.usedAt.toISOString() : null,
-    usedByName,
-  };
+/**
+ * One invite as the admin list shows it, or null if the stored row can't be
+ * shown within the contract (e.g. a missing or invalid date). The document
+ * type is not checked at runtime, so each row is validated on its own: one odd
+ * row is left out instead of failing the whole list or breaking the response
+ * schema.
+ */
+export function mapInviteSummary(invite: InviteDocument, usedByName: string | null, now: Date): InviteSummary | null {
+  try {
+    const parsed = inviteSummarySchema.safeParse({
+      id: invite._id!.toHexString(),
+      status: inviteListStatus(invite, now),
+      createdAt: invite.createdAt.toISOString(),
+      expiresAt: invite.expiresAt.toISOString(),
+      usedAt: invite.usedAt ? invite.usedAt.toISOString() : null,
+      usedByName,
+    });
+    return parsed.success ? parsed.data : null;
+  } catch {
+    // toISOString on a non-Date or an invalid Date throws.
+    return null;
+  }
 }

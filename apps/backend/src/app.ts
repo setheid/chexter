@@ -8,6 +8,7 @@ import { decorateSessionRequest } from "./modules/auth/require-session";
 import { registerAuthRoutes } from "./modules/auth/routes";
 import type { SignupHooks } from "./modules/auth/service";
 import { registerBucketRoutes } from "./modules/buckets/routes";
+import { registerInviteRoutes } from "./modules/invites/routes";
 import { registerMealPlanRoutes } from "./modules/meal-plans/routes";
 import { registerRecipeRoutes } from "./modules/recipes/routes";
 import { registerTodoRoutes } from "./modules/todos/routes";
@@ -28,6 +29,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   // FRONTEND_ORIGIN is validated as a URL; reduce it to the exact form browsers
   // send in the Origin header (scheme://host[:port], no trailing slash).
   const frontendOrigin = new URL(env.FRONTEND_ORIGIN).origin;
+  const signupEnabled = options.signupEnabled ?? env.SIGNUP_ENABLED;
 
   const app = Fastify({
     logger: options.logger ?? env.NODE_ENV !== "test",
@@ -63,15 +65,19 @@ export function buildApp(options: BuildAppOptions = {}) {
     credentials: true,
     methods: ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE"],
   });
-  // Opt-in per route via `config.rateLimit` (login and signup).
+  // Opt-in per route via `config.rateLimit` (login, signup, invite-status, invite creation).
   app.register(rateLimit, { global: false });
 
   app.get("/health", async () => ({ ok: true }));
   app.register(registerAuthRoutes, {
     prefix: "/auth",
-    signupEnabled: options.signupEnabled ?? env.SIGNUP_ENABLED,
+    signupEnabled,
     signupHooks: options.signupHooks,
   });
+  // Same kill switch as signup: off means /invites does not exist (404).
+  if (signupEnabled) {
+    app.register(registerInviteRoutes, { prefix: "/invites", frontendOrigin });
+  }
   app.register(registerBucketRoutes, { prefix: "/buckets" });
   app.register(registerRecipeRoutes, { prefix: "/recipes" });
   app.register(registerMealPlanRoutes, { prefix: "/meal-plans" });

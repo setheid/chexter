@@ -9,9 +9,12 @@ export const inviteTokenSchema = z.string().trim().min(1).max(256);
 
 export const inviteInvalidReasonSchema = z.enum(["used", "expired", "revoked", "unknown"]);
 
-// Sent in the body, never the query string: request URLs are logged.
+// Sent in the body, never the query string: request URLs are logged. Any string
+// is accepted (no length bounds, unlike inviteTokenSchema): invite-status must
+// answer every string token with the same 200 "unknown", or the 400 boundary
+// itself would reveal the schema's limits. The request body limit caps size.
 export const inviteStatusRequestSchema = z.object({
-  token: inviteTokenSchema,
+  token: z.string().trim(),
 });
 
 export const inviteStatusResponseSchema = z.discriminatedUnion("valid", [

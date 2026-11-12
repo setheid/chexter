@@ -48,3 +48,17 @@ export async function requireAdmin(request: FastifyRequest, reply: FastifyReply)
     return reply.code(403).send({ message: "Forbidden" });
   }
 }
+
+/**
+ * The signed-in user's id, for handlers behind a guard that already rejects
+ * requests without one (requireAdmin today). Hooks can't narrow the request
+ * type, so this is the one place that turns "guard ran" into a non-null id; a
+ * route registered without such a guard fails loudly here rather than
+ * querying with a null user.
+ */
+export function sessionUserId(request: FastifyRequest): ObjectId {
+  if (!request.userId) {
+    throw new Error(`${request.method} ${request.routeOptions.url} reached without a signed-in user`);
+  }
+  return request.userId;
+}
