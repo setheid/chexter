@@ -1,9 +1,12 @@
+import type { UserRole } from "@todo-app/shared";
 import { MongoMemoryServer } from "mongodb-memory-server";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import { ObjectId } from "mongodb";
 
 import { buildApp, type BuildAppOptions } from "../../src/app";
 import { closeMongo, connectMongo, getDb } from "../../src/db/mongo";
-import { ensureIndexes } from "../../src/db/collections";
+import { ensureIndexes, usersCollection } from "../../src/db/collections";
+import { hashPassword } from "../../src/lib/passwords";
 
 const TEST_DB_NAME = "todo_app_test";
 
@@ -14,11 +17,6 @@ const TEST_DB_NAME = "todo_app_test";
  */
 export const TEST_ORIGIN = "http://localhost:5173";
 export const originHeaders = { origin: TEST_ORIGIN } as const;
-
-export type TestContext = {
-  app: FastifyInstance;
-  cookies: Record<string, string>;
-};
 
 let mongo: MongoMemoryServer | null = null;
 let app: FastifyInstance | null = null;
@@ -52,25 +50,100 @@ export async function resetDb(): Promise<void> {
   await Promise.all(collections.map((collection) => collection.deleteMany({})));
 }
 
+/** The password every helper-made user signs in with. */
+export const TEST_PASSWORD = "correct horse battery staple";
+
+export type TestUserOptions = {
+  role?: UserRole;
+  email?: string;
+  displayName?: string;
+  /** A pending user is mid-signup, with a reserved invite; login refuses it. */
+  status?: "active" | "pending";
+};
+
+export type TestUserSession = {
+  userId: ObjectId;
+  email: string;
+  role: UserRole;
+  /** The session cookie map, for `app.inject({ cookies })`. */
+  cookies: Record<string, string>;
+};
+
+// argon2 is deliberately slow; hash the shared password once per test file.
+// A failed hash is not cached, so one transient error can't fail every later test.
+let testPasswordHash: Promise<string> | null = null;
+function getTestPasswordHash(): Promise<string> {
+  testPasswordHash ??= hashPassword(TEST_PASSWORD).catch((error: unknown) => {
+    testPasswordHash = null;
+    throw error;
+  });
+  return testPasswordHash;
+}
+
+/** The cookie map a response set, for `app.inject({ cookies })`. */
+export function cookiesOf(response: LightMyRequestResponse): Record<string, string> {
+  return Object.fromEntries(response.cookies.map((cookie) => [cookie.name, cookie.value]));
+}
+
 /**
- * Authenticate against the real /auth/claim route and return the session cookie
- * map suitable for passing to `app.inject({ cookies })`.
+ * Insert a user (active member unless options say otherwise) whose password
+ * is TEST_PASSWORD, directly into the DB. Emails default to a fresh unique
+ * address, so repeated calls never collide.
  */
-export async function authenticate(instance: FastifyInstance): Promise<Record<string, string>> {
+export async function insertTestUser(options: TestUserOptions = {}): Promise<ObjectId> {
+  const base = {
+    email: options.email ?? `${new ObjectId().toHexString()}@example.com`,
+    displayName: options.displayName ?? "Test User",
+    passwordHash: await getTestPasswordHash(),
+    role: options.role ?? "member",
+    createdAt: new Date(),
+    invitedBy: null,
+  };
+  const { insertedId } =
+    options.status === "pending"
+      ? await usersCollection().insertOne({
+          ...base,
+          status: "pending",
+          inviteId: new ObjectId(),
+          pendingSince: new Date(),
+        })
+      : await usersCollection().insertOne({ ...base, status: "active" });
+  return insertedId;
+}
+
+// Login is rate limited per client IP, and the app (with its rate-limit store)
+// lives for a whole test file, so every helper login comes from its own
+// address. 10.250.0.0/16 is kept clear of the ranges suites pick for their own
+// per-test IPs.
+let loginCounter = 0;
+function nextLoginIp(): string {
+  loginCounter++;
+  return `10.250.${Math.floor(loginCounter / 250) % 250}.${(loginCounter % 250) + 1}`;
+}
+
+/**
+ * Create an active user and sign it in through the real POST /auth/login
+ * route. Returns the user and its session cookies. Call it again for a second
+ * user (user B in isolation tests).
+ */
+export async function createUserSession(
+  instance: FastifyInstance,
+  options: Omit<TestUserOptions, "status"> = {},
+): Promise<TestUserSession> {
+  const role = options.role ?? "member";
+  const email = options.email ?? `${new ObjectId().toHexString()}@example.com`;
+  const userId = await insertTestUser({ ...options, role, email });
+
   const response = await instance.inject({
     method: "POST",
-    url: "/auth/claim",
+    url: "/auth/login",
     headers: originHeaders,
-    payload: { pass: "test-passcode" },
+    remoteAddress: nextLoginIp(),
+    payload: { email, password: TEST_PASSWORD },
   });
-
   if (response.statusCode !== 200) {
-    throw new Error(`Failed to authenticate test session: ${response.statusCode} ${response.body}`);
+    throw new Error(`Failed to sign in test user: ${response.statusCode} ${response.body}`);
   }
 
-  const cookies: Record<string, string> = {};
-  for (const cookie of response.cookies) {
-    cookies[cookie.name] = cookie.value;
-  }
-  return cookies;
+  return { userId, email, role, cookies: cookiesOf(response) };
 }

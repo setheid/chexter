@@ -1,8 +1,6 @@
 import type { FastifyInstance } from "fastify";
 
 import {
-  authClaimRequestSchema,
-  authSessionResponseSchema,
   inviteStatusRequestSchema,
   inviteStatusResponseSchema,
   loginRequestSchema,
@@ -11,7 +9,6 @@ import {
   type MeResponse,
 } from "@todo-app/shared";
 
-import { env } from "../../config/env";
 import { parseInput, sendError } from "../../lib/http";
 import { getInviteStatus } from "../invites/service";
 import { mapUser } from "../users/mapper";
@@ -42,14 +39,11 @@ const signupFailures: Record<SignupFailure, { status: number; message: string }>
   "email-in-flight": { status: 409, message: "A signup for that email is in progress. Try again in a moment." },
 };
 
-/** `user` is null only for a legacy passcode session. */
-function signedIn(user: Parameters<typeof mapUser>[0] | null, expiresAt: Date): MeResponse {
-  return meResponseSchema.parse({
-    authenticated: true,
-    user: user ? mapUser(user) : null,
-    expiresAt: expiresAt.toISOString(),
-  });
+function signedIn(user: Parameters<typeof mapUser>[0], expiresAt: Date): MeResponse {
+  return meResponseSchema.parse({ authenticated: true, user: mapUser(user), expiresAt: expiresAt.toISOString() });
 }
+
+const SIGNED_OUT: MeResponse = meResponseSchema.parse({ authenticated: false, user: null, expiresAt: null });
 
 // Request bodies here carry passwords and invite tokens. Never log them: the
 // Fastify logger records only method and URL, which is why every secret
@@ -59,11 +53,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
 
   app.get("/session", async (request, reply) => {
     const identity = await getSessionIdentity(request);
-    reply.send(
-      identity
-        ? signedIn(identity.user, identity.session.expiresAt)
-        : meResponseSchema.parse({ authenticated: false, user: null, expiresAt: null }),
-    );
+    reply.send(identity ? signedIn(identity.user, identity.session.expiresAt) : SIGNED_OUT);
   });
 
   app.post("/login", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
@@ -143,24 +133,8 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     });
   }
 
-  // Legacy passcode flow; removed in T9.
-  app.post("/claim", async (request, reply) => {
-    const body = parseInput(reply, authClaimRequestSchema, request.body);
-    if (!body) {
-      return;
-    }
-
-    if (body.pass !== env.AUTH_PASSCODE) {
-      sendError(reply, 401, "Invalid passcode");
-      return;
-    }
-
-    const expiresAt = await createSession(request, reply, null);
-    reply.send(authSessionResponseSchema.parse({ authenticated: true, expiresAt: expiresAt.toISOString() }));
-  });
-
   app.post("/logout", async (request, reply) => {
     await clearSession(request, reply);
-    reply.send(authSessionResponseSchema.parse({ authenticated: false, expiresAt: null }));
+    reply.send(SIGNED_OUT);
   });
 }

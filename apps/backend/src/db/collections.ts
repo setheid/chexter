@@ -6,9 +6,7 @@ import { getDb } from "./mongo";
 export type SessionDocument = {
   _id?: ObjectId;
   token: string;
-  // Optional until T5: sessions minted by the legacy passcode claim route have
-  // no user. Becomes required once /auth/claim is removed.
-  userId?: ObjectId;
+  userId: ObjectId;
   createdAt: Date;
   expiresAt: Date;
 };

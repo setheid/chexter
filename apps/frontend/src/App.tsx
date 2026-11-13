@@ -33,10 +33,11 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const auth = useAuth(setErrorMessage);
-  const isAuthenticated = auth.authState === "authenticated";
+  const { session } = auth;
+  const isAuthenticated = session.state === "authenticated";
   const todoStore = useTodos(isAuthenticated, setErrorMessage);
   const mealPlanning = useMealPlanning(isAuthenticated, setErrorMessage, todoStore.refresh);
-  const isAdmin = auth.user?.role === "admin";
+  const isAdmin = session.state === "authenticated" && session.user.role === "admin";
 
   useEffect(() => {
     const syncPathname = () => setPathname(window.location.pathname);
@@ -91,8 +92,8 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
     }
   }
 
-  if (isSignupPath(pathname) && auth.authState !== "loading") {
-    if (!isAuthenticated) {
+  if (isSignupPath(pathname) && session.state !== "loading") {
+    if (session.state !== "authenticated") {
       // Keyed so a new invite starts a fresh page rather than inheriting the old one's screen.
       return <SignupPage key={inviteToken ?? ""} inviteToken={inviteToken} onSignedUp={handleSignedUp} />;
     }
@@ -103,8 +104,7 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
           <p className="eyebrow">Todo Planner</p>
           <h1>You're already signed in</h1>
           <p>
-            {auth.user ? `You're signed in as ${auth.user.displayName}. ` : null}
-            To create a new account with this invite, log out first.
+            You're signed in as {session.user.displayName}. To create a new account with this invite, log out first.
           </p>
           <div className="auth-actions">
             <button type="button" className="primary-button" onClick={() => void handleSignOut()}>
@@ -119,8 +119,8 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
     );
   }
 
-  if (!isAuthenticated) {
-    return <AuthGate authState={auth.authState} errorMessage={errorMessage} onSignIn={auth.signIn} />;
+  if (session.state !== "authenticated") {
+    return <AuthGate authState={session.state} errorMessage={errorMessage} onSignIn={auth.signIn} />;
   }
 
   // A view left over from an admin session never shows to anyone else.
@@ -158,7 +158,7 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
         onSelectBucket={handleSelectBucket}
         onCreateBucket={todoStore.createBucket}
         onLogout={handleSignOut}
-        userName={auth.user?.displayName ?? null}
+        userName={session.user.displayName}
         isAdmin={isAdmin}
       />
 

@@ -11,8 +11,7 @@ export const EMAIL_MAX_LENGTH = 254;
 // must name the same user. Login and signup share this one normalization.
 //
 // Login identifiers are format-agnostic, so a malformed email reaches the
-// credential check and gets the same generic failure as a wrong one, and
-// legacy accounts with unusual stored emails can still sign in.
+// credential check and gets the same generic failure as a wrong one.
 export const loginEmailSchema = z.string().trim().toLowerCase().min(1).max(EMAIL_MAX_LENGTH);
 
 // Signup additionally requires a well-formed address.

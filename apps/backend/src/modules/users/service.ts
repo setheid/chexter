@@ -128,9 +128,7 @@ export async function createAdminUser(
 }
 
 /**
- * Sign a user out everywhere (password reset, user removal). Deletes only
- * sessions that carry this userId: legacy passcode sessions (no userId, until
- * T9) belong to no account and are untouched by any one user's reset.
+ * Sign a user out everywhere (password reset, user removal).
  */
 export async function revokeUserSessions(userId: ObjectId): Promise<number> {
   const result = await sessionsCollection().deleteMany({ userId });

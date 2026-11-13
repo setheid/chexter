@@ -2,13 +2,12 @@ import { useRef, useState } from "react";
 
 import type { LoginRequest } from "@todo-app/shared";
 
-import type { AuthState } from "../hooks/useAuth";
 import { useFormErrors } from "../hooks/useFormErrors";
 import { toErrorMessage } from "../lib/errors";
 import { FormField } from "./FormField";
 
 type AuthGateProps = {
-  authState: AuthState;
+  authState: "loading" | "unauthenticated";
   /** A problem from outside the form, e.g. the session check couldn't reach the API. */
   errorMessage: string | null;
   /** Rejects with the message to show (the backend's, which is deliberately generic). */
@@ -33,10 +32,6 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
 
   if (authState === "loading") {
     return <div className="screen-center">Checking session…</div>;
-  }
-
-  if (authState !== "unauthenticated") {
-    return null;
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {

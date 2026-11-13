@@ -5,24 +5,24 @@ import type { LoginRequest, MeResponse, User } from "@todo-app/shared";
 import { getSession, login, logout } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 
-export type AuthState = "loading" | "authenticated" | "unauthenticated";
+/** The signed-in user travels with the state, so it exists exactly when authenticated. */
+export type AuthSession =
+  | { state: "loading" | "unauthenticated"; user: null }
+  | { state: "authenticated"; user: User };
+
+const SIGNED_OUT: AuthSession = { state: "unauthenticated", user: null };
 
 type ErrorReporter = (message: string | null) => void;
 
 /**
  * Owns the session lifecycle: checks the session cookie on mount, signs in
  * with email and password, and signs out.
- *
- * `user` is null when signed out, and also for a leftover legacy passcode
- * session (authenticated, but with no user); those stop working in T9.
  */
 export function useAuth(onError: ErrorReporter) {
-  const [authState, setAuthState] = useState<AuthState>("loading");
-  const [user, setUser] = useState<User | null>(null);
+  const [session, setSession] = useState<AuthSession>({ state: "loading", user: null });
 
-  function applySession(session: MeResponse) {
-    setUser(session.user);
-    setAuthState(session.authenticated ? "authenticated" : "unauthenticated");
+  function applySession(response: MeResponse) {
+    setSession(response.authenticated ? { state: "authenticated", user: response.user } : SIGNED_OUT);
   }
 
   useEffect(() => {
@@ -31,7 +31,7 @@ export function useAuth(onError: ErrorReporter) {
         applySession(await getSession());
         onError(null);
       } catch (error) {
-        setAuthState("unauthenticated");
+        setSession(SIGNED_OUT);
         onError(toErrorMessage(error, "Unable to check your session"));
       }
     }
@@ -48,8 +48,8 @@ export function useAuth(onError: ErrorReporter) {
   }
 
   /** Adopts the session a successful signup just created. */
-  function acceptSession(session: MeResponse): void {
-    applySession(session);
+  function acceptSession(response: MeResponse): void {
+    applySession(response);
     onError(null);
   }
 
@@ -61,10 +61,9 @@ export function useAuth(onError: ErrorReporter) {
     } catch (error) {
       onError(toErrorMessage(error, "Unable to log out"));
     } finally {
-      setUser(null);
-      setAuthState("unauthenticated");
+      setSession(SIGNED_OUT);
     }
   }
 
-  return { authState, user, signIn, acceptSession, signOut };
+  return { session, signIn, acceptSession, signOut };
 }

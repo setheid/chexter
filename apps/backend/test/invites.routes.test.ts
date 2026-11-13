@@ -1,6 +1,6 @@
 import { Writable } from "node:stream";
 
-import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -8,17 +8,23 @@ import { createInviteResponseSchema, inviteStatusResponseSchema, listInvitesResp
 
 import { buildApp } from "../src/app";
 import { invitesCollection, usersCollection } from "../src/db/collections";
-import { hashPassword } from "../src/lib/passwords";
 import { generateInviteToken, hashToken } from "../src/lib/tokens";
 import { inviteUrl } from "../src/modules/invites/routes";
 import { LIST_INVITES_LIMIT, createInvite, getInviteStatus, revokeInvite } from "../src/modules/invites/service";
-import { TEST_ORIGIN, authenticate, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
+import {
+  TEST_ORIGIN,
+  TEST_PASSWORD,
+  cookiesOf,
+  insertTestUser,
+  originHeaders,
+  resetDb,
+  startTestServer,
+  stopTestServer,
+} from "./helpers/server";
 
 let app: FastifyInstance;
 let adminId: ObjectId;
 let adminCookies: Record<string, string>;
-
-const PASSWORD = "correct horse battery";
 
 beforeAll(async () => {
   app = await startTestServer({ signupEnabled: true });
@@ -31,7 +37,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await resetDb();
   ip = nextIp();
-  adminId = await insertActiveUser({ email: "admin@example.com", role: "admin" });
+  adminId = await insertTestUser({ email: "admin@example.com", role: "admin" });
   adminCookies = await signIn("admin@example.com");
 });
 
@@ -58,25 +64,8 @@ function send(method: "GET" | "POST" | "DELETE", url: string, options: RequestOp
   });
 }
 
-function cookiesOf(response: LightMyRequestResponse): Record<string, string> {
-  return Object.fromEntries(response.cookies.map((cookie) => [cookie.name, cookie.value]));
-}
-
-async function insertActiveUser(overrides: { email: string; role?: "admin" | "member" }): Promise<ObjectId> {
-  const result = await usersCollection().insertOne({
-    email: overrides.email,
-    displayName: "Someone",
-    passwordHash: await hashPassword(PASSWORD),
-    role: overrides.role ?? "member",
-    status: "active",
-    createdAt: new Date(),
-    invitedBy: null,
-  });
-  return result.insertedId;
-}
-
 async function signIn(email: string, instance: FastifyInstance = app): Promise<Record<string, string>> {
-  const response = await send("POST", "/auth/login", { payload: { email, password: PASSWORD }, instance });
+  const response = await send("POST", "/auth/login", { payload: { email, password: TEST_PASSWORD }, instance });
   if (response.statusCode !== 200) throw new Error(`Login failed: ${response.statusCode} ${response.body}`);
   return cookiesOf(response);
 }
@@ -146,11 +135,11 @@ describe("GET /invites", () => {
     await revokeInvite(revoked.id, adminId);
     const used = await createInvite(adminId);
     const signup = await send("POST", "/auth/signup", {
-      payload: { inviteToken: used.token, email: "friend@example.com", displayName: "Friend", password: PASSWORD },
+      payload: { inviteToken: used.token, email: "friend@example.com", displayName: "Friend", password: TEST_PASSWORD },
     });
     expect(signup.statusCode).toBe(200);
 
-    const otherAdminId = await insertActiveUser({ email: "other-admin@example.com", role: "admin" });
+    const otherAdminId = await insertTestUser({ email: "other-admin@example.com", role: "admin" });
     const othersInvite = await createInvite(otherAdminId);
 
     const response = await send("GET", "/invites", { cookies: adminCookies });
@@ -249,7 +238,7 @@ describe("DELETE /invites/:id", () => {
   it("refuses to revoke a used invite with 409", async () => {
     const { id, token } = await createInvite(adminId);
     await send("POST", "/auth/signup", {
-      payload: { inviteToken: token, email: "friend@example.com", displayName: "Friend", password: PASSWORD },
+      payload: { inviteToken: token, email: "friend@example.com", displayName: "Friend", password: TEST_PASSWORD },
     });
 
     const response = await send("DELETE", `/invites/${id.toHexString()}`, { cookies: adminCookies });
@@ -258,7 +247,7 @@ describe("DELETE /invites/:id", () => {
   });
 
   it("is 404 for an unknown id and for another admin's invite", async () => {
-    const otherAdminId = await insertActiveUser({ email: "other-admin@example.com", role: "admin" });
+    const otherAdminId = await insertTestUser({ email: "other-admin@example.com", role: "admin" });
     const { id, token } = await createInvite(otherAdminId);
 
     expect((await send("DELETE", `/invites/${new ObjectId().toHexString()}`, { cookies: adminCookies })).statusCode).toBe(
@@ -288,12 +277,8 @@ describe("invite routes are admin-only", () => {
   }
 
   it("gives a member 403 on all three", async () => {
-    await insertActiveUser({ email: "member@example.com" });
+    await insertTestUser({ email: "member@example.com" });
     expect(await allThree(await signIn("member@example.com"))).toEqual([403, 403, 403]);
-  });
-
-  it("gives a legacy passcode session 403 on all three", async () => {
-    expect(await allThree(await authenticate(app))).toEqual([403, 403, 403]);
   });
 
   it("is 401 on all three without a session", async () => {
@@ -326,7 +311,7 @@ describe("POST /auth/invite-status", () => {
   it("gives a distinct reason for used, expired and revoked invites", async () => {
     const used = await createInvite(adminId);
     await send("POST", "/auth/signup", {
-      payload: { inviteToken: used.token, email: "friend@example.com", displayName: "Friend", password: PASSWORD },
+      payload: { inviteToken: used.token, email: "friend@example.com", displayName: "Friend", password: TEST_PASSWORD },
     });
     const expired = await createInvite(adminId, { ttlMs: -1000 });
     const revoked = await createInvite(adminId);
@@ -428,7 +413,7 @@ describe("logging", () => {
       expect(output).toContain("/invites"); // the logger really ran
       expect(output).toContain("/auth/invite-status");
       expect(output).not.toContain(token);
-      expect(output).not.toContain(PASSWORD);
+      expect(output).not.toContain(TEST_PASSWORD);
     } finally {
       await logged.close();
     }

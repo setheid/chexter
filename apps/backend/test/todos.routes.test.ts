@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { getDb } from "../src/db/mongo";
 import { purgeExpiredCompletedTodos, startTodoPurgeSweep } from "../src/modules/todos/service";
-import { authenticate, resetDb, startTestServer, stopTestServer } from "./helpers/server";
+import { createUserSession, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 let app: FastifyInstance;
 let cookies: Record<string, string>;
@@ -18,7 +18,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDb();
-  cookies = await authenticate(app);
+  cookies = (await createUserSession(app)).cookies;
 });
 
 async function insertTodo(overrides: Record<string, unknown>) {

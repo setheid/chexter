@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  authSessionResponseSchema,
   createInviteResponseSchema,
   emailSchema,
   inviteStatusResponseSchema,
@@ -205,22 +204,6 @@ describe("userSchema", () => {
   });
 });
 
-describe("authSessionResponseSchema", () => {
-  it("accepts consistent states", () => {
-    expect(authSessionResponseSchema.safeParse({ authenticated: false, expiresAt: null }).success).toBe(true);
-    expect(
-      authSessionResponseSchema.safeParse({ authenticated: true, expiresAt: "2026-11-24T00:00:00.000Z" }).success,
-    ).toBe(true);
-  });
-
-  it("rejects contradictory states", () => {
-    expect(
-      authSessionResponseSchema.safeParse({ authenticated: false, expiresAt: "2026-11-24T00:00:00.000Z" }).success,
-    ).toBe(false);
-    expect(authSessionResponseSchema.safeParse({ authenticated: true, expiresAt: null }).success).toBe(false);
-  });
-});
-
 describe("meResponseSchema", () => {
   it("accepts a signed-in user", () => {
     const result = meResponseSchema.safeParse({
@@ -249,9 +232,9 @@ describe("meResponseSchema", () => {
     expect(meResponseSchema.safeParse({ authenticated: true, user: null, expiresAt: null }).success).toBe(false);
   });
 
-  it("accepts a legacy passcode session (no user)", () => {
+  it("rejects a signed-in response with no user (every session has one)", () => {
     expect(
       meResponseSchema.safeParse({ authenticated: true, user: null, expiresAt: "2026-11-24T00:00:00.000Z" }).success,
-    ).toBe(true);
+    ).toBe(false);
   });
 });

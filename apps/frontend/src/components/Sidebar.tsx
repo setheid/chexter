@@ -13,8 +13,7 @@ type SidebarProps = {
   onSelectBucket: (bucket: Bucket) => void;
   onCreateBucket: (name: string, color: string) => Promise<Bucket | null>;
   onLogout: () => Promise<void>;
-  /** Null for a leftover legacy passcode session, which has no user. */
-  userName: string | null;
+  userName: string;
   isAdmin: boolean;
 };
 
@@ -148,7 +147,7 @@ export function Sidebar({
       )}
 
       <div className="sidebar-account">
-        {userName ? <p className="muted signed-in-as">Signed in as {userName}</p> : null}
+        <p className="muted signed-in-as">Signed in as {userName}</p>
         <button type="button" className="ghost-button" onClick={() => void onLogout()}>
           Log out
         </button>

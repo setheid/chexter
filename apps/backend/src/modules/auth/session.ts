@@ -37,8 +37,7 @@ const cookieOptions = sessionCookieOptions(isProduction);
  * session that cookie named is deleted.
  *
  * Takes the already-loaded active user, so the type rules out pending signups
- * (which can never hold a session). `null` is the legacy passcode session,
- * which T9 removes.
+ * (which can never hold a session).
  *
  * Returns null, and sets no cookie, if the user changed after it was loaded:
  * deactivated, deleted, or given a new password (T7 reset-password). Login
@@ -48,16 +47,10 @@ const cookieOptions = sessionCookieOptions(isProduction);
  * covered: a session inserted before the delete is deleted by it, and one
  * inserted after sees the new hash here and is dropped.
  */
-export async function createSession(request: FastifyRequest, reply: FastifyReply, user: null): Promise<Date>;
 export async function createSession(
   request: FastifyRequest,
   reply: FastifyReply,
   user: WithId<ActiveUserDocument>,
-): Promise<Date | null>;
-export async function createSession(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  user: WithId<ActiveUserDocument> | null,
 ): Promise<Date | null> {
   const previous = readSessionToken(request);
   if (previous) await sessionsCollection().deleteOne({ token: previous });
@@ -67,22 +60,15 @@ export async function createSession(
   const expiresAt = new Date(createdAt);
   expiresAt.setDate(expiresAt.getDate() + env.SESSION_TTL_DAYS);
 
-  await sessionsCollection().insertOne({
-    token,
-    ...(user ? { userId: user._id } : {}),
-    createdAt,
-    expiresAt,
-  });
+  await sessionsCollection().insertOne({ token, userId: user._id, createdAt, expiresAt });
 
-  if (user) {
-    const unchanged = await usersCollection().findOne(
-      { _id: user._id, status: "active", passwordHash: user.passwordHash },
-      { projection: { _id: 1 } },
-    );
-    if (!unchanged) {
-      await sessionsCollection().deleteOne({ token });
-      return null;
-    }
+  const unchanged = await usersCollection().findOne(
+    { _id: user._id, status: "active", passwordHash: user.passwordHash },
+    { projection: { _id: 1 } },
+  );
+  if (!unchanged) {
+    await sessionsCollection().deleteOne({ token });
+    return null;
   }
 
   reply.setCookie(sessionCookieName, token, { ...cookieOptions, expires: expiresAt });
@@ -100,8 +86,7 @@ function readSessionToken(request: FastifyRequest): string | null {
 
 export type SessionIdentity = {
   session: WithId<SessionDocument>;
-  /** null only for a legacy passcode session (no userId); T9 stops accepting those. */
-  user: WithId<ActiveUserDocument> | null;
+  user: WithId<ActiveUserDocument>;
 };
 
 type SessionWithUser = WithId<SessionDocument> & { users: WithId<UserDocument>[] };
@@ -117,7 +102,7 @@ export async function getSessionIdentity(request: FastifyRequest): Promise<Sessi
   if (!token) return null;
 
   // Plain localField/foreignField so the join uses the users _id index on any
-  // server version. A legacy session has no userId and joins nothing.
+  // server version.
   const [found] = await sessionsCollection()
     .aggregate<SessionWithUser>([
       { $match: { token } },
@@ -132,8 +117,6 @@ export async function getSessionIdentity(request: FastifyRequest): Promise<Sessi
     await sessionsCollection().deleteOne({ _id: session._id });
     return null;
   }
-  if (!session.userId) return { session, user: null };
-
   const user = users[0];
   if (user?.status !== "active") {
     await sessionsCollection().deleteOne({ _id: session._id });

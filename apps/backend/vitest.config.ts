@@ -15,7 +15,6 @@ export default defineConfig({
       MONGODB_URI: "mongodb://127.0.0.1:27017",
       MONGODB_DB_NAME: "todo_app_test",
       FRONTEND_ORIGIN: "http://localhost:5173",
-      AUTH_PASSCODE: "test-passcode",
       COOKIE_SECRET: "test-cookie-secret-test-cookie-secret",
       SESSION_TTL_DAYS: "14",
       // Pinned so a developer's .env can't change it: tests set the client IP

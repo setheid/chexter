@@ -12,7 +12,7 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     name: "Chicken bake",
     servings: 4,
     instructions: ["Bake"],
-    ingredients: [{ id: "i1", recipeId: "r1", name: "Chicken thighs", quantity: "2 lb", bestStore: "Kroger", storeQuantity: "2 lbs" }],
+    ingredients: [{ id: "i1", recipeId: "r1", name: "Chicken thighs", quantity: "2 lb", bestStore: "Kroger", storeQuantity: "2 lbs", bulk: false }],
     slot: null,
     color: "#FF6B3D",
     createdAt: "2026-06-01T00:00:00.000Z",

@@ -13,8 +13,8 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     servings: 4,
     instructions: ["Brown the beef", "Warm the tortillas"],
     ingredients: [
-      { id: "i1", recipeId: "r1", name: "Ground beef", quantity: "1 lb", bestStore: "Kroger", storeQuantity: "1 lb" },
-      { id: "i2", recipeId: "r1", name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" },
+      { id: "i1", recipeId: "r1", name: "Ground beef", quantity: "1 lb", bestStore: "Kroger", storeQuantity: "1 lb", bulk: false },
+      { id: "i2", recipeId: "r1", name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag", bulk: false },
     ],
     slot: "dinner",
     color: "#FF6B3D",

@@ -161,20 +161,19 @@ describe("ensureIndexes", () => {
 });
 
 describe("revokeUserSessions", () => {
-  it("revokes only the user's sessions, not other users' or legacy passcode sessions", async () => {
+  it("revokes only the user's sessions, not other users'", async () => {
     const userId = new ObjectId();
     const otherId = new ObjectId();
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 60_000);
     await sessionsCollection().insertMany([
       { token: "mine", userId, createdAt: now, expiresAt },
-      { token: "legacy", createdAt: now, expiresAt },
       { token: "other", userId: otherId, createdAt: now, expiresAt },
     ]);
 
     await expect(revokeUserSessions(userId)).resolves.toBe(1);
 
     const remaining = await sessionsCollection().find().toArray();
-    expect(remaining.map((session) => session.token).sort()).toEqual(["legacy", "other"]);
+    expect(remaining.map((session) => session.token).sort()).toEqual(["other"]);
   });
 });

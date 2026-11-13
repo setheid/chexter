@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { authenticate, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
+import { createUserSession, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 let app: FastifyInstance;
 let cookies: Record<string, string>;
@@ -29,7 +29,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDb();
-  cookies = await authenticate(app);
+  cookies = (await createUserSession(app)).cookies;
 });
 
 describe("recipes routes", () => {

@@ -9,7 +9,6 @@ const envSchema = mongoEnvSchema.extend({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3001),
   FRONTEND_ORIGIN: z.string().url().default("http://localhost:5173"),
-  AUTH_PASSCODE: z.string().min(1),
   COOKIE_SECRET: z.string().min(16),
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(14),
   // Kill switch for POST /auth/signup and the invite admin routes (404 when off).

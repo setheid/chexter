@@ -19,15 +19,23 @@ import {
   revokeInvite,
 } from "../src/modules/invites/service";
 import { resetUserPassword } from "../src/modules/users/service";
-import { TEST_ORIGIN, authenticate, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
+import {
+  TEST_ORIGIN,
+  TEST_PASSWORD,
+  cookiesOf,
+  createUserSession,
+  insertTestUser,
+  originHeaders,
+  resetDb,
+  startTestServer,
+  stopTestServer,
+} from "./helpers/server";
 
 // Mutated per test: the app reads these at call time.
 const hooks: SignupHooks = {};
 
 let app: FastifyInstance;
 let adminId: ObjectId;
-
-const PASSWORD = "correct horse battery";
 
 beforeAll(async () => {
   app = await startTestServer({ signupEnabled: true, signupHooks: hooks });
@@ -43,7 +51,7 @@ beforeEach(async () => {
   delete hooks.afterFinalize;
   delete hooks.afterActivate;
   ip = nextIp();
-  adminId = await insertActiveUser({ email: "admin@example.com", role: "admin" });
+  adminId = await insertTestUser({ email: "admin@example.com", role: "admin" });
 });
 
 // A fresh client IP per test, so per-IP rate limits never carry over between
@@ -68,27 +76,8 @@ function post(url: string, payload: unknown, options: PostOptions = {}) {
   });
 }
 
-function cookiesOf(response: LightMyRequestResponse): Record<string, string> {
-  return Object.fromEntries(response.cookies.map((cookie) => [cookie.name, cookie.value]));
-}
-
-async function insertActiveUser(
-  overrides: { email?: string; role?: "admin" | "member"; password?: string } = {},
-): Promise<ObjectId> {
-  const result = await usersCollection().insertOne({
-    email: overrides.email ?? `${new ObjectId().toHexString()}@example.com`,
-    displayName: "Someone",
-    passwordHash: await hashPassword(overrides.password ?? PASSWORD),
-    role: overrides.role ?? "member",
-    status: "active",
-    createdAt: new Date(),
-    invitedBy: null,
-  });
-  return result.insertedId;
-}
-
 function signupBody(token: string, overrides: Record<string, string> = {}) {
-  return { inviteToken: token, email: "friend@example.com", displayName: "Friend", password: PASSWORD, ...overrides };
+  return { inviteToken: token, email: "friend@example.com", displayName: "Friend", password: TEST_PASSWORD, ...overrides };
 }
 
 function signup(token: string, overrides: Record<string, string> = {}, options: PostOptions = {}) {
@@ -139,7 +128,7 @@ describe("POST /auth/signup", () => {
   it("the new account can log in afterwards", async () => {
     const { token } = await createInvite(adminId);
     expect((await signup(token)).statusCode).toBe(200);
-    expect((await login("friend@example.com", PASSWORD)).statusCode).toBe(200);
+    expect((await login("friend@example.com", TEST_PASSWORD)).statusCode).toBe(200);
   });
 
   it("refuses a used invite", async () => {
@@ -193,7 +182,7 @@ describe("POST /auth/signup", () => {
 
   describe("duplicate email", () => {
     it("does not burn the invite when the email belongs to an active account", async () => {
-      await insertActiveUser({ email: "friend@example.com" });
+      await insertTestUser({ email: "friend@example.com" });
       const { token, id } = await createInvite(adminId);
 
       const response = await signup(token, { email: "FRIEND@example.com" });
@@ -283,7 +272,7 @@ describe("POST /auth/signup", () => {
 
       let duringSignup: LightMyRequestResponse | undefined;
       hooks.afterInsert = async () => {
-        duringSignup = await login("friend@example.com", PASSWORD);
+        duringSignup = await login("friend@example.com", TEST_PASSWORD);
       };
       expect((await signup(token)).statusCode).toBe(200);
 
@@ -300,7 +289,7 @@ describe("POST /auth/signup", () => {
       expect((await signup(token)).statusCode).toBe(500);
       const pending = await usersCollection().findOne({ email: "friend@example.com" });
       expect(pending).toMatchObject({ status: "pending", inviteId: id });
-      expect((await login("friend@example.com", PASSWORD)).statusCode).toBe(401);
+      expect((await login("friend@example.com", TEST_PASSWORD)).statusCode).toBe(401);
 
       // While the reservation is live, recovery leaves it alone.
       expect(await reconcileSignups()).toMatchObject({ inFlight: 1, deleted: 0 });
@@ -329,7 +318,7 @@ describe("POST /auth/signup", () => {
 
       expect(await reconcileSignups()).toMatchObject({ activated: 1 });
       expect(await usersCollection().findOne({ _id: pending!._id })).toMatchObject({ status: "active" });
-      expect((await login("friend@example.com", PASSWORD)).statusCode).toBe(200);
+      expect((await login("friend@example.com", TEST_PASSWORD)).statusCode).toBe(200);
     });
 
     it("creates no session when an admin resets the password just after activation", async () => {
@@ -393,7 +382,7 @@ describe("POST /auth/signup", () => {
         method: "POST",
         url: "/auth/login",
         headers: originHeaders,
-        payload: { email: "admin@example.com", password: PASSWORD },
+        payload: { email: "admin@example.com", password: TEST_PASSWORD },
       });
       expect(loginResponse.statusCode).toBe(200);
     } finally {
@@ -424,7 +413,7 @@ describe("POST /auth/signup", () => {
 
       const output = lines.join("");
       expect(output).toContain("/auth/signup"); // the logger really ran
-      for (const secret of [success.token, rejected.token, PASSWORD]) {
+      for (const secret of [success.token, rejected.token, TEST_PASSWORD]) {
         expect(output).not.toContain(secret);
       }
     } finally {
@@ -435,9 +424,9 @@ describe("POST /auth/signup", () => {
 
 describe("POST /auth/login", () => {
   it("signs in an active user with a normalized email", async () => {
-    const userId = await insertActiveUser({ email: "me@example.com" });
+    const userId = await insertTestUser({ email: "me@example.com" });
 
-    const response = await login("  ME@example.com ", PASSWORD);
+    const response = await login("  ME@example.com ", TEST_PASSWORD);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
       authenticated: true,
@@ -447,9 +436,9 @@ describe("POST /auth/login", () => {
   });
 
   it("gives an identical answer for an unknown email and a wrong password", async () => {
-    await insertActiveUser({ email: "me@example.com" });
+    await insertTestUser({ email: "me@example.com" });
 
-    const unknown = await login("nobody@example.com", PASSWORD);
+    const unknown = await login("nobody@example.com", TEST_PASSWORD);
     const wrong = await login("me@example.com", "wrong password here");
 
     expect(unknown.statusCode).toBe(401);
@@ -468,7 +457,7 @@ describe("POST /auth/login", () => {
       _id: userId,
       email: "pending@example.com",
       displayName: "Pending",
-      passwordHash: await hashPassword(PASSWORD),
+      passwordHash: await hashPassword(TEST_PASSWORD),
       role: "member",
       status: "pending",
       createdAt: new Date(),
@@ -477,16 +466,16 @@ describe("POST /auth/login", () => {
       pendingSince: new Date(),
     });
 
-    const response = await login("pending@example.com", PASSWORD);
+    const response = await login("pending@example.com", TEST_PASSWORD);
     expect(response.statusCode).toBe(401);
     expect(response.json()).toEqual({ message: "Invalid email or password" });
   });
 
   it("rotates the session id instead of reusing the request's cookie", async () => {
-    await insertActiveUser({ email: "me@example.com" });
-    const first = cookiesOf(await login("me@example.com", PASSWORD));
+    await insertTestUser({ email: "me@example.com" });
+    const first = cookiesOf(await login("me@example.com", TEST_PASSWORD));
 
-    const second = await login("me@example.com", PASSWORD, { cookies: first });
+    const second = await login("me@example.com", TEST_PASSWORD, { cookies: first });
     const rotated = cookiesOf(second);
     expect(rotated.todo_app_session).toBeDefined();
     expect(rotated.todo_app_session).not.toBe(first.todo_app_session);
@@ -498,8 +487,8 @@ describe("POST /auth/login", () => {
   });
 
   it("sets an httpOnly, signed, host-only, SameSite=Lax cookie", async () => {
-    await insertActiveUser({ email: "me@example.com" });
-    const response = await login("me@example.com", PASSWORD);
+    await insertTestUser({ email: "me@example.com" });
+    const response = await login("me@example.com", TEST_PASSWORD);
     const cookie = response.cookies.find((c) => c.name === "todo_app_session")!;
 
     expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Lax", path: "/" });
@@ -527,9 +516,9 @@ describe("POST /auth/login", () => {
     it("returns 429 after 10 logins a minute from one IP", async () => {
       for (let i = 0; i < 10; i++) {
         // Different emails, so the per-email limit never kicks in.
-        expect((await login(`user${i}@example.com`, PASSWORD)).statusCode).toBe(401);
+        expect((await login(`user${i}@example.com`, TEST_PASSWORD)).statusCode).toBe(401);
       }
-      const limited = await login("admin@example.com", PASSWORD);
+      const limited = await login("admin@example.com", TEST_PASSWORD);
       expect(limited.statusCode).toBe(429);
       expect(limited.headers["retry-after"]).toBeDefined();
     });
@@ -538,18 +527,18 @@ describe("POST /auth/login", () => {
       const a = nextIp();
       const b = nextIp();
       for (let i = 0; i < 10; i++) {
-        await login(`user${i}@example.com`, PASSWORD, { ip: a });
+        await login(`user${i}@example.com`, TEST_PASSWORD, { ip: a });
       }
-      expect((await login("admin@example.com", PASSWORD, { ip: a })).statusCode).toBe(429);
-      expect((await login("admin@example.com", PASSWORD, { ip: b })).statusCode).toBe(200);
+      expect((await login("admin@example.com", TEST_PASSWORD, { ip: a })).statusCode).toBe(429);
+      expect((await login("admin@example.com", TEST_PASSWORD, { ip: b })).statusCode).toBe(200);
     });
 
     it("ignores X-Forwarded-For when no proxy hops are trusted (the default)", async () => {
       for (let i = 0; i < 10; i++) {
         const forged = { "x-forwarded-for": nextIp() };
-        expect((await login(`user${i}@example.com`, PASSWORD, { headers: forged })).statusCode).toBe(401);
+        expect((await login(`user${i}@example.com`, TEST_PASSWORD, { headers: forged })).statusCode).toBe(401);
       }
-      const limited = await login("admin@example.com", PASSWORD, { headers: { "x-forwarded-for": nextIp() } });
+      const limited = await login("admin@example.com", TEST_PASSWORD, { headers: { "x-forwarded-for": nextIp() } });
       expect(limited.statusCode).toBe(429);
     });
 
@@ -562,33 +551,33 @@ describe("POST /auth/login", () => {
 
     // The throttle lives as long as the app, so these tests use emails no other test logs in with.
     it("delays an email after 5 failed logins, from any IP, even with the right password", async () => {
-      await insertActiveUser({ email: "throttled@example.com" });
+      await insertTestUser({ email: "throttled@example.com" });
       for (let i = 0; i < 5; i++) {
         expect((await login("throttled@example.com", "wrong password here", { ip: nextIp() })).statusCode).toBe(401);
       }
 
-      const limited = await login("throttled@example.com", PASSWORD, { ip: nextIp() });
+      const limited = await login("throttled@example.com", TEST_PASSWORD, { ip: nextIp() });
       expect(limited.statusCode).toBe(429);
       expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
       expect(limited.cookies).toHaveLength(0);
 
       // Other emails are unaffected.
-      expect((await login("admin@example.com", PASSWORD, { ip: nextIp() })).statusCode).toBe(200);
+      expect((await login("admin@example.com", TEST_PASSWORD, { ip: nextIp() })).statusCode).toBe(200);
     });
 
     it("shares one allowance across spellings the email collation treats as the same account", async () => {
-      await insertActiveUser({ email: "variants@example.com" });
+      await insertTestUser({ email: "variants@example.com" });
       // Full-width letters: toLowerCase leaves them alone, the collation does not.
       const spellings = ["ｖariants@example.com", "vａriants@example.com", "VARIANTS@example.com", "variａnts@example.com", "variantｓ@example.com"];
       for (const spelling of spellings) {
         expect((await login(spelling, "wrong password here", { ip: nextIp() })).statusCode).toBe(401);
       }
-      expect((await login("ｖａriants@example.com", PASSWORD, { ip: nextIp() })).statusCode).toBe(429);
-      expect((await login("variants@example.com", PASSWORD, { ip: nextIp() })).statusCode).toBe(429);
+      expect((await login("ｖａriants@example.com", TEST_PASSWORD, { ip: nextIp() })).statusCode).toBe(429);
+      expect((await login("variants@example.com", TEST_PASSWORD, { ip: nextIp() })).statusCode).toBe(429);
     });
 
     it("counts concurrent attempts before any password check finishes", async () => {
-      await insertActiveUser({ email: "concurrent@example.com" });
+      await insertTestUser({ email: "concurrent@example.com" });
       const responses = await Promise.all(
         Array.from({ length: 10 }, () => login("concurrent@example.com", "wrong password here", { ip: nextIp() })),
       );
@@ -598,9 +587,9 @@ describe("POST /auth/login", () => {
 
     it("throttles unknown emails the same way as real ones", async () => {
       for (let i = 0; i < 5; i++) {
-        await login("throttled-unknown@example.com", PASSWORD, { ip: nextIp() });
+        await login("throttled-unknown@example.com", TEST_PASSWORD, { ip: nextIp() });
       }
-      expect((await login("throttled-unknown@example.com", PASSWORD, { ip: nextIp() })).statusCode).toBe(429);
+      expect((await login("throttled-unknown@example.com", TEST_PASSWORD, { ip: nextIp() })).statusCode).toBe(429);
     });
   });
 });
@@ -683,13 +672,13 @@ describe("loginThrottleKey", () => {
 
 describe("GET /auth/session", () => {
   it("returns the signed-in user", async () => {
-    const userId = await insertActiveUser({ email: "me@example.com" });
-    const cookies = cookiesOf(await login("me@example.com", PASSWORD));
+    const userId = await insertTestUser({ email: "me@example.com", displayName: "Me" });
+    const cookies = cookiesOf(await login("me@example.com", TEST_PASSWORD));
 
     const response = await app.inject({ method: "GET", url: "/auth/session", cookies });
     expect(response.json()).toMatchObject({
       authenticated: true,
-      user: { id: userId.toHexString(), email: "me@example.com", displayName: "Someone", role: "member" },
+      user: { id: userId.toHexString(), email: "me@example.com", displayName: "Me", role: "member" },
     });
     expect(response.json().expiresAt).toEqual(expect.any(String));
   });
@@ -699,41 +688,32 @@ describe("GET /auth/session", () => {
     expect(response.json()).toEqual({ authenticated: false, user: null, expiresAt: null });
   });
 
-  it("still accepts a legacy passcode session, with no user", async () => {
-    const cookies = await authenticate(app);
-    const response = await app.inject({ method: "GET", url: "/auth/session", cookies });
-    expect(response.json()).toMatchObject({ authenticated: true, user: null });
-  });
-
   it("logout ends the session", async () => {
-    await insertActiveUser({ email: "me@example.com" });
-    const cookies = cookiesOf(await login("me@example.com", PASSWORD));
-    expect((await post("/auth/logout", {}, { cookies })).statusCode).toBe(200);
+    await insertTestUser({ email: "me@example.com" });
+    const cookies = cookiesOf(await login("me@example.com", TEST_PASSWORD));
+    const logout = await post("/auth/logout", {}, { cookies });
+    expect(logout.statusCode).toBe(200);
+    expect(logout.json()).toEqual({ authenticated: false, user: null, expiresAt: null });
     const after = await app.inject({ method: "GET", url: "/auth/session", cookies });
     expect(after.json()).toMatchObject({ authenticated: false });
   });
 });
 
 describe("requireSession", () => {
-  async function signedInCookies(email: string) {
-    const userId = await insertActiveUser({ email });
-    return { userId, cookies: cookiesOf(await login(email, PASSWORD)) };
-  }
-
   it("lets an active user's session through", async () => {
-    const { cookies } = await signedInCookies("me@example.com");
+    const { cookies } = await createUserSession(app);
     expect((await app.inject({ method: "GET", url: "/todos", cookies })).statusCode).toBe(200);
   });
 
   it("locks a deleted user out immediately", async () => {
-    const { userId, cookies } = await signedInCookies("me@example.com");
+    const { userId, cookies } = await createUserSession(app);
     await usersCollection().deleteOne({ _id: userId });
     expect((await app.inject({ method: "GET", url: "/todos", cookies })).statusCode).toBe(401);
     expect(await sessionsCollection().countDocuments({ userId })).toBe(0);
   });
 
   it("rejects a session whose user is not active", async () => {
-    const { userId, cookies } = await signedInCookies("me@example.com");
+    const { userId, cookies } = await createUserSession(app);
     await usersCollection().updateOne(
       { _id: userId },
       { $set: { status: "pending", inviteId: new ObjectId(), pendingSince: new Date() } },
@@ -741,13 +721,21 @@ describe("requireSession", () => {
     expect((await app.inject({ method: "GET", url: "/todos", cookies })).statusCode).toBe(401);
   });
 
-  it("still accepts legacy passcode sessions until T9", async () => {
-    const cookies = await authenticate(app);
-    expect((await app.inject({ method: "GET", url: "/todos", cookies })).statusCode).toBe(200);
-  });
-
   it("rejects requests with no session", async () => {
     expect((await app.inject({ method: "GET", url: "/todos" })).statusCode).toBe(401);
+  });
+});
+
+describe("test helper createUserSession", () => {
+  it("signs in distinct users through /auth/login, with the requested role", async () => {
+    const admin = await createUserSession(app, { role: "admin" });
+    const member = await createUserSession(app);
+
+    const sessionOf = async (cookies: Record<string, string>) =>
+      (await app.inject({ method: "GET", url: "/auth/session", cookies })).json();
+    expect(await sessionOf(admin.cookies)).toMatchObject({ user: { id: admin.userId.toHexString(), role: "admin" } });
+    expect(await sessionOf(member.cookies)).toMatchObject({ user: { id: member.userId.toHexString(), role: "member" } });
+    expect(admin.email).not.toBe(member.email);
   });
 });
 
@@ -773,20 +761,16 @@ describe("requireAdmin", () => {
   }
 
   it("lets an admin through with request.userId attached", async () => {
-    const cookies = cookiesOf(await login("admin@example.com", PASSWORD));
+    const cookies = cookiesOf(await login("admin@example.com", TEST_PASSWORD));
     const response = await probeAs(cookies);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ userId: adminId.toHexString() });
   });
 
   it("refuses a member with 403", async () => {
-    await insertActiveUser({ email: "member@example.com" });
-    const cookies = cookiesOf(await login("member@example.com", PASSWORD));
+    await insertTestUser({ email: "member@example.com" });
+    const cookies = cookiesOf(await login("member@example.com", TEST_PASSWORD));
     expect((await probeAs(cookies)).statusCode).toBe(403);
-  });
-
-  it("refuses a legacy passcode session with 403", async () => {
-    expect((await probeAs(await authenticate(app))).statusCode).toBe(403);
   });
 
   it("is 401 without a session", async () => {
@@ -796,7 +780,7 @@ describe("requireAdmin", () => {
 
 describe("Origin check", () => {
   it("rejects a state-changing request from another origin", async () => {
-    const response = await post("/auth/login", { email: "admin@example.com", password: PASSWORD }, {
+    const response = await post("/auth/login", { email: "admin@example.com", password: TEST_PASSWORD }, {
       headers: { origin: "https://evil.example.com" },
     });
     expect(response.statusCode).toBe(403);
@@ -807,13 +791,13 @@ describe("Origin check", () => {
     const response = await app.inject({
       method: "POST",
       url: "/auth/login",
-      payload: { email: "admin@example.com", password: PASSWORD },
+      payload: { email: "admin@example.com", password: TEST_PASSWORD },
     });
     expect(response.statusCode).toBe(403);
   });
 
   it("rejects writes to protected routes from another origin even with a valid session", async () => {
-    const cookies = cookiesOf(await login("admin@example.com", PASSWORD));
+    const cookies = cookiesOf(await login("admin@example.com", TEST_PASSWORD));
     const response = await app.inject({
       method: "POST",
       url: "/todos",
@@ -825,7 +809,7 @@ describe("Origin check", () => {
   });
 
   it("accepts the frontend origin", async () => {
-    const response = await post("/auth/login", { email: "admin@example.com", password: PASSWORD });
+    const response = await post("/auth/login", { email: "admin@example.com", password: TEST_PASSWORD });
     expect(response.statusCode).toBe(200);
   });
 

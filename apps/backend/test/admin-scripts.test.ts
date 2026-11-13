@@ -15,9 +15,17 @@ import { runCreateAdmin } from "../src/cli/create-admin";
 import { PromptClosedError, type CliIO } from "../src/cli/io";
 import { runResetPassword } from "../src/cli/reset-password";
 import { sessionsCollection, usersCollection } from "../src/db/collections";
-import { hashPassword, verifyPassword } from "../src/lib/passwords";
+import { verifyPassword } from "../src/lib/passwords";
 import { createAdminUser, resetUserPassword } from "../src/modules/users/service";
-import { originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
+import {
+  TEST_PASSWORD,
+  cookiesOf,
+  insertTestUser,
+  originHeaders,
+  resetDb,
+  startTestServer,
+  stopTestServer,
+} from "./helpers/server";
 
 // Lets a test act in the window between login reading the user and its
 // (slow) password check finishing.
@@ -35,7 +43,6 @@ vi.mock("../src/lib/passwords", async (importOriginal) => {
 
 let app: FastifyInstance;
 
-const PASSWORD = "correct horse battery";
 const NEW_PASSWORD = "a brand new passphrase";
 
 beforeAll(async () => {
@@ -109,32 +116,9 @@ function sessionStatus(cookies: Record<string, string>) {
   return app.inject({ method: "GET", url: "/auth/session", cookies });
 }
 
-async function insertUser(
-  overrides: { email?: string; role?: "admin" | "member"; status?: "active" | "pending" } = {},
-): Promise<ObjectId> {
-  const base = {
-    email: overrides.email ?? `${new ObjectId().toHexString()}@example.com`,
-    displayName: "Someone",
-    passwordHash: await hashPassword(PASSWORD),
-    role: overrides.role ?? "member",
-    createdAt: new Date(),
-    invitedBy: null,
-  };
-  const result =
-    overrides.status === "pending"
-      ? await usersCollection().insertOne({
-          ...base,
-          status: "pending",
-          inviteId: new ObjectId(),
-          pendingSince: new Date(),
-        })
-      : await usersCollection().insertOne({ ...base, status: "active" });
-  return result.insertedId;
-}
-
 describe("create-admin", () => {
   it("creates an active admin from stdin answers and never prints the password", async () => {
-    const io = cliIO([" Owner@Example.COM ", " Owner ", PASSWORD, PASSWORD]);
+    const io = cliIO([" Owner@Example.COM ", " Owner ", TEST_PASSWORD, TEST_PASSWORD]);
 
     expect(await runCreateAdmin([], io)).toBe(0);
 
@@ -151,13 +135,13 @@ describe("create-admin", () => {
     expect(user).not.toHaveProperty("inviteId");
     expect(user).not.toHaveProperty("pendingSince");
     expect(user!.passwordHash.startsWith("$argon2id$")).toBe(true);
-    await expect(verifyPassword(user!.passwordHash, PASSWORD)).resolves.toBe(true);
+    await expect(verifyPassword(user!.passwordHash, TEST_PASSWORD)).resolves.toBe(true);
 
     expect(io.out()).toContain("Created admin owner@example.com");
-    expect(io.out() + io.err()).not.toContain(PASSWORD);
+    expect(io.out() + io.err()).not.toContain(TEST_PASSWORD);
 
     // The new admin can sign in through the real route (signup is disabled; login is not).
-    expect((await login("owner@example.com", PASSWORD)).statusCode).toBe(200);
+    expect((await login("owner@example.com", TEST_PASSWORD)).statusCode).toBe(200);
   });
 
   it("does not echo the password on a terminal", async () => {
@@ -169,14 +153,14 @@ describe("create-admin", () => {
     await waitForPrompt(io, "Display name: ");
     io.input.write("Owner\r");
     await waitForPrompt(io, "characters): ");
-    io.input.write(`${PASSWORD}\r`);
+    io.input.write(`${TEST_PASSWORD}\r`);
     await waitForPrompt(io, "Confirm password: ");
-    io.input.write(`${PASSWORD}\r`);
+    io.input.write(`${TEST_PASSWORD}\r`);
 
     expect(await done).toBe(0);
     expect(screen(io)).toContain("Email: owner@example.com");
     expect(screen(io)).toContain("Display name: Owner");
-    expect(io.out()).not.toContain(PASSWORD);
+    expect(io.out()).not.toContain(TEST_PASSWORD);
   });
 
   it("does not echo a password pasted along with earlier answers", async () => {
@@ -184,11 +168,11 @@ describe("create-admin", () => {
     const io = terminalIO();
     const done = runCreateAdmin([], io);
     await waitForPrompt(io, "Email: ");
-    io.input.write(`owner@example.com\rOwner\r${PASSWORD}\r${PASSWORD}\r`);
+    io.input.write(`owner@example.com\rOwner\r${TEST_PASSWORD}\r${TEST_PASSWORD}\r`);
 
     expect(await done).toBe(0);
     expect(io.out()).toContain("owner@example.com");
-    expect(io.out()).not.toContain(PASSWORD);
+    expect(io.out()).not.toContain(TEST_PASSWORD);
     expect(await usersCollection().countDocuments({ role: "admin" })).toBe(1);
   });
 
@@ -198,27 +182,27 @@ describe("create-admin", () => {
     const io = terminalIO();
     const done = runCreateAdmin([], io);
     await waitForPrompt(io, "Email: ");
-    io.input.write(`owner@example.com\rOwner\r${PASSWORD}`);
+    io.input.write(`owner@example.com\rOwner\r${TEST_PASSWORD}`);
     await waitForPrompt(io, "characters): ");
-    expect(io.out()).not.toContain(PASSWORD);
-    io.input.write(`\r${PASSWORD}\r`);
+    expect(io.out()).not.toContain(TEST_PASSWORD);
+    io.input.write(`\r${TEST_PASSWORD}\r`);
 
     expect(await done).toBe(0);
-    expect(io.out()).not.toContain(PASSWORD);
+    expect(io.out()).not.toContain(TEST_PASSWORD);
     expect(await usersCollection().countDocuments({ role: "admin" })).toBe(1);
   });
 
   it("does not echo answers typed before the first prompt", async () => {
     const io = terminalIO();
-    io.input.write(`owner@example.com\rOwner\r${PASSWORD}\r${PASSWORD}\r`);
+    io.input.write(`owner@example.com\rOwner\r${TEST_PASSWORD}\r${TEST_PASSWORD}\r`);
 
     expect(await runCreateAdmin([], io)).toBe(0);
-    expect(io.out()).not.toContain(PASSWORD);
+    expect(io.out()).not.toContain(TEST_PASSWORD);
   });
 
   it("refuses when an admin already exists, before prompting", async () => {
-    await insertUser({ role: "admin" });
-    const io = cliIO(["second@example.com", "Second", PASSWORD, PASSWORD]);
+    await insertTestUser({ role: "admin" });
+    const io = cliIO(["second@example.com", "Second", TEST_PASSWORD, TEST_PASSWORD]);
 
     expect(await runCreateAdmin([], io)).toBe(1);
 
@@ -228,10 +212,10 @@ describe("create-admin", () => {
   });
 
   it("creates another admin with --force (with or without pnpm's -- separator)", async () => {
-    await insertUser({ role: "admin" });
+    await insertTestUser({ role: "admin" });
 
-    expect(await runCreateAdmin(["--force"], cliIO(["second@example.com", "Second", PASSWORD, PASSWORD]))).toBe(0);
-    expect(await runCreateAdmin(["--", "--force"], cliIO(["third@example.com", "Third", PASSWORD, PASSWORD]))).toBe(0);
+    expect(await runCreateAdmin(["--force"], cliIO(["second@example.com", "Second", TEST_PASSWORD, TEST_PASSWORD]))).toBe(0);
+    expect(await runCreateAdmin(["--", "--force"], cliIO(["third@example.com", "Third", TEST_PASSWORD, TEST_PASSWORD]))).toBe(0);
 
     expect(await usersCollection().countDocuments({ role: "admin" })).toBe(3);
   });
@@ -239,7 +223,7 @@ describe("create-admin", () => {
   it("never creates two admins from concurrent runs without --force", async () => {
     const results = await Promise.all(
       ["a", "b", "c"].map((name) =>
-        createAdminUser({ email: `${name}@example.com`, displayName: name, password: PASSWORD }),
+        createAdminUser({ email: `${name}@example.com`, displayName: name, password: TEST_PASSWORD }),
       ),
     );
 
@@ -252,13 +236,13 @@ describe("create-admin", () => {
   });
 
   it("does not create the first admin just because a member exists", async () => {
-    await insertUser({ role: "member" });
+    await insertTestUser({ role: "member" });
 
-    expect(await runCreateAdmin([], cliIO(["owner@example.com", "Owner", PASSWORD, PASSWORD]))).toBe(0);
+    expect(await runCreateAdmin([], cliIO(["owner@example.com", "Owner", TEST_PASSWORD, TEST_PASSWORD]))).toBe(0);
   });
 
   it("never overwrites an existing account, even with --force", async () => {
-    const existingId = await insertUser({ email: "taken@example.com" });
+    const existingId = await insertTestUser({ email: "taken@example.com" });
     const before = await usersCollection().findOne({ _id: existingId });
     const io = cliIO(["TAKEN@example.com", "Taker", NEW_PASSWORD, NEW_PASSWORD]);
 
@@ -270,7 +254,7 @@ describe("create-admin", () => {
   });
 
   it("rejects mismatched passwords", async () => {
-    const io = cliIO(["owner@example.com", "Owner", PASSWORD, `${PASSWORD}!`]);
+    const io = cliIO(["owner@example.com", "Owner", TEST_PASSWORD, `${TEST_PASSWORD}!`]);
 
     expect(await runCreateAdmin([], io)).toBe(1);
 
@@ -290,8 +274,8 @@ describe("create-admin", () => {
   });
 
   it("rejects an invalid email or display name", async () => {
-    expect(await runCreateAdmin([], cliIO(["not-an-email", "Owner", PASSWORD, PASSWORD]))).toBe(1);
-    expect(await runCreateAdmin([], cliIO(["owner@example.com", "   ", PASSWORD, PASSWORD]))).toBe(1);
+    expect(await runCreateAdmin([], cliIO(["not-an-email", "Owner", TEST_PASSWORD, TEST_PASSWORD]))).toBe(1);
+    expect(await runCreateAdmin([], cliIO(["owner@example.com", "   ", TEST_PASSWORD, TEST_PASSWORD]))).toBe(1);
 
     expect(await usersCollection().countDocuments()).toBe(0);
   });
@@ -303,19 +287,17 @@ describe("create-admin", () => {
   });
 
   it("rejects unknown flags, so a password can't be passed on the command line", async () => {
-    await expect(runCreateAdmin(["--password", PASSWORD], cliIO())).rejects.toThrow();
+    await expect(runCreateAdmin(["--password", TEST_PASSWORD], cliIO())).rejects.toThrow();
   });
 });
 
 describe("reset-password", () => {
   it("sets the new password, invalidates the old one, and signs the user out everywhere", async () => {
-    const userId = await insertUser({ email: "friend@example.com" });
-    const otherId = await insertUser({ email: "other@example.com" });
-    const first = await login("friend@example.com", PASSWORD);
-    const second = await login("friend@example.com", PASSWORD);
-    const other = await login("other@example.com", PASSWORD);
-    const cookiesOf = (response: typeof first) =>
-      Object.fromEntries(response.cookies.map((cookie) => [cookie.name, cookie.value]));
+    const userId = await insertTestUser({ email: "friend@example.com" });
+    const otherId = await insertTestUser({ email: "other@example.com" });
+    const first = await login("friend@example.com", TEST_PASSWORD);
+    const second = await login("friend@example.com", TEST_PASSWORD);
+    const other = await login("other@example.com", TEST_PASSWORD);
     expect(await sessionsCollection().countDocuments({ userId })).toBe(2);
 
     const io = cliIO([NEW_PASSWORD, NEW_PASSWORD]);
@@ -333,31 +315,19 @@ describe("reset-password", () => {
     expect((await sessionStatus(cookiesOf(other))).json()).toMatchObject({ authenticated: true });
 
     // Old password fails, new one works.
-    expect((await login("friend@example.com", PASSWORD)).statusCode).toBe(401);
+    expect((await login("friend@example.com", TEST_PASSWORD)).statusCode).toBe(401);
     expect((await login("friend@example.com", NEW_PASSWORD)).statusCode).toBe(200);
   });
 
-  it("leaves legacy passcode sessions alone", async () => {
-    await insertUser({ email: "friend@example.com" });
-    const now = new Date();
-    await sessionsCollection().insertOne({ token: "legacy", createdAt: now, expiresAt: new Date(now.getTime() + 60_000) });
-
-    const io = cliIO([NEW_PASSWORD, NEW_PASSWORD]);
-    expect(await runResetPassword(["--email", "friend@example.com"], io)).toBe(0);
-
-    expect(io.out()).toContain("Signed out 0 of their session(s)");
-    expect(await sessionsCollection().countDocuments({ token: "legacy" })).toBe(1);
-  });
-
   it("leaves no session for a login that verified the old password while the reset ran", async () => {
-    const userId = await insertUser({ email: "friend@example.com" });
+    const userId = await insertTestUser({ email: "friend@example.com" });
     // The login has already read the old hash; the reset lands during its password check.
     verifyHooks.beforeVerify = async () => {
       verifyHooks.beforeVerify = null;
       expect((await resetUserPassword("friend@example.com", NEW_PASSWORD)).ok).toBe(true);
     };
 
-    const response = await login("friend@example.com", PASSWORD);
+    const response = await login("friend@example.com", TEST_PASSWORD);
 
     expect(response.statusCode).toBe(401);
     expect(response.cookies).toHaveLength(0);
@@ -382,7 +352,7 @@ describe("reset-password", () => {
   });
 
   it("refuses a pending signup", async () => {
-    const userId = await insertUser({ email: "pending@example.com", status: "pending" });
+    const userId = await insertTestUser({ email: "pending@example.com", status: "pending" });
     const before = await usersCollection().findOne({ _id: userId });
 
     expect(await runResetPassword(["--email", "pending@example.com"], cliIO([NEW_PASSWORD, NEW_PASSWORD]))).toBe(1);
@@ -391,8 +361,8 @@ describe("reset-password", () => {
   });
 
   it("changes nothing when the passwords don't match", async () => {
-    const userId = await insertUser({ email: "friend@example.com" });
-    await login("friend@example.com", PASSWORD);
+    const userId = await insertTestUser({ email: "friend@example.com" });
+    await login("friend@example.com", TEST_PASSWORD);
     const before = await usersCollection().findOne({ _id: userId });
 
     const io = cliIO([NEW_PASSWORD, `${NEW_PASSWORD}!`]);
@@ -404,11 +374,11 @@ describe("reset-password", () => {
   });
 
   it("applies the signup password rule", async () => {
-    await insertUser({ email: "friend@example.com" });
+    await insertTestUser({ email: "friend@example.com" });
 
     expect(await runResetPassword(["--email", "friend@example.com"], cliIO(["short", "short"]))).toBe(1);
 
-    expect((await login("friend@example.com", PASSWORD)).statusCode).toBe(200);
+    expect((await login("friend@example.com", TEST_PASSWORD)).statusCode).toBe(200);
   });
 });
 

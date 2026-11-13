@@ -14,7 +14,8 @@ This repository now contains a pnpm workspace with:
 4. Start MongoDB with `pnpm mongo:up`.
 5. Run the backend with `pnpm --filter @todo-app/backend dev`.
 6. Run the frontend with `pnpm --filter @todo-app/frontend dev`.
-7. Open the app with `http://localhost:5173`.
+7. Create the first admin account with `pnpm create-admin` (prompts for email, name, and password).
+8. Open the app with `http://localhost:5173` and sign in.
 
 ## MongoDB helper commands
 
@@ -31,7 +32,13 @@ This repository now contains a pnpm workspace with:
 
 ## Auth model
 
-The backend validates the shared passcode and sets a signed, httpOnly cookie session. The frontend exchanges the `pass` query parameter once and then relies on the cookie for subsequent requests.
+Each person has their own account and signs in with email and password. On login the backend sets a signed, httpOnly session cookie, which every later request relies on.
+
+Signup is invite-only. An admin creates invite links from the Invites view, and a new user opens one to create an account. Both signup and the invite routes are off unless `SIGNUP_ENABLED=true`.
+
+> **Keep `SIGNUP_ENABLED=false` in every deployed environment until the per-user isolation suite (Phase 1 T10) passes.** Until then, todos, buckets, recipes and meal plans are not scoped per user, so any invited account can read and edit the existing user's data. Enable it only locally to test signup by hand.
+
+Use `pnpm create-admin` to make an admin and `pnpm reset-password` to reset a user's password from the command line.
 
 ## Current scope
 

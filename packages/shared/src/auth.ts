@@ -9,18 +9,6 @@ import {
   userSchema,
 } from "./users";
 
-// Legacy passcode flow. Removed in Phase 1 T9 once nothing calls /auth/claim.
-export const authClaimRequestSchema = z.object({
-  pass: z.string().min(1),
-});
-
-// Legacy session shape, still returned by the passcode routes until T5 switches
-// GET /auth/session to meResponseSchema.
-export const authSessionResponseSchema = z.discriminatedUnion("authenticated", [
-  z.object({ authenticated: z.literal(false), expiresAt: z.null() }),
-  z.object({ authenticated: z.literal(true), expiresAt: z.iso.datetime() }),
-]);
-
 export const authErrorResponseSchema = z.object({
   message: z.string(),
 });
@@ -40,15 +28,13 @@ export const loginRequestSchema = z.object({
   password: loginPasswordSchema,
 });
 
-// `user` can be null while `authenticated` is true only for legacy passcode
-// sessions, which carry no user; those stop being accepted in T9.
+// Every session belongs to a user, so `user` is present exactly when
+// `authenticated` is true. Also the shape POST /auth/logout returns.
 export const meResponseSchema = z.discriminatedUnion("authenticated", [
   z.object({ authenticated: z.literal(false), user: z.null(), expiresAt: z.null() }),
-  z.object({ authenticated: z.literal(true), user: userSchema.nullable(), expiresAt: z.iso.datetime() }),
+  z.object({ authenticated: z.literal(true), user: userSchema, expiresAt: z.iso.datetime() }),
 ]);
 
-export type AuthClaimRequest = z.infer<typeof authClaimRequestSchema>;
-export type AuthSessionResponse = z.infer<typeof authSessionResponseSchema>;
 export type AuthErrorResponse = z.infer<typeof authErrorResponseSchema>;
 export type SignupRequest = z.infer<typeof signupRequestSchema>;
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
