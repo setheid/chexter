@@ -3,7 +3,7 @@ import { ObjectId, type Filter } from "mongodb";
 
 import type { CreateTodoRequest, Todo, UpdateTodoRequest } from "@todo-app/shared";
 
-import { todosCollection, type TodoDocument } from "../../db/collections";
+import { bucketsCollection, todosCollection, userOwns, type TodoDocument } from "../../db/collections";
 import { mapTodo } from "./mapper";
 
 const COMPLETED_DUE_TODO_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -19,20 +19,24 @@ function expiredCompletedTodos(now: Date): Filter<TodoDocument> {
   };
 }
 
-/** Delete expired completed todos. Returns how many were deleted. */
+/**
+ * Delete expired completed todos for every user. Returns how many were
+ * deleted. A maintenance sweep, not a request handler, so it is the one todo
+ * query that is not scoped to a user.
+ */
 export async function purgeExpiredCompletedTodos(now = new Date()): Promise<number> {
   const result = await todosCollection().deleteMany(expiredCompletedTodos(now));
   return result.deletedCount;
 }
 
 /**
- * Lists todos without writing anything: GET is exempt from the Origin check,
- * so it must have no side effects. Expired todos are filtered out here and
- * deleted by startTodoPurgeSweep.
+ * Lists the user's todos without writing anything: GET is exempt from the
+ * Origin check, so it must have no side effects. Expired todos are filtered
+ * out here and deleted by startTodoPurgeSweep.
  */
-export async function listTodos(): Promise<Todo[]> {
+export async function listTodos(userId: ObjectId): Promise<Todo[]> {
   const todos = await todosCollection()
-    .find({ $nor: [expiredCompletedTodos(new Date())] })
+    .find({ userId, $nor: [expiredCompletedTodos(new Date())] })
     .sort({ priorityOrder: 1, createdAt: 1 })
     .toArray();
   return todos.map(mapTodo);
@@ -73,9 +77,32 @@ export function startTodoPurgeSweep(log: PurgeLogger, intervalMs = TODO_PURGE_IN
   };
 }
 
-export async function createTodo(input: CreateTodoRequest): Promise<Todo> {
+/**
+ * Call after writing todos into `bucketId`; true if the bucket turned out to be
+ * gone, in which case its todos have been deleted. The ownership check before
+ * a write can't stop a deleteBucket that runs between check and write, so this
+ * closes the gap: deleteBucket removes the bucket before its todos, so a todo
+ * written meanwhile either existed when the bucket's todos were deleted (and
+ * went with them) or finds the bucket gone here. Either way no todo is left
+ * pointing at a missing bucket.
+ */
+export async function dropTodosIfBucketGone(userId: ObjectId, bucketId: ObjectId): Promise<boolean> {
+  if (await userOwns(bucketsCollection(), userId, bucketId.toHexString())) {
+    return false;
+  }
+  await deleteTodosInBucket(userId, bucketId);
+  return true;
+}
+
+export async function createTodo(userId: ObjectId, input: CreateTodoRequest): Promise<Todo | "bucket-not-found"> {
+  // A todo may only sit in one of its owner's buckets (or none).
+  if (input.bucketId && !(await userOwns(bucketsCollection(), userId, input.bucketId))) {
+    return "bucket-not-found";
+  }
+
   const now = new Date();
   const doc: TodoDocument = {
+    userId,
     title: input.title,
     notes: input.notes ?? null,
     bucketId: input.bucketId ? new ObjectId(input.bucketId) : null,
@@ -83,20 +110,31 @@ export async function createTodo(input: CreateTodoRequest): Promise<Todo> {
     isFlagged: input.isFlagged ?? false,
     source: input.source ?? "manual",
     dueDate: input.dueDate ? new Date(input.dueDate) : null,
-    priorityOrder: await todosCollection().countDocuments(),
+    priorityOrder: await todosCollection().countDocuments({ userId }),
     completedAt: null,
     createdAt: now,
     updatedAt: now,
   };
 
   const result = await todosCollection().insertOne(doc);
+  if (doc.bucketId && (await dropTodosIfBucketGone(userId, doc.bucketId))) {
+    return "bucket-not-found";
+  }
   return mapTodo({ ...doc, _id: result.insertedId });
 }
 
-export async function updateTodo(id: ObjectId, input: UpdateTodoRequest): Promise<Todo | null> {
-  const existing = await todosCollection().findOne({ _id: id });
+/** Null when the todo does not exist or belongs to another user. */
+export async function updateTodo(
+  userId: ObjectId,
+  id: ObjectId,
+  input: UpdateTodoRequest,
+): Promise<Todo | "bucket-not-found" | null> {
+  const existing = await todosCollection().findOne({ _id: id, userId });
   if (!existing) {
     return null;
+  }
+  if (input.bucketId && !(await userOwns(bucketsCollection(), userId, input.bucketId))) {
+    return "bucket-not-found";
   }
 
   const status = input.status ?? existing.status;
@@ -113,34 +151,48 @@ export async function updateTodo(id: ObjectId, input: UpdateTodoRequest): Promis
     source: input.source ?? existing.source ?? "manual",
     // A newly flagged todo goes to the end of the priorities list.
     priorityOrder:
-      isFlagged && !existingIsFlagged ? await todosCollection().countDocuments({ isFlagged: true }) : existing.priorityOrder,
+      isFlagged && !existingIsFlagged
+        ? await todosCollection().countDocuments({ userId, isFlagged: true })
+        : existing.priorityOrder,
     completedAt: status === "completed" ? existing.completedAt ?? new Date() : null,
     updatedAt: new Date(),
   };
 
-  await todosCollection().updateOne({ _id: existing._id }, { $set: next });
+  const result = await todosCollection().updateOne({ _id: existing._id, userId }, { $set: next });
+  if (result.matchedCount === 0) {
+    return null; // Deleted since the lookup (e.g. with its bucket).
+  }
+  // Moved into a bucket that was deleted meanwhile: it goes with the bucket,
+  // as it would have had the move landed a moment sooner.
+  if (input.bucketId && next.bucketId && (await dropTodosIfBucketGone(userId, next.bucketId))) {
+    return "bucket-not-found";
+  }
   return mapTodo({ ...existing, ...next });
 }
 
-export async function reorderTodos(orderedIds: string[]): Promise<Todo[]> {
+/**
+ * Ids the user does not own are skipped (each update is filtered by userId),
+ * and so are malformed ones, which own nothing.
+ */
+export async function reorderTodos(userId: ObjectId, orderedIds: string[]): Promise<Todo[]> {
   const updatedAt = new Date();
-  await todosCollection().bulkWrite(
-    orderedIds.map((id, index) => ({
-      updateOne: {
-        filter: { _id: new ObjectId(id) },
-        update: { $set: { priorityOrder: index, updatedAt } },
-      },
-    })),
+  const updates = orderedIds.flatMap((id, index) =>
+    ObjectId.isValid(id)
+      ? [{ updateOne: { filter: { _id: new ObjectId(id), userId }, update: { $set: { priorityOrder: index, updatedAt } } } }]
+      : [],
   );
+  if (updates.length) {
+    await todosCollection().bulkWrite(updates);
+  }
 
-  return listTodos();
+  return listTodos(userId);
 }
 
-export async function deleteTodo(id: ObjectId): Promise<boolean> {
-  const result = await todosCollection().deleteOne({ _id: id });
+export async function deleteTodo(userId: ObjectId, id: ObjectId): Promise<boolean> {
+  const result = await todosCollection().deleteOne({ _id: id, userId });
   return result.deletedCount > 0;
 }
 
-export async function deleteTodosInBucket(bucketId: ObjectId): Promise<void> {
-  await todosCollection().deleteMany({ bucketId });
+export async function deleteTodosInBucket(userId: ObjectId, bucketId: ObjectId): Promise<void> {
+  await todosCollection().deleteMany({ userId, bucketId });
 }

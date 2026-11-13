@@ -1,6 +1,9 @@
-import { ObjectId } from "mongodb";
+import { createHash } from "node:crypto";
 
-import { recipesCollection, mealPlansCollection, type IngredientDocument, type MealPlanEntryDocument, type RecipeDocument } from "./collections";
+import { ObjectId, type Collection, type Document, type OptionalUnlessRequiredId } from "mongodb";
+
+import { isOnlyDuplicateKeyErrors } from "../lib/mongo-errors";
+import { recipesCollection, mealPlansCollection, type MealPlanEntryDocument, type RecipeDocument } from "./collections";
 
 type SeedIngredient = { name: string; quantity: string; storeQuantity: string };
 type SeedRecipe = {
@@ -153,57 +156,76 @@ function startOfWeekUtc(date: Date): Date {
   return monday;
 }
 
-/** Idempotent: only seeds when the recipes collection is empty. */
-export async function seedMealPlanningData(): Promise<void> {
-  const existingCount = await recipesCollection().countDocuments();
-  if (existingCount > 0) {
-    return;
+// The same id for the same user and seed key on every run, so a re-run
+// inserts only what an earlier, interrupted run did not.
+function seedId(userId: ObjectId, key: string): ObjectId {
+  return new ObjectId(createHash("sha256").update(`${userId.toHexString()}:${key}`).digest().subarray(0, 12));
+}
+
+async function insertMissing<T extends Document>(collection: Collection<T>, docs: OptionalUnlessRequiredId<T>[]) {
+  try {
+    await collection.insertMany(docs, { ordered: false });
+  } catch (error) {
+    if (!isOnlyDuplicateKeyErrors(error)) throw error;
   }
+}
 
+/**
+ * Seed one user's sample recipes and a sample week. Called while the account
+ * is not yet usable (users/service.ts prepareNewUser), for signups and the
+ * create-admin bootstrap alike.
+ *
+ * Idempotent and safe to retry or run concurrently: every document has an id
+ * derived from the user and its seed key, and duplicates are skipped, so a
+ * run after a partial one fills in exactly what is missing.
+ */
+export async function seedMealPlanningData(userId: ObjectId): Promise<void> {
   const now = new Date();
-  const idByKey = new Map<string, RecipeDocument["_id"]>();
+  const recipeIdByKey = new Map(SEED_RECIPES.map((recipe) => [recipe.key, seedId(userId, `recipe:${recipe.key}`)]));
 
-  for (const seedRecipe of SEED_RECIPES) {
-    const recipeId = new ObjectId();
-    const ingredients: IngredientDocument[] = seedRecipe.ingredients.map((ingredient, index) => ({
-      id: `${seedRecipe.key}-ingredient-${index}`,
-      recipeId: recipeId.toHexString(),
-      name: ingredient.name,
-      quantity: ingredient.quantity,
-      bestStore: null,
-      storeQuantity: ingredient.storeQuantity,
-    }));
-
-    await recipesCollection().insertOne({
+  const recipes: RecipeDocument[] = SEED_RECIPES.map((seedRecipe) => {
+    const recipeId = recipeIdByKey.get(seedRecipe.key)!;
+    return {
       _id: recipeId,
+      userId,
       name: seedRecipe.name,
       servings: seedRecipe.servings,
       instructions: seedRecipe.instructions,
-      ingredients,
+      ingredients: seedRecipe.ingredients.map((ingredient, index) => ({
+        id: `${seedRecipe.key}-ingredient-${index}`,
+        recipeId: recipeId.toHexString(),
+        name: ingredient.name,
+        quantity: ingredient.quantity,
+        bestStore: null,
+        storeQuantity: ingredient.storeQuantity,
+      })),
       slot: seedRecipe.slot,
       createdAt: now,
       updatedAt: now,
-    });
-
-    idByKey.set(seedRecipe.key, recipeId);
-  }
+    };
+  });
 
   const weekOf = startOfWeekUtc(now);
-  for (const planEntry of SEED_PLAN) {
-    const recipeId = idByKey.get(planEntry.recipeKey);
-    if (!recipeId) {
-      continue;
-    }
+  const entries: MealPlanEntryDocument[] = SEED_PLAN.map((planEntry) => ({
+    _id: seedId(userId, `plan:${planEntry.day}:${planEntry.slot}`),
+    userId,
+    recipeId: recipeIdByKey.get(planEntry.recipeKey)!,
+    weekOf,
+    dayOfWeek: planEntry.day,
+    slot: planEntry.slot,
+    servingsPlanned: planEntry.servingsPlanned,
+    include: true,
+    createdAt: now,
+    updatedAt: now,
+  }));
 
-    await mealPlansCollection().insertOne({
-      recipeId,
-      weekOf,
-      dayOfWeek: planEntry.day,
-      slot: planEntry.slot,
-      servingsPlanned: planEntry.servingsPlanned,
-      include: true,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
+  // Recipes first, so no entry ever points at a recipe that isn't there yet.
+  await insertMissing(recipesCollection(), recipes);
+  await insertMissing(mealPlansCollection(), entries);
+}
+
+/** Remove a user's recipes and plan, for an account that will never become active. */
+export async function deleteMealPlanningData(userId: ObjectId): Promise<void> {
+  await mealPlansCollection().deleteMany({ userId });
+  await recipesCollection().deleteMany({ userId });
 }

@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 
 import { DISPLAY_NAME_MAX_LENGTH, displayNameSchema, emailSchema } from "@todo-app/shared";
 
-import { adminExists, createAdminUser } from "../modules/users/service";
+import { adminExists, createAdminUser, findUserByEmail } from "../modules/users/service";
 import { createPrompter, println, scriptArgs, type CliIO } from "./io";
 import { promptNewPassword } from "./password";
 
@@ -41,10 +41,14 @@ export async function runCreateAdmin(argv: string[], io: CliIO): Promise<number>
     const password = await promptNewPassword(prompter, io);
     if (password === null) return 1;
 
-    const result = await createAdminUser(
-      { email: email.data, displayName: displayName.data, password },
-      { force },
-    );
+    let result: Awaited<ReturnType<typeof createAdminUser>>;
+    try {
+      result = await createAdminUser({ email: email.data, displayName: displayName.data, password }, { force });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      println(io.stderr, `Could not create the admin (${reason}). ${await leftBehind(email.data)}`);
+      return 1;
+    }
     if (!result.ok) {
       const messages = {
         "email-taken": `An account with ${email.data} already exists.`,
@@ -54,9 +58,25 @@ export async function runCreateAdmin(argv: string[], io: CliIO): Promise<number>
       println(io.stderr, messages[result.reason]);
       return 1;
     }
-    println(io.stdout, `Created admin ${result.user.email} (${result.user._id.toHexString()}).`);
+    println(io.stdout, `Created admin ${result.user.email} (${result.user._id.toHexString()}) with sample recipes.`);
     return 0;
   } finally {
     prompter.close();
+  }
+}
+
+/**
+ * What a failed createAdminUser left behind, for the operator. It backs out
+ * what it can, but a failure can land after the insert (or the backing out can
+ * fail too), so look rather than assume. The account is fully set up before its
+ * row is inserted, so a row that exists is a working admin.
+ */
+async function leftBehind(email: string): Promise<string> {
+  try {
+    return (await findUserByEmail(email))
+      ? `The account ${email} was created anyway and is a working admin; sign in with it instead of running this again.`
+      : "No admin was created; run it again.";
+  } catch {
+    return `Could not check whether ${email} was created; run it again, and if it says the email is taken, the admin exists.`;
   }
 }

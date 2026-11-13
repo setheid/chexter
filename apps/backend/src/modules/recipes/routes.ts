@@ -7,14 +7,14 @@ import {
 } from "@todo-app/shared";
 
 import { parseInput, parseObjectId, sendNotFound } from "../../lib/http";
-import { requireSession } from "../auth/require-session";
+import { requireSession, sessionUserId } from "../auth/require-session";
 import { createRecipe, deleteRecipe, listRecipes, updateRecipe } from "./service";
 
 export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", requireSession);
 
-  app.get("/", async (_request, reply) => {
-    reply.send(listRecipesResponseSchema.parse({ recipes: await listRecipes() }));
+  app.get("/", async (request, reply) => {
+    reply.send(listRecipesResponseSchema.parse({ recipes: await listRecipes(sessionUserId(request)) }));
   });
 
   app.post("/", async (request, reply) => {
@@ -23,7 +23,7 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
       return;
     }
 
-    reply.code(201).send(await createRecipe(body));
+    reply.code(201).send(await createRecipe(sessionUserId(request), body));
   });
 
   app.patch("/:id", async (request, reply) => {
@@ -33,7 +33,7 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
       return;
     }
 
-    const updated = await updateRecipe(id, body);
+    const updated = await updateRecipe(sessionUserId(request), id, body);
     if (!updated) {
       sendNotFound(reply, "Recipe not found");
       return;
@@ -48,7 +48,7 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
       return;
     }
 
-    if (!(await deleteRecipe(id))) {
+    if (!(await deleteRecipe(sessionUserId(request), id))) {
       sendNotFound(reply, "Recipe not found");
       return;
     }

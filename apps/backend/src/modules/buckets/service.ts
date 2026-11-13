@@ -3,58 +3,55 @@ import type { ObjectId } from "mongodb";
 import type { Bucket, CreateBucketRequest, UpdateBucketRequest } from "@todo-app/shared";
 
 import { bucketsCollection, type BucketDocument } from "../../db/collections";
+import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { deleteTodosInBucket } from "../todos/service";
 import { mapBucket } from "./mapper";
 
-// Case-insensitive comparison in the database instead of scanning every
-// bucket in application code. Names are stored trimmed.
-const caseInsensitive = { locale: "en", strength: 2 } as const;
+// Names are stored trimmed and are unique per user, case-insensitively, so two
+// users can each have a "Groceries". The unique index (userId_name_ci_unique)
+// enforces it; a write it rejects is reported as "duplicate".
 
-async function duplicateNameExists(name: string, excludeId?: ObjectId): Promise<boolean> {
-  const existing = await bucketsCollection().findOne(
-    excludeId ? { name, _id: { $ne: excludeId } } : { name },
-    { collation: caseInsensitive },
-  );
-  return existing !== null;
-}
-
-export async function listBuckets(): Promise<Bucket[]> {
-  const buckets = await bucketsCollection().find().sort({ sortOrder: 1, createdAt: 1 }).toArray();
+export async function listBuckets(userId: ObjectId): Promise<Bucket[]> {
+  const buckets = await bucketsCollection().find({ userId }).sort({ sortOrder: 1, createdAt: 1 }).toArray();
   return buckets.map(mapBucket);
 }
 
-export async function createBucket(input: CreateBucketRequest): Promise<Bucket | "duplicate"> {
+export async function createBucket(userId: ObjectId, input: CreateBucketRequest): Promise<Bucket | "duplicate"> {
   const name = input.name.trim();
-  if (await duplicateNameExists(name)) {
-    return "duplicate";
-  }
-
   const now = new Date();
   const doc: BucketDocument = {
+    userId,
     name,
     type: input.type ?? "general",
     color: input.color,
-    sortOrder: await bucketsCollection().countDocuments(),
+    sortOrder: await bucketsCollection().countDocuments({ userId }),
     archivedAt: null,
+    system: null,
     createdAt: now,
     updatedAt: now,
   };
 
-  const result = await bucketsCollection().insertOne(doc);
-  return mapBucket({ ...doc, _id: result.insertedId });
+  try {
+    const result = await bucketsCollection().insertOne(doc);
+    return mapBucket({ ...doc, _id: result.insertedId });
+  } catch (error) {
+    if (isDuplicateKeyError(error)) return "duplicate";
+    throw error;
+  }
 }
 
-export async function updateBucket(id: ObjectId, input: UpdateBucketRequest): Promise<Bucket | "duplicate" | null> {
-  const existing = await bucketsCollection().findOne({ _id: id });
+/** Null when the bucket does not exist or belongs to another user. */
+export async function updateBucket(
+  userId: ObjectId,
+  id: ObjectId,
+  input: UpdateBucketRequest,
+): Promise<Bucket | "duplicate" | null> {
+  const existing = await bucketsCollection().findOne({ _id: id, userId });
   if (!existing) {
     return null;
   }
 
   const name = input.name?.trim() ?? existing.name;
-  if (await duplicateNameExists(name, id)) {
-    return "duplicate";
-  }
-
   const next = {
     name,
     type: input.type ?? existing.type,
@@ -63,18 +60,25 @@ export async function updateBucket(id: ObjectId, input: UpdateBucketRequest): Pr
     updatedAt: new Date(),
   };
 
-  await bucketsCollection().updateOne({ _id: existing._id }, { $set: next });
+  try {
+    await bucketsCollection().updateOne({ _id: existing._id, userId }, { $set: next });
+  } catch (error) {
+    if (isDuplicateKeyError(error)) return "duplicate";
+    throw error;
+  }
   return mapBucket({ ...existing, ...next });
 }
 
-/** Deletes the bucket and every todo inside it. */
-export async function deleteBucket(id: ObjectId): Promise<boolean> {
-  const existing = await bucketsCollection().findOne({ _id: id });
+/** Deletes the user's bucket and every todo inside it. False if they don't own one with this id. */
+export async function deleteBucket(userId: ObjectId, id: ObjectId): Promise<boolean> {
+  const existing = await bucketsCollection().findOne({ _id: id, userId });
   if (!existing) {
     return false;
   }
 
-  await deleteTodosInBucket(id);
-  await bucketsCollection().deleteOne({ _id: id });
+  // Bucket first, then its todos: a todo written into it concurrently relies on
+  // this order (see dropTodosIfBucketGone).
+  await bucketsCollection().deleteOne({ _id: id, userId });
+  await deleteTodosInBucket(userId, id);
   return true;
 }

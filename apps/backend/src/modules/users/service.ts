@@ -8,51 +8,104 @@ import {
   type ActiveUserDocument,
   type UserDocument,
 } from "../../db/collections";
+import { deleteMealPlanningData, seedMealPlanningData } from "../../db/seed";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { hashPassword } from "../../lib/passwords";
 
 export type ActivateSignupResult = "activated" | "already-active" | "not-found";
 
 /**
- * Runs once for every account that becomes active, whichever way it got there:
+ * Per-user setup for every new account, whichever way it is created:
  * activateSignup (signup and its recovery) and createAdminUser (T7 bootstrap).
- * Per-user setup goes here so no path skips it. From T10 on, seed the user's
- * sample recipes here.
+ * Each new user starts with the sample recipes and week so the meal planner is
+ * never seen empty.
+ *
+ * Runs before the account can be used (while it is still pending, or before
+ * the admin row exists), so a failure or crash never leaves a usable account
+ * half set up: the account just doesn't become active, and the next attempt
+ * runs this again. It is idempotent, so that retry fills in what is missing.
  */
-async function onUserActivated(_userId: ObjectId): Promise<void> {}
+async function prepareNewUser(userId: ObjectId): Promise<void> {
+  await seedMealPlanningData(userId);
+}
+
+/** Undo prepareNewUser for an account that will never become active. */
+async function discardNewUser(userId: ObjectId): Promise<void> {
+  await deleteMealPlanningData(userId);
+}
 
 /**
- * Finish a signup: flip the pending user to active and drop its recovery
- * fields. The one signup activation path, shared by signup (T5 step 4) and
- * recovery (reconcileSignups), so anything activation does happens on both.
+ * Discard a user's setup if the user row is gone. For setup that may have
+ * landed after deletePendingUser's own discard ran, which nothing else would
+ * clean up.
+ */
+async function discardIfUserDeleted(userId: ObjectId): Promise<void> {
+  if (!(await usersCollection().findOne({ _id: userId }, { projection: { _id: 1 } }))) {
+    await discardNewUser(userId);
+  }
+}
+
+/**
+ * Finish a signup: set the user up, then flip it from pending to active and
+ * drop its recovery fields. The one signup activation path, shared by signup
+ * (T5 step 4) and recovery (reconcileSignups), so anything activation does
+ * happens on both.
  *
  * Only call once the user's invite is spent for them (`usedByUserId == userId`).
  * Conditioned on the user still being pending, so it is idempotent and never
  * touches an account that is already active. "already-active" means another
  * path (e.g. a recovery sweep that ran between finalize and this call) got
- * there first: the signup still succeeded.
+ * there first: the signup still succeeded. If setup throws, the user stays
+ * pending and the recovery sweep activates it later.
  */
 export async function activateSignup(userId: ObjectId): Promise<ActivateSignupResult> {
+  const pending = await usersCollection().findOne({ _id: userId, ...pendingUsersFilter }, { projection: { _id: 1 } });
+  if (pending) {
+    // Known, accepted race: if a recovery sweep activates this user between
+    // the check above and the seed, and the user deletes a sample recipe in
+    // that gap, the seed puts it back. Too narrow to be worth guarding.
+    try {
+      await prepareNewUser(userId);
+    } catch (error) {
+      // If the user was deleted (deletePendingUser) meanwhile, the part of the
+      // setup that did land may postdate its discard. Best effort: the setup
+      // error is the one to report.
+      await discardIfUserDeleted(userId).catch(() => undefined);
+      throw error;
+    }
+  }
+
   const result = await usersCollection().updateOne(
     { _id: userId, ...pendingUsersFilter },
     { $set: { status: "active" }, $unset: { inviteId: "", pendingSince: "" } },
   );
   if (result.modifiedCount === 1) {
-    await onUserActivated(userId);
     return "activated";
   }
   const existing = await usersCollection().findOne({ _id: userId }, { projection: { status: 1 } });
-  return existing?.status === "active" ? "already-active" : "not-found";
+  if (existing?.status === "active") {
+    return "already-active";
+  }
+  if (!existing) {
+    // Deleted (deletePendingUser) while we were setting it up.
+    await discardNewUser(userId);
+  }
+  return "not-found";
 }
 
 /**
- * Delete a signup that can no longer finalize. Conditioned on the user still
- * being pending, so a race can never delete an active account. A pending user
- * has no sessions or data, so deleting it has no other side effects.
+ * Delete a signup that can no longer finalize, with any setup activateSignup
+ * started for it. Conditioned on the user still being pending, so a race can
+ * never delete an active account. A pending user can't sign in, so it has no
+ * sessions and no data beyond that setup.
  */
 export async function deletePendingUser(userId: ObjectId): Promise<boolean> {
   const result = await usersCollection().deleteOne({ _id: userId, ...pendingUsersFilter });
-  return result.deletedCount === 1;
+  if (result.deletedCount !== 1) {
+    return false;
+  }
+  await discardNewUser(userId);
+  return true;
 }
 
 /** The account (active or pending) with this email, matched case-insensitively, or null. */
@@ -83,6 +136,12 @@ export type CreateAdminResult =
  * If both runs back out, neither creates an admin and both return "conflict"
  * (run it again); never two.
  *
+ * The account is set up (prepareNewUser) before its row is inserted, so a
+ * failure before the insert leaves no admin behind. A failure after it (the
+ * other-admin check) backs the insert out, best effort, rather than risk a
+ * second admin. Either way the bootstrap can normally just be run again; only
+ * if that backing out also fails does a working admin stay behind.
+ *
  * Inputs must already be normalized by the shared email/displayName/password
  * schemas.
  */
@@ -92,6 +151,11 @@ export async function createAdminUser(
 ): Promise<CreateAdminResult> {
   if (!options.force && (await adminExists())) {
     return { ok: false, reason: "admin-exists" };
+  }
+  // Checked up front to skip the hash and seed in the common case; the unique
+  // index below stays the authority.
+  if (await findUserByEmail(input.email)) {
+    return { ok: false, reason: "email-taken" };
   }
 
   const user: WithId<ActiveUserDocument> = {
@@ -104,26 +168,42 @@ export async function createAdminUser(
     createdAt: new Date(),
     invitedBy: null,
   };
+  const discardAndRethrow = async (error: unknown): Promise<never> => {
+    await discardNewUser(user._id).catch(() => undefined);
+    throw error;
+  };
+  await prepareNewUser(user._id).catch(discardAndRethrow);
   try {
     await usersCollection().insertOne(user);
   } catch (error) {
     // The only unique index besides _id (fresh here) is the case-insensitive email.
-    if (isDuplicateKeyError(error)) return { ok: false, reason: "email-taken" };
+    if (isDuplicateKeyError(error)) {
+      await discardNewUser(user._id);
+      return { ok: false, reason: "email-taken" };
+    }
+    return discardAndRethrow(error);
+  }
+
+  const removeNewAdmin = async () => {
+    await usersCollection().deleteOne({ _id: user._id });
+    await discardNewUser(user._id);
+  };
+  try {
+    if (!options.force) {
+      const otherAdmin = await usersCollection().findOne(
+        { role: "admin", _id: { $ne: user._id } },
+        { projection: { _id: 1 } },
+      );
+      if (otherAdmin) {
+        await removeNewAdmin();
+        return { ok: false, reason: (await adminExists()) ? "admin-exists" : "conflict" };
+      }
+    }
+  } catch (error) {
+    await removeNewAdmin().catch(() => undefined);
     throw error;
   }
 
-  if (!options.force) {
-    const otherAdmin = await usersCollection().findOne(
-      { role: "admin", _id: { $ne: user._id } },
-      { projection: { _id: 1 } },
-    );
-    if (otherAdmin) {
-      await usersCollection().deleteOne({ _id: user._id });
-      return { ok: false, reason: (await adminExists()) ? "admin-exists" : "conflict" };
-    }
-  }
-
-  await onUserActivated(user._id);
   return { ok: true, user };
 }
 

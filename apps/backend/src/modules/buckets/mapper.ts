@@ -10,6 +10,7 @@ export function mapBucket(bucket: BucketDocument): Bucket {
     color: bucket.color,
     sortOrder: bucket.sortOrder,
     archivedAt: bucket.archivedAt ? bucket.archivedAt.toISOString() : null,
+    system: bucket.system,
     createdAt: bucket.createdAt.toISOString(),
     updatedAt: bucket.updatedAt.toISOString(),
   });

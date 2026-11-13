@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import type { FastifyInstance } from "fastify";
-import { ObjectId } from "mongodb";
+import { Collection, ObjectId } from "mongodb";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runCreateAdmin } from "../src/cli/create-admin";
@@ -233,6 +233,53 @@ describe("create-admin", () => {
     for (const result of results) {
       if (!result.ok) expect(["admin-exists", "conflict"]).toContain(result.reason);
     }
+  });
+
+  describe("when the check after the insert fails", () => {
+    /** Fail createAdminUser's other-admin lookup, and its backing out too if `failRollback`. */
+    function failAfterInsert({ failRollback }: { failRollback: boolean }) {
+      const findOne = Collection.prototype.findOne as (...args: unknown[]) => Promise<unknown>;
+      const deleteOne = Collection.prototype.deleteOne as (...args: unknown[]) => Promise<unknown>;
+      const spies = [
+        vi.spyOn(Collection.prototype, "findOne").mockImplementation(function (this: Collection, ...args: unknown[]) {
+          const filter = args[0] as { _id?: { $ne?: unknown } } | undefined;
+          if (this.collectionName === "users" && filter?._id?.$ne) throw new Error("connection reset");
+          return findOne.apply(this, args);
+        } as never),
+        vi.spyOn(Collection.prototype, "deleteOne").mockImplementation(function (this: Collection, ...args: unknown[]) {
+          if (failRollback && this.collectionName === "users") throw new Error("connection reset");
+          return deleteOne.apply(this, args);
+        } as never),
+      ];
+      return () => spies.forEach((spy) => spy.mockRestore());
+    }
+
+    it("backs the admin out and says nothing was created", async () => {
+      const restore = failAfterInsert({ failRollback: false });
+      const io = cliIO(["owner@example.com", "Owner", TEST_PASSWORD, TEST_PASSWORD]);
+      try {
+        expect(await runCreateAdmin([], io)).toBe(1);
+      } finally {
+        restore();
+      }
+
+      expect(io.err()).toContain("No admin was created; run it again.");
+      expect(await usersCollection().countDocuments()).toBe(0);
+    });
+
+    it("says the admin exists when backing out fails too", async () => {
+      const restore = failAfterInsert({ failRollback: true });
+      const io = cliIO(["owner@example.com", "Owner", TEST_PASSWORD, TEST_PASSWORD]);
+      try {
+        expect(await runCreateAdmin([], io)).toBe(1);
+      } finally {
+        restore();
+      }
+
+      expect(io.err()).toContain("owner@example.com was created anyway and is a working admin");
+      expect(io.err()).not.toContain("No admin was created");
+      expect((await login("owner@example.com", TEST_PASSWORD)).statusCode).toBe(200);
+    });
   });
 
   it("does not create the first admin just because a member exists", async () => {

@@ -8,14 +8,14 @@ import {
 } from "@todo-app/shared";
 
 import { parseInput, parseObjectId, sendNotFound } from "../../lib/http";
-import { requireSession } from "../auth/require-session";
+import { requireSession, sessionUserId } from "../auth/require-session";
 import { createTodo, deleteTodo, listTodos, reorderTodos, updateTodo } from "./service";
 
 export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", requireSession);
 
-  app.get("/", async (_request, reply) => {
-    reply.send(listTodosResponseSchema.parse({ todos: await listTodos() }));
+  app.get("/", async (request, reply) => {
+    reply.send(listTodosResponseSchema.parse({ todos: await listTodos(sessionUserId(request)) }));
   });
 
   app.post("/", async (request, reply) => {
@@ -24,7 +24,13 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
       return;
     }
 
-    reply.code(201).send(await createTodo(body));
+    const created = await createTodo(sessionUserId(request), body);
+    if (created === "bucket-not-found") {
+      sendNotFound(reply, "Bucket not found");
+      return;
+    }
+
+    reply.code(201).send(created);
   });
 
   app.patch("/:id", async (request, reply) => {
@@ -34,9 +40,13 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
       return;
     }
 
-    const updated = await updateTodo(id, body);
+    const updated = await updateTodo(sessionUserId(request), id, body);
     if (!updated) {
       sendNotFound(reply, "Todo not found");
+      return;
+    }
+    if (updated === "bucket-not-found") {
+      sendNotFound(reply, "Bucket not found");
       return;
     }
 
@@ -49,7 +59,7 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
       return;
     }
 
-    reply.send(listTodosResponseSchema.parse({ todos: await reorderTodos(body.orderedIds) }));
+    reply.send(listTodosResponseSchema.parse({ todos: await reorderTodos(sessionUserId(request), body.orderedIds) }));
   });
 
   app.delete("/:id", async (request, reply) => {
@@ -58,7 +68,7 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
       return;
     }
 
-    if (!(await deleteTodo(id))) {
+    if (!(await deleteTodo(sessionUserId(request), id))) {
       sendNotFound(reply, "Todo not found");
       return;
     }

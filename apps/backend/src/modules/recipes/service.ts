@@ -4,7 +4,7 @@ import { ObjectId } from "mongodb";
 
 import type { CreateRecipeRequest, IngredientInput, Recipe, UpdateRecipeRequest } from "@todo-app/shared";
 
-import { recipesCollection, type IngredientDocument } from "../../db/collections";
+import { recipesCollection, type IngredientDocument, type RecipeDocument } from "../../db/collections";
 import { mapRecipe } from "./mapper";
 
 function buildIngredients(recipeId: string, ingredients: IngredientInput[]): IngredientDocument[] {
@@ -19,16 +19,17 @@ function buildIngredients(recipeId: string, ingredients: IngredientInput[]): Ing
   }));
 }
 
-export async function listRecipes(): Promise<Recipe[]> {
-  const recipes = await recipesCollection().find().sort({ createdAt: -1 }).toArray();
+export async function listRecipes(userId: ObjectId): Promise<Recipe[]> {
+  const recipes = await recipesCollection().find({ userId }).sort({ createdAt: -1 }).toArray();
   return recipes.map(mapRecipe);
 }
 
-export async function createRecipe(input: CreateRecipeRequest): Promise<Recipe> {
+export async function createRecipe(userId: ObjectId, input: CreateRecipeRequest): Promise<Recipe> {
   const now = new Date();
   const recipeId = new ObjectId();
-  const doc = {
+  const doc: RecipeDocument = {
     _id: recipeId,
+    userId,
     name: input.name,
     servings: input.servings,
     instructions: input.instructions,
@@ -42,8 +43,9 @@ export async function createRecipe(input: CreateRecipeRequest): Promise<Recipe> 
   return mapRecipe(doc);
 }
 
-export async function updateRecipe(id: ObjectId, input: UpdateRecipeRequest): Promise<Recipe | null> {
-  const existing = await recipesCollection().findOne({ _id: id });
+/** Null when the recipe does not exist or belongs to another user. */
+export async function updateRecipe(userId: ObjectId, id: ObjectId, input: UpdateRecipeRequest): Promise<Recipe | null> {
+  const existing = await recipesCollection().findOne({ _id: id, userId });
   if (!existing) {
     return null;
   }
@@ -57,11 +59,11 @@ export async function updateRecipe(id: ObjectId, input: UpdateRecipeRequest): Pr
     updatedAt: new Date(),
   };
 
-  await recipesCollection().updateOne({ _id: existing._id }, { $set: next });
+  await recipesCollection().updateOne({ _id: existing._id, userId }, { $set: next });
   return mapRecipe({ ...existing, ...next });
 }
 
-export async function deleteRecipe(id: ObjectId): Promise<boolean> {
-  const result = await recipesCollection().deleteOne({ _id: id });
+export async function deleteRecipe(userId: ObjectId, id: ObjectId): Promise<boolean> {
+  const result = await recipesCollection().deleteOne({ _id: id, userId });
   return result.deletedCount > 0;
 }

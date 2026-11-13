@@ -5,10 +5,14 @@ import {
   type ActiveUserDocument,
   type InviteDocument,
   type PendingUserDocument,
+  bucketsCollection,
   ensureIndexes,
   invitesCollection,
+  mealPlansCollection,
   pendingUsersFilter,
+  recipesCollection,
   sessionsCollection,
+  todosCollection,
   userEmailCollation,
   usersCollection,
 } from "../src/db/collections";
@@ -152,6 +156,67 @@ describe("ensureIndexes", () => {
       .sort({ createdAt: -1 })
       .explain("queryPlanner");
     expect(winningIndexName(explain)).toBe("createdBy_1_createdAt_-1");
+  });
+
+  it("starts every domain-data index with userId", async () => {
+    const domainCollections = [bucketsCollection(), todosCollection(), recipesCollection(), mealPlansCollection()];
+    for (const collection of domainCollections) {
+      const indexes = await collection.indexes();
+      const userScoped = indexes.filter((index) => Object.keys(index.key)[0] === "userId");
+      expect(userScoped.length, collection.collectionName).toBeGreaterThan(0);
+    }
+    expect(await findIndex(bucketsCollection(), { userId: 1, sortOrder: 1 })).toBeDefined();
+    expect(await findIndex(todosCollection(), { userId: 1, priorityOrder: 1 })).toBeDefined();
+    expect(await findIndex(todosCollection(), { userId: 1, isFlagged: 1, priorityOrder: 1 })).toBeDefined();
+    expect(await findIndex(todosCollection(), { userId: 1, status: 1, dueDate: 1 })).toBeDefined();
+    expect(await findIndex(recipesCollection(), { userId: 1, createdAt: -1 })).toBeDefined();
+    expect(await findIndex(mealPlansCollection(), { userId: 1, weekOf: 1, dayOfWeek: 1, slot: 1 })).toBeDefined();
+    expect(await findIndex(mealPlansCollection(), { userId: 1, recipeId: 1, weekOf: 1 })).toBeDefined();
+  });
+
+  it("makes bucket names unique per user, case-insensitively, but not across users", async () => {
+    const index = await findIndex(bucketsCollection(), { userId: 1, name: 1 });
+    expect(index).toMatchObject({ name: "userId_name_ci_unique", unique: true, collation: { locale: "en", strength: 2 } });
+
+    const userId = new ObjectId();
+    const now = new Date();
+    const bucket = (owner: ObjectId, name: string) => ({
+      userId: owner,
+      name,
+      type: "general" as const,
+      color: "#000000",
+      sortOrder: 0,
+      archivedAt: null,
+      system: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await bucketsCollection().insertOne(bucket(userId, "Groceries"));
+    await expect(bucketsCollection().insertOne(bucket(userId, "groceries"))).rejects.toMatchObject({
+      code: DUPLICATE_KEY,
+    });
+    await expect(bucketsCollection().insertOne(bucket(new ObjectId(), "groceries"))).resolves.toBeDefined();
+  });
+
+  it("serves a user's todo list from the userId index", async () => {
+    const userId = new ObjectId();
+    const now = new Date();
+    await todosCollection().insertOne({
+      userId,
+      title: "Todo",
+      notes: null,
+      bucketId: null,
+      status: "active",
+      isFlagged: false,
+      source: "manual",
+      dueDate: null,
+      priorityOrder: 0,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const explain = await todosCollection().find({ userId }).sort({ priorityOrder: 1 }).explain("queryPlanner");
+    expect(winningIndexName(explain)).toBe("userId_1_priorityOrder_1");
   });
 
   it("puts no TTL on invites, so expired rows stay for the admin list", async () => {

@@ -9,7 +9,7 @@ import {
 } from "@todo-app/shared";
 
 import { parseInput, parseObjectId, sendNotFound } from "../../lib/http";
-import { requireSession } from "../auth/require-session";
+import { requireSession, sessionUserId } from "../auth/require-session";
 import {
   createMealPlanEntry,
   deleteMealPlanEntry,
@@ -21,8 +21,8 @@ import {
 export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", requireSession);
 
-  app.get("/", async (_request, reply) => {
-    reply.send(listMealPlanEntriesResponseSchema.parse({ entries: await listMealPlanEntries() }));
+  app.get("/", async (request, reply) => {
+    reply.send(listMealPlanEntriesResponseSchema.parse({ entries: await listMealPlanEntries(sessionUserId(request)) }));
   });
 
   app.post("/", async (request, reply) => {
@@ -31,7 +31,7 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
       return;
     }
 
-    const created = await createMealPlanEntry(body);
+    const created = await createMealPlanEntry(sessionUserId(request), body);
     if (created === "recipe-not-found") {
       sendNotFound(reply, "Recipe not found");
       return;
@@ -47,7 +47,7 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
       return;
     }
 
-    const updated = await updateMealPlanEntry(id, body);
+    const updated = await updateMealPlanEntry(sessionUserId(request), id, body);
     if (!updated) {
       sendNotFound(reply, "Meal plan entry not found");
       return;
@@ -66,7 +66,7 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
       return;
     }
 
-    if (!(await deleteMealPlanEntry(id))) {
+    if (!(await deleteMealPlanEntry(sessionUserId(request), id))) {
       sendNotFound(reply, "Meal plan entry not found");
       return;
     }
@@ -81,6 +81,7 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
     }
 
     const response = await generateShoppingListForWeek(
+      sessionUserId(request),
       body.weekOf,
       body.excludedIngredientNames,
       body.ingredientQuantityOverrides,

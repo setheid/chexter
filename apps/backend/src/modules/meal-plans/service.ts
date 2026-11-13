@@ -16,34 +16,33 @@ import {
   mealPlansCollection,
   recipesCollection,
   todosCollection,
+  userOwns,
   type MealPlanEntryDocument,
   type RecipeDocument,
 } from "../../db/collections";
+import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { mapTodo } from "../todos/mapper";
+import { dropTodosIfBucketGone } from "../todos/service";
 import { mapMealPlanEntry } from "./mapper";
 
-async function recipeExists(recipeId: string): Promise<boolean> {
-  if (!ObjectId.isValid(recipeId)) {
-    return false;
-  }
-
-  return (await recipesCollection().findOne({ _id: new ObjectId(recipeId) })) !== null;
-}
-
-export async function listMealPlanEntries(): Promise<MealPlanEntry[]> {
-  const entries = await mealPlansCollection().find().sort({ weekOf: 1, dayOfWeek: 1, createdAt: 1 }).toArray();
+export async function listMealPlanEntries(userId: ObjectId): Promise<MealPlanEntry[]> {
+  const entries = await mealPlansCollection().find({ userId }).sort({ weekOf: 1, dayOfWeek: 1, createdAt: 1 }).toArray();
   return entries.map(mapMealPlanEntry);
 }
 
 export async function createMealPlanEntry(
+  userId: ObjectId,
   input: CreateMealPlanEntryRequest,
 ): Promise<MealPlanEntry | "recipe-not-found"> {
-  if (!(await recipeExists(input.recipeId))) {
+  // A plan can never point at another user's recipe (generation would
+  // otherwise read its ingredients).
+  if (!(await userOwns(recipesCollection(), userId, input.recipeId))) {
     return "recipe-not-found";
   }
 
   const now = new Date();
   const doc: MealPlanEntryDocument = {
+    userId,
     recipeId: new ObjectId(input.recipeId),
     weekOf: new Date(input.weekOf),
     dayOfWeek: input.dayOfWeek,
@@ -58,16 +57,18 @@ export async function createMealPlanEntry(
   return mapMealPlanEntry({ ...doc, _id: result.insertedId });
 }
 
+/** Null when the entry does not exist or belongs to another user. */
 export async function updateMealPlanEntry(
+  userId: ObjectId,
   id: ObjectId,
   input: UpdateMealPlanEntryRequest,
 ): Promise<MealPlanEntry | "recipe-not-found" | null> {
-  const existing = await mealPlansCollection().findOne({ _id: id });
+  const existing = await mealPlansCollection().findOne({ _id: id, userId });
   if (!existing) {
     return null;
   }
 
-  if (input.recipeId && !(await recipeExists(input.recipeId))) {
+  if (input.recipeId && !(await userOwns(recipesCollection(), userId, input.recipeId))) {
     return "recipe-not-found";
   }
 
@@ -81,38 +82,76 @@ export async function updateMealPlanEntry(
     updatedAt: new Date(),
   };
 
-  await mealPlansCollection().updateOne({ _id: existing._id }, { $set: next });
+  await mealPlansCollection().updateOne({ _id: existing._id, userId }, { $set: next });
   return mapMealPlanEntry({ ...existing, ...next });
 }
 
-export async function deleteMealPlanEntry(id: ObjectId): Promise<boolean> {
-  const result = await mealPlansCollection().deleteOne({ _id: id });
+export async function deleteMealPlanEntry(userId: ObjectId, id: ObjectId): Promise<boolean> {
+  const result = await mealPlansCollection().deleteOne({ _id: id, userId });
   return result.deletedCount > 0;
 }
 
-async function ensureGroceriesBucket() {
-  const existing = await bucketsCollection().findOne({
-    name: GROCERIES_BUCKET.name,
-    type: GROCERIES_BUCKET.type,
-    archivedAt: null,
-  });
+// Name tried when the user already has a bucket called "Groceries" that isn't
+// the system one: "Groceries 2", "Groceries 3", ... Bounded so a pathological
+// set of names can't loop forever.
+const MAX_GROCERIES_NAME_ATTEMPTS = 20;
+function groceriesBucketName(attempt: number): string {
+  return attempt === 1 ? GROCERIES_BUCKET.name : `${GROCERIES_BUCKET.name} ${attempt}`;
+}
+
+/**
+ * The user's Groceries bucket: the one marked `system: "groceries"`, created
+ * the first time they generate. Found by that marker only, so the user can
+ * rename or retype it, and a bucket they made themselves under the same name
+ * is never taken over (the new one gets the next free name instead). An
+ * archived Groceries bucket is unarchived, so the list lands somewhere the
+ * user can see.
+ */
+async function ensureGroceriesBucket(userId: ObjectId): Promise<{ _id: ObjectId }> {
+  const existing = await findGroceriesBucket(userId);
   if (existing) {
     return existing;
   }
 
-  const now = new Date();
-  const doc = {
-    name: GROCERIES_BUCKET.name,
-    type: GROCERIES_BUCKET.type,
-    color: GROCERIES_BUCKET.color,
-    sortOrder: await bucketsCollection().countDocuments(),
-    archivedAt: null,
-    createdAt: now,
-    updatedAt: now,
-  };
+  for (let attempt = 1; attempt <= MAX_GROCERIES_NAME_ATTEMPTS; attempt += 1) {
+    const now = new Date();
+    try {
+      const result = await bucketsCollection().insertOne({
+        userId,
+        name: groceriesBucketName(attempt),
+        type: GROCERIES_BUCKET.type,
+        color: GROCERIES_BUCKET.color,
+        sortOrder: await bucketsCollection().countDocuments({ userId }),
+        archivedAt: null,
+        system: GROCERIES_BUCKET.system,
+        createdAt: now,
+        updatedAt: now,
+      });
+      return { _id: result.insertedId };
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+      // Either a concurrent generate created the Groceries bucket first
+      // (userId_system_unique): use that one. Or the user has a bucket with
+      // this name (userId_name_ci_unique): try the next name.
+      const winner = await findGroceriesBucket(userId);
+      if (winner) return winner;
+    }
+  }
+  throw new Error("Could not find a free name for the Groceries bucket");
+}
 
-  const result = await bucketsCollection().insertOne(doc);
-  return { ...doc, _id: result.insertedId };
+async function findGroceriesBucket(userId: ObjectId): Promise<{ _id: ObjectId } | null> {
+  const bucket = await bucketsCollection().findOne(
+    { userId, system: GROCERIES_BUCKET.system },
+    { projection: { _id: 1, archivedAt: 1 } },
+  );
+  if (!bucket) {
+    return null;
+  }
+  if (bucket.archivedAt !== null) {
+    await bucketsCollection().updateOne({ _id: bucket._id, userId }, { $set: { archivedAt: null, updatedAt: new Date() } });
+  }
+  return { _id: bucket._id };
 }
 
 /**
@@ -121,22 +160,23 @@ async function ensureGroceriesBucket() {
  * nothing is written to the Groceries bucket until this runs.
  */
 export async function generateShoppingListForWeek(
+  userId: ObjectId,
   weekOfIso: string,
   excludedIngredientNames: string[] = [],
   ingredientQuantityOverrides: Record<string, string> = {},
 ): Promise<GenerateShoppingListResponse> {
   const weekOf = new Date(weekOfIso);
-  const entries = await mealPlansCollection().find({ weekOf, include: true }).toArray();
+  const entries = await mealPlansCollection().find({ userId, weekOf, include: true }).toArray();
   if (!entries.length) {
-    const groceriesBucket = await ensureGroceriesBucket();
+    const groceriesBucket = await ensureGroceriesBucket(userId);
     return {
-      bucketId: groceriesBucket._id!.toHexString(),
+      bucketId: groceriesBucket._id.toHexString(),
       todos: [],
     };
   }
 
   const recipeIds = Array.from(new Set(entries.map((entry) => entry.recipeId.toHexString()))).map((id) => new ObjectId(id));
-  const recipes = await recipesCollection().find({ _id: { $in: recipeIds } }).toArray();
+  const recipes = await recipesCollection().find({ _id: { $in: recipeIds }, userId }).toArray();
   const recipeMap = new Map<string, RecipeDocument>(recipes.map((recipe) => [recipe._id!.toHexString(), recipe]));
 
   const sources: ShoppingSource[] = [];
@@ -168,9 +208,11 @@ export async function generateShoppingListForWeek(
       return { ...line, display: override, detail: ingredientLine(override, line.bestStore) };
     });
 
-  const groceriesBucket = await ensureGroceriesBucket();
-  const bucketId = groceriesBucket._id!;
-  const existingMealTasks = await todosCollection().find({ bucketId, source: "mealPlan", status: "active" }).toArray();
+  const groceriesBucket = await ensureGroceriesBucket(userId);
+  const bucketId = groceriesBucket._id;
+  const existingMealTasks = await todosCollection()
+    .find({ userId, bucketId, source: "mealPlan", status: "active" })
+    .toArray();
   const existingByName = new Map(existingMealTasks.map((todo) => [todo.title.trim().toLowerCase(), todo]));
 
   // An ingredient ignored this round should disappear from the bucket, not
@@ -179,10 +221,10 @@ export async function generateShoppingListForWeek(
     .filter((todo) => excludedSet.has(todo.title.trim().toLowerCase()))
     .map((todo) => todo._id!);
   if (excludedExistingIds.length) {
-    await todosCollection().deleteMany({ _id: { $in: excludedExistingIds } });
+    await todosCollection().deleteMany({ _id: { $in: excludedExistingIds }, userId });
   }
 
-  let nextPriority = await todosCollection().countDocuments();
+  let nextPriority = await todosCollection().countDocuments({ userId });
   const now = new Date();
 
   for (const line of lines) {
@@ -190,7 +232,7 @@ export async function generateShoppingListForWeek(
 
     if (existing) {
       await todosCollection().updateOne(
-        { _id: existing._id },
+        { _id: existing._id, userId },
         {
           $set: {
             notes: line.detail,
@@ -203,6 +245,7 @@ export async function generateShoppingListForWeek(
     }
 
     await todosCollection().insertOne({
+      userId,
       title: line.name,
       notes: line.detail,
       bucketId,
@@ -218,7 +261,9 @@ export async function generateShoppingListForWeek(
     nextPriority += 1;
   }
 
-  const bucketTodos = await todosCollection().find({ bucketId, source: "mealPlan" }).sort({ title: 1 }).toArray();
+  // The user may have deleted the bucket while we were writing into it.
+  await dropTodosIfBucketGone(userId, bucketId);
+  const bucketTodos = await todosCollection().find({ userId, bucketId, source: "mealPlan" }).sort({ title: 1 }).toArray();
 
   return {
     bucketId: bucketId.toHexString(),

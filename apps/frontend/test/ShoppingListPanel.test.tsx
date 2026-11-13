@@ -44,6 +44,7 @@ function makeBucket(overrides: Partial<Bucket> = {}): Bucket {
     color: "#00B8C4",
     sortOrder: 0,
     archivedAt: null,
+    system: "groceries",
     createdAt: "2026-06-01T00:00:00.000Z",
     updatedAt: "2026-06-01T00:00:00.000Z",
     ...overrides,
@@ -135,6 +136,16 @@ describe("ShoppingListPanel Groceries List link", () => {
   it("does not show a link before a Groceries bucket exists", () => {
     renderPanel({ buckets: [] });
     expect(screen.queryByRole("button", { name: "Go to Groceries List →" })).not.toBeInTheDocument();
+  });
+
+  it("ignores a bucket the user made under the Groceries name", () => {
+    renderPanel({ buckets: [makeBucket({ system: null })] });
+    expect(screen.queryByRole("button", { name: "Go to Groceries List →" })).not.toBeInTheDocument();
+  });
+
+  it("still links to the Groceries bucket after the user renames it", () => {
+    renderPanel({ buckets: [makeBucket({ name: "Food shop", type: "general" })] });
+    expect(screen.getByRole("button", { name: "Go to Groceries List →" })).toBeInTheDocument();
   });
 
   it("shows a link to the Groceries list once the bucket exists, and navigates on click", async () => {

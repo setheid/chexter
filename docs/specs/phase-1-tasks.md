@@ -1,6 +1,6 @@
 # Phase 1 Task Breakdown — Accounts and Invite-Only Signup
 
-**Status:** T1–T7 done; T8 in progress (updated 2026-11-12). Written 2026-11-10. Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 1). Written so it can be
+**Status:** T1–T10 done; T11 next (updated 2026-11-13). Written 2026-11-10. Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 1). Written so it can be
 picked up with no prior conversation context.
 
 **Goal:** replace the shared-passcode auth with real users; add one-time invite links; make every piece of data
@@ -132,7 +132,9 @@ revoked; raw token never stored in the DB.
   3. `finalizeInvite(inviteId, userId)`; null (reservation lost) → delete the pending user, return "invite no
      longer valid".
   4. activate the user (`status: "active"`, unset `inviteId` and `pendingSince`), create the session, set the
-     cookie. (From T10 on, activation also seeds the new user's sample recipes.)
+     cookie. (From T10 on, activation first seeds the new user's sample recipes while the user is still pending; if
+     seeding fails the request returns 500, the user stays pending, and the next `reconcileSignups()` sweep (at most
+     5 minutes later) seeds and activates it; the user can sign in after that. The seed is idempotent.)
   If the process dies between steps, `reconcileSignups()` (T4) rolls forward or back, so an interrupted signup can
   never leave a usable account without a spent invite, nor a spent invite without an account. First signup ever is
   not special: bootstrap the admin in T7.
@@ -237,12 +239,18 @@ will bite:
   and `listTodos` and `reorderTodos` all assume one global list → scope by `userId`.
 - `meal-plans/service.ts`: generation does `countDocuments()` for next priority, finds/deletes "existing meal
   tasks" by bucket, and creates the Groceries bucket (`findOne` by name/type) → all per-user; the Groceries bucket
-  is auto-created per user.
+  is auto-created per user and marked `system: "groceries"`. Backend and frontend find it by that marker, never by
+  name, so the user may rename, retype or archive it (generation unarchives it). A bucket the user made under the
+  name Groceries is never taken over: the system bucket gets the next free name ("Groceries 2", ...). At most one
+  per user (`userId_system_unique` index).
 - `db/seed.ts` seeds sample recipes/plan globally, called from `src/index.ts` at boot → remove the boot call and
   seed **per user at signup activation** (`activateSignup` in `users/service.ts`). `create-admin` (T7) must seed the
   new admin the same way, since admins don't go through signup.
 - **ObjectId route params** (`PATCH /todos/:id`, etc.): the query must include `userId`, and a doc owned by someone
   else returns **404, not 403** (no existence leak).
+- **References in request bodies** (a todo's `bucketId`, a plan entry's `recipeId`) are checked with `userOwns` in
+  `db/collections.ts` before they are stored; another user's id is a 404. Bucket names are unique per user
+  (case-insensitive) through the `userId_name_ci_unique` index.
 - Indexes: prefix existing indexes with `userId` (e.g. `{ userId: 1, priorityOrder: 1 }`).
 - Shared response mappers must not leak `userId` to the client.
 - **Isolation suite** `test/isolation.test.ts`, using T9's `createUserSession()`: for every protected endpoint
@@ -290,7 +298,7 @@ Two rules that span tasks:
 - [ ] Concurrent use of one invite creates one account, and an interrupted signup recovers without leaving a usable
       unspent-invite account or a spent invite with no account (tests for each interleaving).
 - [ ] Invite tokens never appear in any URL a server sees (fragment link, POST bodies) or in logs (test).
-- [ ] Two users cannot see or touch each other's data on any endpoint (isolation suite).
+- [x] Two users cannot see or touch each other's data on any endpoint (isolation suite).
 - [ ] Login errors don't reveal whether an email exists; login/signup are rate-limited.
 - [ ] Passwords hashed with argon2id; invite tokens stored only as hashes.
 - [ ] `AUTH_PASSCODE` and `/auth/claim` are gone; the database was reset when T10 landed and your admin re-created.

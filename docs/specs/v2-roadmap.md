@@ -412,7 +412,9 @@ is waiting in the Kroger app.
 
 - **Security:** rate limits on auth + invite endpoints; secrets and per-user OAuth tokens encrypted
   (AES-256-GCM); CSRF review for cookie auth (the Origin check from Phase 1, T5, is the main defense; verify it covers every
-  state-changing route); dependency audit.
+  state-changing route); dependency audit. Route all domain-data access through a per-user collection wrapper so
+  `userId` scoping is enforced in one place rather than in each query (today `test/isolation.test.ts` is the safety
+  net, and client-supplied references go through `userOwns` in `db/collections.ts`).
 - **Ops:** structured logging with request IDs, health checks (`/health` already exists; point Railway's health
   check at it), error alerting, Mongo backups, and a documented deploy for the
   [Vercel + Railway topology](#deployment-topology).

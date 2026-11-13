@@ -7,7 +7,7 @@ import {
 } from "@todo-app/shared";
 
 import { parseInput, parseObjectId, sendNotFound } from "../../lib/http";
-import { requireSession } from "../auth/require-session";
+import { requireSession, sessionUserId } from "../auth/require-session";
 import { createBucket, deleteBucket, listBuckets, updateBucket } from "./service";
 
 const DUPLICATE_NAME_MESSAGE = "A bucket with that name already exists";
@@ -15,8 +15,8 @@ const DUPLICATE_NAME_MESSAGE = "A bucket with that name already exists";
 export async function registerBucketRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", requireSession);
 
-  app.get("/", async (_request, reply) => {
-    reply.send(listBucketsResponseSchema.parse({ buckets: await listBuckets() }));
+  app.get("/", async (request, reply) => {
+    reply.send(listBucketsResponseSchema.parse({ buckets: await listBuckets(sessionUserId(request)) }));
   });
 
   app.post("/", async (request, reply) => {
@@ -25,7 +25,7 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
       return;
     }
 
-    const created = await createBucket(body);
+    const created = await createBucket(sessionUserId(request), body);
     if (created === "duplicate") {
       reply.code(409).send({ message: DUPLICATE_NAME_MESSAGE });
       return;
@@ -41,7 +41,7 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
       return;
     }
 
-    const updated = await updateBucket(id, body);
+    const updated = await updateBucket(sessionUserId(request), id, body);
     if (!updated) {
       sendNotFound(reply, "Bucket not found");
       return;
@@ -60,7 +60,7 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
       return;
     }
 
-    if (!(await deleteBucket(id))) {
+    if (!(await deleteBucket(sessionUserId(request), id))) {
       sendNotFound(reply, "Bucket not found");
       return;
     }

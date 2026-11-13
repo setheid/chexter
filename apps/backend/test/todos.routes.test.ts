@@ -1,12 +1,16 @@
 import type { FastifyInstance } from "fastify";
+import { Collection, ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { todosCollection } from "../src/db/collections";
 import { getDb } from "../src/db/mongo";
+import { deleteBucket } from "../src/modules/buckets/service";
 import { purgeExpiredCompletedTodos, startTodoPurgeSweep } from "../src/modules/todos/service";
-import { createUserSession, resetDb, startTestServer, stopTestServer } from "./helpers/server";
+import { createUserSession, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 let app: FastifyInstance;
 let cookies: Record<string, string>;
+let userId: ObjectId;
 
 beforeAll(async () => {
   app = await startTestServer();
@@ -18,12 +22,13 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDb();
-  cookies = (await createUserSession(app)).cookies;
+  ({ cookies, userId } = await createUserSession(app));
 });
 
 async function insertTodo(overrides: Record<string, unknown>) {
   const now = new Date();
   const doc = {
+    userId,
     title: "Todo",
     notes: null,
     bucketId: null,
@@ -89,5 +94,86 @@ describe("completed due-date todo cleanup", () => {
 
     const response = await app.inject({ method: "GET", url: "/todos", cookies });
     expect(response.json().todos).toHaveLength(1);
+  });
+});
+
+describe("todos and a concurrently deleted bucket", () => {
+  const post = (url: string, payload: Record<string, unknown>) =>
+    app.inject({ method: "POST", url, headers: originHeaders, cookies, payload });
+  const patch = (url: string, payload: Record<string, unknown>) =>
+    app.inject({ method: "PATCH", url, headers: originHeaders, cookies, payload });
+
+  /** Delete `bucketId` (as deleteBucket does) just before the next todos write of `method` lands. */
+  function deleteBucketBeforeTodoWrite(method: "insertOne" | "updateOne", bucketId: string) {
+    const original = Collection.prototype[method] as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(Collection.prototype, method).mockImplementation(async function (
+      this: Collection,
+      ...args: unknown[]
+    ) {
+      if (this.collectionName === "todos") {
+        spy.mockRestore();
+        await deleteBucket(userId, new ObjectId(bucketId));
+      }
+      return original.apply(this, args);
+    } as never);
+    return spy;
+  }
+
+  it("does not leave a new todo pointing at a bucket deleted after the ownership check", async () => {
+    const bucket = (await post("/buckets", { name: "Errands", color: "#FF8800" })).json();
+    const spy = deleteBucketBeforeTodoWrite("insertOne", bucket.id);
+    try {
+      const response = await post("/todos", { title: "Late", bucketId: bucket.id, dueDate: null });
+      expect(response.statusCode).toBe(404);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await todosCollection().countDocuments({ bucketId: new ObjectId(bucket.id) })).toBe(0);
+  });
+
+  it("does not leave a moved todo pointing at a bucket deleted after the ownership check", async () => {
+    const bucket = (await post("/buckets", { name: "Errands", color: "#FF8800" })).json();
+    const todo = (await post("/todos", { title: "Move me", bucketId: null, dueDate: null })).json();
+    const spy = deleteBucketBeforeTodoWrite("updateOne", bucket.id);
+    try {
+      const response = await patch(`/todos/${todo.id}`, { bucketId: bucket.id });
+      expect(response.statusCode).toBe(404);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await todosCollection().countDocuments({ bucketId: new ObjectId(bucket.id) })).toBe(0);
+  });
+});
+
+describe("reorder", () => {
+  it("skips malformed ids instead of failing the request", async () => {
+    const first = await insertTodo({ title: "First", priorityOrder: 0 });
+    const second = await insertTodo({ title: "Second", priorityOrder: 1 });
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/todos/reorder",
+      headers: originHeaders,
+      cookies,
+      payload: { orderedIds: ["not-an-id", second, first] },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect((response.json().todos as { id: string; priorityOrder: number }[]).map((t) => [t.id, t.priorityOrder])).toEqual([
+      [second, 1],
+      [first, 2],
+    ]);
+  });
+
+  it("accepts a list of only malformed ids", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/todos/reorder",
+      headers: originHeaders,
+      cookies,
+      payload: { orderedIds: ["not-an-id"] },
+    });
+
+    expect(response.statusCode).toBe(200);
   });
 });

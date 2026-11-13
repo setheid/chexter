@@ -2,6 +2,9 @@ import { z } from "zod";
 
 export const bucketColorSchema = z.string().regex(/^#([0-9a-fA-F]{6})$/);
 export const bucketTypeSchema = z.enum(["general", "shopping", "packing"]);
+// A bucket the app manages rather than one the user made. Only the server sets
+// it: create and update requests can't.
+export const bucketSystemRoleSchema = z.enum(["groceries"]);
 
 export const bucketSchema = z.object({
   id: z.string(),
@@ -10,6 +13,7 @@ export const bucketSchema = z.object({
   color: bucketColorSchema,
   sortOrder: z.number().int().nonnegative(),
   archivedAt: z.string().datetime().nullable().optional().default(null),
+  system: bucketSystemRoleSchema.nullable(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -32,20 +36,23 @@ export const listBucketsResponseSchema = z.object({
 });
 
 // PRD §1: generated shopping lists land in a dedicated teal "Groceries"
-// bucket. Both the backend (which creates it) and the frontend (which renders
-// it) resolve the bucket through this single definition.
+// bucket. The name, type and color are only its defaults when created: the
+// backend (which creates it) and the frontend (which renders it) both identify
+// it by its system role, so the user can rename or retype it freely.
 export const GROCERIES_BUCKET = {
+  system: "groceries",
   name: "Groceries",
   type: "shopping",
   color: "#00B8C4",
 } as const;
 
-export function isGroceriesBucket(bucket: { name: string; type: string }): boolean {
-  return bucket.name === GROCERIES_BUCKET.name && bucket.type === GROCERIES_BUCKET.type;
+export function isGroceriesBucket(bucket: { system: BucketSystemRole | null }): boolean {
+  return bucket.system === GROCERIES_BUCKET.system;
 }
 
 export type Bucket = z.infer<typeof bucketSchema>;
 export type BucketType = z.infer<typeof bucketTypeSchema>;
+export type BucketSystemRole = z.infer<typeof bucketSystemRoleSchema>;
 export type CreateBucketRequest = z.infer<typeof createBucketRequestSchema>;
 export type UpdateBucketRequest = z.infer<typeof updateBucketRequestSchema>;
 export type ListBucketsResponse = z.infer<typeof listBucketsResponseSchema>;

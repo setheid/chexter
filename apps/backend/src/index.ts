@@ -3,7 +3,6 @@ import { MongoServerSelectionError } from "mongodb";
 import { env } from "./config/env";
 import { ensureIndexes } from "./db/collections";
 import { closeMongo, connectMongo } from "./db/mongo";
-import { seedMealPlanningData } from "./db/seed";
 import { warmPasswordHasher } from "./lib/passwords";
 import { startReconcileSweep } from "./modules/invites/service";
 import { startTodoPurgeSweep } from "./modules/todos/service";
@@ -22,7 +21,7 @@ async function cleanup(): Promise<void> {
   await closeMongo();
 }
 
-// Registered before any startup work, so a signal during connect, seed, the
+// Registered before any startup work, so a signal during connect, the
 // startup reconcile pass or listen still shuts down cleanly. Without this,
 // SIGTERM (Railway redeploys, tsx watch restarts) kills the process outright.
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -49,7 +48,6 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 async function main() {
   await connectMongo(env.MONGODB_URI, env.MONGODB_DB_NAME);
   await ensureIndexes();
-  await seedMealPlanningData();
   await warmPasswordHasher();
 
   // A signal arrived during startup and cleanup is already running.
