@@ -44,7 +44,7 @@ export async function registerInviteRoutes(app: FastifyInstance, options: Invite
 
   app.post("/", { config: { rateLimit: CREATE_INVITE_RATE_LIMIT } }, async (request, reply) => {
     const invite = await createInvite(sessionUserId(request));
-    reply.code(201).send(
+    return reply.code(201).send(
       createInviteResponseSchema.parse({
         id: invite.id.toHexString(),
         url: inviteUrl(invite.token, options.frontendOrigin),
@@ -57,26 +57,23 @@ export async function registerInviteRoutes(app: FastifyInstance, options: Invite
     // Validated row by row in the service: one odd row is left out (and
     // logged) instead of turning the whole list into a 500.
     const body: ListInvitesResponse = { invites: await listInvites(sessionUserId(request), { log: request.log }) };
-    reply.send(body);
+    return reply.send(body);
   });
 
   app.delete("/:id", async (request, reply) => {
     const id = parseObjectId(reply, (request.params as { id: string }).id);
     if (!id) {
-      return;
+      return reply;
     }
 
     const result = await revokeInvite(id, sessionUserId(request));
     switch (result) {
       case "revoked":
-        reply.code(204).send();
-        return;
+        return reply.code(204).send();
       case "used":
-        sendError(reply, 409, "This invite has already been used");
-        return;
+        return sendError(reply, 409, "This invite has already been used");
       case "not_found":
-        sendNotFound(reply, "Invite not found");
-        return;
+        return sendNotFound(reply, "Invite not found");
       default: {
         // A new RevokeInviteResult fails to compile here instead of leaving
         // the request without a reply.

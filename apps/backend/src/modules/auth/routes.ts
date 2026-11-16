@@ -53,13 +53,13 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
 
   app.get("/session", async (request, reply) => {
     const identity = await getSessionIdentity(request);
-    reply.send(identity ? signedIn(identity.user, identity.session.expiresAt) : SIGNED_OUT);
+    return reply.send(identity ? signedIn(identity.user, identity.session.expiresAt) : SIGNED_OUT);
   });
 
   app.post("/login", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
     const body = parseInput(reply, loginRequestSchema, request.body);
     if (!body) {
-      return;
+      return reply;
     }
 
     // Key on the matched account's stored email when there is one, so every
@@ -72,14 +72,12 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     const retryAfterMs = failedLogins.begin(throttleKey);
     if (retryAfterMs > 0) {
       reply.header("retry-after", Math.ceil(retryAfterMs / 1000));
-      sendError(reply, 429, "Too many failed sign-in attempts. Try again later.");
-      return;
+      return sendError(reply, 429, "Too many failed sign-in attempts. Try again later.");
     }
 
     const user = await verifyLogin(candidate, body.password);
     if (!user) {
-      sendError(reply, 401, INVALID_LOGIN_MESSAGE);
-      return;
+      return sendError(reply, 401, INVALID_LOGIN_MESSAGE);
     }
 
     failedLogins.clear(throttleKey);
@@ -87,34 +85,31 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     if (!expiresAt) {
       // Password reset or account removed while the password was being
       // checked: the password just verified is no longer the account's.
-      sendError(reply, 401, INVALID_LOGIN_MESSAGE);
-      return;
+      return sendError(reply, 401, INVALID_LOGIN_MESSAGE);
     }
-    reply.send(signedIn(user, expiresAt));
+    return reply.send(signedIn(user, expiresAt));
   });
 
   if (options.signupEnabled) {
     app.post("/signup", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
       const body = parseInput(reply, signupRequestSchema, request.body);
       if (!body) {
-        return;
+        return reply;
       }
 
       const result = await signup(body, options.signupHooks);
       if (!result.ok) {
         const failure = signupFailures[result.reason];
-        sendError(reply, failure.status, failure.message);
-        return;
+        return sendError(reply, failure.status, failure.message);
       }
 
       const expiresAt = await createSession(request, reply, result.user);
       if (!expiresAt) {
         // An admin reset or removed the account in the instant after it was
         // created. The account exists; the user just has to sign in.
-        sendError(reply, 401, "Your account was changed while signing up. Sign in to continue.");
-        return;
+        return sendError(reply, 401, "Your account was changed while signing up. Sign in to continue.");
       }
-      reply.send(signedIn(result.user, expiresAt));
+      return reply.send(signedIn(result.user, expiresAt));
     });
 
     // Public: the signup page asks this before showing the form, so it can
@@ -126,15 +121,15 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     app.post("/invite-status", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
       const body = parseInput(reply, inviteStatusRequestSchema, request.body);
       if (!body) {
-        return;
+        return reply;
       }
 
-      reply.send(inviteStatusResponseSchema.parse(await getInviteStatus(body.token)));
+      return reply.send(inviteStatusResponseSchema.parse(await getInviteStatus(body.token)));
     });
   }
 
   app.post("/logout", async (request, reply) => {
     await clearSession(request, reply);
-    reply.send(SIGNED_OUT);
+    return reply.send(SIGNED_OUT);
   });
 }

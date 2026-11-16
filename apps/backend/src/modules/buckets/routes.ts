@@ -16,55 +16,51 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
   app.addHook("preHandler", requireSession);
 
   app.get("/", async (request, reply) => {
-    reply.send(listBucketsResponseSchema.parse({ buckets: await listBuckets(sessionUserId(request)) }));
+    return reply.send(listBucketsResponseSchema.parse({ buckets: await listBuckets(sessionUserId(request)) }));
   });
 
   app.post("/", async (request, reply) => {
     const body = parseInput(reply, createBucketRequestSchema, request.body);
     if (!body) {
-      return;
+      return reply;
     }
 
     const created = await createBucket(sessionUserId(request), body);
     if (created === "duplicate") {
-      reply.code(409).send({ message: DUPLICATE_NAME_MESSAGE });
-      return;
+      return reply.code(409).send({ message: DUPLICATE_NAME_MESSAGE });
     }
 
-    reply.code(201).send(created);
+    return reply.code(201).send(created);
   });
 
   app.patch("/:id", async (request, reply) => {
     const id = parseObjectId(reply, (request.params as { id: string }).id);
     const body = id && parseInput(reply, updateBucketRequestSchema, request.body);
     if (!id || !body) {
-      return;
+      return reply;
     }
 
     const updated = await updateBucket(sessionUserId(request), id, body);
     if (!updated) {
-      sendNotFound(reply, "Bucket not found");
-      return;
+      return sendNotFound(reply, "Bucket not found");
     }
     if (updated === "duplicate") {
-      reply.code(409).send({ message: DUPLICATE_NAME_MESSAGE });
-      return;
+      return reply.code(409).send({ message: DUPLICATE_NAME_MESSAGE });
     }
 
-    reply.send(updated);
+    return reply.send(updated);
   });
 
   app.delete("/:id", async (request, reply) => {
     const id = parseObjectId(reply, (request.params as { id: string }).id);
     if (!id) {
-      return;
+      return reply;
     }
 
     if (!(await deleteBucket(sessionUserId(request), id))) {
-      sendNotFound(reply, "Bucket not found");
-      return;
+      return sendNotFound(reply, "Bucket not found");
     }
 
-    reply.code(204).send();
+    return reply.code(204).send();
   });
 }

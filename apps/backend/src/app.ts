@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { constants as zlib } from "node:zlib";
 
-import compress from "@fastify/compress";
+import compress, { type FastifyCompressOptions } from "@fastify/compress";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
@@ -31,6 +31,14 @@ export type BuildAppOptions = {
    * development, where Vite serves the frontend and proxies /api here.
    */
   frontendDist?: string;
+  /**
+   * Test seam for @fastify/compress's size cutoffs. Compress streams any body
+   * larger than `syncThreshold` and compresses smaller ones in one go. The
+   * default cutoff depends on CPU count (64 KB on 1 core, 8 KB on 2, 4 KB on
+   * 3 or more). `{ threshold: 0, syncThreshold: 0 }` streams every body, so a
+   * test sees the same path on any machine.
+   */
+  compression?: Pick<FastifyCompressOptions, "threshold" | "syncThreshold">;
 };
 
 /** Every API route lives under this prefix; all other paths belong to the frontend. */
@@ -80,7 +88,11 @@ export function buildApp(options: BuildAppOptions = {}) {
   // No CDN sits in front of this process, so it compresses its own responses
   // (the JS and CSS bundles most of all). Brotli's default quality (11) is
   // meant for compressing once at build time; 4 is cheap enough per request.
-  app.register(compress, { brotliOptions: { params: { [zlib.BROTLI_PARAM_QUALITY]: 4 } } });
+  // Handlers must return the reply they send; see lib/http.ts.
+  app.register(compress, {
+    brotliOptions: { params: { [zlib.BROTLI_PARAM_QUALITY]: 4 } },
+    ...options.compression,
+  });
   app.register(cookie, { secret: env.COOKIE_SECRET });
   // Opt-in per route via `config.rateLimit` (login, signup, invite-status, invite creation).
   app.register(rateLimit, { global: false });

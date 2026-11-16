@@ -22,62 +22,58 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
   app.addHook("preHandler", requireSession);
 
   app.get("/", async (request, reply) => {
-    reply.send(listMealPlanEntriesResponseSchema.parse({ entries: await listMealPlanEntries(sessionUserId(request)) }));
+    return reply.send(listMealPlanEntriesResponseSchema.parse({ entries: await listMealPlanEntries(sessionUserId(request)) }));
   });
 
   app.post("/", async (request, reply) => {
     const body = parseInput(reply, createMealPlanEntryRequestSchema, request.body);
     if (!body) {
-      return;
+      return reply;
     }
 
     const created = await createMealPlanEntry(sessionUserId(request), body);
     if (created === "recipe-not-found") {
-      sendNotFound(reply, "Recipe not found");
-      return;
+      return sendNotFound(reply, "Recipe not found");
     }
 
-    reply.code(201).send(created);
+    return reply.code(201).send(created);
   });
 
   app.patch("/:id", async (request, reply) => {
     const id = parseObjectId(reply, (request.params as { id: string }).id);
     const body = id && parseInput(reply, updateMealPlanEntryRequestSchema, request.body);
     if (!id || !body) {
-      return;
+      return reply;
     }
 
     const updated = await updateMealPlanEntry(sessionUserId(request), id, body);
     if (!updated) {
-      sendNotFound(reply, "Meal plan entry not found");
-      return;
+      return sendNotFound(reply, "Meal plan entry not found");
     }
     if (updated === "recipe-not-found") {
-      sendNotFound(reply, "Recipe not found");
-      return;
+      return sendNotFound(reply, "Recipe not found");
     }
 
-    reply.send(updated);
+    return reply.send(updated);
   });
 
   app.delete("/:id", async (request, reply) => {
     const id = parseObjectId(reply, (request.params as { id: string }).id);
     if (!id) {
-      return;
+      return reply;
     }
 
     if (!(await deleteMealPlanEntry(sessionUserId(request), id))) {
-      sendNotFound(reply, "Meal plan entry not found");
-      return;
+      return sendNotFound(reply, "Meal plan entry not found");
     }
 
-    reply.code(204).send();
+    return reply.code(204).send();
   });
 
   app.post("/generate-shopping-list", async (request, reply) => {
     const body = parseInput(reply, generateShoppingListRequestSchema, request.body);
     if (!body) {
-      return;
+      return reply;
     }
 
     const response = await generateShoppingListForWeek(
@@ -86,6 +82,6 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
       body.excludedIngredientNames,
       body.ingredientQuantityOverrides,
     );
-    reply.send(generateShoppingListResponseSchema.parse(response));
+    return reply.send(generateShoppingListResponseSchema.parse(response));
   });
 }
