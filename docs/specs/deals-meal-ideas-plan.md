@@ -2,6 +2,8 @@
 
 **Status:** planned, not started. Shares its Kroger pricing foundation with the [Kroger Cart Builder spec](agent-shopping-spec.md).
 
+**Per-user data:** this plan predates per-user accounts. Every collection below that holds a user's data (`krogerSettings`, the pinned ingredient → product mappings, `weeklySavers`, `preferenceOverrides`, `recipeSuggestions`) carries `userId` and every query filters on the session's user. Only Kroger's own price data (the candidates in `priceSnapshots`) may be shared across users. The [roadmap](v2-roadmap.md)'s index table wins where it differs.
+
 ## Goals
 
 1. **Weekly Savers.** Each week, rank the recipes already saved in the app by how much they save at current Kroger sale prices, and badge the best ones so they're easy to pick when planning the week.
@@ -14,7 +16,7 @@ Weekly Savers is deterministic: no LLM, fully testable. Try Something New is whe
 - **Recipes** ([recipes.ts](../packages/shared/src/recipes.ts)): `name`, `servings`, `instructions[]`, optional `slot` (breakfast/lunch/dinner), and `ingredients[]` with `name`, `quantity` (cooking amount), `storeQuantity` (how you buy it, e.g. "2 lbs"), free-text `bestStore`, and `bulk` (pantry staple). There are no tags, ratings, cuisines, or cook times.
 - **Meal plan history** ([meal-plans.ts](../packages/shared/src/meal-plans.ts)): every planned meal is a `mealPlans` row with `recipeId`, `weekOf`, day, slot and servings, kept across weeks. This is the best existing signal of what actually gets cooked.
 - **Shopping math** ([shopping-list.ts](../packages/shared/src/shopping-list.ts)): parses and scales `storeQuantity`, merges across recipes, and rounds packaged units up. Pricing a recipe reuses this.
-- **Single user**, passcode auth, no `userId`. Fastify + Mongo backend with `modules/<name>/{routes,service,mapper}.ts`; Zod contracts in `packages/shared`.
+- **Per-user accounts** (email + password, invite-only signup); every domain document carries `userId` and services filter on the session's user. Fastify + Mongo backend with `modules/<name>/{routes,service,mapper}.ts`; Zod contracts in `packages/shared`.
 - **No LLM** anywhere in the stack yet.
 - The app runs locally with no scheduler, so anything "weekly" is computed on demand and cached.
 
@@ -27,7 +29,7 @@ Size: **M**. Same work as the Cart Builder's "dry run" slice; build it once.
 ### What it delivers
 
 - Kroger API client using app credentials (client-credentials flow; no user login needed for search and prices).
-- Store picker by zip code (Location API). One preferred store, saved app-wide.
+- Store picker by zip code (Location API). One preferred store per user.
 - `priceIngredient(name)` → ranked Kroger candidates with regular price, promo price, size, and stock, plus a match confidence.
 - A price cache so a week's worth of lookups isn't repeated.
 
@@ -49,9 +51,10 @@ The weak point of the whole feature: if "chicken thighs" matches a frozen breade
 ### Data
 
 ```typescript
-// Collection: krogerSettings (singleton). Store choice; OAuth tokens get added later by the Cart Builder.
+// Collection: krogerSettings (one per user). Store choice; OAuth tokens get added later by the Cart Builder.
 type KrogerSettingsDocument = {
   _id?: ObjectId;
+  userId: ObjectId;
   preferredStoreId: string;
   preferredStoreName: string;
   zip: string;
@@ -116,9 +119,10 @@ Keep scoring as a pure function in `packages/shared` (input: recipes + price sna
 ### Data
 
 ```typescript
-// Collection: weeklySavers. One per (weekOf, storeId); recomputed when prices refresh.
+// Collection: weeklySavers. One per (userId, weekOf, storeId); recomputed when prices refresh.
 type WeeklySaversDocument = {
   _id?: ObjectId;
+  userId: ObjectId;
   weekOf: Date;
   storeId: string;
   computedAt: Date;
@@ -204,9 +208,10 @@ traits?: RecipeTraits;
 traitsInputHash?: string;
 origin?: "manual" | "suggested";   // lets the profile learn from suggestions you kept
 
-// Collection: preferenceOverrides (singleton)
+// Collection: preferenceOverrides (one per user)
 type PreferenceOverridesDocument = {
   _id?: ObjectId;
+  userId: ObjectId;
   avoidIngredients: string[];
   cuisines: { always: string[]; never: string[] };
   maxActiveMinutes: number | null;
@@ -260,6 +265,7 @@ Each card shows: name, rationale, estimated cost and savings, deal chips, active
 // Collection: recipeSuggestions
 type RecipeSuggestionDocument = {
   _id?: ObjectId;
+  userId: ObjectId;
   batchId: string;
   weekOf: Date;
   createdAt: Date;

@@ -23,3 +23,16 @@ export function loadMongoEnv(): MongoEnv {
   }
   return parsed.data;
 }
+
+
+/**
+ * "<db> on <hosts>" for the admin scripts to print before they act, so running
+ * against the wrong database is visible. Drops the scheme, any credentials and
+ * the path/options, so it never prints a password.
+ */
+export function describeMongoTarget({ MONGODB_URI, MONGODB_DB_NAME }: MongoEnv): string {
+  const afterScheme = MONGODB_URI.replace(/^[a-z+]+:\/\//i, "");
+  const afterCredentials = afterScheme.slice(afterScheme.lastIndexOf("@") + 1);
+  const hosts = afterCredentials.split(/[/?]/, 1)[0] || "(unknown host)";
+  return `${MONGODB_DB_NAME} on ${hosts}`;
+}

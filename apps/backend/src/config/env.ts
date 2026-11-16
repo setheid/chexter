@@ -12,8 +12,8 @@ const envSchema = mongoEnvSchema.extend({
   COOKIE_SECRET: z.string().min(16),
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(14),
   // Kill switch for POST /auth/signup and the invite admin routes (404 when off).
-  // Only "true" turns it on. Keep it off anywhere reachable until per-user data
-  // scoping and its isolation suite land (Phase 1 T10).
+  // Only "true" turns it on. Off by default so a fresh deploy accepts no
+  // signups until it is set deliberately.
   SIGNUP_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   // Reverse proxies in front of the API. request.ip is the address the
   // outermost trusted proxy saw, which per-IP rate limits key on. Too low and

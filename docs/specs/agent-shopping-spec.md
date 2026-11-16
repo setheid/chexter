@@ -22,13 +22,13 @@ Most of this is a deterministic pipeline (parse, search, score, add to cart). An
 - Placing orders from the app
 - Brand preferences / auto-substitution
 - Scheduled or recurring runs
-- Multiple users (the app has none, see below)
+- Sharing a Kroger connection or cart between users (each account connects its own, see below)
 
 ---
 
 ## How the app works today (context this feature builds on)
 
-- **Single-user, passcode auth.** There is no user model. A shared passcode sets a signed cookie session. So there is no `userId` anywhere, and a Kroger connection is **app-level**, not per user.
+- **Per-user accounts.** Each person signs in with email and password and has a private space: every domain document carries `userId`, and services filter on the session's user ([v2-roadmap.md](v2-roadmap.md) Phase 1). So a Kroger connection, preferred store and shopping runs are **per user**, never app-level.
 - **Stack:** Fastify + MongoDB backend, React/Vite frontend, Zod contracts in `packages/shared`. Backend features live in `apps/backend/src/modules/<name>/{routes,service,mapper}.ts`; collections are declared in [collections.ts](../apps/backend/src/db/collections.ts).
 - **Shopping list generation** ([meal-plans/service.ts](../apps/backend/src/modules/meal-plans/service.ts)): the planned week's recipes are scaled and merged by `aggregateShoppingList` ([shopping-list.ts](../packages/shared/src/shopping-list.ts)), then written as `Todo` rows in the **Groceries** bucket (`source: "mealPlan"`). Each task has `title` = ingredient name (e.g. "Chicken thighs") and `notes` = a display string like `"3 lbs · Kroger"`.
 - **Per-ingredient `bestStore`** is free text on each recipe ingredient. It is how a user already says "buy this at Kroger".
@@ -119,7 +119,7 @@ If used: Claude via the Anthropic SDK with a small, cheap model, structured outp
 
 ## Kroger connection
 
-Because the app is single-user, there is **one** Kroger connection stored app-wide.
+Each user has their own Kroger connection, keyed by `userId`. One user's tokens or store must never be used for another user's requests.
 
 - **Search/pricing** works with app credentials alone (client-credentials flow, no user login). This is what makes a no-login dry run possible (see slices).
 - **Cart** needs the user's Kroger login via the OAuth authorization-code flow. The backend hosts the redirect URI (e.g. `/api/kroger/callback`); a localhost redirect URI must be registered with Kroger for dev.
@@ -132,12 +132,13 @@ Because the app is single-user, there is **one** Kroger connection stored app-wi
 
 ## Data model
 
-Two new Mongo collections, declared in `collections.ts`, with Zod contracts in a new `packages/shared/src/shopping-agent.ts`. No `userId`.
+Two new Mongo collections, declared in `collections.ts`, with Zod contracts in a new `packages/shared/src/shopping-agent.ts`. Both carry `userId` and every query filters on it. The roadmap's index table names them `krogerTokens` and `cartRuns`; where it differs from this sketch, the roadmap wins.
 
 ```typescript
-// Singleton document (one Kroger connection for the whole app).
+// One per user (unique index on userId).
 type KrogerConnectionDocument = {
   _id?: ObjectId;
+  userId: ObjectId;
   accessTokenEnc: string;     // encrypted at rest
   refreshTokenEnc: string;    // encrypted at rest
   tokenExpiresAt: Date;
@@ -148,6 +149,7 @@ type KrogerConnectionDocument = {
 
 type ShoppingRunDocument = {
   _id?: ObjectId;
+  userId: ObjectId;
   createdAt: Date;
   updatedAt: Date;
   status: "building" | "needsApproval" | "sentToCart" | "discarded";
@@ -179,7 +181,7 @@ type KrogerCandidate = {
 };
 ```
 
-Differences from the earlier draft: no `userId`; the status `placed` became `sentToCart`; run items are embedded instead of a separate collection; candidates are stored so the user can swap in review without another API call; `userOverrideProductId` is folded into `selectedProductId`.
+Differences from the earlier draft: `userId` on every document (the app now has per-user accounts); the status `placed` became `sentToCart`; run items are embedded instead of a separate collection; candidates are stored so the user can swap in review without another API call; `userOverrideProductId` is folded into `selectedProductId`.
 
 ## Backend and UI placement
 

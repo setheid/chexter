@@ -61,6 +61,11 @@ layers, and the cart review screen can always override any of it.
 
 The foundational change: replace the shared passcode with real users.
 
+**Status (2026-11-13):** code complete (T1–T10, plus T11's cleanup). The shared passcode, `AUTH_PASSCODE`,
+`POST /auth/claim`, and the `?pass=` link are gone; users sign in with email and password, sign up from single-use
+invite links, and every record is scoped to its owner. Not done yet: the first production deploy (see Deployment
+topology and the README's Deployment section), then turning on `SIGNUP_ENABLED` there.
+
 ### Data model
 
 - `users`: `_id`, `email`, `displayName`, `passwordHash` (argon2id), `role: "admin" | "member"`,
@@ -496,7 +501,7 @@ projection repair sweep (4b). Purchase events are never pruned.
 
 Existing: `MONGODB_URI`, `MONGODB_DB_NAME`, `FRONTEND_ORIGIN` (also used to build invite links), `COOKIE_SECRET`,
 `SESSION_TTL_DAYS`, `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET`, `KROGER_REDIRECT_URI`. New: `SIGNUP_ENABLED`
-(default false until Phase 1's isolation suite passes), `TOKEN_ENC_KEY`, `KROGER_MODE`, `ANTHROPIC_API_KEY`,
+(default false; Phase 1's isolation suite has passed, so it may be turned on), `TRUST_PROXY_HOPS` (1 behind Railway), `TOKEN_ENC_KEY`, `KROGER_MODE`, `ANTHROPIC_API_KEY`,
 `LLM_MODE`, `LLM_MONTHLY_TOKEN_BUDGET`. `AUTH_PASSCODE` is deleted in Phase 1. Env schema validated at boot (as
 today).
 
@@ -533,13 +538,16 @@ e.g. one for the app and one for the API):
   the CORS allowlist to exactly `FRONTEND_ORIGIN`, and add an **Origin check** on every non-GET request (reject
   unless `Origin` equals `FRONTEND_ORIGIN`; Phase 1, T5). Also avoid hosting untrusted user content on any
   `example.com` subdomain.
-- **Environment variables:** `FRONTEND_ORIGIN=https://<app-subdomain>.example.com` on Railway, and
-  `VITE_API_URL=https://<api-subdomain>.example.com` on Vercel. Invite links use `FRONTEND_ORIGIN`.
+- **Environment variables:** `FRONTEND_ORIGIN` on Railway is the app subdomain and `VITE_API_URL` on Vercel is the
+  API subdomain. Invite links use `FRONTEND_ORIGIN`. The full list of deploy settings, with build and start commands,
+  is the README's Deployment section; keep it there rather than repeating it here.
 
 Either way:
-- **`trustProxy`.** Both platforms put a proxy in front of the backend, so Fastify must be created with `trustProxy`
-  enabled or every request looks like it came from the proxy's IP. That would make the per-IP rate limits (Phase 1,
-  T5) throttle all users together and make logs useless.
+- **Trusted proxy hops.** Both platforms put a proxy in front of the backend. Fastify's `trustProxy` takes its value
+  from `TRUST_PROXY_HOPS`, the number of proxies to trust: `1` behind Railway. At `0` every request looks like it
+  came from the proxy's IP, so the per-IP rate limits (Phase 1, T5) throttle all users together. Never use
+  `trustProxy: true` or a count above the real number of proxies: clients could then forge `X-Forwarded-For` and
+  get around those limits.
 - **Kroger production redirect URI.** Register a second redirect URI for the deployed app's HTTPS callback (option A:
   `https://<api-subdomain>.example.com/kroger/callback`). The local
   `http://localhost:3001/kroger/callback` can stay for development. Set `KROGER_REDIRECT_URI` per environment.
