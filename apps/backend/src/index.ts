@@ -1,6 +1,7 @@
 import { MongoServerSelectionError } from "mongodb";
 
 import { env } from "./config/env";
+import { describeMongoTarget } from "./config/mongo-env";
 import { ensureIndexes } from "./db/collections";
 import { closeMongo, connectMongo } from "./db/mongo";
 import { warmPasswordHasher } from "./lib/passwords";
@@ -73,7 +74,8 @@ main().catch(async (error: unknown) => {
 
   if (error instanceof MongoServerSelectionError) {
     console.error("Failed to connect to MongoDB.");
-    console.error(`Connection target: ${env.MONGODB_URI}`);
+    // Never the raw URI: a deployed one carries the database password, and this goes to the platform's logs.
+    console.error(`Connection target: ${describeMongoTarget(env)}`);
     console.error("Make sure MongoDB is running, then retry the backend.");
     console.error("Quick start: run 'pnpm mongo:up' from the repository root.");
     console.error(error.message);

@@ -66,14 +66,23 @@ The frontend has one setting, `VITE_API_URL` (default `http://localhost:3001`). 
 
 ## Deployment
 
-The frontend deploys to Vercel and the backend to Railway, on two subdomains of `example.com`. The topology and its reasoning (why the default `*.vercel.app` / `*.up.railway.app` hosts break the session cookie, cookie and Origin rules, DNS) are in `docs/specs/v2-roadmap.md` under "Deployment topology". This section is the checklist.
+The frontend deploys to Vercel and the backend to Railway, on two subdomains of one domain you own. The topology and its reasoning (why the default `*.vercel.app` / `*.up.railway.app` hosts break the session cookie, cookie and Origin rules, DNS) are in `docs/specs/v2-roadmap.md` under "Deployment topology". This section is the checklist.
 
-- **Railway (backend)**, deployed from the repo root so the workspace installs:
-  - Build: `pnpm install --frozen-lockfile && pnpm --filter "@todo-app/backend..." build` (the `...` also builds `packages/shared`, which the compiled backend loads).
-  - Start: `pnpm --filter @todo-app/backend start`.
-  - Variables: `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, `FRONTEND_ORIGIN=https://<app-subdomain>.example.com`, `MONGODB_URI`, `MONGODB_DB_NAME`, `COOKIE_SECRET`. Leave `SIGNUP_ENABLED` unset for now.
-- **Vercel (frontend):** Root Directory `apps/frontend` (so `vercel.json`'s SPA fallback serves `/signup`), with `VITE_API_URL=https://<api-subdomain>.example.com`.
-- **After the first deploy:** run `pnpm create-admin` against the production database (see [Admin commands](#admin-commands)), sign in on the app's subdomain, and confirm requests after login succeed. Only then set `SIGNUP_ENABLED=true` on Railway to allow invites.
+Hostnames below are placeholders: `app.example.com` is the app (Vercel) and `api.example.com` is the API (Railway). The real ones live only in the Vercel, Railway and DNS settings, never in the repo. Root `package.json` pins Node (`engines`) and pnpm (`packageManager`) for both platforms.
+
+- **Railway (backend):** the service deploys from the repo root, so the whole workspace installs. Build, start, health check and watch paths are in `railway.json`:
+  - Build: `pnpm install --frozen-lockfile && pnpm --filter "@todo-app/backend..." build`. The `...` also builds `packages/shared`, which the compiled backend loads.
+  - Start: `node apps/backend/dist/index.js`. It runs node directly so Railway's SIGTERM reaches the graceful shutdown in `src/index.ts`.
+  - Variables: `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, `FRONTEND_ORIGIN=https://app.example.com`, `MONGODB_URI`, `MONGODB_DB_NAME`, `COOKIE_SECRET`. Leave `SIGNUP_ENABLED` unset for now.
+  - Database: Railway's MongoDB service, added to the same project. Set `MONGODB_URI` to a reference to that service's **private** connection URL (e.g. `${{MongoDB.MONGO_URL}}`; copy the exact name from the Mongo service's Variables tab), so traffic stays on Railway's private network and the password is never copied by hand. To run the [admin commands](#admin-commands) from a laptop, use the Mongo service's **public** URL instead; the private hostname only resolves inside Railway.
+  - Custom domain `api.example.com`, on the port the server listens on (Railway's `PORT`).
+- **Vercel (frontend):** Framework preset Vite, Root Directory `apps/frontend` (so `vercel.json`'s SPA fallback serves `/signup`). Keep "Include files outside the root directory" on, because the app imports `packages/shared`. Environment variables (Production): `VITE_API_URL=https://api.example.com`, and `ENABLE_EXPERIMENTAL_COREPACK=1` so Vercel uses the pinned pnpm. Add the custom domain `app.example.com`. Preview deployments on `*.vercel.app` cannot sign in, because the API only accepts `FRONTEND_ORIGIN`.
+- **Cloudflare DNS:** create both records exactly as each platform shows them, with the proxy **off** (grey cloud, "DNS only"):
+  - `app`: CNAME to the target Vercel gives.
+  - `api`: CNAME to the target Railway gives, plus the `_railway-verify` TXT record if Railway asks for one.
+
+  Vercel and Railway issue the certificates. A proxied (orange cloud) record puts Cloudflare in front as an extra proxy, so `TRUST_PROXY_HOPS=1` would key rate limits on Cloudflare's IPs, and it can block certificate issuance.
+- **After the first deploy:** run `pnpm create-admin` against the production database (see [Admin commands](#admin-commands)), sign in at `https://app.example.com`, and confirm requests after login succeed. Only then set `SIGNUP_ENABLED=true` on Railway to allow invites.
 
 ## Current scope
 

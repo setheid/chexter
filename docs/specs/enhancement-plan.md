@@ -60,27 +60,27 @@ Add tests for new route contracts and core UX flows, execute end-to-end smoke ch
 Depends on all prior phases.
 
 **Relevant files**
-- /Users/sethmoore/Code/todo-app/packages/shared/src/todos.ts — expand Task contracts and request schemas for isFlagged, notes, source, recurrence.
-- /Users/sethmoore/Code/todo-app/packages/shared/src/buckets.ts — add type and archivedAt; support archive/unarchive payloads.
-- /Users/sethmoore/Code/todo-app/packages/shared/src/index.ts — export new meal/recipe schemas.
-- /Users/sethmoore/Code/todo-app/packages/shared/src/recipes.ts — new Recipe/Ingredient schemas and API payloads.
-- /Users/sethmoore/Code/todo-app/packages/shared/src/meal-plans.ts — new MealPlanEntry schemas and generation request/response contracts.
-- /Users/sethmoore/Code/todo-app/apps/backend/src/db/collections.ts — extend TodoDocument/BucketDocument and register recipe/meal plan collections.
-- /Users/sethmoore/Code/todo-app/apps/backend/src/modules/todos/routes.ts — add prioritized-task filtering, notes/source/recurrence updates, delete route, recurrence completion hook integration.
-- /Users/sethmoore/Code/todo-app/apps/backend/src/modules/buckets/routes.ts — archive/unarchive operations and type handling.
-- /Users/sethmoore/Code/todo-app/apps/backend/src/modules/recipes/routes.ts — new recipe CRUD module.
-- /Users/sethmoore/Code/todo-app/apps/backend/src/modules/meal-plans/routes.ts — new weekly plan + generate shopping list module.
-- /Users/sethmoore/Code/todo-app/apps/backend/src/modules/meal-plans/service.ts — ingredient scaling/merge/grocery-task creation logic.
-- /Users/sethmoore/Code/todo-app/apps/backend/src/app.ts — register new modules.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/App.tsx — route/view orchestration, modal state, meal-planning navigation, mutation handlers.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/lib/api.ts — typed client additions for prioritizing, archive, recipes, meal plans, generation endpoint.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/TodoComposer.tsx — remove capture quickly usage path or replace with modal trigger shell.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/BucketsBoard.tsx — inline prioritize/edit/delete actions and updated task rendering.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/PrioritiesBoard.tsx — prioritized-only Priorities rendering and reorder behavior.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/RecipeLibrary.tsx — new recipe CRUD UI.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/MealPlanBoard.tsx — new day-assignment weekly planner.
-- /Users/sethmoore/Code/todo-app/apps/frontend/src/components/ShoppingPreview.tsx — pending generated list review prior to commit.
-- /Users/sethmoore/Code/todo-app/docs/specs/implementation-plan-prd-upgrade.md — new implementation artifact for coding execution.
+- packages/shared/src/todos.ts — expand Task contracts and request schemas for isFlagged, notes, source, recurrence.
+- packages/shared/src/buckets.ts — add type and archivedAt; support archive/unarchive payloads.
+- packages/shared/src/index.ts — export new meal/recipe schemas.
+- packages/shared/src/recipes.ts — new Recipe/Ingredient schemas and API payloads.
+- packages/shared/src/meal-plans.ts — new MealPlanEntry schemas and generation request/response contracts.
+- apps/backend/src/db/collections.ts — extend TodoDocument/BucketDocument and register recipe/meal plan collections.
+- apps/backend/src/modules/todos/routes.ts — add prioritized-task filtering, notes/source/recurrence updates, delete route, recurrence completion hook integration.
+- apps/backend/src/modules/buckets/routes.ts — archive/unarchive operations and type handling.
+- apps/backend/src/modules/recipes/routes.ts — new recipe CRUD module.
+- apps/backend/src/modules/meal-plans/routes.ts — new weekly plan + generate shopping list module.
+- apps/backend/src/modules/meal-plans/service.ts — ingredient scaling/merge/grocery-task creation logic.
+- apps/backend/src/app.ts — register new modules.
+- apps/frontend/src/App.tsx — route/view orchestration, modal state, meal-planning navigation, mutation handlers.
+- apps/frontend/src/lib/api.ts — typed client additions for prioritizing, archive, recipes, meal plans, generation endpoint.
+- apps/frontend/src/components/TodoComposer.tsx — remove capture quickly usage path or replace with modal trigger shell.
+- apps/frontend/src/components/BucketsBoard.tsx — inline prioritize/edit/delete actions and updated task rendering.
+- apps/frontend/src/components/PrioritiesBoard.tsx — prioritized-only Priorities rendering and reorder behavior.
+- apps/frontend/src/components/RecipeLibrary.tsx — new recipe CRUD UI.
+- apps/frontend/src/components/MealPlanBoard.tsx — new day-assignment weekly planner.
+- apps/frontend/src/components/ShoppingPreview.tsx — pending generated list review prior to commit.
+- docs/specs/implementation-plan-prd-upgrade.md — new implementation artifact for coding execution.
 
 **Verification**
 1. Contract/type verification.

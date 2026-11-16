@@ -1,6 +1,6 @@
 # Phase 1 Task Breakdown — Accounts and Invite-Only Signup
 
-**Status:** T1–T10 done. T11 is partly done: the code and docs cleanup is finished, but its deploy steps are not (first production deploy on the `example.com` subdomains, then turning on `SIGNUP_ENABLED` there). Phase 1 is not closed until they are (updated 2026-11-13). Written 2026-11-10. Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 1). Written so it can be
+**Status:** T1–T10 done. T11 is partly done: the code and docs cleanup is finished, but its deploy steps are not (first production deploy on the custom-domain subdomains, then turning on `SIGNUP_ENABLED` there). Phase 1 is not closed until they are (updated 2026-11-13). Written 2026-11-10. Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 1). Written so it can be
 picked up with no prior conversation context.
 
 **Goal:** replace the shared-passcode auth with real users; add one-time invite links; make every piece of data
@@ -159,7 +159,7 @@ revoked; raw token never stored in the DB.
   `X-Forwarded-For` values are limited independently.
 - **Origin check (CSRF defense).** A `preHandler` on every non-GET/HEAD request rejects with 403 unless the `Origin`
   header equals `FRONTEND_ORIGIN` (requests with no `Origin` header are rejected too, except in `NODE_ENV=test`
-  where the helper sets it). In production the app and API are sibling subdomains of `example.com`, which count as
+  where the helper sets it). In production the app and API are sibling subdomains of one domain, which count as
   the same site, so `SameSite=Lax` alone doesn't stop another app on a sibling subdomain from making credentialed
   requests. Also keep the cookie **host-only** (no `Domain` attribute) and the CORS allowlist to exactly
   `FRONTEND_ORIGIN`. Tests: a POST with a wrong or missing `Origin` is 403; the right one passes.
@@ -263,8 +263,8 @@ will bite:
 `SIGNUP_ENABLED` may be turned on.
 
 ### T11 — Cleanup, docs, and config
-Before the first production deploy, follow the roadmap's Deployment topology (decided: custom domain on
-`example.com`, app and API on two subdomains) and set `FRONTEND_ORIGIN` and `VITE_API_URL` accordingly. Do not
+Before the first production deploy, follow the roadmap's Deployment topology (decided: a custom domain you own, app and API on
+two subdomains) and set `FRONTEND_ORIGIN` and `VITE_API_URL` accordingly. Do not
 deploy on the default `*.vercel.app` / `*.up.railway.app` hosts: login would appear to work and then fail on every
 request.
 Remove remaining `AUTH_PASSCODE` mentions from docs (README); document `SIGNUP_ENABLED` and the
@@ -305,4 +305,4 @@ Two rules that span tasks:
 - [x] The database was reset when T10 landed and your admin re-created (confirm before checking off).
 - [x] `SIGNUP_ENABLED` stays false until the isolation suite is green.
 - [x] `pnpm typecheck` and `pnpm test` green; no `.env` values in git.
-- [ ] Deployed on the two `example.com` subdomains (not the default hosts), with `SIGNUP_ENABLED` on there.
+- [ ] Deployed on the two custom-domain subdomains (not the default hosts), with `SIGNUP_ENABLED` on there.

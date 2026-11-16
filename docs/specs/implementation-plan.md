@@ -23,33 +23,33 @@ Build a pnpm workspace monorepo with three first-class packages: a React fronten
 13. Phase 4: Document local development and deployment. Add a root README describing workspace commands, required environment variables, MongoDB setup, auth flow behavior, and deployment caveats for secure cross-origin cookies.
 
 **Relevant files**
-- `/Users/sethmoore/Code/todo-app/package.json` - convert from a single-package placeholder into the workspace root with shared scripts
-- `/Users/sethmoore/Code/todo-app/prototype/ToDo App.dc.html` - reference for desktop/mobile behavior and view structure to mirror in React
-- `/Users/sethmoore/Code/todo-app/prototype/ToDo App A.dc.html` - alternate prototype styling and interaction cues to compare while defining the v1 visual target
-- `/Users/sethmoore/Code/todo-app/prototype/TodoDesktop.dc.html` - direct reference for desktop layout, sidebar, board columns, and composer patterns
-- `/Users/sethmoore/Code/todo-app/prototype/TodoPhone.dc.html` - direct reference for mobile tabs, bottom-sheet composer, and compact todo interactions
-- `/Users/sethmoore/Code/todo-app/prototype/support.js` - generated prototype runtime; useful only for understanding prototype behavior, not as production code to reuse
-- `/Users/sethmoore/Code/todo-app/pnpm-workspace.yaml` - add workspace definitions for apps and packages
-- `/Users/sethmoore/Code/todo-app/tsconfig.base.json` - add shared strict TypeScript defaults
-- `/Users/sethmoore/Code/todo-app/apps/frontend/package.json` - frontend package manifest and scripts
-- `/Users/sethmoore/Code/todo-app/apps/frontend/src/main.tsx` - app bootstrap and auth bootstrap wiring
-- `/Users/sethmoore/Code/todo-app/apps/frontend/src/App.tsx` - route shell and authenticated app entry
-- `/Users/sethmoore/Code/todo-app/apps/frontend/src/features/auth` - frontend session bootstrap, login and signup screens, guarded app loading
-- `/Users/sethmoore/Code/todo-app/apps/frontend/src/features/todos` - typed data access and view state for priorities, buckets, and due-date screens
-- `/Users/sethmoore/Code/todo-app/apps/frontend/src/features/buckets` - bucket list and creation UI/state
-- `/Users/sethmoore/Code/todo-app/apps/backend/package.json` - backend package manifest and scripts
-- `/Users/sethmoore/Code/todo-app/apps/backend/src/index.ts` - server entrypoint
-- `/Users/sethmoore/Code/todo-app/apps/backend/src/app.ts` - app construction, plugins, and route registration
-- `/Users/sethmoore/Code/todo-app/apps/backend/src/config` - environment parsing, auth secret, origin configuration, cookie policy
-- `/Users/sethmoore/Code/todo-app/apps/backend/src/modules/auth` - login, signup, session bootstrap, logout, middleware, and rate limiting
-- `/Users/sethmoore/Code/todo-app/apps/backend/src/modules/todos` - todo routes, services, repositories, reorder logic
-- `/Users/sethmoore/Code/todo-app/apps/backend/src/modules/buckets` - bucket routes, services, repositories
-- `/Users/sethmoore/Code/todo-app/apps/backend/src/db` - MongoDB client setup, indexes, and collection access
-- `/Users/sethmoore/Code/todo-app/packages/shared/package.json` - shared package manifest
-- `/Users/sethmoore/Code/todo-app/packages/shared/src/auth.ts` - Zod auth contracts and inferred types
-- `/Users/sethmoore/Code/todo-app/packages/shared/src/todos.ts` - todo entity and request/response contracts
-- `/Users/sethmoore/Code/todo-app/packages/shared/src/buckets.ts` - bucket entity and request/response contracts
-- `/Users/sethmoore/Code/todo-app/README.md` - setup, env, auth flow, and deployment notes
+- `package.json` - convert from a single-package placeholder into the workspace root with shared scripts
+- `prototype/ToDo App.dc.html` - reference for desktop/mobile behavior and view structure to mirror in React
+- `prototype/ToDo App A.dc.html` - alternate prototype styling and interaction cues to compare while defining the v1 visual target
+- `prototype/TodoDesktop.dc.html` - direct reference for desktop layout, sidebar, board columns, and composer patterns
+- `prototype/TodoPhone.dc.html` - direct reference for mobile tabs, bottom-sheet composer, and compact todo interactions
+- `prototype/support.js` - generated prototype runtime; useful only for understanding prototype behavior, not as production code to reuse
+- `pnpm-workspace.yaml` - add workspace definitions for apps and packages
+- `tsconfig.base.json` - add shared strict TypeScript defaults
+- `apps/frontend/package.json` - frontend package manifest and scripts
+- `apps/frontend/src/main.tsx` - app bootstrap and auth bootstrap wiring
+- `apps/frontend/src/App.tsx` - route shell and authenticated app entry
+- `apps/frontend/src/features/auth` - frontend session bootstrap, login and signup screens, guarded app loading
+- `apps/frontend/src/features/todos` - typed data access and view state for priorities, buckets, and due-date screens
+- `apps/frontend/src/features/buckets` - bucket list and creation UI/state
+- `apps/backend/package.json` - backend package manifest and scripts
+- `apps/backend/src/index.ts` - server entrypoint
+- `apps/backend/src/app.ts` - app construction, plugins, and route registration
+- `apps/backend/src/config` - environment parsing, auth secret, origin configuration, cookie policy
+- `apps/backend/src/modules/auth` - login, signup, session bootstrap, logout, middleware, and rate limiting
+- `apps/backend/src/modules/todos` - todo routes, services, repositories, reorder logic
+- `apps/backend/src/modules/buckets` - bucket routes, services, repositories
+- `apps/backend/src/db` - MongoDB client setup, indexes, and collection access
+- `packages/shared/package.json` - shared package manifest
+- `packages/shared/src/auth.ts` - Zod auth contracts and inferred types
+- `packages/shared/src/todos.ts` - todo entity and request/response contracts
+- `packages/shared/src/buckets.ts` - bucket entity and request/response contracts
+- `README.md` - setup, env, auth flow, and deployment notes
 
 **Verification**
 1. Verify workspace bootstrapping by installing from the root and confirming root scripts run all packages successfully.
