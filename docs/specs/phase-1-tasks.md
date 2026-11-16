@@ -154,7 +154,7 @@ revoked; raw token never stored in the DB.
 - Rate limit with `@fastify/rate-limit`: login and signup, e.g. 10/min per IP, plus 5 failed logins/15 min per
   email (in-process counter is fine for now). The per-email limit is a **delay, not a lockout**: it expires on its
   own, so someone guessing at an address can slow that user down but not lock them out permanently. The backend runs
-  behind Vercel/Railway proxies in production, so create Fastify with `trustProxy` enabled (see the roadmap's
+  behind Railway's proxy in production, so create Fastify with `trustProxy` enabled (see the roadmap's
   Deployment topology), or every user shares one IP and one rate limit; add a test that two requests with different
   `X-Forwarded-For` values are limited independently.
 - **Origin check (CSRF defense).** A `preHandler` on every non-GET/HEAD request rejects with 403 unless the `Origin`
@@ -263,10 +263,8 @@ will bite:
 `SIGNUP_ENABLED` may be turned on.
 
 ### T11 — Cleanup, docs, and config
-Before the first production deploy, follow the roadmap's Deployment topology (decided: a custom domain you own, app and API on
-two subdomains) and set `FRONTEND_ORIGIN` and `VITE_API_URL` accordingly. Do not
-deploy on the default `*.vercel.app` / `*.up.railway.app` hosts: login would appear to work and then fail on every
-request.
+Before the first production deploy, follow the roadmap's Deployment topology (decided: one Railway service serving
+both the frontend and the API, on a custom domain you own) and set `FRONTEND_ORIGIN` to that address.
 Remove remaining `AUTH_PASSCODE` mentions from docs (README); document `SIGNUP_ENABLED` and the
 create-admin/reset-password commands in the README; update `docs/specs/implementation-plan.md` references to the
 old pass-link flow; note the change in the roadmap's Phase 1 status. Turn `SIGNUP_ENABLED` on in the deployed

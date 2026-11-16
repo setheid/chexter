@@ -1,0 +1,130 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { buildApp } from "../src/app";
+import { originHeaders } from "./helpers/server";
+
+const INDEX_HTML = "<!doctype html><title>app shell</title>";
+// Long enough to be worth compressing.
+const BUNDLE_JS = "console.log('bundle');\n".repeat(200);
+
+describe("serving the built frontend", () => {
+  let dist: string;
+  let app: FastifyInstance;
+
+  beforeAll(async () => {
+    dist = mkdtempSync(path.join(tmpdir(), "frontend-dist-"));
+    mkdirSync(path.join(dist, "assets"));
+    writeFileSync(path.join(dist, "index.html"), INDEX_HTML);
+    writeFileSync(path.join(dist, "assets", "index-abc123.js"), BUNDLE_JS);
+    app = buildApp({ frontendDist: dist });
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    rmSync(dist, { recursive: true, force: true });
+  });
+
+  const get = (url: string) => app.inject({ method: "GET", url });
+
+  it("serves index.html at the root, revalidated on every load", async () => {
+    const response = await get("/");
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toContain("text/html");
+    expect(response.headers["cache-control"]).toBe("no-cache");
+    expect(response.body).toBe(INDEX_HTML);
+  });
+
+  it("serves hashed assets as immutable", async () => {
+    const response = await get("/assets/index-abc123.js");
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toContain("javascript");
+    expect(response.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(response.body).toBe(BUNDLE_JS);
+  });
+
+  it.each(["/signup", "/signup/", "/signup?x=1", "/signup?next=a.b", "/some/future/page", "/api-keys"])(
+    "answers the client-side route %s with the app shell",
+    async (url) => {
+      const response = await get(url);
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["content-type"]).toContain("text/html");
+      expect(response.headers["cache-control"]).toBe("no-cache");
+      expect(response.body).toBe(INDEX_HTML);
+    },
+  );
+
+  it("compresses the bundle for clients that accept it", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: "/assets/index-abc123.js",
+      headers: { "accept-encoding": "gzip" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-encoding"]).toBe("gzip");
+    expect(response.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    expect(response.rawPayload.length).toBeLessThan(BUNDLE_JS.length);
+  });
+
+  it.each(["/assets/index-replaced.js", "/favicon.ico", "/sw.js", "/manifest.webmanifest", "/robots.txt?x=1"])(
+    "keeps the missing file %s a 404 instead of returning HTML",
+    async (url) => {
+      const response = await get(url);
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toEqual({ message: "Not found" });
+    },
+  );
+
+  it.each(["/api", "/api/", "/api/nope", "/api/nope?x=1"])("keeps the unknown API path %s a JSON 404", async (url) => {
+    const response = await get(url);
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ message: "Not found" });
+  });
+
+  it("does not answer a write to a page path with the app shell", async () => {
+    const response = await app.inject({ method: "POST", url: "/signup", headers: originHeaders });
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ message: "Not found" });
+  });
+
+  it("does not serve files outside the build directory", async () => {
+    const response = await get("/assets/..%2F..%2Fpackage.json");
+    expect(response.statusCode).toBe(404);
+  });
+
+  it("still routes the API and the health check", async () => {
+    expect((await get("/health")).json()).toEqual({ ok: true });
+    // Reaches the route (401 without a session), not the app shell.
+    expect((await get("/api/todos")).statusCode).toBe(401);
+  });
+});
+
+describe("without a frontend build", () => {
+  it("serves no pages: every unknown path is a JSON 404", async () => {
+    const app = buildApp();
+    await app.ready();
+    try {
+      for (const url of ["/", "/signup", "/todos"]) {
+        const response = await app.inject({ method: "GET", url });
+        expect(response.statusCode).toBe(404);
+        expect(response.json()).toEqual({ message: "Not found" });
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("refuses to start when told to serve a directory with no build in it", () => {
+    const empty = mkdtempSync(path.join(tmpdir(), "frontend-empty-"));
+    try {
+      expect(() => buildApp({ frontendDist: empty })).toThrow(/No frontend build/);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+});

@@ -89,7 +89,7 @@ function login(email: string, password: string) {
   ipCounter++;
   return app.inject({
     method: "POST",
-    url: "/auth/login",
+    url: "/api/auth/login",
     headers: originHeaders,
     remoteAddress: `10.1.${Math.floor(ipCounter / 250)}.${(ipCounter % 250) + 1}`,
     payload: { email, password },
@@ -113,7 +113,7 @@ async function waitForPrompt(io: TestIO, prompt: string): Promise<void> {
 }
 
 function sessionStatus(cookies: Record<string, string>) {
-  return app.inject({ method: "GET", url: "/auth/session", cookies });
+  return app.inject({ method: "GET", url: "/api/auth/session", cookies });
 }
 
 describe("create-admin", () => {

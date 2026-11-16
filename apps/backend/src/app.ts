@@ -1,7 +1,12 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { constants as zlib } from "node:zlib";
+
+import compress from "@fastify/compress";
 import cookie from "@fastify/cookie";
-import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
-import Fastify, { type FastifyError, type FastifyServerOptions } from "fastify";
+import fastifyStatic from "@fastify/static";
+import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
 import { env } from "./config/env";
 import { decorateSessionRequest } from "./modules/auth/require-session";
@@ -20,10 +25,23 @@ export type BuildAppOptions = {
   logger?: FastifyServerOptions["logger"];
   /** Test seams for crash and race interleavings in signup. */
   signupHooks?: SignupHooks;
+  /**
+   * Directory holding the built frontend (index.html plus assets/). When set,
+   * the app serves it alongside the API, so one origin hosts both. Unset in
+   * development, where Vite serves the frontend and proxies /api here.
+   */
+  frontendDist?: string;
 };
+
+/** Every API route lives under this prefix; all other paths belong to the frontend. */
+const API_PREFIX = "/api";
 
 // Methods that never change state; everything else must come from the frontend.
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function sendNotFound(_request: FastifyRequest, reply: FastifyReply) {
+  return reply.code(404).send({ message: "Not found" });
+}
 
 export function buildApp(options: BuildAppOptions = {}) {
   // FRONTEND_ORIGIN is validated as a URL; reduce it to the exact form browsers
@@ -47,11 +65,11 @@ export function buildApp(options: BuildAppOptions = {}) {
 
   decorateSessionRequest(app);
 
-  // CSRF defense. The app and API are sibling subdomains in production, which
-  // are the same *site*, so SameSite=Lax alone would let another app on a
-  // sibling subdomain send credentialed writes. Every state-changing request
-  // must carry an Origin header naming the frontend exactly; a missing Origin
-  // is refused too. Runs before body parsing and before any route.
+  // CSRF defense. Other apps on sibling subdomains are the same *site* as this
+  // one, so SameSite=Lax alone would let them send credentialed writes. Every
+  // state-changing request must carry an Origin header naming this app
+  // exactly; a missing Origin is refused too. Runs before body parsing and
+  // before any route.
   app.addHook("onRequest", async (request, reply) => {
     if (SAFE_METHODS.has(request.method)) return;
     if (request.headers.origin !== frontendOrigin) {
@@ -59,29 +77,77 @@ export function buildApp(options: BuildAppOptions = {}) {
     }
   });
 
+  // No CDN sits in front of this process, so it compresses its own responses
+  // (the JS and CSS bundles most of all). Brotli's default quality (11) is
+  // meant for compressing once at build time; 4 is cheap enough per request.
+  app.register(compress, { brotliOptions: { params: { [zlib.BROTLI_PARAM_QUALITY]: 4 } } });
   app.register(cookie, { secret: env.COOKIE_SECRET });
-  app.register(cors, {
-    origin: frontendOrigin,
-    credentials: true,
-    methods: ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE"],
-  });
   // Opt-in per route via `config.rateLimit` (login, signup, invite-status, invite creation).
   app.register(rateLimit, { global: false });
 
   app.get("/health", async () => ({ ok: true }));
-  app.register(registerAuthRoutes, {
-    prefix: "/auth",
-    signupEnabled,
-    signupHooks: options.signupHooks,
-  });
-  // Same kill switch as signup: off means /invites does not exist (404).
-  if (signupEnabled) {
-    app.register(registerInviteRoutes, { prefix: "/invites", frontendOrigin });
+  app.register(
+    async (api) => {
+      // The router decides what is an API path: anything under the prefix
+      // that matches no route is a JSON 404, never the app shell.
+      api.setNotFoundHandler(sendNotFound);
+      api.register(registerAuthRoutes, {
+        prefix: "/auth",
+        signupEnabled,
+        signupHooks: options.signupHooks,
+      });
+      // Same kill switch as signup: off means /api/invites does not exist (404).
+      if (signupEnabled) {
+        api.register(registerInviteRoutes, { prefix: "/invites", frontendOrigin });
+      }
+      api.register(registerBucketRoutes, { prefix: "/buckets" });
+      api.register(registerRecipeRoutes, { prefix: "/recipes" });
+      api.register(registerMealPlanRoutes, { prefix: "/meal-plans" });
+      api.register(registerTodoRoutes, { prefix: "/todos" });
+    },
+    { prefix: API_PREFIX },
+  );
+
+  const { frontendDist } = options;
+  if (frontendDist !== undefined) {
+    // Fail at startup, not on the first page load, if the build is missing.
+    if (!existsSync(path.join(frontendDist, "index.html"))) {
+      throw new Error(`No frontend build at ${frontendDist}. Run 'pnpm build' first.`);
+    }
+    const assetsDir = path.join(frontendDist, "assets") + path.sep;
+    app.register(fastifyStatic, {
+      root: frontendDist,
+      // One route per built file instead of a catch-all GET /*, which would
+      // swallow unknown /api paths before the API's own not-found handler.
+      wildcard: false,
+      cacheControl: false,
+      setHeaders: (reply, filePath) => {
+        // Vite names everything in assets/ by content hash, so those never
+        // change. index.html must be revalidated, or a deploy would leave
+        // browsers on the old bundle.
+        reply.header(
+          "Cache-Control",
+          filePath.startsWith(assetsDir) ? "public, max-age=31536000, immutable" : "no-cache",
+        );
+      },
+    });
   }
-  app.register(registerBucketRoutes, { prefix: "/buckets" });
-  app.register(registerRecipeRoutes, { prefix: "/recipes" });
-  app.register(registerMealPlanRoutes, { prefix: "/meal-plans" });
-  app.register(registerTodoRoutes, { prefix: "/todos" });
+
+  app.setNotFoundHandler((request, reply) => {
+    // Client-side routes such as /signup have no file behind them: answer with
+    // the app shell and let it route. A path that names a file (anything with
+    // an extension: a replaced bundle, /favicon.ico, /sw.js) stays a 404, so
+    // the browser never gets HTML back as a script, icon or manifest.
+    const pathname = request.url.split("?", 1)[0] ?? "";
+    const isPage =
+      frontendDist !== undefined &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      path.posix.extname(pathname) === "";
+    if (isPage) {
+      return reply.code(200).sendFile("index.html");
+    }
+    return sendNotFound(request, reply);
+  });
 
   return app;
 }

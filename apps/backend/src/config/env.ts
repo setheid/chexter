@@ -15,7 +15,7 @@ const envSchema = mongoEnvSchema.extend({
   // Only "true" turns it on. Off by default so a fresh deploy accepts no
   // signups until it is set deliberately.
   SIGNUP_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
-  // Reverse proxies in front of the API. request.ip is the address the
+  // Reverse proxies in front of the server. request.ip is the address the
   // outermost trusted proxy saw, which per-IP rate limits key on. Too low and
   // every user shares the proxy's IP; too high and clients can spoof their IP
   // with their own X-Forwarded-For entries. Defaults to 0 (trust no header),

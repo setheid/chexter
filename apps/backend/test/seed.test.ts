@@ -85,13 +85,13 @@ describe("per-user sample data", () => {
 
     const login = await app.inject({
       method: "POST",
-      url: "/auth/login",
+      url: "/api/auth/login",
       headers: originHeaders,
       remoteAddress: "10.251.0.1",
       payload: { email: "owner@example.com", password: TEST_PASSWORD },
     });
     expect(login.statusCode).toBe(200);
-    const recipes = await app.inject({ method: "GET", url: "/recipes", cookies: cookiesOf(login) });
+    const recipes = await app.inject({ method: "GET", url: "/api/recipes", cookies: cookiesOf(login) });
     expect(recipes.json().recipes).toHaveLength(SEEDED_RECIPES);
   });
 
@@ -202,8 +202,8 @@ describe("per-user sample data", () => {
     await activateSignup(await insertTestUser({ status: "pending" }));
     const other = await createUserSession(app);
 
-    const recipes = await app.inject({ method: "GET", url: "/recipes", cookies: other.cookies });
-    const entries = await app.inject({ method: "GET", url: "/meal-plans", cookies: other.cookies });
+    const recipes = await app.inject({ method: "GET", url: "/api/recipes", cookies: other.cookies });
+    const entries = await app.inject({ method: "GET", url: "/api/meal-plans", cookies: other.cookies });
 
     expect(recipes.json().recipes).toEqual([]);
     expect(entries.json().entries).toEqual([]);

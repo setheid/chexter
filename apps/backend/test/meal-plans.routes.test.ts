@@ -9,7 +9,7 @@ let cookies: Record<string, string>;
 const WEEK_OF = "2026-06-29T00:00:00.000Z";
 
 async function createRecipe(payload: Record<string, unknown>) {
-  const response = await app.inject({ method: "POST", headers: originHeaders, url: "/recipes", cookies, payload });
+  const response = await app.inject({ method: "POST", headers: originHeaders, url: "/api/recipes", cookies, payload });
   if (response.statusCode !== 201) {
     throw new Error(`recipe create failed: ${response.statusCode} ${response.body}`);
   }
@@ -17,11 +17,11 @@ async function createRecipe(payload: Record<string, unknown>) {
 }
 
 async function addEntry(payload: Record<string, unknown>) {
-  return app.inject({ method: "POST", headers: originHeaders, url: "/meal-plans", cookies, payload });
+  return app.inject({ method: "POST", headers: originHeaders, url: "/api/meal-plans", cookies, payload });
 }
 
 async function generate(weekOf = WEEK_OF) {
-  return app.inject({ method: "POST", headers: originHeaders, url: "/meal-plans/generate-shopping-list", cookies, payload: { weekOf } });
+  return app.inject({ method: "POST", headers: originHeaders, url: "/api/meal-plans/generate-shopping-list", cookies, payload: { weekOf } });
 }
 
 beforeAll(async () => {
@@ -39,7 +39,7 @@ beforeEach(async () => {
 
 describe("meal-plan entry CRUD", () => {
   it("rejects unauthenticated access", async () => {
-    const response = await app.inject({ method: "GET", url: "/meal-plans" });
+    const response = await app.inject({ method: "GET", url: "/api/meal-plans" });
     expect(response.statusCode).toBe(401);
   });
 
@@ -94,7 +94,7 @@ describe("meal-plan entry CRUD", () => {
 
     const response = await app.inject({
       method: "PATCH", headers: originHeaders,
-      url: `/meal-plans/${entry.id}`,
+      url: `/api/meal-plans/${entry.id}`,
       cookies,
       payload: { dayOfWeek: "friday", slot: "dinner", servingsPlanned: 6 },
     });
@@ -118,7 +118,7 @@ describe("meal-plan entry CRUD", () => {
 
     const response = await app.inject({
       method: "PATCH", headers: originHeaders,
-      url: `/meal-plans/${entry.id}`,
+      url: `/api/meal-plans/${entry.id}`,
       cookies,
       payload: { include: false },
     });
@@ -138,10 +138,10 @@ describe("meal-plan entry CRUD", () => {
     });
     const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "sunday", slot: "dinner", servingsPlanned: 1 })).json();
 
-    const response = await app.inject({ method: "DELETE", headers: originHeaders, url: `/meal-plans/${entry.id}`, cookies });
+    const response = await app.inject({ method: "DELETE", headers: originHeaders, url: `/api/meal-plans/${entry.id}`, cookies });
     expect(response.statusCode).toBe(204);
 
-    const list = await app.inject({ method: "GET", url: "/meal-plans", cookies });
+    const list = await app.inject({ method: "GET", url: "/api/meal-plans", cookies });
     expect(list.json().entries).toHaveLength(0);
   });
 });
@@ -184,7 +184,7 @@ describe("generate shopping list", () => {
     const entry = (
       await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 })
     ).json();
-    await app.inject({ method: "PATCH", headers: originHeaders, url: `/meal-plans/${entry.id}`, cookies, payload: { include: false } });
+    await app.inject({ method: "PATCH", headers: originHeaders, url: `/api/meal-plans/${entry.id}`, cookies, payload: { include: false } });
 
     const response = await generate();
     expect(response.json().todos).toHaveLength(0);
@@ -249,7 +249,7 @@ describe("generate shopping list", () => {
 
     const response = await app.inject({
       method: "POST", headers: originHeaders,
-      url: "/meal-plans/generate-shopping-list",
+      url: "/api/meal-plans/generate-shopping-list",
       cookies,
       payload: { weekOf: WEEK_OF, excludedIngredientNames: ["chili powder"] },
     });
@@ -275,7 +275,7 @@ describe("generate shopping list", () => {
 
     const second = await app.inject({
       method: "POST", headers: originHeaders,
-      url: "/meal-plans/generate-shopping-list",
+      url: "/api/meal-plans/generate-shopping-list",
       cookies,
       payload: { weekOf: WEEK_OF, excludedIngredientNames: ["chili powder"] },
     });
@@ -294,7 +294,7 @@ describe("generate shopping list", () => {
 
     const response = await app.inject({
       method: "POST", headers: originHeaders,
-      url: "/meal-plans/generate-shopping-list",
+      url: "/api/meal-plans/generate-shopping-list",
       cookies,
       payload: { weekOf: WEEK_OF, ingredientQuantityOverrides: { "chili powder": "2 jars" } },
     });
@@ -319,7 +319,7 @@ describe("generate shopping list", () => {
     expect(first[0].notes).toBe("4 each");
 
     // Double the planned servings and regenerate.
-    await app.inject({ method: "PATCH", headers: originHeaders, url: `/meal-plans/${entry.id}`, cookies, payload: { servingsPlanned: 4 } });
+    await app.inject({ method: "PATCH", headers: originHeaders, url: `/api/meal-plans/${entry.id}`, cookies, payload: { servingsPlanned: 4 } });
     const second = (await generate()).json().todos;
     expect(second).toHaveLength(1);
     expect(second[0].id).toBe(first[0].id); // same task, updated

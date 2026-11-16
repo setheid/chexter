@@ -12,9 +12,13 @@ This repository now contains a pnpm workspace with:
 2. Install dependencies from the repo root with `pnpm install`.
 3. Start MongoDB with `pnpm mongo:up`.
 4. Run the backend with `pnpm --filter @todo-app/backend dev`.
-5. Run the frontend with `pnpm --filter @todo-app/frontend dev`.
+5. Run the frontend with `pnpm --filter @todo-app/frontend dev`. The Vite dev server proxies `/api` to the backend on port 3001, so the browser only talks to `http://localhost:5173`.
 6. Create the first admin account with `pnpm create-admin` (prompts for email, name, and password; the new account gets the sample recipes).
 7. Open the app with `http://localhost:5173` and sign in.
+
+Every API route is under `/api` (`/api/todos`, `/api/auth/login`, ...); `/health` is the one exception. All other paths belong to the frontend.
+
+To run it the way production does (one process serving both), build everything with `pnpm build`, then start the backend with `NODE_ENV=production FRONTEND_ORIGIN=http://localhost:3001 pnpm --filter @todo-app/backend start` (the `start` script passes `--serve-frontend`, which is what makes the server serve the built frontend) and open `http://localhost:3001` in Chrome or Firefox (Safari drops the `Secure` session cookie on plain http).
 
 ## MongoDB helper commands
 
@@ -54,34 +58,31 @@ The server reads `apps/backend/.env` (names in `apps/backend/.env.example`) and 
 | `MONGODB_DB_NAME` | `todo_app` | Database name. |
 | `COOKIE_SECRET` | | Signs the session cookie. Required, at least 16 characters. |
 | `NODE_ENV` | `development` | `development`, `test` or `production`. Set `production` when deployed: it marks the session cookie `Secure`. |
-| `PORT` | `3001` | Port the API listens on. |
-| `FRONTEND_ORIGIN` | `http://localhost:5173` | The app's origin. Used for CORS, for the Origin check on every non-GET request, and to build invite links. |
+| `PORT` | `3001` | Port the server listens on. |
+| `FRONTEND_ORIGIN` | `http://localhost:5173` | The origin the app is opened on in the browser (the Vite dev server locally, the deployed hostname in production). Used for the Origin check on every non-GET request and to build invite links. |
 | `SESSION_TTL_DAYS` | `14` | Session lifetime. |
-| `SIGNUP_ENABLED` | `false` | `true` turns on `POST /auth/signup` and the invite admin routes. Must be exactly `true` or `false`; any other value (`1`, `TRUE`) stops the server at startup. |
-| `TRUST_PROXY_HOPS` | `0` | Reverse proxies in front of the API, used to get the client IP for rate limits. `0` locally; `1` behind Railway. Never higher than the real number of proxies: clients could then spoof their IP. |
+| `SIGNUP_ENABLED` | `false` | `true` turns on `POST /api/auth/signup` and the invite admin routes. Must be exactly `true` or `false`; any other value (`1`, `TRUE`) stops the server at startup. |
+| `TRUST_PROXY_HOPS` | `0` | Reverse proxies in front of the server, used to get the client IP for rate limits. `0` locally; `1` behind Railway. Never higher than the real number of proxies: clients could then spoof their IP. |
 
 `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` and `KROGER_REDIRECT_URI` are read only by the `kroger:*` probe scripts in `apps/backend/scripts`; the server does not use them yet.
 
-The frontend has one setting, `VITE_API_URL` (default `http://localhost:3001`). Vite bakes it in at build time and reads it from `apps/frontend/.env*` or the build environment, not from the backend's `.env` (see `apps/frontend/.env.example`).
+The frontend has no settings of its own: it calls `/api` on whatever origin it was loaded from.
 
 ## Deployment
 
-The frontend deploys to Vercel and the backend to Railway, on two subdomains of one domain you own. The topology and its reasoning (why the default `*.vercel.app` / `*.up.railway.app` hosts break the session cookie, cookie and Origin rules, DNS) are in `docs/specs/v2-roadmap.md` under "Deployment topology". This section is the checklist.
+Everything runs on Railway as one service: the backend process serves the API under `/api` and the built frontend on every other path, with Railway's MongoDB service beside it. One origin means the session cookie is first-party and there is no CORS. The reasoning is in `docs/specs/v2-roadmap.md` under "Deployment topology". This section is the checklist.
 
-Hostnames below are placeholders: `app.example.com` is the app (Vercel) and `api.example.com` is the API (Railway). The real ones live only in the Vercel, Railway and DNS settings, never in the repo. Root `package.json` pins Node (`engines`) and pnpm (`packageManager`) for both platforms.
+The hostname below is a placeholder: `app.example.com` is the deployed app. The real one lives only in the Railway and DNS settings, never in the repo. Root `package.json` pins Node (`engines`) and pnpm (`packageManager`).
 
-- **Railway (backend):** the service deploys from the repo root, so the whole workspace installs. Build, start, health check and watch paths are in `railway.json`:
-  - Build: `pnpm install --frozen-lockfile && pnpm --filter "@todo-app/backend..." build`. The `...` also builds `packages/shared`, which the compiled backend loads.
-  - Start: `node apps/backend/dist/index.js`. It runs node directly so Railway's SIGTERM reaches the graceful shutdown in `src/index.ts`.
-  - Variables: `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, `FRONTEND_ORIGIN=https://app.example.com`, `MONGODB_URI`, `MONGODB_DB_NAME`, `COOKIE_SECRET`. Leave `SIGNUP_ENABLED` unset for now.
+- **Railway service:** deploys from the repo root, so the whole workspace installs. Build, start, health check and watch paths are in `railway.json`:
+  - Build: `pnpm install --frozen-lockfile --prod=false && pnpm build`. That builds `packages/shared`, the backend and the frontend. `--prod=false` keeps the build tools (TypeScript, Vite) installed even though `NODE_ENV=production` is set.
+  - Start: `node apps/backend/dist/index.js --serve-frontend`. It runs node directly so Railway's SIGTERM reaches the graceful shutdown in `src/index.ts`. `--serve-frontend` makes the server serve the frontend from `apps/frontend/dist` (it refuses to start if that build is missing): `index.html` for every non-API path without a file extension (so `/signup` invite links work), revalidated on each load, and the hashed files in `assets/` cached for a year. A path with an extension that matches no built file (`/favicon.ico`, an old bundle) is a 404. Responses are compressed (brotli or gzip) by the server.
+  - Variables: `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, `FRONTEND_ORIGIN=https://app.example.com`, `MONGODB_URI`, `MONGODB_DB_NAME`, `COOKIE_SECRET`. Leave `SIGNUP_ENABLED` unset for now. `FRONTEND_ORIGIN` must be exactly the address people open: if it is wrong, pages load but every login and write is refused with 403.
   - Database: Railway's MongoDB service, added to the same project. Set `MONGODB_URI` to a reference to that service's **private** connection URL (e.g. `${{MongoDB.MONGO_URL}}`; copy the exact name from the Mongo service's Variables tab), so traffic stays on Railway's private network and the password is never copied by hand. To run the [admin commands](#admin-commands) from a laptop, use the Mongo service's **public** URL instead; the private hostname only resolves inside Railway.
-  - Custom domain `api.example.com`, on the port the server listens on (Railway's `PORT`).
-- **Vercel (frontend):** Framework preset Vite, Root Directory `apps/frontend` (so `vercel.json`'s SPA fallback serves `/signup`). Keep "Include files outside the root directory" on, because the app imports `packages/shared`. Environment variables (Production): `VITE_API_URL=https://api.example.com`, and `ENABLE_EXPERIMENTAL_COREPACK=1` so Vercel uses the pinned pnpm. Add the custom domain `app.example.com`. Preview deployments on `*.vercel.app` cannot sign in, because the API only accepts `FRONTEND_ORIGIN`.
-- **Cloudflare DNS:** create both records exactly as each platform shows them, with the proxy **off** (grey cloud, "DNS only"):
-  - `app`: CNAME to the target Vercel gives.
-  - `api`: CNAME to the target Railway gives, plus the `_railway-verify` TXT record if Railway asks for one.
+  - Custom domain `app.example.com`, on the port the server listens on (Railway's `PORT`). The default `*.up.railway.app` hostname also works (set `FRONTEND_ORIGIN` to it), but a domain you own keeps invite links, the installed PWA and the Kroger redirect URI stable.
+- **Cloudflare DNS:** create the record exactly as Railway shows it, with the proxy **off** (grey cloud, "DNS only"): `app` as a CNAME to the target Railway gives, plus the `_railway-verify` TXT record if Railway asks for one.
 
-  Vercel and Railway issue the certificates. A proxied (orange cloud) record puts Cloudflare in front as an extra proxy, so `TRUST_PROXY_HOPS=1` would key rate limits on Cloudflare's IPs, and it can block certificate issuance.
+  Railway issues the certificate. A proxied (orange cloud) record puts Cloudflare in front as an extra proxy, so `TRUST_PROXY_HOPS=1` would key rate limits on Cloudflare's IPs, and it can block certificate issuance.
 - **After the first deploy:** run `pnpm create-admin` against the production database (see [Admin commands](#admin-commands)), sign in at `https://app.example.com`, and confirm requests after login succeed. Only then set `SIGNUP_ENABLED=true` on Railway to allow invites.
 
 ## Current scope

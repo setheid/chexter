@@ -14,9 +14,8 @@ import {
 const sessionCookieName = "todo_app_session";
 
 /**
- * Host-only (no Domain attribute): in production the app and API are sibling
- * subdomains, and a Domain cookie would be sent to every other host under the
- * parent domain. Exported as a function so tests can check the production
+ * Host-only (no Domain attribute): a Domain cookie would be sent to every
+ * other host under the parent domain. Exported as a function so tests can check the production
  * flags without booting in production.
  */
 export function sessionCookieOptions(production: boolean) {

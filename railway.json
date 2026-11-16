@@ -1,18 +1,20 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
   "build": {
-    "buildCommand": "pnpm install --frozen-lockfile && pnpm --filter \"@todo-app/backend...\" build",
+    "buildCommand": "pnpm install --frozen-lockfile --prod=false && pnpm build",
     "watchPatterns": [
       "apps/backend/**",
+      "apps/frontend/**",
       "packages/shared/**",
       "package.json",
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
-      "railway.json"
+      "railway.json",
+      "tsconfig.base.json"
     ]
   },
   "deploy": {
-    "startCommand": "node apps/backend/dist/index.js",
+    "startCommand": "node apps/backend/dist/index.js --serve-frontend",
     "healthcheckPath": "/health",
     "healthcheckTimeout": 60,
     "numReplicas": 1,

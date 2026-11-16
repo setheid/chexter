@@ -122,7 +122,7 @@ function nextLoginIp(): string {
 }
 
 /**
- * Create an active user and sign it in through the real POST /auth/login
+ * Create an active user and sign it in through the real POST /api/auth/login
  * route. Returns the user and its session cookies. Call it again for a second
  * user (user B in isolation tests).
  */
@@ -136,7 +136,7 @@ export async function createUserSession(
 
   const response = await instance.inject({
     method: "POST",
-    url: "/auth/login",
+    url: "/api/auth/login",
     headers: originHeaders,
     remoteAddress: nextLoginIp(),
     payload: { email, password: TEST_PASSWORD },

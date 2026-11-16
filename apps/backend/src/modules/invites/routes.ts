@@ -9,7 +9,7 @@ import { createInvite, listInvites, revokeInvite } from "./service";
 export type InviteRoutesOptions = {
   /**
    * FRONTEND_ORIGIN as buildApp already reduced it (scheme://host[:port]), the
-   * same value the CORS and CSRF checks use.
+   * same value the CSRF check uses.
    */
   frontendOrigin: string;
 };

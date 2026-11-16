@@ -53,7 +53,9 @@ import {
   type UpdateTodoRequest,
 } from "@todo-app/shared";
 
-const apiBaseUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
+// Same origin as the page: the backend serves the app in production, and the
+// Vite dev server proxies this prefix to it in development (vite.config.ts).
+const apiBaseUrl = "/api";
 
 /**
  * A non-2xx response. `message` is the backend's `{ message }` when it sent
@@ -73,7 +75,6 @@ export class ApiError extends Error {
 async function requestJson(path: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
-    credentials: "include",
     headers: {
       ...(init.body != null ? { "Content-Type": "application/json" } : {}),
       ...(init.headers ?? {}),

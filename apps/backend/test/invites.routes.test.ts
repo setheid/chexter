@@ -65,7 +65,7 @@ function send(method: "GET" | "POST" | "DELETE", url: string, options: RequestOp
 }
 
 async function signIn(email: string, instance: FastifyInstance = app): Promise<Record<string, string>> {
-  const response = await send("POST", "/auth/login", { payload: { email, password: TEST_PASSWORD }, instance });
+  const response = await send("POST", "/api/auth/login", { payload: { email, password: TEST_PASSWORD }, instance });
   if (response.statusCode !== 200) throw new Error(`Login failed: ${response.statusCode} ${response.body}`);
   return cookiesOf(response);
 }
@@ -78,12 +78,12 @@ function tokenOf(url: string): string {
 }
 
 function inviteStatus(token: unknown) {
-  return send("POST", "/auth/invite-status", { payload: { token } });
+  return send("POST", "/api/auth/invite-status", { payload: { token } });
 }
 
-describe("POST /invites", () => {
+describe("POST /api/invites", () => {
   it("creates an invite whose link carries the token only in the fragment", async () => {
-    const response = await send("POST", "/invites", { cookies: adminCookies });
+    const response = await send("POST", "/api/invites", { cookies: adminCookies });
     expect(response.statusCode).toBe(201);
     const body = createInviteResponseSchema.parse(response.json());
 
@@ -102,17 +102,17 @@ describe("POST /invites", () => {
   });
 
   it("returns a different token every time", async () => {
-    const first = (await send("POST", "/invites", { cookies: adminCookies })).json();
-    const second = (await send("POST", "/invites", { cookies: adminCookies })).json();
+    const first = (await send("POST", "/api/invites", { cookies: adminCookies })).json();
+    const second = (await send("POST", "/api/invites", { cookies: adminCookies })).json();
     expect(tokenOf(first.url)).not.toBe(tokenOf(second.url));
     expect(first.id).not.toBe(second.id);
   });
 
   it("is rate limited per IP", async () => {
     for (let i = 0; i < 10; i++) {
-      expect((await send("POST", "/invites", { cookies: adminCookies })).statusCode).toBe(201);
+      expect((await send("POST", "/api/invites", { cookies: adminCookies })).statusCode).toBe(201);
     }
-    expect((await send("POST", "/invites", { cookies: adminCookies })).statusCode).toBe(429);
+    expect((await send("POST", "/api/invites", { cookies: adminCookies })).statusCode).toBe(429);
     expect(await invitesCollection().countDocuments()).toBe(10);
   });
 });
@@ -127,14 +127,14 @@ describe("inviteUrl", () => {
   });
 });
 
-describe("GET /invites", () => {
+describe("GET /api/invites", () => {
   it("lists the admin's own invites with their status and who used each", async () => {
     const pending = await createInvite(adminId);
     const expired = await createInvite(adminId, { ttlMs: -1000 });
     const revoked = await createInvite(adminId);
     await revokeInvite(revoked.id, adminId);
     const used = await createInvite(adminId);
-    const signup = await send("POST", "/auth/signup", {
+    const signup = await send("POST", "/api/auth/signup", {
       payload: { inviteToken: used.token, email: "friend@example.com", displayName: "Friend", password: TEST_PASSWORD },
     });
     expect(signup.statusCode).toBe(200);
@@ -142,7 +142,7 @@ describe("GET /invites", () => {
     const otherAdminId = await insertTestUser({ email: "other-admin@example.com", role: "admin" });
     const othersInvite = await createInvite(otherAdminId);
 
-    const response = await send("GET", "/invites", { cookies: adminCookies });
+    const response = await send("GET", "/api/invites", { cookies: adminCookies });
     expect(response.statusCode).toBe(200);
     const { invites } = listInvitesResponseSchema.parse(response.json());
 
@@ -163,7 +163,7 @@ describe("GET /invites", () => {
   });
 
   it("is an empty list when the admin has created none", async () => {
-    const response = await send("GET", "/invites", { cookies: adminCookies });
+    const response = await send("GET", "/api/invites", { cookies: adminCookies });
     expect(response.json()).toEqual({ invites: [] });
   });
 
@@ -184,7 +184,7 @@ describe("GET /invites", () => {
     const oddUser = await usersCollection().findOne({ email: "odd@example.com" });
     await invitesCollection().updateOne({ _id: odd.id }, { $set: { usedAt: new Date(), usedByUserId: oddUser!._id } });
 
-    const response = await send("GET", "/invites", { cookies: adminCookies });
+    const response = await send("GET", "/api/invites", { cookies: adminCookies });
     expect(response.statusCode).toBe(200);
     const { invites } = listInvitesResponseSchema.parse(response.json());
     const byId = new Map(invites.map((invite) => [invite.id, invite]));
@@ -213,7 +213,7 @@ describe("GET /invites", () => {
     );
 
     const { invites } = listInvitesResponseSchema.parse(
-      (await send("GET", "/invites", { cookies: adminCookies })).json(),
+      (await send("GET", "/api/invites", { cookies: adminCookies })).json(),
     );
     expect(invites).toHaveLength(LIST_INVITES_LIMIT);
     expect(invites[0]!.createdAt).toBe(new Date(base + LIST_INVITES_LIMIT + 4).toISOString());
@@ -221,27 +221,27 @@ describe("GET /invites", () => {
   });
 });
 
-describe("DELETE /invites/:id", () => {
+describe("DELETE /api/invites/:id", () => {
   it("revokes an unused invite, and stays 204 when repeated", async () => {
     const { id, token } = await createInvite(adminId);
 
-    const response = await send("DELETE", `/invites/${id.toHexString()}`, { cookies: adminCookies });
+    const response = await send("DELETE", `/api/invites/${id.toHexString()}`, { cookies: adminCookies });
     expect(response.statusCode).toBe(204);
     expect(await getInviteStatus(token)).toEqual({ valid: false, reason: "revoked" });
     const { revokedAt } = (await invitesCollection().findOne({ _id: id }))!;
 
-    const again = await send("DELETE", `/invites/${id.toHexString()}`, { cookies: adminCookies });
+    const again = await send("DELETE", `/api/invites/${id.toHexString()}`, { cookies: adminCookies });
     expect(again.statusCode).toBe(204);
     expect((await invitesCollection().findOne({ _id: id }))!.revokedAt).toEqual(revokedAt);
   });
 
   it("refuses to revoke a used invite with 409", async () => {
     const { id, token } = await createInvite(adminId);
-    await send("POST", "/auth/signup", {
+    await send("POST", "/api/auth/signup", {
       payload: { inviteToken: token, email: "friend@example.com", displayName: "Friend", password: TEST_PASSWORD },
     });
 
-    const response = await send("DELETE", `/invites/${id.toHexString()}`, { cookies: adminCookies });
+    const response = await send("DELETE", `/api/invites/${id.toHexString()}`, { cookies: adminCookies });
     expect(response.statusCode).toBe(409);
     expect(await getInviteStatus(token)).toEqual({ valid: false, reason: "used" });
   });
@@ -250,15 +250,15 @@ describe("DELETE /invites/:id", () => {
     const otherAdminId = await insertTestUser({ email: "other-admin@example.com", role: "admin" });
     const { id, token } = await createInvite(otherAdminId);
 
-    expect((await send("DELETE", `/invites/${new ObjectId().toHexString()}`, { cookies: adminCookies })).statusCode).toBe(
+    expect((await send("DELETE", `/api/invites/${new ObjectId().toHexString()}`, { cookies: adminCookies })).statusCode).toBe(
       404,
     );
-    expect((await send("DELETE", `/invites/${id.toHexString()}`, { cookies: adminCookies })).statusCode).toBe(404);
+    expect((await send("DELETE", `/api/invites/${id.toHexString()}`, { cookies: adminCookies })).statusCode).toBe(404);
     expect(await getInviteStatus(token)).toEqual({ valid: true });
   });
 
   it("is 400 for a malformed id", async () => {
-    expect((await send("DELETE", "/invites/not-an-id", { cookies: adminCookies })).statusCode).toBe(400);
+    expect((await send("DELETE", "/api/invites/not-an-id", { cookies: adminCookies })).statusCode).toBe(400);
   });
 });
 
@@ -266,9 +266,9 @@ describe("invite routes are admin-only", () => {
   async function allThree(cookies: Record<string, string>) {
     const { id, token } = await createInvite(adminId);
     const responses = [
-      await send("POST", "/invites", { cookies }),
-      await send("GET", "/invites", { cookies }),
-      await send("DELETE", `/invites/${id.toHexString()}`, { cookies }),
+      await send("POST", "/api/invites", { cookies }),
+      await send("GET", "/api/invites", { cookies }),
+      await send("DELETE", `/api/invites/${id.toHexString()}`, { cookies }),
     ];
     // Nothing changed: no invite created, the existing one still valid.
     expect(await invitesCollection().countDocuments()).toBe(1);
@@ -287,11 +287,11 @@ describe("invite routes are admin-only", () => {
 
   it("locks out an admin demoted mid-session", async () => {
     await usersCollection().updateOne({ _id: adminId }, { $set: { role: "member" } });
-    expect((await send("GET", "/invites", { cookies: adminCookies })).statusCode).toBe(403);
+    expect((await send("GET", "/api/invites", { cookies: adminCookies })).statusCode).toBe(403);
   });
 });
 
-describe("POST /auth/invite-status", () => {
+describe("POST /api/auth/invite-status", () => {
   it("is valid for a live invite, with no session", async () => {
     const { token } = await createInvite(adminId);
     const response = await inviteStatus(token);
@@ -310,7 +310,7 @@ describe("POST /auth/invite-status", () => {
 
   it("gives a distinct reason for used, expired and revoked invites", async () => {
     const used = await createInvite(adminId);
-    await send("POST", "/auth/signup", {
+    await send("POST", "/api/auth/signup", {
       payload: { inviteToken: used.token, email: "friend@example.com", displayName: "Friend", password: TEST_PASSWORD },
     });
     const expired = await createInvite(adminId, { ttlMs: -1000 });
@@ -347,7 +347,7 @@ describe("POST /auth/invite-status", () => {
 
   it("only reads the token from the body", async () => {
     const { token } = await createInvite(adminId);
-    const response = await send("POST", `/auth/invite-status?token=${token}`, { payload: {} });
+    const response = await send("POST", `/api/auth/invite-status?token=${token}`, { payload: {} });
     expect(response.statusCode).toBe(400);
   });
 
@@ -374,10 +374,10 @@ describe("SIGNUP_ENABLED off", () => {
       const { id, token } = await createInvite(adminId);
 
       const responses = [
-        await send("POST", "/invites", { cookies, instance: disabled }),
-        await send("GET", "/invites", { cookies, instance: disabled }),
-        await send("DELETE", `/invites/${id.toHexString()}`, { cookies, instance: disabled }),
-        await send("POST", "/auth/invite-status", { payload: { token }, instance: disabled }),
+        await send("POST", "/api/invites", { cookies, instance: disabled }),
+        await send("GET", "/api/invites", { cookies, instance: disabled }),
+        await send("DELETE", `/api/invites/${id.toHexString()}`, { cookies, instance: disabled }),
+        await send("POST", "/api/auth/invite-status", { payload: { token }, instance: disabled }),
       ];
       expect(responses.map((response) => response.statusCode)).toEqual([404, 404, 404, 404]);
       expect(await invitesCollection().countDocuments()).toBe(1);
@@ -402,16 +402,16 @@ describe("logging", () => {
       await logged.ready();
       const cookies = await signIn("admin@example.com", logged);
 
-      const created = await send("POST", "/invites", { cookies, instance: logged });
+      const created = await send("POST", "/api/invites", { cookies, instance: logged });
       expect(created.statusCode).toBe(201);
       const token = tokenOf(created.json().url);
-      const status = await send("POST", "/auth/invite-status", { payload: { token }, instance: logged });
+      const status = await send("POST", "/api/auth/invite-status", { payload: { token }, instance: logged });
       expect(status.json()).toEqual({ valid: true });
-      expect((await send("GET", "/invites", { cookies, instance: logged })).statusCode).toBe(200);
+      expect((await send("GET", "/api/invites", { cookies, instance: logged })).statusCode).toBe(200);
 
       const output = lines.join("");
-      expect(output).toContain("/invites"); // the logger really ran
-      expect(output).toContain("/auth/invite-status");
+      expect(output).toContain("/api/invites"); // the logger really ran
+      expect(output).toContain("/api/auth/invite-status");
       expect(output).not.toContain(token);
       expect(output).not.toContain(TEST_PASSWORD);
     } finally {

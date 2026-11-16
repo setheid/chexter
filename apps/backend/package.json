@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter @todo-app/shared build && tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js",
+    "start": "node dist/index.js --serve-frontend",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "lint": "pnpm typecheck",
     "test": "vitest run",
@@ -17,9 +17,10 @@
     "reset-password": "tsx scripts/reset-password.ts"
   },
   "dependencies": {
+    "@fastify/compress": "^9.3.0",
     "@fastify/cookie": "^11.0.2",
-    "@fastify/cors": "^11.1.0",
     "@fastify/rate-limit": "^11.2.2",
+    "@fastify/static": "^10.1.11",
     "@todo-app/shared": "workspace:*",
     "argon2": "^0.45.2",
     "dotenv": "^17.0.1",

@@ -51,7 +51,7 @@ describe("completed due-date todo cleanup", () => {
     const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
     await insertTodo({ title: "Old completed", status: "completed", dueDate: new Date(), completedAt: eightDaysAgo });
 
-    const response = await app.inject({ method: "GET", url: "/todos", cookies });
+    const response = await app.inject({ method: "GET", url: "/api/todos", cookies });
     expect(response.json().todos).toHaveLength(0);
     // GET is exempt from the Origin check, so it must not delete anything.
     expect(await getDb().collection("todos").countDocuments()).toBe(1);
@@ -84,7 +84,7 @@ describe("completed due-date todo cleanup", () => {
     const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
     await insertTodo({ title: "Recently completed", status: "completed", dueDate: new Date(), completedAt: twoDaysAgo });
 
-    const response = await app.inject({ method: "GET", url: "/todos", cookies });
+    const response = await app.inject({ method: "GET", url: "/api/todos", cookies });
     expect(response.json().todos).toHaveLength(1);
   });
 
@@ -92,7 +92,7 @@ describe("completed due-date todo cleanup", () => {
     const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
     await insertTodo({ title: "Completed with no due date", status: "completed", dueDate: null, completedAt: oneYearAgo });
 
-    const response = await app.inject({ method: "GET", url: "/todos", cookies });
+    const response = await app.inject({ method: "GET", url: "/api/todos", cookies });
     expect(response.json().todos).toHaveLength(1);
   });
 });
@@ -120,10 +120,10 @@ describe("todos and a concurrently deleted bucket", () => {
   }
 
   it("does not leave a new todo pointing at a bucket deleted after the ownership check", async () => {
-    const bucket = (await post("/buckets", { name: "Errands", color: "#FF8800" })).json();
+    const bucket = (await post("/api/buckets", { name: "Errands", color: "#FF8800" })).json();
     const spy = deleteBucketBeforeTodoWrite("insertOne", bucket.id);
     try {
-      const response = await post("/todos", { title: "Late", bucketId: bucket.id, dueDate: null });
+      const response = await post("/api/todos", { title: "Late", bucketId: bucket.id, dueDate: null });
       expect(response.statusCode).toBe(404);
     } finally {
       spy.mockRestore();
@@ -132,11 +132,11 @@ describe("todos and a concurrently deleted bucket", () => {
   });
 
   it("does not leave a moved todo pointing at a bucket deleted after the ownership check", async () => {
-    const bucket = (await post("/buckets", { name: "Errands", color: "#FF8800" })).json();
-    const todo = (await post("/todos", { title: "Move me", bucketId: null, dueDate: null })).json();
+    const bucket = (await post("/api/buckets", { name: "Errands", color: "#FF8800" })).json();
+    const todo = (await post("/api/todos", { title: "Move me", bucketId: null, dueDate: null })).json();
     const spy = deleteBucketBeforeTodoWrite("updateOne", bucket.id);
     try {
-      const response = await patch(`/todos/${todo.id}`, { bucketId: bucket.id });
+      const response = await patch(`/api/todos/${todo.id}`, { bucketId: bucket.id });
       expect(response.statusCode).toBe(404);
     } finally {
       spy.mockRestore();
@@ -152,7 +152,7 @@ describe("reorder", () => {
 
     const response = await app.inject({
       method: "POST",
-      url: "/todos/reorder",
+      url: "/api/todos/reorder",
       headers: originHeaders,
       cookies,
       payload: { orderedIds: ["not-an-id", second, first] },
@@ -168,7 +168,7 @@ describe("reorder", () => {
   it("accepts a list of only malformed ids", async () => {
     const response = await app.inject({
       method: "POST",
-      url: "/todos/reorder",
+      url: "/api/todos/reorder",
       headers: originHeaders,
       cookies,
       payload: { orderedIds: ["not-an-id"] },

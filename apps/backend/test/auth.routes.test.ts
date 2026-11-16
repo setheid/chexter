@@ -81,11 +81,11 @@ function signupBody(token: string, overrides: Record<string, string> = {}) {
 }
 
 function signup(token: string, overrides: Record<string, string> = {}, options: PostOptions = {}) {
-  return post("/auth/signup", signupBody(token, overrides), options);
+  return post("/api/auth/signup", signupBody(token, overrides), options);
 }
 
 function login(email: string, password: string, options: PostOptions = {}) {
-  return post("/auth/login", { email, password }, options);
+  return post("/api/auth/login", { email, password }, options);
 }
 
 async function invite(id: ObjectId) {
@@ -98,7 +98,7 @@ async function activeUsers(email: string) {
 
 const INVALID_INVITE = { message: "This invite is no longer valid" };
 
-describe("POST /auth/signup", () => {
+describe("POST /api/auth/signup", () => {
   it("creates an active member, spends the invite, and signs them in", async () => {
     const { token, id } = await createInvite(adminId);
 
@@ -121,7 +121,7 @@ describe("POST /auth/signup", () => {
     expect(await invite(id)).toMatchObject({ usedByUserId: user!._id, reservedBy: user!._id });
     expect(await getInviteStatus(token)).toEqual({ valid: false, reason: "used" });
 
-    const session = await app.inject({ method: "GET", url: "/auth/session", cookies: cookiesOf(response) });
+    const session = await app.inject({ method: "GET", url: "/api/auth/session", cookies: cookiesOf(response) });
     expect(session.json()).toMatchObject({ authenticated: true, user: { id: user!._id.toHexString() } });
   });
 
@@ -176,7 +176,7 @@ describe("POST /auth/signup", () => {
   it("only reads the token from the body", async () => {
     const { token } = await createInvite(adminId);
     const { inviteToken: _omitted, ...body } = signupBody(token);
-    const response = await post(`/auth/signup?inviteToken=${token}`, body);
+    const response = await post(`/api/auth/signup?inviteToken=${token}`, body);
     expect(response.statusCode).toBe(400);
   });
 
@@ -371,7 +371,7 @@ describe("POST /auth/signup", () => {
       const { token } = await createInvite(adminId);
       const response = await disabled.inject({
         method: "POST",
-        url: "/auth/signup",
+        url: "/api/auth/signup",
         headers: originHeaders,
         payload: signupBody(token),
       });
@@ -380,7 +380,7 @@ describe("POST /auth/signup", () => {
       // Login still works with the flag off.
       const loginResponse = await disabled.inject({
         method: "POST",
-        url: "/auth/login",
+        url: "/api/auth/login",
         headers: originHeaders,
         payload: { email: "admin@example.com", password: TEST_PASSWORD },
       });
@@ -404,7 +404,7 @@ describe("POST /auth/signup", () => {
       const success = await createInvite(adminId);
       const rejected = await createInvite(adminId);
       const send = (payload: object) =>
-        logged.inject({ method: "POST", url: "/auth/signup", headers: originHeaders, payload });
+        logged.inject({ method: "POST", url: "/api/auth/signup", headers: originHeaders, payload });
 
       expect((await send(signupBody(success.token))).statusCode).toBe(200);
       // A failure and an invalid body (400) too.
@@ -412,7 +412,7 @@ describe("POST /auth/signup", () => {
       expect((await send(signupBody(rejected.token, { email: "not-an-email" }))).statusCode).toBe(400);
 
       const output = lines.join("");
-      expect(output).toContain("/auth/signup"); // the logger really ran
+      expect(output).toContain("/api/auth/signup"); // the logger really ran
       for (const secret of [success.token, rejected.token, TEST_PASSWORD]) {
         expect(output).not.toContain(secret);
       }
@@ -422,7 +422,7 @@ describe("POST /auth/signup", () => {
   });
 });
 
-describe("POST /auth/login", () => {
+describe("POST /api/auth/login", () => {
   it("signs in an active user with a normalized email", async () => {
     const userId = await insertTestUser({ email: "me@example.com" });
 
@@ -481,7 +481,7 @@ describe("POST /auth/login", () => {
     expect(rotated.todo_app_session).not.toBe(first.todo_app_session);
 
     // The old session is gone.
-    const old = await app.inject({ method: "GET", url: "/auth/session", cookies: first });
+    const old = await app.inject({ method: "GET", url: "/api/auth/session", cookies: first });
     expect(old.json()).toMatchObject({ authenticated: false });
     expect(await sessionsCollection().countDocuments()).toBe(1);
   });
@@ -501,7 +501,7 @@ describe("POST /auth/login", () => {
     expect(cookie.value.startsWith(`${session!.token}.`)).toBe(true);
     const tampered = await app.inject({
       method: "GET",
-      url: "/auth/session",
+      url: "/api/auth/session",
       cookies: { todo_app_session: `${session!.token}.forged` },
     });
     expect(tampered.json()).toMatchObject({ authenticated: false });
@@ -670,12 +670,12 @@ describe("loginThrottleKey", () => {
   });
 });
 
-describe("GET /auth/session", () => {
+describe("GET /api/auth/session", () => {
   it("returns the signed-in user", async () => {
     const userId = await insertTestUser({ email: "me@example.com", displayName: "Me" });
     const cookies = cookiesOf(await login("me@example.com", TEST_PASSWORD));
 
-    const response = await app.inject({ method: "GET", url: "/auth/session", cookies });
+    const response = await app.inject({ method: "GET", url: "/api/auth/session", cookies });
     expect(response.json()).toMatchObject({
       authenticated: true,
       user: { id: userId.toHexString(), email: "me@example.com", displayName: "Me", role: "member" },
@@ -684,17 +684,17 @@ describe("GET /auth/session", () => {
   });
 
   it("is unauthenticated without a cookie", async () => {
-    const response = await app.inject({ method: "GET", url: "/auth/session" });
+    const response = await app.inject({ method: "GET", url: "/api/auth/session" });
     expect(response.json()).toEqual({ authenticated: false, user: null, expiresAt: null });
   });
 
   it("logout ends the session", async () => {
     await insertTestUser({ email: "me@example.com" });
     const cookies = cookiesOf(await login("me@example.com", TEST_PASSWORD));
-    const logout = await post("/auth/logout", {}, { cookies });
+    const logout = await post("/api/auth/logout", {}, { cookies });
     expect(logout.statusCode).toBe(200);
     expect(logout.json()).toEqual({ authenticated: false, user: null, expiresAt: null });
-    const after = await app.inject({ method: "GET", url: "/auth/session", cookies });
+    const after = await app.inject({ method: "GET", url: "/api/auth/session", cookies });
     expect(after.json()).toMatchObject({ authenticated: false });
   });
 });
@@ -702,13 +702,13 @@ describe("GET /auth/session", () => {
 describe("requireSession", () => {
   it("lets an active user's session through", async () => {
     const { cookies } = await createUserSession(app);
-    expect((await app.inject({ method: "GET", url: "/todos", cookies })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/api/todos", cookies })).statusCode).toBe(200);
   });
 
   it("locks a deleted user out immediately", async () => {
     const { userId, cookies } = await createUserSession(app);
     await usersCollection().deleteOne({ _id: userId });
-    expect((await app.inject({ method: "GET", url: "/todos", cookies })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/todos", cookies })).statusCode).toBe(401);
     expect(await sessionsCollection().countDocuments({ userId })).toBe(0);
   });
 
@@ -718,21 +718,21 @@ describe("requireSession", () => {
       { _id: userId },
       { $set: { status: "pending", inviteId: new ObjectId(), pendingSince: new Date() } },
     );
-    expect((await app.inject({ method: "GET", url: "/todos", cookies })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/todos", cookies })).statusCode).toBe(401);
   });
 
   it("rejects requests with no session", async () => {
-    expect((await app.inject({ method: "GET", url: "/todos" })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/todos" })).statusCode).toBe(401);
   });
 });
 
 describe("test helper createUserSession", () => {
-  it("signs in distinct users through /auth/login, with the requested role", async () => {
+  it("signs in distinct users through /api/auth/login, with the requested role", async () => {
     const admin = await createUserSession(app, { role: "admin" });
     const member = await createUserSession(app);
 
     const sessionOf = async (cookies: Record<string, string>) =>
-      (await app.inject({ method: "GET", url: "/auth/session", cookies })).json();
+      (await app.inject({ method: "GET", url: "/api/auth/session", cookies })).json();
     expect(await sessionOf(admin.cookies)).toMatchObject({ user: { id: admin.userId.toHexString(), role: "admin" } });
     expect(await sessionOf(member.cookies)).toMatchObject({ user: { id: member.userId.toHexString(), role: "member" } });
     expect(admin.email).not.toBe(member.email);
@@ -780,7 +780,7 @@ describe("requireAdmin", () => {
 
 describe("Origin check", () => {
   it("rejects a state-changing request from another origin", async () => {
-    const response = await post("/auth/login", { email: "admin@example.com", password: TEST_PASSWORD }, {
+    const response = await post("/api/auth/login", { email: "admin@example.com", password: TEST_PASSWORD }, {
       headers: { origin: "https://evil.example.com" },
     });
     expect(response.statusCode).toBe(403);
@@ -790,7 +790,7 @@ describe("Origin check", () => {
   it("rejects a state-changing request with no Origin header", async () => {
     const response = await app.inject({
       method: "POST",
-      url: "/auth/login",
+      url: "/api/auth/login",
       payload: { email: "admin@example.com", password: TEST_PASSWORD },
     });
     expect(response.statusCode).toBe(403);
@@ -800,7 +800,7 @@ describe("Origin check", () => {
     const cookies = cookiesOf(await login("admin@example.com", TEST_PASSWORD));
     const response = await app.inject({
       method: "POST",
-      url: "/todos",
+      url: "/api/todos",
       cookies,
       headers: { origin: `${TEST_ORIGIN}.evil.example` },
       payload: { title: "Injected" },
@@ -809,7 +809,7 @@ describe("Origin check", () => {
   });
 
   it("accepts the frontend origin", async () => {
-    const response = await post("/auth/login", { email: "admin@example.com", password: TEST_PASSWORD });
+    const response = await post("/api/auth/login", { email: "admin@example.com", password: TEST_PASSWORD });
     expect(response.statusCode).toBe(200);
   });
 

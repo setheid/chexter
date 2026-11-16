@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { MongoServerSelectionError } from "mongodb";
 
 import { env } from "./config/env";
@@ -8,6 +10,13 @@ import { warmPasswordHasher } from "./lib/passwords";
 import { startReconcileSweep } from "./modules/invites/service";
 import { startTodoPurgeSweep } from "./modules/todos/service";
 import { buildApp } from "./app";
+
+// apps/frontend/dist, from this file in either src/ or dist/.
+const FRONTEND_DIST = path.resolve(__dirname, "../../frontend/dist");
+// Passed by the `start` script and Railway's start command. A flag on the
+// command, not an environment variable, so a deploy with a variable missing
+// still serves the app.
+const SERVE_FRONTEND = process.argv.includes("--serve-frontend");
 
 let app: ReturnType<typeof buildApp> | undefined;
 let stopSweep: (() => Promise<void>) | undefined;
@@ -54,7 +63,9 @@ async function main() {
   // A signal arrived during startup and cleanup is already running.
   if (shuttingDown) return;
 
-  app = buildApp();
+  // Deployed, this process serves the built frontend too. In development
+  // Vite serves it and proxies /api here.
+  app = buildApp({ frontendDist: SERVE_FRONTEND ? FRONTEND_DIST : undefined });
 
   // Repair signups a previous process died in the middle of, then keep
   // sweeping for ones that die while this process runs. Runs in the

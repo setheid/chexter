@@ -28,11 +28,12 @@ deferred items from the [enhancement plan](enhancement-plan.md) (recurrence, e2e
   "pasta → always gluten-free" coexists with regular cereal in the same cart, because one household member is GF
   but others aren't. Quality preferences ("prefers organic") apply the same way, at ingredient → product
   resolution time.
-- **Hosting: Vercel (frontend) + Railway (backend).** The user already runs another project on them and will shut
-  that one down and move here. Railway runs a persistent Node process, which suits the in-process jobs loop (no
-  serverless time limits). **Domain: a custom domain the user owns, with the app and API on two subdomains of it** (same-site, so
-  the session cookie works; the Vercel-proxy option was not chosen). The consequences for cookies, CORS, OAuth
-  redirects and Mongo are in [Deployment topology](#deployment-topology).
+- **Hosting: Railway only, as one service.** The backend process serves the API under `/api` and the built
+  frontend on every other path (decided 2026-11-16; an earlier plan put the frontend on Vercel). The user already
+  runs another project on Railway and will shut that one down and move here. Railway runs a persistent Node
+  process, which suits the in-process jobs loop (no serverless time limits). **Domain: one subdomain of a custom
+  domain the user owns.** The consequences for cookies, OAuth redirects and Mongo are in
+  [Deployment topology](#deployment-topology).
 - **Purchase history is tracked in the app.** Kroger's public API exposes no order history (see the
   [deep dive](kroger-api-deep-dive.md)), so the app keeps its own ledger, fed by cart-run sends, completed grocery
   tasks, and manual entries.
@@ -422,7 +423,7 @@ is waiting in the Kroger app.
   net, and client-supplied references go through `userOwns` in `db/collections.ts`).
 - **Ops:** structured logging with request IDs, health checks (`/health` already exists; point Railway's health
   check at it), error alerting, Mongo backups, and a documented deploy for the
-  [Vercel + Railway topology](#deployment-topology).
+  [Railway topology](#deployment-topology).
 - **Coverage pass:** coverage reporting in CI with ratchets; the live-smoke script for real Kroger/Anthropic kept
   opt-in and out of CI.
 - **Polish sweep:** empty states, skeleton loaders, error toasts with retry, 404/expired-invite pages, app icons,
@@ -507,57 +508,57 @@ today).
 
 ### Deployment topology
 
-**Frontend on Vercel** (static Vite build; `VITE_API_URL` is baked in at build time, so set it in Vercel's env). Set
-the Vercel project's Root Directory to `apps/frontend` so it picks up `apps/frontend/vercel.json`, whose SPA fallback
-rewrites client-side paths such as `/signup` to `index.html`; without it, invite links 404 on Vercel. Real files
-(the built assets) are still served first.
-**Backend on Railway** (the Fastify process, with `PORT` provided by Railway; production env vars set in Railway,
-never committed). **Mongo** on Railway's MongoDB service, in the same Railway project as the backend (decided 2026-11-16). The backend reaches it over Railway's private network; its public TCP proxy is only for running the admin scripts from a laptop.
+**One Railway service for the app** (decided 2026-11-16). The Fastify process serves the API under `/api` and the
+static Vite build from `apps/frontend/dist` on every other path, answering client-side paths such as `/signup` with
+`index.html` so invite links load. `PORT` is provided by Railway; production env vars are set in Railway, never
+committed. **Mongo** on Railway's MongoDB service, in the same Railway project (decided 2026-11-16). The backend
+reaches it over Railway's private network; its public TCP proxy is only for running the admin scripts from a laptop.
 
-**Cookie and CORS decision: custom domain (option A).** Today the session cookie is
-`SameSite=Lax`, `httpOnly`, `secure` in production, and the frontend calls the API with `credentials: "include"`.
-On the default hosts (`*.vercel.app` and `*.up.railway.app`) those are different sites, so browsers drop the cookie
-on cross-site requests and login appears to succeed but every later request is 401. Safari and iOS PWAs are the
-strictest. Two ways to fix it:
+**Why one origin.** The session cookie is `SameSite=Lax`, `httpOnly`, `secure` in production. An earlier plan put
+the frontend on Vercel and the API on Railway. On those platforms' default hosts that is two different sites, so
+browsers drop the cookie and every request after login is 401; making it work needed two subdomains of one domain,
+a CORS allowlist, and an API URL baked into the frontend build that had to match the backend's settings. Serving
+both from one process removes all of that: the cookie is first-party, there is no CORS, the frontend calls `/api`
+on its own origin, and the frontend and backend (which share `packages/shared` contracts) always deploy as the same
+commit. What it gives up is a CDN for the static files, which does not matter at this scale. The cost is that a
+frontend-only change redeploys the backend; the health check keeps the old instance serving until the new one is up.
 
-| Option | How | Pros | Cons |
-|---|---|---|---|
-| **A. Same site via custom domain (chosen)** | `app.example.com` → Vercel, `api.example.com` → Railway (both support custom domains). Same registrable domain, so `SameSite=Lax` cookies flow; CORS allows the app origin. | No proxy hop, no Vercel proxy limits, works for long-running API calls, stable PWA identity and Kroger redirect URI. | Needs a domain. |
-| **B. Proxy through Vercel (not chosen)** | `vercel.json` rewrites `/api/:path*` to the Railway URL; the browser only ever talks to the Vercel origin. | No domain needed; cookies are first-party; no CORS. | Extra hop; the Vercel proxy has request and duration limits (keep API calls short, which Phase 6 should do anyway via async generation); the PWA and Kroger redirect are tied to the `vercel.app` hostname, and changing it later breaks installed PWAs. |
-
-Setup for option A (hostnames: app `app.example.com`, API `api.example.com`):
-- **DNS:** add each subdomain as a custom domain in its platform (Vercel for the app, Railway for the API) and create
-  the CNAME records they ask for. Both platforms issue the HTTPS certificates. `.dev` domains are HTTPS-only by
-  browser rule, which is what we want anyway.
+Setup (hostname: `app.example.com`):
+- **DNS:** add the subdomain as a custom domain on the Railway service and create the CNAME record it asks for.
+  Railway issues the HTTPS certificate. `.dev` domains are HTTPS-only by browser rule, which is what we want anyway.
+  The default `*.up.railway.app` host also works, but a domain you own keeps invite links, the installed PWA and
+  the Kroger redirect URI stable.
 - **Host-only cookies.** Do **not** set a `Domain` attribute on the session cookie (the current code sets none). A
   `Domain=.example.com` cookie would also be sent to every other project on your subdomains, including the app
-  you're shutting down; a host-only cookie stays on the API host.
+  you're shutting down; a host-only cookie stays on this app's host.
 - **Sibling subdomains are same-site, so `SameSite=Lax` does not stop them.** Another app on `*.example.com` (or a
   compromised or forgotten one) could send credentialed requests to the API that browsers treat as same-site. Keep
-  the CORS allowlist to exactly `FRONTEND_ORIGIN`, and add an **Origin check** on every non-GET request (reject
-  unless `Origin` equals `FRONTEND_ORIGIN`; Phase 1, T5). Also avoid hosting untrusted user content on any
-  subdomain of the same domain.
-- **Environment variables:** `FRONTEND_ORIGIN` on Railway is the app subdomain and `VITE_API_URL` on Vercel is the
-  API subdomain. Invite links use `FRONTEND_ORIGIN`. The full list of deploy settings, with build and start commands,
-  is the README's Deployment section; keep it there rather than repeating it here.
+  the **Origin check** on every non-GET request (reject unless `Origin` equals `FRONTEND_ORIGIN`; Phase 1, T5), and
+  never add CORS headers. Also avoid hosting untrusted user content on any subdomain of the same domain.
+- **Environment variables:** `FRONTEND_ORIGIN` is the address the app is opened on; the Origin check and invite
+  links use it. The frontend has no build-time settings. The full list of deploy settings, with build and start
+  commands, is the README's Deployment section; keep it there rather than repeating it here.
+- **New client-side routes need no server work**, as long as they stay out of `/api` and don't end in a file
+  extension (a path like `/sw.js` that matches no built file is a 404, not the app shell).
 
-Either way:
-- **Trusted proxy hops.** Both platforms put a proxy in front of the backend. Fastify's `trustProxy` takes its value
+Also:
+- **Trusted proxy hops.** Railway puts a proxy in front of the backend. Fastify's `trustProxy` takes its value
   from `TRUST_PROXY_HOPS`, the number of proxies to trust: `1` behind Railway. At `0` every request looks like it
   came from the proxy's IP, so the per-IP rate limits (Phase 1, T5) throttle all users together. Never use
   `trustProxy: true` or a count above the real number of proxies: clients could then forge `X-Forwarded-For` and
   get around those limits.
-- **Kroger production redirect URI.** Register a second redirect URI for the deployed app's HTTPS callback (option A:
-  `https://api.example.com/kroger/callback`). The local
-  `http://localhost:3001/kroger/callback` can stay for development. Set `KROGER_REDIRECT_URI` per environment.
+- **Kroger redirect URIs.** The server's callback route will live under `/api` like every other route. Register
+  the deployed app's HTTPS callback (`https://app.example.com/api/kroger/callback`) and, for development,
+  `http://localhost:3001/api/kroger/callback`. The already-registered `http://localhost:3001/kroger/callback` is
+  the one the `kroger:*` probe scripts use; keep it while they exist. Set `KROGER_REDIRECT_URI` per environment.
 - **Single instance first.** One Railway replica; the lease-based jobs locking already makes more safe later. Restarts
   and deploys must be harmless: signup recovery (Phase 1) and the projection repair sweep (4b) exist for this.
 - **Backups.** Railway doesn't back up the database for you by default. Use Railway's volume backups if the plan
   includes them, or a scheduled `mongodump` to object storage. Verify the current options on the
   platform before relying on either. The purchase ledger and preferences are the data you can't recreate.
-- **Environments.** Keep a separate Railway/Vercel environment (or at least a separate database) for testing; never
+- **Environments.** Keep a separate Railway environment (or at least a separate database) for testing; never
   point CI or local development at the production database.
-- **Moving off the other project.** Shut it down only after this one's custom domain or proxy is verified end to
+- **Moving off the other project.** Shut it down only after this one's custom domain is verified end to
   end, and keep that project's data export, since both can't share a Railway Mongo service cleanly.
 
 ### CI pipeline (GitHub Actions)
