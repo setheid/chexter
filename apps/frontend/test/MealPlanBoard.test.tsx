@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -81,6 +81,29 @@ describe("MealPlanBoard slot picker", () => {
     await user.click(screen.getByRole("button", { name: "Close" }));
 
     expect(onAddEntry).not.toHaveBeenCalled();
+  });
+
+  it("leaves a picker opened while an earlier add was in flight open", async () => {
+    const user = userEvent.setup();
+    let finishAdd = () => {};
+    const onAddEntry = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishAdd = resolve;
+        }),
+    );
+    renderBoard({ onAddEntry });
+
+    await user.click(screen.getByRole("button", { name: "Add a meal to Monday Breakfast" }));
+    await user.click(screen.getByRole("button", { name: /Soup/ }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Add a meal to Tuesday Lunch" }));
+    await act(async () => {
+      finishAdd();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("dialog", { name: "Add to Tue · Lunch" })).toHaveAttribute("open");
   });
 });
 

@@ -41,12 +41,19 @@ export function Sidebar({
   const [newBucketColor, setNewBucketColor] = useState<string>(DEFAULT_BUCKET_COLOR);
   const [isSavingBucket, setIsSavingBucket] = useState(false);
   const bucketNameInputRef = useRef<HTMLInputElement>(null);
+  const newBucketButtonRef = useRef<HTMLButtonElement>(null);
+  const refocusNewBucketButton = useRef(false);
 
-  // The form opens on a button press and replaces that button, so focus moves
-  // into the name field rather than being lost.
+  // The form and the "+ New bucket" button replace each other, so focus
+  // follows: into the name field on open, and back to the button on Cancel or
+  // Esc. Not after a save, which opens the new bucket and so moves focus to
+  // its page title (App's useFocusOnChange).
   useEffect(() => {
     if (isCreatingBucket) {
       bucketNameInputRef.current?.focus();
+    } else if (refocusNewBucketButton.current) {
+      refocusNewBucketButton.current = false;
+      newBucketButtonRef.current?.focus();
     }
   }, [isCreatingBucket]);
 
@@ -54,6 +61,11 @@ export function Sidebar({
     setIsCreatingBucket(false);
     setNewBucketName("");
     setNewBucketColor(DEFAULT_BUCKET_COLOR);
+  }
+
+  function cancelBucketForm() {
+    refocusNewBucketButton.current = true;
+    closeBucketForm();
   }
 
   async function handleCreateBucket() {
@@ -131,7 +143,7 @@ export function Sidebar({
               if (event.key === "Enter") {
                 void handleCreateBucket();
               } else if (event.key === "Escape") {
-                closeBucketForm();
+                cancelBucketForm();
               }
             }}
           />
@@ -149,7 +161,7 @@ export function Sidebar({
             ))}
           </div>
           <div className="bucket-create-actions">
-            <button type="button" className="ghost-button" onClick={closeBucketForm}>
+            <button type="button" className="ghost-button" onClick={cancelBucketForm}>
               Cancel
             </button>
             <button
@@ -164,6 +176,7 @@ export function Sidebar({
         </div>
       ) : (
         <button
+          ref={newBucketButtonRef}
           type="button"
           className="dashed-add-line sidebar-new-bucket-button"
           onClick={() => setIsCreatingBucket(true)}

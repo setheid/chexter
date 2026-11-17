@@ -296,32 +296,59 @@ textarea {
   margin: 18px 24px 10px;
 }
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  padding: 24px;
-  background: rgba(26, 20, 16, 0.38);
+/*
+ * Dialog.tsx. The <dialog> itself has no padding (.dialog-body has it), so a
+ * click whose target is the <dialog> is on the backdrop. Pinned near the top
+ * and scrolling inside itself, so a tall form doesn't center off-screen.
+ */
+.dialog {
+  --dialog-gap: 24px;
+  width: min(var(--dialog-width, 720px), calc(100% - 2 * var(--dialog-gap)));
+  max-width: none;
+  max-height: calc(100% - 2 * var(--dialog-gap));
+  margin: var(--dialog-gap) auto auto;
+  padding: 0;
+  color: var(--ink);
+  box-shadow: 10px 10px 0 var(--line);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-.composer-modal {
-  width: min(720px, 100%);
-  padding: 22px;
-  box-shadow: 10px 10px 0 var(--line);
-  margin: 0 0 40px;
+.dialog::backdrop {
+  background: rgba(26, 20, 16, 0.38);
 }
 
-.composer-modal-header {
+/* The page behind a modal doesn't scroll. */
+html:has(.dialog[open]) {
+  overflow: hidden;
+}
+
+.dialog-body {
+  padding: 22px;
+}
+
+.dialog-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 16px;
+}
+
+.dialog-title {
+  margin: 0;
+}
+
+.dialog-description {
+  margin: 3px 0 0;
+}
+
+.dialog-title .swatch-dot {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 10px;
+  vertical-align: 0.05em;
 }
 
 .modal-close-button {
@@ -1387,11 +1414,11 @@ code {
     margin-right: 0;
   }
 
-  .modal-backdrop {
-    padding: 14px;
+  .dialog {
+    --dialog-gap: 14px;
   }
 
-  .composer-modal {
+  .dialog-body {
     padding: 18px;
   }
 

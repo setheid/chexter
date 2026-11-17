@@ -74,6 +74,17 @@ export class Api {
   }
 }
 
+/**
+ * The key that moves focus to the next control, every control included.
+ * WebKit's Tab, like Safari's by default, skips buttons and links and stops
+ * only on text fields; Option+Tab stops on everything. Pass `shift` for the
+ * previous control.
+ */
+export function tabKey(page: Page, { shift = false } = {}): string {
+  const tab = shift ? "Shift+Tab" : "Tab";
+  return page.context().browser()?.browserType().name() === "webkit" ? `Alt+${tab}` : tab;
+}
+
 /** The token from an invite URL's `#invite=` fragment. */
 export function inviteTokenFrom(url: string): string {
   const token = new URLSearchParams(new URL(url).hash.slice(1)).get("invite");

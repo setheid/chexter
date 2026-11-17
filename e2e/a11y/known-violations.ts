@@ -25,10 +25,6 @@ export type KnownViolation = {
   task: "T5" | "T6" | "T7" | "T8";
 };
 
-export const KNOWN_VIOLATIONS: readonly KnownViolation[] = [
-  // Portaled to <body>, outside every landmark. A <dialog> counts as a region,
-  // so the shared Dialog clears these.
-  { rule: "region", state: "recipe viewer", within: ".composer-modal", task: "T5" },
-  { rule: "region", state: "recipe editor", within: ".composer-modal", task: "T5" },
-  { rule: "region", state: "meal picker", within: ".composer-modal", task: "T5" },
-];
+// Empty since T5: the portaled modals' `region` entries were the last. T9
+// deletes this file and its lookup in scan.ts.
+export const KNOWN_VIOLATIONS: readonly KnownViolation[] = [];

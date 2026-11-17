@@ -1,7 +1,7 @@
 # Phase 2 Task Breakdown — Accessibility (WCAG 2.2 AA) + e2e harness
 
 **Status:** in progress. Written 2026-11-16 and reorganized the same day into nine tasks in five batches, one PR per
-task. Batch 1 (T1, T2) merged 2026-11-16; T3 merged 2026-11-17; T4 in review 2026-11-17.
+task. Batch 1 (T1, T2) merged 2026-11-16; T3 and T4 merged 2026-11-17; T5 in review 2026-11-17.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 2). Phase 1 is deployed and in use. Written so it can be picked up
 with no prior conversation context.
 
@@ -146,7 +146,8 @@ stopgaps T2 left for later tasks:
 
 - **T5:** the four modal backdrops are `role="presentation"` and close through `closeOnBackdropClick`
   (`apps/frontend/src/lib/backdrop.ts`), which only reacts to clicks on the backdrop itself. Delete the helper when
-  every modal is `Dialog`.
+  every modal is `Dialog`. **Done in T5**: the helper and its test are gone, and `Dialog` keeps the same rule (a
+  click must start and end on the backdrop).
 - **T6:** `eslint.config.mjs` lets `<article>` carry `onDragStart`/`onDragOver`/`onDrop` (the rule's own per-element
   option, not a disable), because the Priorities card is a mouse drag-and-drop target. That stays after T6, since
   drag stays as a mouse shortcut, but the comment there names the Move up/down buttons as the accessible path, so
@@ -168,9 +169,21 @@ not by axe. What axe found:
 - `landmark-one-main` and `region` on the sign-in page, all six signup screens and "already signed in": they render
   outside the app shell, with no `<main>`. **T4.**
 - `region` on the recipe viewer, recipe editor and meal picker: portaled to `<body>`, outside every landmark. Axe
-  counts a `<dialog>` as a region, so the shared `Dialog` clears these. **T5.** (The composer renders inside `<main>`,
+  counts a `<dialog>` as a region, so the shared `Dialog` clears these. **Fixed in T5**; the known-violations list
+  is empty from then on. (The composer renders inside `<main>`,
   so it has no entry.)
 - Nothing for T6, T7 or T8. Their checks are their own unit and e2e specs.
+
+**From the dialog work (T5, 2026-11-17).**
+
+- **T6:** WebKit's Tab, like Safari's by default, stops only on text fields and skips buttons and links. Option+Tab
+  stops on everything. `e2e/fixtures.ts` exports `tabKey(page, { shift })`, which returns `Alt+Tab` on WebKit. The
+  reorder spec's "Tab and Enter only" must use it, or `mobile-webkit` never reaches the Move buttons.
+- **T7:** on phones the recipe editor's ingredient row (four inputs, Bulk, remove) is wider than the dialog and
+  scrolls sideways inside it. Before T5 it spilled past the card's edge. T7 rebuilds those rows with labels, so it
+  should also let them wrap.
+- Deleting a recipe from its viewer returns focus to its card, which the delete removed, so focus drops to `<body>`.
+  Not owned by any task. Leave it unless a later check flags it.
 
 ## How the work is batched
 
@@ -375,24 +388,31 @@ the three modal `region` entries T5 owns (see "How the work is batched" for whic
 ### T5 — One `Dialog` component; migrate the four modals
 Runs alongside T6. Closes the modal findings.
 - `components/Dialog.tsx`: renders a native `<dialog>` via `createPortal` into `document.body`; props `open`,
-  `onClose`, `title` (rendered as the dialog's heading and wired with `aria-labelledby`), `width`. A `useEffect`
-  calls `showModal()` on open and `close()` on close; `onCancel` (Esc) and a click whose target is the `<dialog>`
-  element itself (the backdrop) call `onClose`. Initial focus: the first `[autofocus]` descendant if the caller
-  marks one (the composer's title input), else the heading (`tabIndex={-1}`). Focus return to the opener and the
-  trap come from `showModal()`; do not hand-roll either. Style `dialog::backdrop` with the current
-  `.modal-backdrop` color and move `.composer-modal` styles onto the dialog.
+  `onClose`, `title` (rendered as the dialog's `<h2>` and wired with `aria-labelledby`), `width`, plus `eyebrow`
+  and `description` (wired with `aria-describedby`) for the composer's "New to-do" label and the viewer's and
+  picker's subtitles. It renders the Close button itself. A `useEffect` calls `showModal()` on open and `close()`
+  on close; the native `close` event (Esc) and a click that starts and ends on the `<dialog>` element itself (the
+  backdrop) call `onClose`. The backdrop listeners are native, not JSX props, since jsx-a11y would ask for a key
+  handler on a non-interactive element and Esc already is one. Callers keep it mounted and drive `open`, since
+  unmounting an open dialog skips the browser's focus return. Initial focus: the first `[data-autofocus]` descendant
+  (React doesn't render the `autofocus` attribute, and jsx-a11y forbids `autoFocus`), else the heading
+  (`tabIndex={-1}`). Focus return to the opener and the trap come from `showModal()`; do not hand-roll either.
+  `dialog::backdrop` has the old `.modal-backdrop` color and the `.composer-modal` styles are on `.dialog`.
 - Migrate `TodoComposer` (drop its window keydown listener and `requestAnimationFrame` focus), `RecipeLibrary`'s
   viewer and editor, and `MealPlanBoard`'s picker. The editor form's `onSubmit` must still work with Enter. Change
-  only the modal wrapper in each; the fields inside are T7's.
-- Sidebar bucket form: on Cancel/Save, return focus to the "+ New bucket" button (keep a `ref`, focus it in the
-  close handler after state settles).
+  only the modal wrapper in each; the fields inside are T7's. (The recipe editor has no `<form>`; its Create/Save
+  button is a plain button, so Enter on it saves. Whether Enter in a field should save is T7's call.)
+- Sidebar bucket form: on Cancel and Esc, return focus to the "+ New bucket" button (keep a `ref`, focus it in the
+  close handler after state settles). Not on Save: saving opens the new bucket, and T4's `useFocusOnChange` moves
+  focus to its page title.
 - The installed jsdom (29.1) does not implement `showModal`/`close`; add a minimal stub in
   `apps/frontend/test/setup.ts` that toggles the `open` attribute and dispatches `cancel` on Escape, so unit tests
   exercise the component's wiring while the real trap and focus return are covered end to end.
 **Done when:** unit tests: the dialog has `role="dialog"`, takes its name from its title, closes on Esc and on a
 backdrop click, not on an inner click; new `e2e/a11y/dialogs.spec.ts`: open each dialog with the keyboard, Tab from
 the last control wraps to the first, Shift+Tab wraps back, Esc closes and focus is back on the opener, on both
-projects; the dialog-related entries (`region` on the recipe viewer, recipe editor and meal picker, and any
+projects (at the wrap a browser may first pass focus once to its own UI, where nothing in the page has focus; that
+is native modal behavior, and the spec allows it but no stop on the page behind); the dialog-related entries (`region` on the recipe viewer, recipe editor and meal picker, and any
 `aria-dialog-name` or `scrollable-region-focusable`) are gone from the known-violations list.
 
 ### T6 — Keyboard and touch path for Priorities reordering, and the announcer

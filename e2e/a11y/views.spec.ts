@@ -163,21 +163,21 @@ test("member: empty priorities and meal planning", async ({ freshMember: { page 
   await checkState(page, "meal planning: recipes");
 
   await page.getByRole("button", { name: SEEDED_RECIPE }).click();
-  await expect(page.getByRole("heading", { level: 3, name: SEEDED_RECIPE })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: SEEDED_RECIPE })).toBeVisible();
   await checkState(page, "recipe viewer");
-  await page.locator(".modal-close-button").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
 
   await page.getByRole("button", { name: "+ New recipe" }).click();
-  await expect(page.getByRole("heading", { name: "New recipe" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "New recipe" })).toBeVisible();
   await checkState(page, "recipe editor");
-  await page.locator(".modal-close-button").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
 
   await page.getByRole("button", { name: "Weekly Plan" }).click();
   await expect(page.getByRole("heading", { name: "Weekly plan" })).toBeVisible();
   await checkState(page, "meal planning: weekly plan");
 
   await page.locator(".add-slot-button").first().click();
-  const picker = page.locator(".composer-modal");
+  const picker = page.getByRole("dialog");
   await expect(picker.getByText("Pick a recipe for this slot.")).toBeVisible();
   await checkState(page, "meal picker");
   await picker.getByRole("button", { name: SEEDED_RECIPE }).click();

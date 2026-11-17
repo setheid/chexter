@@ -54,7 +54,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   for (const title of [firstTask, secondTask]) {
     await test.step(`create "${title}" from the composer and prioritize it`, async () => {
       await page.getByRole("button", { name: "+ New to-do" }).click();
-      const composer = page.locator(".composer-modal");
+      const composer = page.getByRole("dialog");
       await composer.getByLabel("Task").fill(title);
       // The only select in the composer. Its wrapping <label> folds the selected option into its name until T7.
       await composer.getByRole("combobox").selectOption({ label: bucketName });
@@ -82,7 +82,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await expect(sundayLunch.locator(".meal-chip")).toHaveCount(0);
     await sundayLunch.locator(".add-slot-button").click();
-    const picker = page.locator(".composer-modal");
+    const picker = page.getByRole("dialog");
     await picker.getByRole("button", { name: SEEDED_RECIPE }).click();
     await expect(picker).toBeHidden();
     await expect(sundayLunch.locator(".meal-chip-name")).toHaveText(SEEDED_RECIPE);

@@ -1,10 +1,9 @@
 import { useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 
 import type { MealPlanDay, MealPlanEntry, MealSlot, Recipe } from "@todo-app/shared";
 
-import { closeOnBackdropClick } from "../lib/backdrop";
-import { DAYS, SLOTS } from "../lib/mealPlanLabels";
+import { DAYS, SLOTS, dayShort, slotLabel } from "../lib/mealPlanLabels";
+import { Dialog } from "./Dialog";
 
 type MealPlanBoardProps = {
   weekOf: string;
@@ -44,16 +43,18 @@ export function MealPlanBoard({
   }
 
   async function handlePick(recipe: Recipe) {
-    if (!picker) {
+    const target = picker;
+    if (!target) {
       return;
     }
     await onAddEntry({
       recipeId: recipe.id,
-      dayOfWeek: picker.day,
-      slot: picker.slot,
+      dayOfWeek: target.day,
+      slot: target.slot,
       servingsPlanned: recipe.servings,
     });
-    setPicker(null);
+    // The picker may have been closed, and another opened, while the add was in flight.
+    setPicker((current) => (current === target ? null : current));
   }
 
   return (
@@ -134,47 +135,24 @@ export function MealPlanBoard({
         ))}
       </div>
 
-      {picker && typeof document !== "undefined"
-        ? createPortal(
-            <div className="modal-backdrop" role="presentation" {...closeOnBackdropClick(() => setPicker(null))}>
-              <div className="composer-modal card" style={{ width: "min(420px, 100%)" }}>
-                <div className="composer-modal-header">
-                  <h3 style={{ margin: 0 }}>
-                    Add to {DAYS.find((d) => d.day === picker.day)?.short} ·{" "}
-                    {SLOTS.find((s) => s.slot === picker.slot)?.label}
-                  </h3>
-                  <button
-                    type="button"
-                    className="modal-close-button"
-                    aria-label="Close"
-                    onClick={() => setPicker(null)}
-                  >
-                    ×
-                  </button>
-                </div>
-                <p className="muted">Pick a recipe for this slot.</p>
-                <div className="picker-list">
-                  {recipes.map((recipe) => (
-                    <button
-                      key={recipe.id}
-                      type="button"
-                      className="picker-row"
-                      onClick={() => void handlePick(recipe)}
-                    >
-                      <span className="swatch-dot" style={{ background: recipe.color }} aria-hidden="true" />
-                      <span style={{ flex: 1, minWidth: 0, fontWeight: 700, textAlign: "left" }}>{recipe.name}</span>
-                      <span className="servings-pill">{recipe.servings} serv</span>
-                    </button>
-                  ))}
-                  {recipes.length === 0 ? (
-                    <p className="empty-note">No recipes yet — add one on the Recipes tab.</p>
-                  ) : null}
-                </div>
-              </div>
-            </div>,
-            document.body,
-          )
-        : null}
+      <Dialog
+        open={picker !== null}
+        onClose={() => setPicker(null)}
+        width={420}
+        title={picker ? `Add to ${dayShort(picker.day)} · ${slotLabel(picker.slot)}` : null}
+        description="Pick a recipe for this slot."
+      >
+        <div className="picker-list">
+          {recipes.map((recipe) => (
+            <button key={recipe.id} type="button" className="picker-row" onClick={() => void handlePick(recipe)}>
+              <span className="swatch-dot" style={{ background: recipe.color }} aria-hidden="true" />
+              <span style={{ flex: 1, minWidth: 0, fontWeight: 700, textAlign: "left" }}>{recipe.name}</span>
+              <span className="servings-pill">{recipe.servings} serv</span>
+            </button>
+          ))}
+          {recipes.length === 0 ? <p className="empty-note">No recipes yet — add one on the Recipes tab.</p> : null}
+        </div>
+      </Dialog>
     </div>
   );
 }

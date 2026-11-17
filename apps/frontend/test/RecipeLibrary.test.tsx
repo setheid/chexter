@@ -107,7 +107,7 @@ describe("RecipeLibrary detail and edit flow", () => {
 
     await user.click(screen.getByRole("button", { name: /Tacos/ }));
 
-    const modal = screen.getByText("Ingredients").closest(".composer-modal") as HTMLElement;
+    const modal = screen.getByRole("dialog", { name: "Tacos" });
     expect(within(modal).getByText("Ground beef")).toBeInTheDocument();
     expect(within(modal).getByText("Warm the tortillas")).toBeInTheDocument();
   });
@@ -136,5 +136,16 @@ describe("RecipeLibrary detail and edit flow", () => {
     await user.click(screen.getByRole("button", { name: "Delete" }));
 
     expect(onDeleteRecipe).toHaveBeenCalledWith("r1");
+  });
+
+  it("moves focus to + New recipe after a delete, since the card that opened the viewer is gone", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ recipes: [makeRecipe()] });
+
+    await user.click(screen.getByRole("button", { name: /Tacos/ }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ New recipe" })).toHaveFocus();
   });
 });
