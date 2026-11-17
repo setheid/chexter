@@ -1,16 +1,24 @@
 @import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;700;800&family=DM+Sans:wght@400;500;700&display=swap");
 
 :root {
+  /*
+   * Every text color here reads at 4.5:1 or better on every surface it's used
+   * on, and the focus ring at 3:1 against both the surfaces and the black
+   * control borders. e2e/a11y/contrast.test.ts checks each pair from this
+   * source; run it after changing a color.
+   */
   --ink: #1a1410;
+  --page: #efe9df;
   --paper: #fffdf6;
   --cream: #fff7ed;
   --line: #1a1410;
-  --muted: #8f8171;
+  --muted: #6f6252;
   --accent: #ffc23d;
-  --danger: #e84855;
+  --accent-focus: #2563eb;
+  --danger: #c62434;
   color: var(--ink);
   font-family: "DM Sans", sans-serif;
-  background: #efe9df;
+  background: var(--page);
 }
 
 * {
@@ -20,7 +28,37 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: #efe9df;
+  background: var(--page);
+}
+
+/* Keyboard focus only: a mouse click doesn't paint the ring. */
+:focus-visible {
+  outline: 3px solid var(--accent-focus);
+  outline-offset: 2px;
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/*
+ * Headings and error messages focused from script (tabIndex -1) so a screen
+ * reader announces them. That focus matches :focus-visible, but nothing there
+ * is operable, so no ring.
+ */
+[tabindex="-1"]:focus {
+  outline: none;
+}
+
+/* Nothing animates yet; this fences in whatever does later. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 button,
@@ -89,7 +127,7 @@ button {
   margin: 8px 2px;
   text-transform: uppercase;
   letter-spacing: 0.14em;
-  font-size: 0.66rem;
+  font-size: 0.72rem;
   color: var(--muted);
   font-weight: 700;
 }
@@ -419,7 +457,14 @@ textarea {
 }
 
 .todo-card.completed {
-  opacity: 0.72;
+  background: var(--cream);
+  box-shadow: none;
+}
+
+/* The card's own fill barely differs from the content area; the title carries the cue. */
+.todo-card.completed .todo-title-row span {
+  color: var(--muted);
+  text-decoration: line-through;
 }
 
 .single-column .todo-card {
@@ -465,7 +510,7 @@ textarea {
   flex-wrap: wrap;
   gap: 8px;
   font-size: 0.85rem;
-  color: #6b7280;
+  color: var(--muted);
 }
 
 .todo-footer-row {
@@ -486,7 +531,7 @@ textarea {
   align-items: center;
   border-radius: 999px;
   padding: 3px 10px;
-  color: white;
+  color: var(--ink);
   font-size: 0.72rem;
   font-weight: 700;
   border: 2px solid var(--line);
@@ -1045,8 +1090,8 @@ code {
 }
 
 .stepper-btn {
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   border-radius: 5px;
   border: 1.5px solid var(--line);
   background: #fff;
@@ -1139,11 +1184,6 @@ code {
   margin-top: 5px;
 }
 
-.meal-chip-stepper .stepper-btn {
-  width: 18px;
-  height: 18px;
-}
-
 .meal-chip-stepper .stepper-num {
   min-width: 20px;
   font-size: 0.65rem;
@@ -1163,6 +1203,7 @@ code {
   background: transparent;
   opacity: 0.65;
   width: 100%;
+  min-height: 28px;
 }
 
 .picker-list {
@@ -1211,12 +1252,13 @@ code {
 }
 
 .plan-select-row.excluded {
-  opacity: 0.5;
+  background: var(--cream);
+  color: var(--muted);
 }
 
 .check-box {
-  width: 21px;
-  height: 21px;
+  width: 24px;
+  height: 24px;
   flex: 0 0 auto;
   border-radius: 6px;
   border: 2.5px solid var(--line);
@@ -1256,7 +1298,8 @@ code {
 }
 
 .pending-row.ignored {
-  opacity: 0.5;
+  color: var(--muted);
+  text-decoration: line-through;
 }
 
 .pending-qty-input {
@@ -1426,6 +1469,13 @@ code {
 .text-link {
   color: var(--ink);
   font-weight: 700;
+}
+
+/* A link on its own line, not inside a sentence, needs the 24px target (SC 2.5.8). */
+.standalone-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
 }
 
 .auth-actions {

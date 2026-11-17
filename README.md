@@ -53,6 +53,12 @@ Playwright specs live in `e2e/`, configured by `playwright.config.ts` at the roo
 
 The server's settings come from `e2e/env.ts`, never from `.env`. The database is `todo_app_e2e` on `mongodb://127.0.0.1:27017` (set `E2E_MONGODB_URI` to use another server). Before each run, `pnpm --filter @todo-app/backend e2e:seed` drops that database and creates one admin, `admin@example.com` / `correct horse battery staple`. The seed refuses any database whose name doesn't end in `_e2e`, so it can't wipe a real one. Specs reuse the admin's saved session (`e2e/.auth/admin.json`) and create their own uniquely named data; see `e2e/fixtures.ts` for the `adminPage`, `api` and `freshMember` fixtures.
 
+### Accessibility scan
+
+`e2e/a11y/views.spec.ts` walks every view and modal state (signed out, each signup screen, every view, each modal, the shopping list before and after generation) on both projects. On each state it runs axe (`e2e/a11y/scan.ts`: WCAG 2.0/2.1/2.2 A and AA plus best practices), fails on any control smaller than 24×24 px, and saves a screenshot to `test-results/a11y-screenshots/<project>/`. Violations that predate the scan are listed in `e2e/a11y/known-violations.ts`, each with the Phase 2 task that fixes it. The scan fails on anything not listed, and on a listed violation that no longer occurs, so when you fix one, delete its entry. Never add entries.
+
+`e2e/a11y/contrast.test.ts` checks the stylesheet's colors from source, with no browser: every text color against every surface it's used on (4.5:1), and the focus ring against the surfaces and the black borders (3:1). It also fails if `styles.css` uses a text or background color it doesn't test. Run it with `pnpm test:root` (`pnpm test` runs it too).
+
 Locally an already-running server on 3101 is reused, so rebuild and restart it if you changed the code. To see a failure, open the HTML report with `pnpm exec playwright show-report`; failed tests keep a trace, a screenshot and the page's accessibility snapshot under `test-results/`.
 
 ## CI
@@ -63,9 +69,9 @@ Locally an already-running server on 3101 is reused, so rebuild and restart it i
 |---|---|---|
 | `typecheck` | Every package's typecheck, plus the e2e code | `pnpm typecheck` |
 | `lint` | ESLint over the whole repo with zero warnings allowed, then `prettier --check` | `pnpm lint` |
-| `unit (backend / frontend / shared)` | Each package's vitest suite, one job per package. The backend job builds `packages/shared` first: its admin-scripts test runs the CLI in a subprocess that loads the built shared package | `pnpm --filter @todo-app/backend test` (or `frontend`, `shared`); build `shared` once first |
+| `unit (backend / frontend / shared / root)` | Each package's vitest suite, one job per package, and `root`: the repo-level suite (`e2e/vitest.config.ts`, the contrast check). The backend job builds `packages/shared` first: its admin-scripts test runs the CLI in a subprocess that loads the built shared package | `pnpm --filter @todo-app/backend test` (or `frontend`, `shared`); build `shared` once first. `pnpm test:root` for `root` |
 | `build` | `pnpm build`; uploads the three `dist` folders as the `build` artifact | `pnpm build` |
-| `e2e` | Downloads `build`, starts MongoDB 7 as a service, runs `playwright test` on both projects; uploads `playwright-report` and `test-results` when it fails | `pnpm mongo:up && pnpm e2e` |
+| `e2e` | Downloads `build`, starts MongoDB 7 as a service, runs `playwright test` on both projects, including the accessibility scan. Uploads the scan's screenshots as `a11y-screenshots` on every run, and `playwright-report` and `test-results` when it fails | `pnpm mongo:up && pnpm e2e` |
 
 Node comes from `.nvmrc` and pnpm from `packageManager` in `package.json`. The pnpm store, the MongoDB binary used by the backend unit tests, and the Playwright browsers are cached.
 

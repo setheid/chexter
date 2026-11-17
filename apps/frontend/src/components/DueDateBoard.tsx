@@ -1,5 +1,6 @@
 import type { Bucket, Todo } from "@todo-app/shared";
 
+import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
 
 type DueDateBoardProps = {
@@ -35,7 +36,7 @@ export function DueDateBoard({ sections, bucketMap, onToggleComplete }: DueDateB
                   </label>
                   <div className="todo-meta">
                     {bucket ? (
-                      <span className="bucket-pill" style={{ backgroundColor: bucket.color }}>
+                      <span className="bucket-pill" style={bucketPillStyle(bucket.color)}>
                         {bucket.name}
                       </span>
                     ) : null}

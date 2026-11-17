@@ -1,5 +1,6 @@
 import type { Bucket, Todo } from "@todo-app/shared";
 
+import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
 
 type BucketBoardProps = {
@@ -23,7 +24,7 @@ export function BucketBoard({
     <section className="board single-column">
       <div className="column-header">
         <div className="bucket-header-main">
-          <span className="bucket-pill" style={{ backgroundColor: bucket.color }}>
+          <span className="bucket-pill" style={bucketPillStyle(bucket.color)}>
             {bucket.name}
           </span>
           <strong>{todos.length}</strong>

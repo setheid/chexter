@@ -42,12 +42,23 @@ export class Api {
     return this.send("POST", "/api/buckets", { name, color });
   }
 
-  createTodo(input: { title: string; bucketId?: string | null; isFlagged?: boolean }): Promise<Todo> {
+  createTodo(input: {
+    title: string;
+    notes?: string | null;
+    bucketId?: string | null;
+    /** ISO datetime. */
+    dueDate?: string | null;
+    isFlagged?: boolean;
+  }): Promise<Todo> {
     return this.send("POST", "/api/todos", { bucketId: null, dueDate: null, ...input });
   }
 
   flagTodo(id: string, isFlagged = true): Promise<Todo> {
     return this.send("PATCH", `/api/todos/${id}`, { isFlagged });
+  }
+
+  completeTodo(id: string): Promise<Todo> {
+    return this.send("PATCH", `/api/todos/${id}`, { status: "completed" });
   }
 
   async listTodos(): Promise<Todo[]> {

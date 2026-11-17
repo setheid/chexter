@@ -1,6 +1,7 @@
 # Phase 2 Task Breakdown — Accessibility (WCAG 2.2 AA) + e2e harness
 
-**Status:** draft, written 2026-11-16; reorganized the same day into nine tasks in five batches, one PR per task.
+**Status:** in progress. Written 2026-11-16 and reorganized the same day into nine tasks in five batches, one PR per
+task. Batch 1 (T1, T2) merged 2026-11-16; T3 in review 2026-11-17.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 2). Phase 1 is deployed and in use. Written so it can be picked up
 with no prior conversation context.
 
@@ -78,7 +79,9 @@ names only.
 Found by reading the source and computing contrast from the tokens. The axe run in T3 will add to this list; each
 fix task names the items it closes. Keep this list current: it is the audit.
 
-**Contrast (SC 1.4.3), computed:**
+**Contrast (SC 1.4.3), computed.** All fixed in T3: `--muted` is now #6f6252 (4.91 on the page background, 5.58 on
+`--cream`, 5.92 on white), `--danger` #c62434 (5.57 on `--paper`), and bucket pills use `--ink`. The table shows the
+values before the fix.
 
 | Text | On | Ratio | Needs |
 |---|---|---|---|
@@ -145,6 +148,24 @@ stopgaps T2 left for later tasks:
   they must exist.
 - **T7:** the recipe editor's "Serves" was a `<label>` around two buttons; it is now a `role="group"` labelled by
   its text. The `<output>` for the value is still T7's.
+
+**From the axe run (T3, 2026-11-17).** `e2e/a11y/views.spec.ts` scans 24 states on both projects. Axe found
+less than the survey above, because it accepts any text as a name (a "×" button passes `button-name`) and a
+placeholder as an input's label. Those survey items stay with their tasks and are checked by those tasks' unit tests,
+not by axe. What axe found:
+
+- `color-contrast`, every state: the `--muted`, `--danger` and white-on-bucket-color pairs in the table above, plus
+  two that came from `opacity`: completed todo cards (`opacity: 0.72` took their meta text to 2.85:1) and the
+  shopping list's left-out meals and ignored items (`opacity: 0.5`). **Fixed in T3:** completed cards and left-out
+  rows are dimmed with the `--cream` background and `--muted` text instead, and ignored items are also struck through.
+- Targets under 24×24 (the size check, not axe): the meal-chip steppers (18px) and the pending-list check boxes
+  (21px). **Fixed in T3.** The recipe editor's steppers were already larger, because `.composer-grid button` pads them.
+- `landmark-one-main` and `region` on the sign-in page, all six signup screens and "already signed in": they render
+  outside the app shell, with no `<main>`. **T4.**
+- `region` on the recipe viewer, recipe editor and meal picker: portaled to `<body>`, outside every landmark. Axe
+  counts a `<dialog>` as a region, so the shared `Dialog` clears these. **T5.** (The composer renders inside `<main>`,
+  so it has no entry.)
+- Nothing for T6, T7 or T8. Their checks are their own unit and e2e specs.
 
 ## How the work is batched
 
@@ -337,8 +358,8 @@ Runs alongside T3. Closes the "Structure and names" findings.
 **Done when:** jsdom unit tests (Testing Library `getByRole`) for `document.title` per view, the skip link's focus
 target, `aria-current` on the active view and bucket, and that every button in Sidebar, MealPlanBoard and
 RecipeLibrary has a non-glyph accessible name (`getAllByRole("button")`, each name matches `/[a-z]/i`); after this
-PR, no `button-name`, `landmark-*`, `region` or `page-has-heading-one` entry is in the known-violations list (see
-"How the work is batched" for which PR removes them).
+PR, no `button-name`, `landmark-*`, `region` or `page-has-heading-one` entry is in the known-violations list, except
+the three modal `region` entries T5 owns (see "How the work is batched" for which PR removes them).
 
 ## Batch 3 — Interaction
 
@@ -362,8 +383,8 @@ Runs alongside T6. Closes the modal findings.
 **Done when:** unit tests: the dialog has `role="dialog"`, takes its name from its title, closes on Esc and on a
 backdrop click, not on an inner click; new `e2e/a11y/dialogs.spec.ts`: open each dialog with the keyboard, Tab from
 the last control wraps to the first, Shift+Tab wraps back, Esc closes and focus is back on the opener, on both
-projects; the dialog-related entries (`aria-dialog-name`, `scrollable-region-focusable`, focus order) are gone from
-the known-violations list.
+projects; the dialog-related entries (`region` on the recipe viewer, recipe editor and meal picker, and any
+`aria-dialog-name` or `scrollable-region-focusable`) are gone from the known-violations list.
 
 ### T6 — Keyboard and touch path for Priorities reordering, and the announcer
 Runs alongside T5. Closes the reorder finding. Keeps mouse DnD and adds a second path that also works on phones.

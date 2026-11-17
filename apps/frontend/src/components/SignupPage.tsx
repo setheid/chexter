@@ -222,7 +222,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
               {copy.title}
             </h1>
             <p>{copy.body}</p>
-            <a className="text-link" href="/">
+            <a className="text-link standalone-link" href="/">
               Go to sign in
             </a>
           </>
@@ -236,7 +236,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
               Signups are closed right now
             </h1>
             <p>New accounts can&apos;t be created at the moment. Try your invite link again later.</p>
-            <a className="text-link" href="/">
+            <a className="text-link standalone-link" href="/">
               Go to sign in
             </a>
           </>

@@ -1,0 +1,210 @@
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+
+import type { Page } from "@playwright/test";
+
+import { expect, test } from "../fixtures";
+import { expectNoA11yViolations, expectTargetSizes } from "./scan";
+
+/**
+ * The accessibility audit: every view and modal state, on both projects,
+ * scanned by axe (scan.ts), held to the 24×24 target size, and saved as a
+ * screenshot under <outputDir>/a11y-screenshots/<project>/ (test-results/ by
+ * default) so a reviewer can see what each state looks like. Uploaded by CI
+ * on every run.
+ */
+
+// A recipe every new account is seeded with (apps/backend/src/db/seed.ts).
+const SEEDED_RECIPE = "Sheet-Pan Chicken Thighs";
+
+function slug(state: string): string {
+  return state
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/** Scan, size-check and screenshot the page as it is now. */
+async function checkState(page: Page, state: string): Promise<void> {
+  await test.step(state, async () => {
+    await expectNoA11yViolations(page, state);
+    await expectTargetSizes(page, state);
+
+    // Written once, outside the per-test folders, so CI can upload them as one set.
+    const { outputDir, name } = test.info().project;
+    const dir = path.join(outputDir, "a11y-screenshots", name);
+    await mkdir(dir, { recursive: true });
+    await page.screenshot({ path: path.join(dir, `${slug(state)}.png`), fullPage: true });
+  });
+}
+
+/** POST /api/auth/invite-status's response (InviteStatusResponse in @todo-app/shared). */
+type InviteStatus = { valid: true } | { valid: false; reason: "used" | "expired" | "revoked" | "unknown" };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+test("signed out: sign in", async ({ newContext }) => {
+  const page = await (await newContext()).newPage();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await checkState(page, "sign in");
+});
+
+// Each screen is decided by the invite-status response alone, so it's mocked:
+// real invites would spend the 10-per-minute invite and invite-status limits
+// the smoke spec and the fixtures need.
+const SIGNUP_SCREENS: Array<{ state: string; status: InviteStatus; heading: string }> = [
+  { state: "signup: valid invite", status: { valid: true }, heading: "Create your account" },
+  {
+    state: "signup: used invite",
+    status: { valid: false, reason: "used" },
+    heading: "This invite has already been used",
+  },
+  { state: "signup: expired invite", status: { valid: false, reason: "expired" }, heading: "This invite has expired" },
+  {
+    state: "signup: revoked invite",
+    status: { valid: false, reason: "revoked" },
+    heading: "This invite was cancelled",
+  },
+  {
+    state: "signup: unknown invite",
+    status: { valid: false, reason: "unknown" },
+    heading: "We couldn't find this invite",
+  },
+];
+
+test("signed out: signup screens", async ({ newContext }) => {
+  const page = await (await newContext()).newPage();
+
+  for (const { state, status, heading } of SIGNUP_SCREENS) {
+    await page.route("**/api/auth/invite-status", (route) => route.fulfill({ json: status }));
+    await page.goto(`/signup#invite=${slug(state)}-token`);
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    await checkState(page, state);
+    await page.unroute("**/api/auth/invite-status");
+  }
+
+  await page.goto("/signup");
+  await expect(page.getByRole("heading", { name: "You need an invite to sign up" })).toBeVisible();
+  await checkState(page, "signup: missing invite");
+});
+
+test("admin: views, sidebar form and composer", async ({ adminPage: page, api, unique }) => {
+  const bucket = await api.createBucket(unique("Bucket"), "#F97316");
+  const flagged = await api.createTodo({
+    title: unique("Flagged task"),
+    notes: "Bring the receipt.",
+    bucketId: bucket.id,
+    dueDate: new Date(Date.now() + DAY_MS).toISOString(),
+    isFlagged: true,
+  });
+  const done = await api.createTodo({
+    title: unique("Completed task"),
+    bucketId: bucket.id,
+    dueDate: new Date(Date.now() - DAY_MS).toISOString(),
+    isFlagged: true,
+  });
+  await api.completeTodo(done.id);
+  await api.createTodo({ title: unique("Plain task"), bucketId: bucket.id });
+  await api.createInvite();
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await expect(page.locator("article", { hasText: flagged.title })).toBeVisible();
+  await checkState(page, "priorities populated");
+
+  await page.locator(".sidebar-bucket-row", { hasText: bucket.name }).click();
+  await expect(page.getByRole("heading", { level: 2, name: bucket.name })).toBeVisible();
+  await expect(page.locator("article", { hasText: done.title })).toBeVisible();
+  await checkState(page, "bucket");
+
+  await page.getByRole("button", { name: "Due date" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Due date" })).toBeVisible();
+  await expect(page.getByText(flagged.title)).toBeVisible();
+  await checkState(page, "due date");
+
+  await page.getByRole("button", { name: "Invites" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Invites" })).toBeVisible();
+  await expect(page.locator(".invites-table tbody tr").first()).toBeVisible();
+  await checkState(page, "invites");
+
+  await page.getByRole("button", { name: "+ New bucket" }).click();
+  await expect(page.getByPlaceholder("Bucket name")).toBeFocused();
+  await checkState(page, "sidebar bucket form");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: "Priorities" }).click();
+  await page.getByRole("button", { name: "+ New to-do" }).click();
+  await expect(page.getByRole("heading", { name: "Create a task" })).toBeVisible();
+  await checkState(page, "composer");
+
+  await page.getByRole("button", { name: "+ Create a new bucket" }).click();
+  await expect(page.getByPlaceholder("Errands")).toBeVisible();
+  await checkState(page, "composer with bucket builder");
+});
+
+test("admin: already signed in, on an invite link", async ({ adminPage: page }) => {
+  await page.goto("/signup#invite=already-signed-in-token");
+  await expect(page.getByRole("heading", { name: "You're already signed in" })).toBeVisible();
+  await checkState(page, "already signed in");
+});
+
+// A new account: nothing prioritized, and the seeded recipes and this week's
+// seeded plan (seedMealPlanningData). An empty week is one far from the seed.
+const EMPTY_WEEK = "2030-01-07";
+
+test("member: empty priorities and meal planning", async ({ freshMember: { page } }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await checkState(page, "priorities empty");
+
+  await page.getByRole("button", { name: "Meal planning" }).click();
+  await expect(page.getByRole("button", { name: SEEDED_RECIPE })).toBeVisible();
+  await checkState(page, "meal planning: recipes");
+
+  await page.getByRole("button", { name: SEEDED_RECIPE }).click();
+  await expect(page.getByRole("heading", { level: 3, name: SEEDED_RECIPE })).toBeVisible();
+  await checkState(page, "recipe viewer");
+  await page.locator(".modal-close-button").click();
+
+  await page.getByRole("button", { name: "+ New recipe" }).click();
+  await expect(page.getByRole("heading", { name: "New recipe" })).toBeVisible();
+  await checkState(page, "recipe editor");
+  await page.locator(".modal-close-button").click();
+
+  await page.getByRole("button", { name: "Weekly Plan" }).click();
+  await expect(page.getByRole("heading", { name: "Weekly plan" })).toBeVisible();
+  await checkState(page, "meal planning: weekly plan");
+
+  await page.locator(".add-slot-button").first().click();
+  const picker = page.locator(".composer-modal");
+  await expect(picker.getByText("Pick a recipe for this slot.")).toBeVisible();
+  await checkState(page, "meal picker");
+  await picker.getByRole("button", { name: SEEDED_RECIPE }).click();
+  await expect(picker).toBeHidden();
+
+  await page.getByRole("button", { name: "Shopping List" }).click();
+  await expect(page.getByRole("button", { name: "Generate shopping list" })).toBeEnabled();
+  await checkState(page, "shopping list before generation");
+
+  // Left-out meals and ignored items are styled as dimmed; dimmed text must still read.
+  await page.locator(".plan-select-row").first().click();
+  await expect(page.locator(".plan-select-row.excluded")).toHaveCount(1);
+  await page.locator(".pending-row [role=checkbox]").first().click();
+  await expect(page.locator(".pending-row.ignored")).toHaveCount(1);
+  await checkState(page, "shopping list with exclusions");
+
+  await page.getByRole("button", { name: "Generate shopping list" }).click();
+  await expect(page.getByRole("button", { name: "Go to Groceries List" })).toBeVisible();
+  await checkState(page, "shopping list after generation");
+
+  await page.getByRole("button", { name: "Weekly Plan" }).click();
+  await expect(page.locator(".week-board .meal-chip").first()).toBeVisible();
+  await page.getByLabel("Week of").fill(EMPTY_WEEK);
+  await expect(page.locator(".week-board .meal-chip")).toHaveCount(0);
+  await checkState(page, "meal planning: empty week");
+
+  await page.getByRole("button", { name: "Shopping List" }).click();
+  await expect(page.getByText("No meals planned yet")).toBeVisible();
+  await checkState(page, "shopping list: no meals planned");
+});
