@@ -33,6 +33,16 @@ To run it the way production does (one process serving both), build everything w
 - Confirm your `.env` uses `MONGODB_URI=mongodb://127.0.0.1:27017`.
 - Restart backend dev server.
 
+## Linting and formatting
+
+`pnpm lint` runs ESLint (`eslint.config.mjs`) over every package with `--max-warnings 0`, then `prettier --check .`. `pnpm format` rewrites everything in Prettier style (`.prettierrc.json`: double quotes, semicolons, trailing commas, 120 columns). Each package's own `pnpm lint` runs ESLint on just that package.
+
+- TypeScript uses `typescript-eslint`'s type-aware `recommendedTypeChecked` rules, checked against each package's widest tsconfig (the one that includes its tests and scripts).
+- The frontend adds `eslint-plugin-react`, `eslint-plugin-react-hooks` (including the React Compiler rules) and `eslint-plugin-jsx-a11y` with the `strict` preset.
+- No `eslint-disable` comments: fix the code, or, when a rule's own options fit the case, set them in `eslint.config.mjs` with a comment explaining why.
+- Prettier skips `docs/`, `prototype/`, Markdown and the Kroger fixtures (`.prettierignore`).
+- ESLint is pinned to 9 because `eslint-plugin-react` and `eslint-plugin-jsx-a11y` don't support ESLint 10 yet.
+
 ## End-to-end tests
 
 Playwright specs live in `e2e/`, configured by `playwright.config.ts` at the root. They run against the production topology: one backend process serving the built frontend (`node apps/backend/dist/index.js --serve-frontend`), not the Vite dev server.
@@ -52,7 +62,7 @@ Locally an already-running server on 3101 is reused, so rebuild and restart it i
 | Job | What it runs | Locally |
 |---|---|---|
 | `typecheck` | Every package's typecheck, plus the e2e code | `pnpm typecheck` |
-| `lint` | Every package's lint | `pnpm lint` |
+| `lint` | ESLint over the whole repo with zero warnings allowed, then `prettier --check` | `pnpm lint` |
 | `unit (backend / frontend / shared)` | Each package's vitest suite, one job per package. The backend job builds `packages/shared` first: its admin-scripts test runs the CLI in a subprocess that loads the built shared package | `pnpm --filter @todo-app/backend test` (or `frontend`, `shared`); build `shared` once first |
 | `build` | `pnpm build`; uploads the three `dist` folders as the `build` artifact | `pnpm build` |
 | `e2e` | Downloads `build`, starts MongoDB 7 as a service, runs `playwright test` on both projects; uploads `playwright-report` and `test-results` when it fails | `pnpm mongo:up && pnpm e2e` |

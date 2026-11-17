@@ -133,6 +133,19 @@ fix task names the items it closes. Keep this list current: it is the audit.
 - No `prefers-reduced-motion` rule, but also no animation today. Add the rule anyway so Phase 8's polish sweep
   (skeleton loaders, toasts) lands inside it.
 
+**From the lint run (T2, 2026-11-16).** jsx-a11y strict found the items above plus nothing new; these are the
+stopgaps T2 left for later tasks:
+
+- **T5:** the four modal backdrops are `role="presentation"` and close through `closeOnBackdropClick`
+  (`apps/frontend/src/lib/backdrop.ts`), which only reacts to clicks on the backdrop itself. Delete the helper when
+  every modal is `Dialog`.
+- **T6:** `eslint.config.mjs` lets `<article>` carry `onDragStart`/`onDragOver`/`onDrop` (the rule's own per-element
+  option, not a disable), because the Priorities card is a mouse drag-and-drop target. That stays after T6, since
+  drag stays as a mouse shortcut, but the comment there names the Move up/down buttons as the accessible path, so
+  they must exist.
+- **T7:** the recipe editor's "Serves" was a `<label>` around two buttons; it is now a `role="group"` labelled by
+  its text. The `<output>` for the value is still T7's.
+
 ## How the work is batched
 
 Nine tasks in five batches. **Every task is its own branch and its own PR**, sized so one review can hold the whole

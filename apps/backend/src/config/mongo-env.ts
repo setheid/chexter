@@ -24,7 +24,6 @@ export function loadMongoEnv(): MongoEnv {
   return parsed.data;
 }
 
-
 /**
  * "<db> on <hosts>" for the admin scripts to print before they act, so running
  * against the wrong database is visible. Drops the scheme, any credentials and

@@ -45,7 +45,7 @@ export class FailedLoginThrottle {
   begin(key: string, now = Date.now()): number {
     const recent = this.recent(key, now);
     if (recent.length >= this.limit) {
-      return recent[recent.length - this.limit]! + this.windowMs - now;
+      return recent[recent.length - this.limit] + this.windowMs - now;
     }
     if (!this.attempts.has(key)) {
       const waitMs = this.makeRoom(now);
@@ -86,7 +86,7 @@ export class FailedLoginThrottle {
       const recent = times.filter((time) => time > now - this.windowMs);
       if (recent.length < this.limit) return 0;
       this.attempts.set(key, recent);
-      earliestRelease = Math.min(earliestRelease, recent[recent.length - this.limit]! + this.windowMs);
+      earliestRelease = Math.min(earliestRelease, recent[recent.length - this.limit] + this.windowMs);
     }
 
     this.fullUntil = earliestRelease;

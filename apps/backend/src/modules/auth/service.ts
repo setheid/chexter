@@ -9,19 +9,12 @@ import {
 } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { hashPassword, verifyPassword } from "../../lib/passwords";
-import {
-  finalizeInvite,
-  reconcilePendingUser,
-  releaseInvite,
-  reserveInvite,
-} from "../invites/service";
+import { finalizeInvite, reconcilePendingUser, releaseInvite, reserveInvite } from "../invites/service";
 import { activateSignup, deletePendingUser, findUserByEmail } from "../users/service";
 
 export type SignupFailure = "invite-invalid" | "email-taken" | "email-in-flight";
 
-export type SignupResult =
-  | { ok: true; user: WithId<ActiveUserDocument> }
-  | { ok: false; reason: SignupFailure };
+export type SignupResult = { ok: true; user: WithId<ActiveUserDocument> } | { ok: false; reason: SignupFailure };
 
 /**
  * Test seams that simulate a crash (by throwing) or a concurrent action at the
@@ -137,7 +130,10 @@ export async function signup(input: SignupRequest, hooks: SignupHooks = {}): Pro
     throw new Error("Signup finalized but the user is missing");
   }
   await hooks.afterActivate?.(ctx);
-  const user = (await usersCollection().findOne({ _id: userId, status: "active" })) as WithId<ActiveUserDocument> | null;
+  const user = (await usersCollection().findOne({
+    _id: userId,
+    status: "active",
+  })) as WithId<ActiveUserDocument> | null;
   if (!user) throw new Error("Signup finalized but the user is not active");
   // Carry the hash this request created, not the stored one: it is the
   // credential the request proved. If an admin reset the password since
@@ -159,5 +155,5 @@ export async function verifyLogin(
 ): Promise<WithId<ActiveUserDocument> | null> {
   const valid = await verifyPassword(user?.passwordHash ?? null, password);
   if (!valid || user?.status !== "active") return null;
-  return user as WithId<ActiveUserDocument>;
+  return user;
 }

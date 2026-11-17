@@ -32,7 +32,10 @@ const SWEEP_BATCH_SIZE = 500;
 type InviteSnapshot = WithId<InviteDocument> & { dbNow: Date };
 
 /** Read matching invites plus the database's current time, in one round trip. */
-function readInviteSnapshots(match: Document, options: { sort?: Document; limit?: number } = {}): Promise<InviteSnapshot[]> {
+function readInviteSnapshots(
+  match: Document,
+  options: { sort?: Document; limit?: number } = {},
+): Promise<InviteSnapshot[]> {
   return invitesCollection()
     .aggregate<InviteSnapshot>([
       { $match: match },
@@ -158,10 +161,9 @@ export type RevokeInviteResult = "revoked" | "not_found" | "used";
  * invite's reservation can no longer finalize, so it rolls itself back.
  */
 export async function revokeInvite(id: ObjectId, adminId: ObjectId): Promise<RevokeInviteResult> {
-  const result = await invitesCollection().updateOne(
-    { _id: id, createdBy: adminId, usedAt: null, revokedAt: null },
-    [{ $set: { revokedAt: "$$NOW" } }],
-  );
+  const result = await invitesCollection().updateOne({ _id: id, createdBy: adminId, usedAt: null, revokedAt: null }, [
+    { $set: { revokedAt: "$$NOW" } },
+  ]);
   if (result.modifiedCount === 1) return "revoked";
 
   const invite = await invitesCollection().findOne({ _id: id, createdBy: adminId });
@@ -434,7 +436,10 @@ async function reconcileBatch(ids: ObjectId[], summary: ReconcileSummary, option
 export async function reconcileSignups(options: SweepOptions = {}): Promise<ReconcileSummary> {
   const summary: ReconcileSummary = { activated: 0, deleted: 0, inFlight: 0, failed: 0 };
   const ids = (
-    await usersCollection().find(pendingUsersFilter, { projection: { _id: 1 } }).sort({ pendingSince: 1 }).toArray()
+    await usersCollection()
+      .find(pendingUsersFilter, { projection: { _id: 1 } })
+      .sort({ pendingSince: 1 })
+      .toArray()
   ).map((user) => user._id);
 
   for (let i = 0; i < ids.length && !options.signal?.aborted; i += SWEEP_BATCH_SIZE) {
@@ -462,7 +467,10 @@ export function startReconcileSweep(log: SweepLogger, intervalMs = RECONCILE_INT
   const run = (label: string, alwaysLog: boolean) => {
     if (controller.signal.aborted) return;
     if (inProgress) {
-      log.warn({ runningForMs: Date.now() - inProgress.startedAt }, `${label} skipped: the previous pass is still running`);
+      log.warn(
+        { runningForMs: Date.now() - inProgress.startedAt },
+        `${label} skipped: the previous pass is still running`,
+      );
       return;
     }
     const done = reconcileSignups({ log, signal: controller.signal })

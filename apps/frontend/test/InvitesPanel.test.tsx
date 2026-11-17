@@ -149,7 +149,8 @@ describe("InvitesPanel", () => {
     await user.click(screen.getByRole("button", { name: "Create invite" }));
     expect(await screen.findByRole("button", { name: /Revoke invite/ })).toBeInTheDocument();
 
-    await act(async () => resolveInitial({ invites: [] }));
+    // Async act, so the panel's promise callbacks run inside it.
+    await act(() => Promise.resolve(resolveInitial({ invites: [] })));
 
     expect(screen.getByRole("button", { name: /Revoke invite/ })).toBeInTheDocument();
     expect(screen.queryByText("No invites yet.")).not.toBeInTheDocument();
@@ -175,9 +176,8 @@ describe("InvitesPanel", () => {
     await user.click(screen.getByRole("button", { name: "Create invite" }));
     await waitFor(() => expect(screen.getByLabelText("Invite link")).toHaveValue(urlB));
 
-    await act(async () => finishRevoke());
+    await act(() => Promise.resolve(finishRevoke()));
 
     expect(screen.getByLabelText("Invite link")).toHaveValue(urlB);
   });
 });
-

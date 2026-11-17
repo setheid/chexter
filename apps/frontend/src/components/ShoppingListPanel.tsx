@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import {
   aggregateShoppingList,
@@ -32,18 +32,16 @@ export function ShoppingListPanel({
   onNavigateToGroceries,
 }: ShoppingListPanelProps) {
   const recipeById = useMemo(() => new Map(recipes.map((recipe) => [recipe.id, recipe])), [recipes]);
-  const entriesForWeek = useMemo(() => entries.filter((entry) => entry.weekOf.slice(0, 10) === weekOf), [entries, weekOf]);
+  const entriesForWeek = useMemo(
+    () => entries.filter((entry) => entry.weekOf.slice(0, 10) === weekOf),
+    [entries, weekOf],
+  );
   const groceriesBucket = useMemo(() => buckets.find(isGroceriesBucket) ?? null, [buckets]);
 
   // Ignore/override state lives here — it only shapes what Generate sends,
   // nothing is persisted until that button is pressed.
   const [ignoredNames, setIgnoredNames] = useState<Set<string>>(new Set());
   const [quantityOverrides, setQuantityOverrides] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    setIgnoredNames(new Set());
-    setQuantityOverrides({});
-  }, [weekOf]);
 
   function toggleIgnored(normalizedName: string) {
     setIgnoredNames((current) => {
@@ -124,7 +122,9 @@ export function ShoppingListPanel({
               </button>
             );
           })}
-          {entriesForWeek.length === 0 ? <p className="empty-note">No meals planned yet — add some on the Weekly Plan tab.</p> : null}
+          {entriesForWeek.length === 0 ? (
+            <p className="empty-note">No meals planned yet — add some on the Weekly Plan tab.</p>
+          ) : null}
         </div>
 
         <div className="shopping-panel">
@@ -166,12 +166,21 @@ export function ShoppingListPanel({
             })}
             {pending.length === 0 ? <p className="empty-note">Nothing selected.</p> : null}
           </div>
-          <button type="button" className="generate-button" disabled={pending.length === 0} onClick={() => void handleGenerateClick()}>
+          <button
+            type="button"
+            className="generate-button"
+            disabled={pending.length === 0}
+            onClick={() => void handleGenerateClick()}
+          >
             Generate shopping list →
           </button>
 
           {groceriesBucket ? (
-            <button type="button" className="groceries-link-button" onClick={() => onNavigateToGroceries(groceriesBucket)}>
+            <button
+              type="button"
+              className="groceries-link-button"
+              onClick={() => onNavigateToGroceries(groceriesBucket)}
+            >
               Go to Groceries List →
             </button>
           ) : null}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { deriveDueGroup, type Bucket, type CreateTodoRequest, type Todo } from "@todo-app/shared";
 
@@ -6,6 +6,8 @@ import * as api from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 
 type ErrorReporter = (message: string | null) => void;
+
+const loadAppData = () => Promise.all([api.listBuckets(), api.listTodos()]);
 
 /**
  * Owns todos and buckets together — they are coupled (deleting a bucket
@@ -22,31 +24,77 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   const [draggedTodoId, setDraggedTodoId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
 
-  const refresh = useCallback(async (): Promise<void> => {
-    try {
-      const [bucketResponse, todoResponse] = await Promise.all([api.listBuckets(), api.listTodos()]);
-      setBuckets(bucketResponse.buckets);
-      setTodos(todoResponse.todos);
-    } catch (error) {
-      onError(toErrorMessage(error, "Unable to load app data"));
-    }
-  }, [onError]);
-
-  useEffect(() => {
+  // Signing out drops the previous user's data. Reset while rendering, not in
+  // an effect, so it never paints after the switch.
+  const [wasEnabled, setWasEnabled] = useState(enabled);
+  if (enabled !== wasEnabled) {
+    setWasEnabled(enabled);
     if (!enabled) {
       setTodos([]);
       setBuckets([]);
       setSessionCompletedFlaggedIds([]);
+    }
+  }
+
+  // A fresh token per signed-in session, null while signed out. Every load is
+  // tagged with the token it started under and applies only if that session
+  // is still current, so a response landing after sign-out (or after another
+  // user signs in) can't bring the previous user's data back.
+  const sessionToken = useRef<object | null>(null);
+
+  // State is set only in the promise callbacks, never synchronously, so the
+  // sign-in effect below can call this (react-hooks/set-state-in-effect
+  // misreads `await` as synchronous).
+  const load = useCallback(
+    (token: object): Promise<void> =>
+      loadAppData().then(
+        ([bucketResponse, todoResponse]) => {
+          if (sessionToken.current === token) {
+            setBuckets(bucketResponse.buckets);
+            setTodos(todoResponse.todos);
+          }
+        },
+        (error: unknown) => {
+          if (sessionToken.current === token) {
+            onError(toErrorMessage(error, "Unable to load app data"));
+          }
+        },
+      ),
+    [onError],
+  );
+
+  // An Effect Event, so the load runs once per sign-in whatever `onError`'s identity.
+  const loadForNewSession = useEffectEvent((token: object) => {
+    void load(token);
+  });
+
+  useEffect(() => {
+    if (!enabled) {
       return;
     }
+    const token = {};
+    sessionToken.current = token;
+    loadForNewSession(token);
+    return () => {
+      sessionToken.current = null;
+    };
+  }, [enabled]);
 
-    void refresh();
-  }, [enabled, refresh]);
+  /** Reloads todos and buckets for the current session; a no-op while signed out. */
+  const refresh = useCallback(async (): Promise<void> => {
+    const token = sessionToken.current;
+    if (token) {
+      await load(token);
+    }
+  }, [load]);
 
   const bucketMap = useMemo(() => new Map(buckets.map((bucket) => [bucket.id, bucket])), [buckets]);
   const activeBuckets = useMemo(() => buckets.filter((bucket) => bucket.archivedAt === null), [buckets]);
   const sortedTodos = useMemo(
-    () => [...todos].sort((left, right) => left.priorityOrder - right.priorityOrder || left.createdAt.localeCompare(right.createdAt)),
+    () =>
+      [...todos].sort(
+        (left, right) => left.priorityOrder - right.priorityOrder || left.createdAt.localeCompare(right.createdAt),
+      ),
     [todos],
   );
   const flaggedTodos = useMemo(

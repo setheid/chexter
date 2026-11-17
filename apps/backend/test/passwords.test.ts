@@ -39,7 +39,7 @@ describe("passwords", () => {
     await expect(verifyPassword(null, "whatever")).resolves.toBe(false);
 
     expect(verify).toHaveBeenCalledTimes(1);
-    const [dummy, attempted] = verify.mock.calls[0]!;
+    const [dummy, attempted] = verify.mock.calls[0];
     expect(dummy.startsWith("$argon2id$")).toBe(true);
     expect(attempted).toBe("whatever");
   });

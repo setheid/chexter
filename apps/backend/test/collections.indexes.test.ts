@@ -77,9 +77,19 @@ async function findIndex<T extends Document>(collection: Collection<T>, key: Doc
   return indexes.find((index) => JSON.stringify(index.key) === JSON.stringify(key));
 }
 
+/** The parts of an explain() plan stage this file reads. */
+type PlanStage = {
+  stage?: unknown;
+  indexName?: string;
+  inputStage?: PlanStage;
+  queryPlan?: PlanStage;
+  inputStages?: PlanStage[];
+};
+
 // Name of the index the winning plan uses, or undefined for a collection scan.
 function winningIndexName(explain: Document): string | undefined {
-  const stack: Document[] = [explain.queryPlanner.winningPlan];
+  const { queryPlanner } = explain as { queryPlanner: { winningPlan: PlanStage } };
+  const stack: PlanStage[] = [queryPlanner.winningPlan];
   while (stack.length > 0) {
     const stage = stack.pop()!;
     // EXPRESS_IXSCAN is the fast path newer servers use for unique equality.
@@ -151,10 +161,7 @@ describe("ensureIndexes", () => {
   it("serves the per-admin invite list, newest first, from an index", async () => {
     const createdBy = new ObjectId();
     await invitesCollection().insertOne(invite({ createdBy }));
-    const explain = await invitesCollection()
-      .find({ createdBy })
-      .sort({ createdAt: -1 })
-      .explain("queryPlanner");
+    const explain = await invitesCollection().find({ createdBy }).sort({ createdAt: -1 }).explain("queryPlanner");
     expect(winningIndexName(explain)).toBe("createdBy_1_createdAt_-1");
   });
 
@@ -176,7 +183,11 @@ describe("ensureIndexes", () => {
 
   it("makes bucket names unique per user, case-insensitively, but not across users", async () => {
     const index = await findIndex(bucketsCollection(), { userId: 1, name: 1 });
-    expect(index).toMatchObject({ name: "userId_name_ci_unique", unique: true, collation: { locale: "en", strength: 2 } });
+    expect(index).toMatchObject({
+      name: "userId_name_ci_unique",
+      unique: true,
+      collation: { locale: "en", strength: 2 },
+    });
 
     const userId = new ObjectId();
     const now = new Date();

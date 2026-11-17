@@ -42,7 +42,11 @@ export function PrioritiesBoard({
             <div className="todo-rank">{index + 1}</div>
             <div className="todo-main">
               <label className="todo-title-row">
-                <input type="checkbox" checked={todo.status === "completed"} onChange={() => void onToggleComplete(todo)} />
+                <input
+                  type="checkbox"
+                  checked={todo.status === "completed"}
+                  onChange={() => void onToggleComplete(todo)}
+                />
                 <span>{todo.title}</span>
               </label>
               <div className="todo-meta">

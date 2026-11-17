@@ -14,7 +14,12 @@ type SeedRecipe = {
   ingredients: SeedIngredient[];
   instructions: string[];
 };
-type SeedPlanEntry = { day: MealPlanEntryDocument["dayOfWeek"]; slot: MealPlanEntryDocument["slot"]; recipeKey: string; servingsPlanned: number };
+type SeedPlanEntry = {
+  day: MealPlanEntryDocument["dayOfWeek"];
+  slot: MealPlanEntryDocument["slot"];
+  recipeKey: string;
+  servingsPlanned: number;
+};
 
 // PRD §1: seed data so the feature is never seen empty — 6 realistic recipes
 // plus a sample week, mirroring the design prototype.

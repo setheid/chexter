@@ -1,6 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import type {
+  GenerateShoppingListResponse,
+  ListMealPlanEntriesResponse,
+  MealPlanEntry,
+  Recipe,
+} from "@todo-app/shared";
+
 import { createUserSession, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 let app: FastifyInstance;
@@ -13,7 +20,7 @@ async function createRecipe(payload: Record<string, unknown>) {
   if (response.statusCode !== 201) {
     throw new Error(`recipe create failed: ${response.statusCode} ${response.body}`);
   }
-  return response.json();
+  return response.json<Recipe>();
 }
 
 async function addEntry(payload: Record<string, unknown>) {
@@ -21,7 +28,13 @@ async function addEntry(payload: Record<string, unknown>) {
 }
 
 async function generate(weekOf = WEEK_OF) {
-  return app.inject({ method: "POST", headers: originHeaders, url: "/api/meal-plans/generate-shopping-list", cookies, payload: { weekOf } });
+  return app.inject({
+    method: "POST",
+    headers: originHeaders,
+    url: "/api/meal-plans/generate-shopping-list",
+    cookies,
+    payload: { weekOf },
+  });
 }
 
 beforeAll(async () => {
@@ -51,9 +64,15 @@ describe("meal-plan entry CRUD", () => {
       ingredients: [{ name: "Carrot", quantity: "3 each", bestStore: null, storeQuantity: "3 each" }],
     });
 
-    const response = await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    const response = await addEntry({
+      recipeId: recipe.id,
+      weekOf: WEEK_OF,
+      dayOfWeek: "monday",
+      slot: "dinner",
+      servingsPlanned: 4,
+    });
     expect(response.statusCode).toBe(201);
-    const body = response.json();
+    const body = response.json<MealPlanEntry>();
     expect(body.recipeId).toBe(recipe.id);
     expect(body.dayOfWeek).toBe("monday");
     expect(body.slot).toBe("dinner");
@@ -90,17 +109,20 @@ describe("meal-plan entry CRUD", () => {
       instructions: ["Boil"],
       ingredients: [{ name: "Pasta", quantity: "1 box", bestStore: null, storeQuantity: "1 box" }],
     });
-    const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 })).json();
+    const entry = (
+      await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 })
+    ).json<MealPlanEntry>();
 
     const response = await app.inject({
-      method: "PATCH", headers: originHeaders,
+      method: "PATCH",
+      headers: originHeaders,
       url: `/api/meal-plans/${entry.id}`,
       cookies,
       payload: { dayOfWeek: "friday", slot: "dinner", servingsPlanned: 6 },
     });
 
     expect(response.statusCode).toBe(200);
-    const body = response.json();
+    const body = response.json<MealPlanEntry>();
     expect(body.dayOfWeek).toBe("friday");
     expect(body.slot).toBe("dinner");
     expect(body.servingsPlanned).toBe(6);
@@ -114,17 +136,20 @@ describe("meal-plan entry CRUD", () => {
       instructions: ["Boil"],
       ingredients: [{ name: "Pasta", quantity: "1 box", bestStore: null, storeQuantity: "1 box" }],
     });
-    const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 })).json();
+    const entry = (
+      await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 })
+    ).json<MealPlanEntry>();
 
     const response = await app.inject({
-      method: "PATCH", headers: originHeaders,
+      method: "PATCH",
+      headers: originHeaders,
       url: `/api/meal-plans/${entry.id}`,
       cookies,
       payload: { include: false },
     });
 
     expect(response.statusCode).toBe(200);
-    const body = response.json();
+    const body = response.json<MealPlanEntry>();
     expect(body.include).toBe(false);
     expect(body.servingsPlanned).toBe(2);
   });
@@ -136,13 +161,20 @@ describe("meal-plan entry CRUD", () => {
       instructions: ["Toss"],
       ingredients: [{ name: "Lettuce", quantity: "1 head", bestStore: null, storeQuantity: "1 head" }],
     });
-    const entry = (await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "sunday", slot: "dinner", servingsPlanned: 1 })).json();
+    const entry = (
+      await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "sunday", slot: "dinner", servingsPlanned: 1 })
+    ).json<MealPlanEntry>();
 
-    const response = await app.inject({ method: "DELETE", headers: originHeaders, url: `/api/meal-plans/${entry.id}`, cookies });
+    const response = await app.inject({
+      method: "DELETE",
+      headers: originHeaders,
+      url: `/api/meal-plans/${entry.id}`,
+      cookies,
+    });
     expect(response.statusCode).toBe(204);
 
     const list = await app.inject({ method: "GET", url: "/api/meal-plans", cookies });
-    expect(list.json().entries).toHaveLength(0);
+    expect(list.json<ListMealPlanEntriesResponse>().entries).toHaveLength(0);
   });
 });
 
@@ -150,7 +182,7 @@ describe("generate shopping list", () => {
   it("returns an empty list (but a real groceries bucket) for a week with no entries", async () => {
     const response = await generate();
     expect(response.statusCode).toBe(200);
-    const body = response.json();
+    const body = response.json<GenerateShoppingListResponse>();
     expect(body.bucketId).toBeTruthy();
     expect(body.todos).toHaveLength(0);
   });
@@ -167,7 +199,7 @@ describe("generate shopping list", () => {
 
     const response = await generate();
     expect(response.statusCode).toBe(200);
-    const todos = response.json().todos;
+    const todos = response.json<GenerateShoppingListResponse>().todos;
     expect(todos).toHaveLength(1);
     expect(todos[0].title).toBe("Chicken thighs");
     expect(todos[0].source).toBe("mealPlan");
@@ -183,11 +215,17 @@ describe("generate shopping list", () => {
     });
     const entry = (
       await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 })
-    ).json();
-    await app.inject({ method: "PATCH", headers: originHeaders, url: `/api/meal-plans/${entry.id}`, cookies, payload: { include: false } });
+    ).json<MealPlanEntry>();
+    await app.inject({
+      method: "PATCH",
+      headers: originHeaders,
+      url: `/api/meal-plans/${entry.id}`,
+      cookies,
+      payload: { include: false },
+    });
 
     const response = await generate();
-    expect(response.json().todos).toHaveLength(0);
+    expect(response.json<GenerateShoppingListResponse>().todos).toHaveLength(0);
   });
 
   it("merges a shared ingredient across recipes into one task", async () => {
@@ -206,7 +244,7 @@ describe("generate shopping list", () => {
     await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 2 });
     await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
 
-    const todos = (await generate()).json().todos;
+    const todos = (await generate()).json<GenerateShoppingListResponse>().todos;
     const onion = todos.filter((todo: { title: string }) => todo.title.toLowerCase() === "onion");
     expect(onion).toHaveLength(1);
     expect(onion[0].notes).toBe("3 each · Aldi");
@@ -229,7 +267,7 @@ describe("generate shopping list", () => {
     await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 });
     await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
 
-    const todos = (await generate()).json().todos;
+    const todos = (await generate()).json<GenerateShoppingListResponse>().todos;
     const tortillas = todos.filter((todo: { title: string }) => todo.title.toLowerCase() === "tortillas");
     expect(tortillas).toHaveLength(1);
     expect(tortillas[0].notes).toBe("1 bag"); // 0.5 + 0.5 = 1 bag, NOT 2
@@ -248,13 +286,14 @@ describe("generate shopping list", () => {
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
 
     const response = await app.inject({
-      method: "POST", headers: originHeaders,
+      method: "POST",
+      headers: originHeaders,
       url: "/api/meal-plans/generate-shopping-list",
       cookies,
       payload: { weekOf: WEEK_OF, excludedIngredientNames: ["chili powder"] },
     });
 
-    const titles = response.json().todos.map((todo: { title: string }) => todo.title);
+    const titles = response.json<GenerateShoppingListResponse>().todos.map((todo: { title: string }) => todo.title);
     expect(titles).toEqual(["Ground beef"]);
   });
 
@@ -271,16 +310,24 @@ describe("generate shopping list", () => {
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
 
     const first = await generate();
-    expect(first.json().todos.map((todo: { title: string }) => todo.title).sort()).toEqual(["Chili powder", "Ground beef"]);
+    expect(
+      first
+        .json<GenerateShoppingListResponse>()
+        .todos.map((todo: { title: string }) => todo.title)
+        .sort(),
+    ).toEqual(["Chili powder", "Ground beef"]);
 
     const second = await app.inject({
-      method: "POST", headers: originHeaders,
+      method: "POST",
+      headers: originHeaders,
       url: "/api/meal-plans/generate-shopping-list",
       cookies,
       payload: { weekOf: WEEK_OF, excludedIngredientNames: ["chili powder"] },
     });
 
-    expect(second.json().todos.map((todo: { title: string }) => todo.title)).toEqual(["Ground beef"]);
+    expect(second.json<GenerateShoppingListResponse>().todos.map((todo: { title: string }) => todo.title)).toEqual([
+      "Ground beef",
+    ]);
   });
 
   it("applies a manual quantity override to the generated task", async () => {
@@ -288,18 +335,21 @@ describe("generate shopping list", () => {
       name: "Chili",
       servings: 4,
       instructions: ["Simmer"],
-      ingredients: [{ name: "Chili powder", quantity: "2 tbsp", bestStore: "Aldi", storeQuantity: "1 jar", bulk: true }],
+      ingredients: [
+        { name: "Chili powder", quantity: "2 tbsp", bestStore: "Aldi", storeQuantity: "1 jar", bulk: true },
+      ],
     });
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
 
     const response = await app.inject({
-      method: "POST", headers: originHeaders,
+      method: "POST",
+      headers: originHeaders,
       url: "/api/meal-plans/generate-shopping-list",
       cookies,
       payload: { weekOf: WEEK_OF, ingredientQuantityOverrides: { "chili powder": "2 jars" } },
     });
 
-    const todo = response.json().todos[0];
+    const todo = response.json<GenerateShoppingListResponse>().todos[0];
     expect(todo.notes).toBe("2 jars · Aldi");
   });
 
@@ -311,16 +361,28 @@ describe("generate shopping list", () => {
       ingredients: [{ name: "Eggs", quantity: "4 each", bestStore: null, storeQuantity: "4 each" }],
     });
     const entry = (
-      await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "breakfast", servingsPlanned: 2 })
-    ).json();
+      await addEntry({
+        recipeId: recipe.id,
+        weekOf: WEEK_OF,
+        dayOfWeek: "monday",
+        slot: "breakfast",
+        servingsPlanned: 2,
+      })
+    ).json<MealPlanEntry>();
 
-    const first = (await generate()).json().todos;
+    const first = (await generate()).json<GenerateShoppingListResponse>().todos;
     expect(first).toHaveLength(1);
     expect(first[0].notes).toBe("4 each");
 
     // Double the planned servings and regenerate.
-    await app.inject({ method: "PATCH", headers: originHeaders, url: `/api/meal-plans/${entry.id}`, cookies, payload: { servingsPlanned: 4 } });
-    const second = (await generate()).json().todos;
+    await app.inject({
+      method: "PATCH",
+      headers: originHeaders,
+      url: `/api/meal-plans/${entry.id}`,
+      cookies,
+      payload: { servingsPlanned: 4 },
+    });
+    const second = (await generate()).json<GenerateShoppingListResponse>().todos;
     expect(second).toHaveLength(1);
     expect(second[0].id).toBe(first[0].id); // same task, updated
     expect(second[0].notes).toBe("8 each");

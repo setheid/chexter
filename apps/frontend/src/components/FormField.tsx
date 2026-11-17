@@ -22,13 +22,7 @@ export function FormField({ id, label, hint, error, ref, ...inputProps }: FormFi
   return (
     <div className="form-field">
       <label htmlFor={id}>{label}</label>
-      <input
-        {...inputProps}
-        id={id}
-        ref={ref}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy}
-      />
+      <input {...inputProps} id={id} ref={ref} aria-invalid={error ? true : undefined} aria-describedby={describedBy} />
       {hint ? (
         <p id={hintId!} className="field-hint">
           {hint}

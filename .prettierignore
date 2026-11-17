@@ -1,0 +1,16 @@
+# Generated or vendored
+pnpm-lock.yaml
+**/dist
+coverage
+playwright-report
+test-results
+e2e/.auth
+apps/backend/test/fixtures
+
+# Design artifacts and prose: hand-wrapped, not code
+prototype
+docs
+*.md
+
+# Local tool state
+.claude

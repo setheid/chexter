@@ -68,7 +68,12 @@ describe("MealPlanBoard slot picker", () => {
 
     await user.click(screen.getByRole("button", { name: /Soup/ }));
 
-    expect(onAddEntry).toHaveBeenCalledWith({ recipeId: "r1", dayOfWeek: "monday", slot: "breakfast", servingsPlanned: 4 });
+    expect(onAddEntry).toHaveBeenCalledWith({
+      recipeId: "r1",
+      dayOfWeek: "monday",
+      slot: "breakfast",
+      servingsPlanned: 4,
+    });
   });
 
   it("closes the picker without adding when dismissed", async () => {

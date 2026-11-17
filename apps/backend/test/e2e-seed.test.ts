@@ -78,9 +78,9 @@ describe("e2e seed", () => {
     const users = await usersCollection().find().toArray();
     expect(users).toHaveLength(1);
     expect(users[0]).toMatchObject({ email: E2E_ADMIN.email, role: "admin", status: "active" });
-    expect(await verifyPassword(users[0]!.passwordHash, E2E_ADMIN.password)).toBe(true);
+    expect(await verifyPassword(users[0].passwordHash, E2E_ADMIN.password)).toBe(true);
     // The admin gets the same sample recipes as any new account.
-    expect(await recipesCollection().countDocuments({ userId: users[0]!._id })).toBeGreaterThan(0);
+    expect(await recipesCollection().countDocuments({ userId: users[0]._id })).toBeGreaterThan(0);
   });
 
   it("can run again on the same database", async () => {

@@ -135,7 +135,9 @@ describe("SignupPage form", () => {
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
     expect(screen.getByLabelText("Email")).toHaveFocus();
-    expect(screen.getByLabelText("Email")).toHaveAccessibleDescription("Enter a valid email address, like name@example.com");
+    expect(screen.getByLabelText("Email")).toHaveAccessibleDescription(
+      "Enter a valid email address, like name@example.com",
+    );
     expect(screen.getByLabelText("Display name")).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true");
   });
@@ -157,7 +159,9 @@ describe("SignupPage form", () => {
 
   it("switches to the right screen when the invite dies while the form is open", async () => {
     const user = userEvent.setup();
-    mocked.getInviteStatus.mockResolvedValueOnce({ valid: true }).mockResolvedValueOnce({ valid: false, reason: "revoked" });
+    mocked.getInviteStatus
+      .mockResolvedValueOnce({ valid: true })
+      .mockResolvedValueOnce({ valid: false, reason: "revoked" });
     mocked.signup.mockRejectedValue(new api.ApiError(410, "This invite is no longer valid"));
     renderSignup();
 

@@ -186,8 +186,8 @@ describe("/signup path", () => {
   it("takes a new invite pasted into an open tab (fragment-only change)", async () => {
     window.history.replaceState(null, "", "/signup");
     mocked.getSession.mockResolvedValue(signedOut);
-    mocked.getInviteStatus.mockImplementation(async (token) =>
-      token === "old" ? { valid: false, reason: "expired" } : { valid: true },
+    mocked.getInviteStatus.mockImplementation((token) =>
+      Promise.resolve(token === "old" ? { valid: false, reason: "expired" } : { valid: true }),
     );
     render(<App inviteToken="old" />);
     expect(await screen.findByRole("heading", { name: "This invite has expired" })).toBeInTheDocument();

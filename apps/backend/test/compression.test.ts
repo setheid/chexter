@@ -3,6 +3,8 @@ import { ObjectId } from "mongodb";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import type { ListRecipesResponse } from "@todo-app/shared";
+
 import { seedMealPlanningData } from "../src/db/seed";
 import {
   createUserSession,
@@ -65,7 +67,7 @@ describe.each(ENCODINGS)("responses compressed with $encoding", ({ encoding, dec
       const plain = await app.inject({ method: "GET", url, cookies });
       expect(plain.statusCode).toBe(200);
 
-      expect(await compressed({ method: "GET", url })).toEqual({ status: 200, body: plain.json() });
+      expect(await compressed({ method: "GET", url })).toEqual({ status: 200, body: plain.json<unknown>() });
     },
   );
 
@@ -81,7 +83,8 @@ describe.each(ENCODINGS)("responses compressed with $encoding", ({ encoding, dec
   });
 
   it("PATCH /api/recipes/:id keeps its body", async () => {
-    const [recipe] = (await app.inject({ method: "GET", url: "/api/recipes", cookies })).json().recipes;
+    const [recipe] = (await app.inject({ method: "GET", url: "/api/recipes", cookies })).json<ListRecipesResponse>()
+      .recipes;
 
     const { status, body } = await compressed({
       method: "PATCH",

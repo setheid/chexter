@@ -1,10 +1,6 @@
 import type { FastifyInstance } from "fastify";
 
-import {
-  createBucketRequestSchema,
-  listBucketsResponseSchema,
-  updateBucketRequestSchema,
-} from "@todo-app/shared";
+import { createBucketRequestSchema, listBucketsResponseSchema, updateBucketRequestSchema } from "@todo-app/shared";
 
 import { parseInput, parseObjectId, sendNotFound } from "../../lib/http";
 import { requireSession, sessionUserId } from "../auth/require-session";

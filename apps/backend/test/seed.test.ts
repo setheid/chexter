@@ -2,10 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { Collection, ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { ListMealPlanEntriesResponse, ListRecipesResponse } from "@todo-app/shared";
+
 import { getDb } from "../src/db/mongo";
 import { mealPlansCollection, recipesCollection, usersCollection } from "../src/db/collections";
 import { seedMealPlanningData } from "../src/db/seed";
 import { activateSignup, adminExists, createAdminUser, deletePendingUser } from "../src/modules/users/service";
+import { originalCollectionMethod } from "./helpers/collection-methods";
 import {
   TEST_PASSWORD,
   cookiesOf,
@@ -92,7 +95,7 @@ describe("per-user sample data", () => {
     });
     expect(login.statusCode).toBe(200);
     const recipes = await app.inject({ method: "GET", url: "/api/recipes", cookies: cookiesOf(login) });
-    expect(recipes.json().recipes).toHaveLength(SEEDED_RECIPES);
+    expect(recipes.json<ListRecipesResponse>().recipes).toHaveLength(SEEDED_RECIPES);
   });
 
   it("gives each user their own copy, and the sample week points only at their own recipes", async () => {
@@ -153,7 +156,7 @@ describe("per-user sample data", () => {
 
   it("discards a partial seed for a signup deleted while it was being set up", async () => {
     const userId = await insertTestUser({ status: "pending" });
-    const insertMany = Collection.prototype.insertMany as (...args: unknown[]) => Promise<unknown>;
+    const insertMany = originalCollectionMethod("insertMany");
     // The recovery sweep deletes the signup (discarding its setup) just
     // before the seed's recipes land; then the seed fails on the plan.
     const spy = vi.spyOn(Collection.prototype, "insertMany").mockImplementation(async function (
@@ -205,7 +208,7 @@ describe("per-user sample data", () => {
     const recipes = await app.inject({ method: "GET", url: "/api/recipes", cookies: other.cookies });
     const entries = await app.inject({ method: "GET", url: "/api/meal-plans", cookies: other.cookies });
 
-    expect(recipes.json().recipes).toEqual([]);
-    expect(entries.json().entries).toEqual([]);
+    expect(recipes.json<ListRecipesResponse>().recipes).toEqual([]);
+    expect(entries.json<ListMealPlanEntriesResponse>().entries).toEqual([]);
   });
 });

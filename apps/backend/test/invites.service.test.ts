@@ -340,7 +340,7 @@ describe("revokeInvite and listInvites", () => {
       [used.id.toHexString(), "used", "Friend"],
       [pending.id.toHexString(), "pending", null],
     ]);
-    expect(list[2]!.usedAt).not.toBeNull();
+    expect(list[2].usedAt).not.toBeNull();
     expect(JSON.stringify(list)).not.toContain("tokenHash");
   });
 });
@@ -553,9 +553,7 @@ describe("reconcileSignups: interleavings", () => {
 
     await expect(
       reconcilePendingUser(userId, {
-        afterFence: async () => {
-          throw new Error("crash");
-        },
+        afterFence: () => Promise.reject(new Error("crash")),
       }),
     ).rejects.toThrow("crash");
     expect(await user(userId)).toMatchObject({ status: "pending" });
@@ -576,9 +574,7 @@ describe("reconcileSignups: interleavings", () => {
     const errors: unknown[] = [];
     const summary = await reconcileSignups({
       hooks: {
-        afterFence: async ({ userId }) => {
-          if (userId.equals(a.userId)) throw new Error("crash");
-        },
+        afterFence: ({ userId }) => (userId.equals(a.userId) ? Promise.reject(new Error("crash")) : Promise.resolve()),
       },
       log: { error: (obj: unknown) => void errors.push(obj), info: () => {} } as never,
     });
@@ -600,7 +596,7 @@ describe("reconcileSignups: interleavings", () => {
     const controller = new AbortController();
     const summary = await reconcileSignups({
       signal: controller.signal,
-      hooks: { afterFence: async () => controller.abort() },
+      hooks: { afterFence: () => Promise.resolve(controller.abort()) },
     });
 
     // The row in progress finishes; the rest are left for the next pass.
@@ -771,12 +767,18 @@ describe("startReconcileSweep", () => {
     // The startup pass is still waiting on the database, so this tick skips.
     vi.advanceTimersByTime(1000);
     expect(calls.warn).toEqual([
-      [{ runningForMs: expect.any(Number) }, "Signup reconcile sweep skipped: the previous pass is still running"],
+      [
+        { runningForMs: expect.any(Number) as number },
+        "Signup reconcile sweep skipped: the previous pass is still running",
+      ],
     ]);
 
     await stop();
     expect(calls.info).toEqual([
-      [{ summary: { activated: 0, deleted: 0, inFlight: 0, failed: 0 } }, "Signup reconcile at startup stopped for shutdown"],
+      [
+        { summary: { activated: 0, deleted: 0, inFlight: 0, failed: 0 } },
+        "Signup reconcile at startup stopped for shutdown",
+      ],
     ]);
     // Left for the next process's startup pass.
     expect(await user(userId)).toMatchObject({ status: "pending" });

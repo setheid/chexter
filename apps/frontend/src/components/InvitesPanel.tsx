@@ -43,18 +43,22 @@ export function InvitesPanel() {
     setErrorMessage(toErrorMessage(error, fallback));
   }, []);
 
-  const refresh = useCallback(async () => {
+  // State is set only in the promise callbacks, never synchronously, so the
+  // mount effect below can call this directly.
+  const refresh = useCallback(() => {
     const request = ++latestRefresh.current;
-    try {
-      const response = await listInvites();
-      if (request === latestRefresh.current) {
-        setInvites(response.invites);
-      }
-    } catch (error) {
-      if (request === latestRefresh.current) {
-        handleError(error, "Unable to load invites");
-      }
-    }
+    return listInvites().then(
+      (response) => {
+        if (request === latestRefresh.current) {
+          setInvites(response.invites);
+        }
+      },
+      (error: unknown) => {
+        if (request === latestRefresh.current) {
+          handleError(error, "Unable to load invites");
+        }
+      },
+    );
   }, [handleError]);
 
   useEffect(() => {
@@ -129,7 +133,7 @@ export function InvitesPanel() {
           <h3>Invites are turned off</h3>
           <p className="muted">
             The backend has signups switched off (<code>SIGNUP_ENABLED</code> is not <code>true</code>), so invite links
-            can't be created or used.
+            can&apos;t be created or used.
           </p>
         </div>
       </section>
@@ -141,7 +145,7 @@ export function InvitesPanel() {
       <div className="card invites-card">
         <h3>Invite someone</h3>
         <p className="muted">
-          Each link works for one signup, then stops working. Copy it now: it's shown only once.
+          Each link works for one signup, then stops working. Copy it now: it&apos;s shown only once.
         </p>
         <button type="button" className="primary-button" disabled={isCreating} onClick={() => void handleCreate()}>
           {isCreating ? "Creating…" : "Create invite"}
@@ -205,7 +209,9 @@ export function InvitesPanel() {
                 {invites.map((invite) => (
                   <tr key={invite.id}>
                     <td>
-                      <span className={`invite-status invite-status-${invite.status}`}>{STATUS_LABELS[invite.status]}</span>
+                      <span className={`invite-status invite-status-${invite.status}`}>
+                        {STATUS_LABELS[invite.status]}
+                      </span>
                     </td>
                     <td>{formatDateTime(invite.createdAt)}</td>
                     <td>{formatDateTime(invite.expiresAt)}</td>

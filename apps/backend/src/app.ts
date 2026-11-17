@@ -97,7 +97,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   // Opt-in per route via `config.rateLimit` (login, signup, invite-status, invite creation).
   app.register(rateLimit, { global: false });
 
-  app.get("/health", async () => ({ ok: true }));
+  app.get("/health", () => ({ ok: true }));
   app.register(
     async (api) => {
       // The router decides what is an API path: anything under the prefix

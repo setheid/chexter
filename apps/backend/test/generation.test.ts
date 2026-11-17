@@ -28,7 +28,20 @@ describe("formatNumber", () => {
 
 describe("isPackagedUnit", () => {
   it("recognizes packaged/discrete units (PRD §5 step 6)", () => {
-    for (const unit of ["bag", "box", "can", "jar", "bottle", "bunch", "head", "clove", "loaf", "stick", "dozen", "block"]) {
+    for (const unit of [
+      "bag",
+      "box",
+      "can",
+      "jar",
+      "bottle",
+      "bunch",
+      "head",
+      "clove",
+      "loaf",
+      "stick",
+      "dozen",
+      "block",
+    ]) {
       expect(isPackagedUnit(unit)).toBe(true);
     }
   });

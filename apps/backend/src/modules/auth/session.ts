@@ -121,7 +121,7 @@ export async function getSessionIdentity(request: FastifyRequest): Promise<Sessi
     await sessionsCollection().deleteOne({ _id: session._id });
     return null;
   }
-  return { session, user: user as WithId<ActiveUserDocument> };
+  return { session, user };
 }
 
 export async function clearSession(request: FastifyRequest, reply: FastifyReply): Promise<void> {

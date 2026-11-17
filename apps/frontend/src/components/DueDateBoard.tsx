@@ -21,9 +21,16 @@ export function DueDateBoard({ sections, bucketMap, onToggleComplete }: DueDateB
             {dueTodos.map((todo) => {
               const bucket = todo.bucketId ? bucketMap.get(todo.bucketId) : null;
               return (
-                <article key={todo.id} className={todo.status === "completed" ? "todo-card compact completed" : "todo-card compact"}>
+                <article
+                  key={todo.id}
+                  className={todo.status === "completed" ? "todo-card compact completed" : "todo-card compact"}
+                >
                   <label className="todo-title-row">
-                    <input type="checkbox" checked={todo.status === "completed"} onChange={() => void onToggleComplete(todo)} />
+                    <input
+                      type="checkbox"
+                      checked={todo.status === "completed"}
+                      onChange={() => void onToggleComplete(todo)}
+                    />
                     <span>{todo.title}</span>
                   </label>
                   <div className="todo-meta">

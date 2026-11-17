@@ -142,9 +142,8 @@ export async function updateTodo(
   const isFlagged = input.isFlagged ?? existingIsFlagged;
   const next = {
     title: input.title ?? existing.title,
-    notes: input.notes === undefined ? existing.notes ?? null : input.notes,
-    bucketId:
-      input.bucketId === undefined ? existing.bucketId : input.bucketId ? new ObjectId(input.bucketId) : null,
+    notes: input.notes === undefined ? (existing.notes ?? null) : input.notes,
+    bucketId: input.bucketId === undefined ? existing.bucketId : input.bucketId ? new ObjectId(input.bucketId) : null,
     dueDate: input.dueDate === undefined ? existing.dueDate : input.dueDate ? new Date(input.dueDate) : null,
     status,
     isFlagged,
@@ -154,7 +153,7 @@ export async function updateTodo(
       isFlagged && !existingIsFlagged
         ? await todosCollection().countDocuments({ userId, isFlagged: true })
         : existing.priorityOrder,
-    completedAt: status === "completed" ? existing.completedAt ?? new Date() : null,
+    completedAt: status === "completed" ? (existing.completedAt ?? new Date()) : null,
     updatedAt: new Date(),
   };
 
@@ -178,7 +177,14 @@ export async function reorderTodos(userId: ObjectId, orderedIds: string[]): Prom
   const updatedAt = new Date();
   const updates = orderedIds.flatMap((id, index) =>
     ObjectId.isValid(id)
-      ? [{ updateOne: { filter: { _id: new ObjectId(id), userId }, update: { $set: { priorityOrder: index, updatedAt } } } }]
+      ? [
+          {
+            updateOne: {
+              filter: { _id: new ObjectId(id), userId },
+              update: { $set: { priorityOrder: index, updatedAt } },
+            },
+          },
+        ]
       : [],
   );
   if (updates.length) {

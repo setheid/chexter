@@ -70,7 +70,9 @@ function fieldMessage(field: Field, value: string, schemaMessage: string): strin
 }
 
 export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
-  const [screen, setScreen] = useState<Screen>(inviteToken ? { kind: "checking" } : { kind: "invalid", reason: "missing" });
+  const [screen, setScreen] = useState<Screen>(
+    inviteToken ? { kind: "checking" } : { kind: "invalid", reason: "missing" },
+  );
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
@@ -233,7 +235,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
             <h1 ref={headingRef} tabIndex={-1}>
               Signups are closed right now
             </h1>
-            <p>New accounts can't be created at the moment. Try your invite link again later.</p>
+            <p>New accounts can&apos;t be created at the moment. Try your invite link again later.</p>
             <a className="text-link" href="/">
               Go to sign in
             </a>
@@ -244,7 +246,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
         return (
           <>
             <h1 ref={headingRef} tabIndex={-1}>
-              We couldn't check your invite
+              We couldn&apos;t check your invite
             </h1>
             <p className="form-error">{screen.message}</p>
             <button type="button" className="primary-button" onClick={() => void checkInvite()}>
@@ -259,7 +261,12 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
             <h1 ref={headingRef} tabIndex={-1}>
               Create your account
             </h1>
-            <form onSubmit={(event) => void handleSubmit(event)} className="stack-form" noValidate aria-label="Create your account">
+            <form
+              onSubmit={(event) => void handleSubmit(event)}
+              className="stack-form"
+              noValidate
+              aria-label="Create your account"
+            >
               {errors.form ? (
                 <p ref={formErrorRef} id="signup-form-error" className="form-error" tabIndex={-1}>
                   {errors.form}

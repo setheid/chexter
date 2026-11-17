@@ -56,7 +56,8 @@ export async function updateBucket(
     name,
     type: input.type ?? existing.type,
     color: input.color ?? existing.color,
-    archivedAt: input.archivedAt === undefined ? existing.archivedAt : input.archivedAt ? new Date(input.archivedAt) : null,
+    archivedAt:
+      input.archivedAt === undefined ? existing.archivedAt : input.archivedAt ? new Date(input.archivedAt) : null,
     updatedAt: new Date(),
   };
 

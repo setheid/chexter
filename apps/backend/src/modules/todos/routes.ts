@@ -56,7 +56,9 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
       return reply;
     }
 
-    return reply.send(listTodosResponseSchema.parse({ todos: await reorderTodos(sessionUserId(request), body.orderedIds) }));
+    return reply.send(
+      listTodosResponseSchema.parse({ todos: await reorderTodos(sessionUserId(request), body.orderedIds) }),
+    );
   });
 
   app.delete("/:id", async (request, reply) => {

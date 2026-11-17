@@ -34,13 +34,16 @@ describe("takeInviteTokenFromLocation", () => {
     expect(window.location.hash).toBe("");
   });
 
-  it.each(["/signup/", "/", "/somewhere"])("moves an invite opened on %s to /signup, so the token isn't lost", (path) => {
-    window.history.replaceState(null, "", `${path}#invite=tok`);
+  it.each(["/signup/", "/", "/somewhere"])(
+    "moves an invite opened on %s to /signup, so the token isn't lost",
+    (path) => {
+      window.history.replaceState(null, "", `${path}#invite=tok`);
 
-    expect(takeInviteTokenFromLocation()).toBe("tok");
-    expect(window.location.pathname).toBe("/signup");
-    expect(window.location.hash).toBe("");
-  });
+      expect(takeInviteTokenFromLocation()).toBe("tok");
+      expect(window.location.pathname).toBe("/signup");
+      expect(window.location.hash).toBe("");
+    },
+  );
 });
 
 describe("isSignupPath", () => {

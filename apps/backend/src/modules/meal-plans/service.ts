@@ -26,7 +26,10 @@ import { dropTodosIfBucketGone } from "../todos/service";
 import { mapMealPlanEntry } from "./mapper";
 
 export async function listMealPlanEntries(userId: ObjectId): Promise<MealPlanEntry[]> {
-  const entries = await mealPlansCollection().find({ userId }).sort({ weekOf: 1, dayOfWeek: 1, createdAt: 1 }).toArray();
+  const entries = await mealPlansCollection()
+    .find({ userId })
+    .sort({ weekOf: 1, dayOfWeek: 1, createdAt: 1 })
+    .toArray();
   return entries.map(mapMealPlanEntry);
 }
 
@@ -149,7 +152,10 @@ async function findGroceriesBucket(userId: ObjectId): Promise<{ _id: ObjectId } 
     return null;
   }
   if (bucket.archivedAt !== null) {
-    await bucketsCollection().updateOne({ _id: bucket._id, userId }, { $set: { archivedAt: null, updatedAt: new Date() } });
+    await bucketsCollection().updateOne(
+      { _id: bucket._id, userId },
+      { $set: { archivedAt: null, updatedAt: new Date() } },
+    );
   }
   return { _id: bucket._id };
 }
@@ -175,9 +181,13 @@ export async function generateShoppingListForWeek(
     };
   }
 
-  const recipeIds = Array.from(new Set(entries.map((entry) => entry.recipeId.toHexString()))).map((id) => new ObjectId(id));
-  const recipes = await recipesCollection().find({ _id: { $in: recipeIds }, userId }).toArray();
-  const recipeMap = new Map<string, RecipeDocument>(recipes.map((recipe) => [recipe._id!.toHexString(), recipe]));
+  const recipeIds = Array.from(new Set(entries.map((entry) => entry.recipeId.toHexString()))).map(
+    (id) => new ObjectId(id),
+  );
+  const recipes = await recipesCollection()
+    .find({ _id: { $in: recipeIds }, userId })
+    .toArray();
+  const recipeMap = new Map<string, RecipeDocument>(recipes.map((recipe) => [recipe._id.toHexString(), recipe]));
 
   const sources: ShoppingSource[] = [];
   for (const entry of entries) {
@@ -219,7 +229,7 @@ export async function generateShoppingListForWeek(
   // just be skipped — otherwise a task generated before it was ignored lingers.
   const excludedExistingIds = existingMealTasks
     .filter((todo) => excludedSet.has(todo.title.trim().toLowerCase()))
-    .map((todo) => todo._id!);
+    .map((todo) => todo._id);
   if (excludedExistingIds.length) {
     await todosCollection().deleteMany({ _id: { $in: excludedExistingIds }, userId });
   }
@@ -263,7 +273,10 @@ export async function generateShoppingListForWeek(
 
   // The user may have deleted the bucket while we were writing into it.
   await dropTodosIfBucketGone(userId, bucketId);
-  const bucketTodos = await todosCollection().find({ userId, bucketId, source: "mealPlan" }).sort({ title: 1 }).toArray();
+  const bucketTodos = await todosCollection()
+    .find({ userId, bucketId, source: "mealPlan" })
+    .sort({ title: 1 })
+    .toArray();
 
   return {
     bucketId: bucketId.toHexString(),

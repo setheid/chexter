@@ -10,6 +10,8 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { KrogerList, KrogerLocation, KrogerProduct, KrogerTokenResponse } from "./kroger-types";
+
 const backendRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 try {
   process.loadEnvFile(join(backendRoot, ".env"));
@@ -51,7 +53,7 @@ async function main() {
     },
     body: new URLSearchParams({ grant_type: "client_credentials", scope: "product.compact" }),
   });
-  const tokenJson = (await tokenRes.json()) as { access_token?: string };
+  const tokenJson = (await tokenRes.json()) as KrogerTokenResponse;
   if (!tokenRes.ok || !tokenJson.access_token) {
     console.error(`Token request failed: HTTP ${tokenRes.status}`);
     process.exit(1);
@@ -62,7 +64,7 @@ async function main() {
   const locRes = await fetch(`${BASE}/locations/${locationId}`, {
     headers: { Authorization: `Bearer ${tokenJson.access_token}`, Accept: "application/json" },
   });
-  const locBody = locRes.ok ? ((await locRes.json().catch(() => ({}))) as any) : null;
+  const locBody = locRes.ok ? ((await locRes.json().catch(() => ({}))) as { data?: KrogerLocation }) : null;
   const tzCandidate: unknown = locBody?.data?.hours?.timezone;
   // Never assume a timezone: the same UTC instant is a different calendar day in different zones
   // (2026-12-02T07:59:59Z is Dec 1 in Los Angeles but Dec 2 in New York), so a guess can mislabel sale end dates.
@@ -76,7 +78,9 @@ async function main() {
     }
   }
   if (!storeTz) {
-    console.error(`Could not determine the timezone for location ${locationId} (Locations HTTP ${locRes.status}); refusing to print sale end dates.`);
+    console.error(
+      `Could not determine the timezone for location ${locationId} (Locations HTTP ${locRes.status}); refusing to print sale end dates.`,
+    );
     process.exit(1);
   }
   // Far-future expirations (e.g. 2099-12-11) are a "no end date" sentinel, not a real sale end.
@@ -97,18 +101,22 @@ async function main() {
 
   for (const term of terms) {
     const url = `${BASE}/products?filter.term=${encodeURIComponent(term)}&filter.locationId=${locationId}&filter.limit=50`;
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${tokenJson.access_token}`, Accept: "application/json" } });
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${tokenJson.access_token}`, Accept: "application/json" },
+    });
     calls++;
     if (!res.ok) {
       console.error(`  "${term}": HTTP ${res.status}`);
       continue;
     }
-    const body = (await res.json()) as { data?: any[] };
+    const body = (await res.json()) as KrogerList<KrogerProduct>;
     for (const p of body.data ?? []) {
       const item = p.items?.[0];
       const price = item?.price;
-      if (!price?.promo || !price.regular || price.promo >= price.regular || seen.has(p.upc)) continue;
-      seen.add(p.upc);
+      if (!item || !price?.promo || !price.regular || price.promo >= price.regular) continue;
+      const upc = p.upc ?? "";
+      if (seen.has(upc)) continue;
+      seen.add(upc);
       rows.push({
         term,
         brand: String(p.brand ?? ""),
@@ -122,12 +130,17 @@ async function main() {
   }
 
   rows.sort((a, b) => 1 - b.promo / b.regular - (1 - a.promo / a.regular));
-  console.log(`\n${rows.length} promo items across ${terms.length} terms (${calls} API calls), biggest discount first:\n`);
+  console.log(
+    `\n${rows.length} promo items across ${terms.length} terms (${calls} API calls), biggest discount first:\n`,
+  );
   console.log("DISC  REG    PROMO  LAST DAY      SIZE          PRODUCT");
   for (const r of rows.slice(0, 40)) {
     const disc = `${Math.round((1 - r.promo / r.regular) * 100)}%`.padEnd(5);
     console.log(
-      `${disc} ${r.regular.toFixed(2).padEnd(6)} ${r.promo.toFixed(2).padEnd(6)} ${r.ends.padEnd(13)} ${r.size.slice(0, 13).padEnd(13)} ${r.brand} — ${r.desc}`.slice(0, 170),
+      `${disc} ${r.regular.toFixed(2).padEnd(6)} ${r.promo.toFixed(2).padEnd(6)} ${r.ends.padEnd(13)} ${r.size.slice(0, 13).padEnd(13)} ${r.brand} — ${r.desc}`.slice(
+        0,
+        170,
+      ),
     );
   }
 }

@@ -82,11 +82,14 @@ async function requestJson(path: string, init: RequestInit): Promise<unknown> {
   });
 
   const hasJson = response.headers.get("content-type")?.includes("application/json");
-  const payload = hasJson ? await response.json() : null;
+  const payload: unknown = hasJson ? await response.json() : null;
 
   if (!response.ok) {
     const error = authErrorResponseSchema.safeParse(payload);
-    throw new ApiError(response.status, error.success ? error.data.message : `Request failed with status ${response.status}`);
+    throw new ApiError(
+      response.status,
+      error.success ? error.data.message : `Request failed with status ${response.status}`,
+    );
   }
 
   return payload;
@@ -220,5 +223,9 @@ export async function deleteMealPlanEntry(id: string): Promise<void> {
 
 export async function generateShoppingList(input: GenerateShoppingListRequest): Promise<GenerateShoppingListResponse> {
   const body = generateShoppingListRequestSchema.parse(input);
-  return request("/meal-plans/generate-shopping-list", { method: "POST", body: JSON.stringify(body) }, generateShoppingListResponseSchema);
+  return request(
+    "/meal-plans/generate-shopping-list",
+    { method: "POST", body: JSON.stringify(body) },
+    generateShoppingListResponseSchema,
+  );
 }

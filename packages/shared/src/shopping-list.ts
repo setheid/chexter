@@ -92,7 +92,10 @@ export function formatNumber(value: number) {
     return String(value);
   }
 
-  return value.toFixed(2).replace(/\.00$/, "").replace(/(\.\d*[1-9])0+$/, "$1");
+  return value
+    .toFixed(2)
+    .replace(/\.00$/, "")
+    .replace(/(\.\d*[1-9])0+$/, "$1");
 }
 
 export function isPackagedUnit(unit: string) {

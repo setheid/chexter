@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import type {
   CreateRecipeRequest,
@@ -27,25 +27,46 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
   const [entries, setEntries] = useState<MealPlanEntry[]>([]);
   const [weekOf, setWeekOf] = useState(startOfWeekIso);
 
-  const refresh = useCallback(async (): Promise<void> => {
-    try {
-      const [recipeResponse, entriesResponse] = await Promise.all([api.listRecipes(), api.listMealPlanEntries()]);
-      setRecipes(recipeResponse.recipes);
-      setEntries(entriesResponse.entries);
-    } catch (error) {
-      onError(toErrorMessage(error, "Unable to load meal planning data"));
-    }
-  }, [onError]);
-
-  useEffect(() => {
+  // Signing out drops the previous user's data. Reset while rendering, not in
+  // an effect, so it never paints after the switch.
+  const [wasEnabled, setWasEnabled] = useState(enabled);
+  if (enabled !== wasEnabled) {
+    setWasEnabled(enabled);
     if (!enabled) {
       setRecipes([]);
       setEntries([]);
+    }
+  }
+
+  // An Effect Event, so the load below runs once per sign-in whatever `onError`'s identity.
+  const reportLoadError = useEffectEvent((error: unknown) => {
+    onError(toErrorMessage(error, "Unable to load meal planning data"));
+  });
+
+  // The first load after sign-in. A response that lands after sign-out is
+  // dropped, so it can't bring the previous user's data back.
+  useEffect(() => {
+    if (!enabled) {
       return;
     }
-
-    void refresh();
-  }, [enabled, refresh]);
+    let isCurrent = true;
+    Promise.all([api.listRecipes(), api.listMealPlanEntries()]).then(
+      ([recipeResponse, entriesResponse]) => {
+        if (isCurrent) {
+          setRecipes(recipeResponse.recipes);
+          setEntries(entriesResponse.entries);
+        }
+      },
+      (error: unknown) => {
+        if (isCurrent) {
+          reportLoadError(error);
+        }
+      },
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [enabled]);
 
   async function createRecipe(input: CreateRecipeRequest): Promise<void> {
     try {
@@ -75,7 +96,12 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
     }
   }
 
-  async function addEntry(input: { recipeId: string; dayOfWeek: MealPlanDay; slot: MealSlot; servingsPlanned: number }): Promise<void> {
+  async function addEntry(input: {
+    recipeId: string;
+    dayOfWeek: MealPlanDay;
+    slot: MealSlot;
+    servingsPlanned: number;
+  }): Promise<void> {
     try {
       const entry = await api.createMealPlanEntry({
         recipeId: input.recipeId,

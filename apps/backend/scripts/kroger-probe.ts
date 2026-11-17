@@ -14,6 +14,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { KrogerList, KrogerLocation, KrogerProduct, KrogerTokenResponse } from "./kroger-types";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const backendRoot = join(here, "..");
 const fixtureDir = join(backendRoot, "test", "fixtures", "kroger");
@@ -61,19 +63,21 @@ async function getToken(): Promise<string> {
     },
     body: new URLSearchParams({ grant_type: "client_credentials", scope: "product.compact" }),
   });
-  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok || typeof json.access_token !== "string") {
+  const json = (await res.json().catch(() => ({}))) as KrogerTokenResponse;
+  if (!res.ok || !json.access_token) {
     console.error(`Token request failed: HTTP ${res.status}`, {
       error: json.error,
       error_description: json.error_description,
     });
     process.exit(1);
   }
-  console.log(`✔ token: HTTP ${res.status}, expires_in=${json.expires_in}s, scope=${json.scope ?? "(none echoed)"}`);
+  console.log(
+    `✔ token: HTTP ${res.status}, expires_in=${json.expires_in ?? "?"}s, scope=${json.scope ?? "(none echoed)"}`,
+  );
   return json.access_token;
 }
 
-async function call(token: string, label: string, path: string, fixture?: string) {
+async function call<T = KrogerList<KrogerProduct>>(token: string, label: string, path: string, fixture?: string) {
   const res = await fetch(`${BASE}${path}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
   });
@@ -91,7 +95,8 @@ async function call(token: string, label: string, path: string, fixture?: string
   } else {
     console.log("  error body:", typeof body === "string" ? body.slice(0, 300) : JSON.stringify(body).slice(0, 300));
   }
-  return { ok: res.ok, status: res.status, body: body as any };
+  // Only read when ok; an error body is reported above and never used.
+  return { ok: res.ok, status: res.status, body: (res.ok ? body : null) as T | null };
 }
 
 async function main() {
@@ -101,7 +106,12 @@ async function main() {
   let locationId = arg("location");
   const zip = arg("zip");
   if (!locationId && zip) {
-    const loc = await call(token, "Locations near zip", `/locations?filter.zipCode.near=${zip}&filter.limit=5`, "locations-by-zip");
+    const loc = await call<KrogerList<KrogerLocation>>(
+      token,
+      "Locations near zip",
+      `/locations?filter.zipCode.near=${zip}&filter.limit=5`,
+      "locations-by-zip",
+    );
     const first = loc.body?.data?.[0];
     if (first) {
       locationId = first.locationId;
@@ -110,7 +120,12 @@ async function main() {
   }
 
   // --- Products without a location: does price/promo appear? -----------------
-  const noLoc = await call(token, "Product search, NO locationId", "/products?filter.term=milk&filter.limit=5", "products-milk-no-location");
+  const noLoc = await call(
+    token,
+    "Product search, NO locationId",
+    "/products?filter.term=milk&filter.limit=5",
+    "products-milk-no-location",
+  );
   const sampleNoLoc = noLoc.body?.data?.[0];
   if (sampleNoLoc) {
     console.log("  item keys:", Object.keys(sampleNoLoc).join(", "));
@@ -131,7 +146,11 @@ async function main() {
   );
   for (const p of withLoc.body?.data ?? []) {
     const price = p.items?.[0]?.price;
-    console.log(`  ${String(p.brand ?? "").padEnd(18)} ${String(p.description ?? "").slice(0, 40).padEnd(40)} regular=${price?.regular} promo=${price?.promo}`);
+    console.log(
+      `  ${String(p.brand ?? "").padEnd(18)} ${String(p.description ?? "")
+        .slice(0, 40)
+        .padEnd(40)} regular=${price?.regular} promo=${price?.promo}`,
+    );
   }
   const first = withLoc.body?.data?.[0];
   if (first?.items?.[0]) console.log("  item[0] keys:", Object.keys(first.items[0]).join(", "));
@@ -139,17 +158,29 @@ async function main() {
 
   // --- Pagination / limit caps ---------------------------------------------------
   for (const limit of [50, 51, 100]) {
-    const r = await call(token, `limit=${limit}`, `/products?filter.term=chicken&filter.locationId=${locationId}&filter.limit=${limit}`);
+    const r = await call(
+      token,
+      `limit=${limit}`,
+      `/products?filter.term=chicken&filter.locationId=${locationId}&filter.limit=${limit}`,
+    );
     if (r.ok) console.log(`  returned ${r.body?.data?.length} items; meta=${JSON.stringify(r.body?.meta)}`);
   }
   for (const start of [100, 250, 251, 1000]) {
-    const r = await call(token, `start=${start}`, `/products?filter.term=chicken&filter.locationId=${locationId}&filter.limit=5&filter.start=${start}`);
+    const r = await call(
+      token,
+      `start=${start}`,
+      `/products?filter.term=chicken&filter.locationId=${locationId}&filter.limit=5&filter.start=${start}`,
+    );
     if (r.ok) console.log(`  returned ${r.body?.data?.length} items`);
   }
 
   // --- Term-length minimum ------------------------------------------------------
   for (const term of ["a", "ab", "abc"]) {
-    await call(token, `term length ${term.length}`, `/products?filter.term=${term}&filter.locationId=${locationId}&filter.limit=1`);
+    await call(
+      token,
+      `term length ${term.length}`,
+      `/products?filter.term=${term}&filter.locationId=${locationId}&filter.limit=1`,
+    );
   }
 
   // --- Single product by id --------------------------------------------------------

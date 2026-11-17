@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 
 import type { MealPlanDay, MealPlanEntry, MealSlot, Recipe } from "@todo-app/shared";
 
+import { closeOnBackdropClick } from "../lib/backdrop";
 import { DAYS, SLOTS } from "../lib/mealPlanLabels";
 
 type MealPlanBoardProps = {
@@ -10,17 +11,33 @@ type MealPlanBoardProps = {
   entries: MealPlanEntry[];
   recipes: Recipe[];
   onWeekOfChange: (value: string) => void;
-  onAddEntry: (input: { recipeId: string; dayOfWeek: MealPlanDay; slot: MealSlot; servingsPlanned: number }) => Promise<void>;
+  onAddEntry: (input: {
+    recipeId: string;
+    dayOfWeek: MealPlanDay;
+    slot: MealSlot;
+    servingsPlanned: number;
+  }) => Promise<void>;
   onUpdateEntry: (entryId: string, input: { servingsPlanned: number }) => Promise<void>;
   onDeleteEntry: (entryId: string) => Promise<void>;
 };
 
-export function MealPlanBoard({ weekOf, entries, recipes, onWeekOfChange, onAddEntry, onUpdateEntry, onDeleteEntry }: MealPlanBoardProps) {
+export function MealPlanBoard({
+  weekOf,
+  entries,
+  recipes,
+  onWeekOfChange,
+  onAddEntry,
+  onUpdateEntry,
+  onDeleteEntry,
+}: MealPlanBoardProps) {
   const [picker, setPicker] = useState<{ day: MealPlanDay; slot: MealSlot } | null>(null);
 
   const recipeById = useMemo(() => new Map(recipes.map((recipe) => [recipe.id, recipe])), [recipes]);
 
-  const entriesForWeek = useMemo(() => entries.filter((entry) => entry.weekOf.slice(0, 10) === weekOf), [entries, weekOf]);
+  const entriesForWeek = useMemo(
+    () => entries.filter((entry) => entry.weekOf.slice(0, 10) === weekOf),
+    [entries, weekOf],
+  );
 
   function mealsFor(day: MealPlanDay, slot: MealSlot) {
     return entriesForWeek.filter((entry) => entry.dayOfWeek === day && entry.slot === slot);
@@ -67,7 +84,9 @@ export function MealPlanBoard({ weekOf, entries, recipes, onWeekOfChange, onAddE
                           <button
                             type="button"
                             className="stepper-btn"
-                            onClick={() => void onUpdateEntry(entry.id, { servingsPlanned: Math.max(1, entry.servingsPlanned - 1) })}
+                            onClick={() =>
+                              void onUpdateEntry(entry.id, { servingsPlanned: Math.max(1, entry.servingsPlanned - 1) })
+                            }
                           >
                             −
                           </button>
@@ -81,7 +100,12 @@ export function MealPlanBoard({ weekOf, entries, recipes, onWeekOfChange, onAddE
                           </button>
                         </div>
                       </div>
-                      <button type="button" className="remove-row-button" aria-label="Remove meal" onClick={() => void onDeleteEntry(entry.id)}>
+                      <button
+                        type="button"
+                        className="remove-row-button"
+                        aria-label="Remove meal"
+                        onClick={() => void onDeleteEntry(entry.id)}
+                      >
                         ×
                       </button>
                     </div>
@@ -98,31 +122,40 @@ export function MealPlanBoard({ weekOf, entries, recipes, onWeekOfChange, onAddE
 
       {picker && typeof document !== "undefined"
         ? createPortal(
-        <div className="modal-backdrop" onClick={() => setPicker(null)}>
-          <div className="composer-modal card" style={{ width: "min(420px, 100%)" }} onClick={(event) => event.stopPropagation()}>
-            <div className="composer-modal-header">
-              <h3 style={{ margin: 0 }}>
-                Add to {DAYS.find((d) => d.day === picker.day)?.short} · {SLOTS.find((s) => s.slot === picker.slot)?.label}
-              </h3>
-              <button type="button" className="modal-close-button" onClick={() => setPicker(null)}>
-                ×
-              </button>
-            </div>
-            <p className="muted">Pick a recipe for this slot.</p>
-            <div className="picker-list">
-              {recipes.map((recipe) => (
-                <button key={recipe.id} type="button" className="picker-row" onClick={() => void handlePick(recipe)}>
-                  <span className="swatch-dot" style={{ background: recipe.color }} />
-                  <span style={{ flex: 1, minWidth: 0, fontWeight: 700, textAlign: "left" }}>{recipe.name}</span>
-                  <span className="servings-pill">{recipe.servings} serv</span>
-                </button>
-              ))}
-              {recipes.length === 0 ? <p className="empty-note">No recipes yet — add one on the Recipes tab.</p> : null}
-            </div>
-          </div>
-        </div>,
-        document.body,
-      ) : null}
+            <div className="modal-backdrop" role="presentation" {...closeOnBackdropClick(() => setPicker(null))}>
+              <div className="composer-modal card" style={{ width: "min(420px, 100%)" }}>
+                <div className="composer-modal-header">
+                  <h3 style={{ margin: 0 }}>
+                    Add to {DAYS.find((d) => d.day === picker.day)?.short} ·{" "}
+                    {SLOTS.find((s) => s.slot === picker.slot)?.label}
+                  </h3>
+                  <button type="button" className="modal-close-button" onClick={() => setPicker(null)}>
+                    ×
+                  </button>
+                </div>
+                <p className="muted">Pick a recipe for this slot.</p>
+                <div className="picker-list">
+                  {recipes.map((recipe) => (
+                    <button
+                      key={recipe.id}
+                      type="button"
+                      className="picker-row"
+                      onClick={() => void handlePick(recipe)}
+                    >
+                      <span className="swatch-dot" style={{ background: recipe.color }} />
+                      <span style={{ flex: 1, minWidth: 0, fontWeight: 700, textAlign: "left" }}>{recipe.name}</span>
+                      <span className="servings-pill">{recipe.servings} serv</span>
+                    </button>
+                  ))}
+                  {recipes.length === 0 ? (
+                    <p className="empty-note">No recipes yet — add one on the Recipes tab.</p>
+                  ) : null}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

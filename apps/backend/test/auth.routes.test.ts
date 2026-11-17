@@ -4,6 +4,8 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import type { MeResponse } from "@todo-app/shared";
+
 import { buildApp } from "../src/app";
 import { invitesCollection, sessionsCollection, usersCollection } from "../src/db/collections";
 import { hashPassword } from "../src/lib/passwords";
@@ -77,7 +79,13 @@ function post(url: string, payload: unknown, options: PostOptions = {}) {
 }
 
 function signupBody(token: string, overrides: Record<string, string> = {}) {
-  return { inviteToken: token, email: "friend@example.com", displayName: "Friend", password: TEST_PASSWORD, ...overrides };
+  return {
+    inviteToken: token,
+    email: "friend@example.com",
+    displayName: "Friend",
+    password: TEST_PASSWORD,
+    ...overrides,
+  };
 }
 
 function signup(token: string, overrides: Record<string, string> = {}, options: PostOptions = {}) {
@@ -104,7 +112,7 @@ describe("POST /api/auth/signup", () => {
 
     const response = await signup(token, { email: "  Friend@Example.COM " });
     expect(response.statusCode).toBe(200);
-    const body = response.json();
+    const body = response.json<MeResponse>();
     expect(body).toMatchObject({
       authenticated: true,
       user: { email: "friend@example.com", displayName: "Friend", role: "member" },
@@ -115,7 +123,7 @@ describe("POST /api/auth/signup", () => {
     expect(user).not.toHaveProperty("inviteId");
     expect(user).not.toHaveProperty("pendingSince");
     expect(user!.passwordHash).toMatch(/^\$argon2id\$/);
-    expect(body.user.id).toBe(user!._id.toHexString());
+    expect(body.user?.id).toBe(user!._id.toHexString());
     expect(body).not.toHaveProperty("user.passwordHash");
 
     expect(await invite(id)).toMatchObject({ usedByUserId: user!._id, reservedBy: user!._id });
@@ -198,12 +206,13 @@ describe("POST /api/auth/signup", () => {
     it("clears an orphaned pending account and succeeds without waiting for a sweep", async () => {
       // A signup crashed after inserting its pending user; its reservation has lapsed.
       const orphanInvite = await createInvite(adminId);
-      hooks.afterInsert = async () => {
-        throw new Error("simulated crash after step 2");
-      };
+      hooks.afterInsert = () => Promise.reject(new Error("simulated crash after step 2"));
       expect((await signup(orphanInvite.token)).statusCode).toBe(500);
       delete hooks.afterInsert;
-      await invitesCollection().updateOne({ _id: orphanInvite.id }, { $set: { reservedUntil: new Date(Date.now() - 1000) } });
+      await invitesCollection().updateOne(
+        { _id: orphanInvite.id },
+        { $set: { reservedUntil: new Date(Date.now() - 1000) } },
+      );
 
       const { token, id } = await createInvite(adminId);
       const response = await signup(token);
@@ -249,7 +258,9 @@ describe("POST /api/auth/signup", () => {
       ]);
 
       expect(responses.map((r) => r.statusCode).sort()).toEqual([200, 410]);
-      const users = await usersCollection().find({ email: { $in: ["a@example.com", "b@example.com"] } }).toArray();
+      const users = await usersCollection()
+        .find({ email: { $in: ["a@example.com", "b@example.com"] } })
+        .toArray();
       expect(users).toHaveLength(1);
       expect(users[0]).toMatchObject({ status: "active", _id: (await invite(id))!.usedByUserId });
     });
@@ -283,9 +294,7 @@ describe("POST /api/auth/signup", () => {
 
     it("rolls a signup back when it crashes after step 2 (pending user inserted)", async () => {
       const { token, id } = await createInvite(adminId);
-      hooks.afterInsert = async () => {
-        throw new Error("simulated crash after step 2");
-      };
+      hooks.afterInsert = () => Promise.reject(new Error("simulated crash after step 2"));
       expect((await signup(token)).statusCode).toBe(500);
       const pending = await usersCollection().findOne({ email: "friend@example.com" });
       expect(pending).toMatchObject({ status: "pending", inviteId: id });
@@ -306,9 +315,7 @@ describe("POST /api/auth/signup", () => {
 
     it("rolls a signup forward when it crashes after step 3 (invite spent)", async () => {
       const { token, id } = await createInvite(adminId);
-      hooks.afterFinalize = async () => {
-        throw new Error("simulated crash after step 3");
-      };
+      hooks.afterFinalize = () => Promise.reject(new Error("simulated crash after step 3"));
       const crashed = await signup(token);
       expect(crashed.statusCode).toBe(500);
       expect(crashed.cookies).toHaveLength(0);
@@ -568,7 +575,13 @@ describe("POST /api/auth/login", () => {
     it("shares one allowance across spellings the email collation treats as the same account", async () => {
       await insertTestUser({ email: "variants@example.com" });
       // Full-width letters: toLowerCase leaves them alone, the collation does not.
-      const spellings = ["ｖariants@example.com", "vａriants@example.com", "VARIANTS@example.com", "variａnts@example.com", "variantｓ@example.com"];
+      const spellings = [
+        "ｖariants@example.com",
+        "vａriants@example.com",
+        "VARIANTS@example.com",
+        "variａnts@example.com",
+        "variantｓ@example.com",
+      ];
       for (const spelling of spellings) {
         expect((await login(spelling, "wrong password here", { ip: nextIp() })).statusCode).toBe(401);
       }
@@ -680,7 +693,7 @@ describe("GET /api/auth/session", () => {
       authenticated: true,
       user: { id: userId.toHexString(), email: "me@example.com", displayName: "Me", role: "member" },
     });
-    expect(response.json().expiresAt).toEqual(expect.any(String));
+    expect(response.json<MeResponse>().expiresAt).toEqual(expect.any(String));
   });
 
   it("is unauthenticated without a cookie", async () => {
@@ -732,9 +745,11 @@ describe("test helper createUserSession", () => {
     const member = await createUserSession(app);
 
     const sessionOf = async (cookies: Record<string, string>) =>
-      (await app.inject({ method: "GET", url: "/api/auth/session", cookies })).json();
+      (await app.inject({ method: "GET", url: "/api/auth/session", cookies })).json<MeResponse>();
     expect(await sessionOf(admin.cookies)).toMatchObject({ user: { id: admin.userId.toHexString(), role: "admin" } });
-    expect(await sessionOf(member.cookies)).toMatchObject({ user: { id: member.userId.toHexString(), role: "member" } });
+    expect(await sessionOf(member.cookies)).toMatchObject({
+      user: { id: member.userId.toHexString(), role: "member" },
+    });
     expect(admin.email).not.toBe(member.email);
   });
 });
@@ -747,7 +762,7 @@ describe("requireAdmin", () => {
     probe.register(async (scope) => {
       scope.addHook("preHandler", requireSession);
       scope.addHook("preHandler", requireAdmin);
-      scope.get("/admin-probe", async (request) => ({ userId: request.userId?.toHexString() }));
+      scope.get("/admin-probe", (request) => ({ userId: request.userId?.toHexString() }));
     });
     await probe.ready();
   });
@@ -780,9 +795,13 @@ describe("requireAdmin", () => {
 
 describe("Origin check", () => {
   it("rejects a state-changing request from another origin", async () => {
-    const response = await post("/api/auth/login", { email: "admin@example.com", password: TEST_PASSWORD }, {
-      headers: { origin: "https://evil.example.com" },
-    });
+    const response = await post(
+      "/api/auth/login",
+      { email: "admin@example.com", password: TEST_PASSWORD },
+      {
+        headers: { origin: "https://evil.example.com" },
+      },
+    );
     expect(response.statusCode).toBe(403);
     expect(response.cookies).toHaveLength(0);
   });

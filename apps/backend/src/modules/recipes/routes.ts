@@ -1,10 +1,6 @@
 import type { FastifyInstance } from "fastify";
 
-import {
-  createRecipeRequestSchema,
-  listRecipesResponseSchema,
-  updateRecipeRequestSchema,
-} from "@todo-app/shared";
+import { createRecipeRequestSchema, listRecipesResponseSchema, updateRecipeRequestSchema } from "@todo-app/shared";
 
 import { parseInput, parseObjectId, sendNotFound } from "../../lib/http";
 import { requireSession, sessionUserId } from "../auth/require-session";

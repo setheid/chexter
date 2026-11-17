@@ -11,7 +11,14 @@ type BucketBoardProps = {
   onDeleteBucket: (bucket: Bucket) => void;
 };
 
-export function BucketBoard({ bucket, todos, onToggleComplete, onToggleFlag, onDeleteTodo, onDeleteBucket }: BucketBoardProps) {
+export function BucketBoard({
+  bucket,
+  todos,
+  onToggleComplete,
+  onToggleFlag,
+  onDeleteTodo,
+  onDeleteBucket,
+}: BucketBoardProps) {
   return (
     <section className="board single-column">
       <div className="column-header">
@@ -29,9 +36,16 @@ export function BucketBoard({ bucket, todos, onToggleComplete, onToggleFlag, onD
       </div>
       <div className="column-stack">
         {todos.map((todo) => (
-          <article key={todo.id} className={todo.status === "completed" ? "todo-card compact completed" : "todo-card compact"}>
+          <article
+            key={todo.id}
+            className={todo.status === "completed" ? "todo-card compact completed" : "todo-card compact"}
+          >
             <label className="todo-title-row">
-              <input type="checkbox" checked={todo.status === "completed"} onChange={() => void onToggleComplete(todo)} />
+              <input
+                type="checkbox"
+                checked={todo.status === "completed"}
+                onChange={() => void onToggleComplete(todo)}
+              />
               <span>{todo.title}</span>
             </label>
             {todo.notes ? <p className="todo-notes">{todo.notes}</p> : null}
@@ -41,10 +55,18 @@ export function BucketBoard({ bucket, todos, onToggleComplete, onToggleFlag, onD
                 {todo.source === "mealPlan" ? <span className="meta-chip">From meal plan</span> : null}
               </div>
               <div className="todo-action-row">
-                <button type="button" className={todo.isFlagged ? "flag-button active" : "flag-button"} onClick={() => void onToggleFlag(todo)}>
+                <button
+                  type="button"
+                  className={todo.isFlagged ? "flag-button active" : "flag-button"}
+                  onClick={() => void onToggleFlag(todo)}
+                >
                   {todo.isFlagged ? "Unprioritize" : "Prioritize"}
                 </button>
-                <button type="button" className="ghost-button todo-delete-button" onClick={() => void onDeleteTodo(todo)}>
+                <button
+                  type="button"
+                  className="ghost-button todo-delete-button"
+                  onClick={() => void onDeleteTodo(todo)}
+                >
                   Delete
                 </button>
               </div>

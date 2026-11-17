@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import type { LoginRequest, MeResponse, User } from "@todo-app/shared";
 
@@ -6,13 +6,15 @@ import { getSession, login, logout } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 
 /** The signed-in user travels with the state, so it exists exactly when authenticated. */
-export type AuthSession =
-  | { state: "loading" | "unauthenticated"; user: null }
-  | { state: "authenticated"; user: User };
+export type AuthSession = { state: "loading" | "unauthenticated"; user: null } | { state: "authenticated"; user: User };
 
 const SIGNED_OUT: AuthSession = { state: "unauthenticated", user: null };
 
 type ErrorReporter = (message: string | null) => void;
+
+function toAuthSession(response: MeResponse): AuthSession {
+  return response.authenticated ? { state: "authenticated", user: response.user } : SIGNED_OUT;
+}
 
 /**
  * Owns the session lifecycle: checks the session cookie on mount, signs in
@@ -22,23 +24,35 @@ export function useAuth(onError: ErrorReporter) {
   const [session, setSession] = useState<AuthSession>({ state: "loading", user: null });
 
   function applySession(response: MeResponse) {
-    setSession(response.authenticated ? { state: "authenticated", user: response.user } : SIGNED_OUT);
+    setSession(toAuthSession(response));
   }
 
-  useEffect(() => {
-    async function bootstrap() {
-      try {
-        applySession(await getSession());
-        onError(null);
-      } catch (error) {
-        setSession(SIGNED_OUT);
-        onError(toErrorMessage(error, "Unable to check your session"));
-      }
-    }
+  // An Effect Event, so the session check below runs once on mount whatever
+  // `onError`'s identity.
+  const reportSessionCheck = useEffectEvent((message: string | null) => {
+    onError(message);
+  });
 
-    void bootstrap();
-    // Bootstrap runs exactly once on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  // Check the session cookie on mount.
+  useEffect(() => {
+    let isCurrent = true;
+    getSession().then(
+      (response) => {
+        if (isCurrent) {
+          setSession(toAuthSession(response));
+          reportSessionCheck(null);
+        }
+      },
+      (error: unknown) => {
+        if (isCurrent) {
+          setSession(SIGNED_OUT);
+          reportSessionCheck(toErrorMessage(error, "Unable to check your session"));
+        }
+      },
+    );
+    return () => {
+      isCurrent = false;
+    };
   }, []);
 
   /** Throws on failure; the login form shows the message next to its fields. */

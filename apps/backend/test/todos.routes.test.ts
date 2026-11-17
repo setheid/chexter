@@ -2,10 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { Collection, ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Bucket, ListTodosResponse, Todo } from "@todo-app/shared";
+
 import { todosCollection } from "../src/db/collections";
 import { getDb } from "../src/db/mongo";
 import { deleteBucket } from "../src/modules/buckets/service";
 import { purgeExpiredCompletedTodos, startTodoPurgeSweep } from "../src/modules/todos/service";
+import { originalCollectionMethod } from "./helpers/collection-methods";
 import { createUserSession, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 let app: FastifyInstance;
@@ -52,25 +55,44 @@ describe("completed due-date todo cleanup", () => {
     await insertTodo({ title: "Old completed", status: "completed", dueDate: new Date(), completedAt: eightDaysAgo });
 
     const response = await app.inject({ method: "GET", url: "/api/todos", cookies });
-    expect(response.json().todos).toHaveLength(0);
+    expect(response.json<ListTodosResponse>().todos).toHaveLength(0);
     // GET is exempt from the Origin check, so it must not delete anything.
     expect(await getDb().collection("todos").countDocuments()).toBe(1);
   });
 
   it("purges only expired completed todos with a due date", async () => {
     const day = 24 * 60 * 60 * 1000;
-    await insertTodo({ title: "Expired", status: "completed", dueDate: new Date(), completedAt: new Date(Date.now() - 8 * day) });
-    await insertTodo({ title: "Recent", status: "completed", dueDate: new Date(), completedAt: new Date(Date.now() - 2 * day) });
-    await insertTodo({ title: "No due date", status: "completed", dueDate: null, completedAt: new Date(Date.now() - 365 * day) });
+    await insertTodo({
+      title: "Expired",
+      status: "completed",
+      dueDate: new Date(),
+      completedAt: new Date(Date.now() - 8 * day),
+    });
+    await insertTodo({
+      title: "Recent",
+      status: "completed",
+      dueDate: new Date(),
+      completedAt: new Date(Date.now() - 2 * day),
+    });
+    await insertTodo({
+      title: "No due date",
+      status: "completed",
+      dueDate: null,
+      completedAt: new Date(Date.now() - 365 * day),
+    });
     await insertTodo({ title: "Active" });
 
     expect(await purgeExpiredCompletedTodos()).toBe(1);
-    const titles = (await getDb().collection("todos").find().toArray()).map((todo) => todo.title);
+    const titles = (await todosCollection().find().toArray()).map((todo) => todo.title);
     expect(titles.sort()).toEqual(["Active", "No due date", "Recent"]);
   });
 
   it("runs the purge sweep at startup and stops cleanly", async () => {
-    await insertTodo({ status: "completed", dueDate: new Date(), completedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) });
+    await insertTodo({
+      status: "completed",
+      dueDate: new Date(),
+      completedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+    });
     const log = { info: vi.fn(), error: vi.fn() };
 
     await startTodoPurgeSweep(log)();
@@ -82,18 +104,28 @@ describe("completed due-date todo cleanup", () => {
 
   it("keeps a completed todo with a due date that was completed less than 7 days ago", async () => {
     const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
-    await insertTodo({ title: "Recently completed", status: "completed", dueDate: new Date(), completedAt: twoDaysAgo });
+    await insertTodo({
+      title: "Recently completed",
+      status: "completed",
+      dueDate: new Date(),
+      completedAt: twoDaysAgo,
+    });
 
     const response = await app.inject({ method: "GET", url: "/api/todos", cookies });
-    expect(response.json().todos).toHaveLength(1);
+    expect(response.json<ListTodosResponse>().todos).toHaveLength(1);
   });
 
   it("never removes a completed todo with no due date, regardless of age", async () => {
     const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
-    await insertTodo({ title: "Completed with no due date", status: "completed", dueDate: null, completedAt: oneYearAgo });
+    await insertTodo({
+      title: "Completed with no due date",
+      status: "completed",
+      dueDate: null,
+      completedAt: oneYearAgo,
+    });
 
     const response = await app.inject({ method: "GET", url: "/api/todos", cookies });
-    expect(response.json().todos).toHaveLength(1);
+    expect(response.json<ListTodosResponse>().todos).toHaveLength(1);
   });
 });
 
@@ -105,7 +137,7 @@ describe("todos and a concurrently deleted bucket", () => {
 
   /** Delete `bucketId` (as deleteBucket does) just before the next todos write of `method` lands. */
   function deleteBucketBeforeTodoWrite(method: "insertOne" | "updateOne", bucketId: string) {
-    const original = Collection.prototype[method] as (...args: unknown[]) => Promise<unknown>;
+    const original = originalCollectionMethod(method);
     const spy = vi.spyOn(Collection.prototype, method).mockImplementation(async function (
       this: Collection,
       ...args: unknown[]
@@ -120,7 +152,7 @@ describe("todos and a concurrently deleted bucket", () => {
   }
 
   it("does not leave a new todo pointing at a bucket deleted after the ownership check", async () => {
-    const bucket = (await post("/api/buckets", { name: "Errands", color: "#FF8800" })).json();
+    const bucket = (await post("/api/buckets", { name: "Errands", color: "#FF8800" })).json<Bucket>();
     const spy = deleteBucketBeforeTodoWrite("insertOne", bucket.id);
     try {
       const response = await post("/api/todos", { title: "Late", bucketId: bucket.id, dueDate: null });
@@ -132,8 +164,8 @@ describe("todos and a concurrently deleted bucket", () => {
   });
 
   it("does not leave a moved todo pointing at a bucket deleted after the ownership check", async () => {
-    const bucket = (await post("/api/buckets", { name: "Errands", color: "#FF8800" })).json();
-    const todo = (await post("/api/todos", { title: "Move me", bucketId: null, dueDate: null })).json();
+    const bucket = (await post("/api/buckets", { name: "Errands", color: "#FF8800" })).json<Bucket>();
+    const todo = (await post("/api/todos", { title: "Move me", bucketId: null, dueDate: null })).json<Todo>();
     const spy = deleteBucketBeforeTodoWrite("updateOne", bucket.id);
     try {
       const response = await patch(`/api/todos/${todo.id}`, { bucketId: bucket.id });
@@ -159,7 +191,7 @@ describe("reorder", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect((response.json().todos as { id: string; priorityOrder: number }[]).map((t) => [t.id, t.priorityOrder])).toEqual([
+    expect(response.json<ListTodosResponse>().todos.map((t) => [t.id, t.priorityOrder])).toEqual([
       [second, 1],
       [first, 2],
     ]);

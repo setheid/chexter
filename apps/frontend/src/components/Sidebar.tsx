@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Bucket, Todo } from "@todo-app/shared";
 
@@ -32,6 +32,15 @@ export function Sidebar({
   const [newBucketName, setNewBucketName] = useState("");
   const [newBucketColor, setNewBucketColor] = useState(PRESET_BUCKET_COLORS[0]);
   const [isSavingBucket, setIsSavingBucket] = useState(false);
+  const bucketNameInputRef = useRef<HTMLInputElement>(null);
+
+  // The form opens on a button press and replaces that button, so focus moves
+  // into the name field rather than being lost.
+  useEffect(() => {
+    if (isCreatingBucket) {
+      bucketNameInputRef.current?.focus();
+    }
+  }, [isCreatingBucket]);
 
   function closeBucketForm() {
     setIsCreatingBucket(false);
@@ -89,7 +98,9 @@ export function Sidebar({
           <button
             key={bucket.id}
             type="button"
-            className={view === "bucket" && selectedBucketId === bucket.id ? "sidebar-bucket-row active" : "sidebar-bucket-row"}
+            className={
+              view === "bucket" && selectedBucketId === bucket.id ? "sidebar-bucket-row active" : "sidebar-bucket-row"
+            }
             onClick={() => onSelectBucket(bucket)}
           >
             <span className="sidebar-bucket-dot" style={{ backgroundColor: bucket.color }} />
@@ -102,7 +113,7 @@ export function Sidebar({
       {isCreatingBucket ? (
         <div className="bucket-create">
           <input
-            autoFocus
+            ref={bucketNameInputRef}
             value={newBucketName}
             onChange={(event) => setNewBucketName(event.target.value)}
             placeholder="Bucket name"
@@ -141,7 +152,11 @@ export function Sidebar({
           </div>
         </div>
       ) : (
-        <button type="button" className="dashed-add-line sidebar-new-bucket-button" onClick={() => setIsCreatingBucket(true)}>
+        <button
+          type="button"
+          className="dashed-add-line sidebar-new-bucket-button"
+          onClick={() => setIsCreatingBucket(true)}
+        >
           + New bucket
         </button>
       )}

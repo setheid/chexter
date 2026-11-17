@@ -40,8 +40,9 @@ export function createPrompter(io: CliIO): Prompter {
   // pasted along with the email would already be on screen.
   let muted = true;
   const echo = new Writable({
-    write(chunk, encoding, callback) {
-      if (!muted) io.stdout.write(chunk, encoding);
+    // decodeStrings (the default) turns every chunk into a Buffer.
+    write(chunk: Buffer, _encoding, callback) {
+      if (!muted) io.stdout.write(chunk);
       callback();
     },
   });
@@ -88,7 +89,7 @@ export function createPrompter(io: CliIO): Prompter {
     // A muted Enter (a secret, or a line typed ahead of its prompt) never
     // reached the terminal; end the line ourselves. Piped input never echoes.
     if (!echoed.shift() && (secret || terminal)) io.stdout.write("\n");
-    return value as string;
+    return value;
   }
 
   return {

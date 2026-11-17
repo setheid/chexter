@@ -2,6 +2,14 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { ObjectId, type Collection, type Document } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import type {
+  Bucket,
+  GenerateShoppingListResponse,
+  ListBucketsResponse,
+  ListTodosResponse,
+  Todo,
+} from "@todo-app/shared";
+
 import { bucketsCollection, mealPlansCollection, recipesCollection, todosCollection } from "../src/db/collections";
 import {
   createUserSession,
@@ -26,33 +34,36 @@ let bob: TestUserSession;
 const WEEK_OF = "2026-06-29T00:00:00.000Z";
 
 type Json = Record<string, unknown>;
+/** A record as the API returns it: every resource has a string id. */
+type ApiRecord = Json & { id: string };
 
 function as(user: TestUserSession) {
   const cookies = user.cookies;
   return {
     get: (url: string) => app.inject({ method: "GET", url, cookies }),
     post: (url: string, payload: Json) => app.inject({ method: "POST", url, headers: originHeaders, cookies, payload }),
-    patch: (url: string, payload: Json) => app.inject({ method: "PATCH", url, headers: originHeaders, cookies, payload }),
+    patch: (url: string, payload: Json) =>
+      app.inject({ method: "PATCH", url, headers: originHeaders, cookies, payload }),
     delete: (url: string) => app.inject({ method: "DELETE", url, headers: originHeaders, cookies }),
   };
 }
 
-function created(response: LightMyRequestResponse): Json {
+function created(response: LightMyRequestResponse): ApiRecord {
   if (response.statusCode !== 201) {
     throw new Error(`create failed: ${response.statusCode} ${response.body}`);
   }
-  return response.json();
+  return response.json<ApiRecord>();
 }
 
-async function createBucket(user: TestUserSession, name = "Errands"): Promise<Json> {
+async function createBucket(user: TestUserSession, name = "Errands"): Promise<ApiRecord> {
   return created(await as(user).post("/api/buckets", { name, color: "#FF8800" }));
 }
 
-async function createTodo(user: TestUserSession, title = "Buy milk", extra: Json = {}): Promise<Json> {
+async function createTodo(user: TestUserSession, title = "Buy milk", extra: Json = {}): Promise<ApiRecord> {
   return created(await as(user).post("/api/todos", { title, bucketId: null, dueDate: null, ...extra }));
 }
 
-async function createRecipe(user: TestUserSession, name = "Soup"): Promise<Json> {
+async function createRecipe(user: TestUserSession, name = "Soup"): Promise<ApiRecord> {
   return created(
     await as(user).post("/api/recipes", {
       name,
@@ -63,7 +74,7 @@ async function createRecipe(user: TestUserSession, name = "Soup"): Promise<Json>
   );
 }
 
-async function createEntry(user: TestUserSession, recipeId: string, extra: Json = {}): Promise<Json> {
+async function createEntry(user: TestUserSession, recipeId: string, extra: Json = {}): Promise<ApiRecord> {
   return created(
     await as(user).post("/api/meal-plans", {
       recipeId,
@@ -86,7 +97,7 @@ type Resource = {
   listKey: string;
   collection: () => Collection<Document>;
   /** Create one record owned by `user` through the API; returns the response body. */
-  create: (user: TestUserSession) => Promise<Json>;
+  create: (user: TestUserSession) => Promise<ApiRecord>;
   /** A PATCH body that would change the record. */
   update: Json;
 };
@@ -121,7 +132,7 @@ const resources: Resource[] = [
     path: "/api/meal-plans",
     listKey: "entries",
     collection: () => mealPlansCollection() as unknown as Collection<Document>,
-    create: async (user) => createEntry(user, (await createRecipe(user)).id as string),
+    create: async (user) => createEntry(user, (await createRecipe(user)).id),
     update: { dayOfWeek: "sunday", servingsPlanned: 1 },
   },
 ];
@@ -144,8 +155,8 @@ describe.each(resources)("$name", ({ path, listKey, collection, create, update }
   it("lists only the caller's own records", async () => {
     const mine = await create(alice);
 
-    const aliceList = (await as(alice).get(path)).json()[listKey] as Json[];
-    const bobList = (await as(bob).get(path)).json()[listKey] as Json[];
+    const aliceList = (await as(alice).get(path)).json<Record<string, ApiRecord[]>>()[listKey];
+    const bobList = (await as(bob).get(path)).json<Record<string, ApiRecord[]>>()[listKey];
 
     expect(aliceList.map((record) => record.id)).toContain(mine.id);
     expect(bobList).toEqual([]);
@@ -153,12 +164,12 @@ describe.each(resources)("$name", ({ path, listKey, collection, create, update }
 
   it("returns 404 when another user updates the record, and leaves it unchanged", async () => {
     const mine = await create(alice);
-    const before = await collection().findOne({ _id: new ObjectId(mine.id as string) });
+    const before = await collection().findOne({ _id: new ObjectId(mine.id) });
 
     const response = await as(bob).patch(`${path}/${mine.id}`, update);
 
     expect(response.statusCode).toBe(404);
-    expect(await collection().findOne({ _id: new ObjectId(mine.id as string) })).toEqual(before);
+    expect(await collection().findOne({ _id: new ObjectId(mine.id) })).toEqual(before);
   });
 
   it("returns 404 when another user deletes the record, and keeps it", async () => {
@@ -167,7 +178,7 @@ describe.each(resources)("$name", ({ path, listKey, collection, create, update }
     const response = await as(bob).delete(`${path}/${mine.id}`);
 
     expect(response.statusCode).toBe(404);
-    expect(await collection().findOne({ _id: new ObjectId(mine.id as string) })).not.toBeNull();
+    expect(await collection().findOne({ _id: new ObjectId(mine.id) })).not.toBeNull();
     // The owner still can.
     expect((await as(alice).delete(`${path}/${mine.id}`)).statusCode).toBe(204);
   });
@@ -199,8 +210,8 @@ describe("todos", () => {
     const response = await as(bob).post("/api/todos/reorder", { orderedIds: [a2.id, a1.id, b1.id] });
 
     expect(response.statusCode).toBe(200);
-    expect((response.json().todos as Json[]).map((todo) => todo.id)).toEqual([b1.id]);
-    const aliceTodos = (await as(alice).get("/api/todos")).json().todos as Json[];
+    expect(response.json<ListTodosResponse>().todos.map((todo) => todo.id)).toEqual([b1.id]);
+    const aliceTodos = (await as(alice).get("/api/todos")).json<ListTodosResponse>().todos;
     expect(aliceTodos.map((todo) => [todo.id, todo.priorityOrder])).toEqual([
       [a1.id, 0],
       [a2.id, 1],
@@ -224,7 +235,7 @@ describe("todos", () => {
     const response = await as(bob).patch(`/api/todos/${bobTodo.id}`, { bucketId: aliceBucket.id });
 
     expect(response.statusCode).toBe(404);
-    const stored = await todosCollection().findOne({ _id: new ObjectId(bobTodo.id as string) });
+    const stored = await todosCollection().findOne({ _id: new ObjectId(bobTodo.id) });
     expect(stored?.bucketId).toBeNull();
   });
 
@@ -234,7 +245,7 @@ describe("todos", () => {
 
     const response = await as(bob).patch(`/api/todos/${mine.id}`, { isFlagged: true });
 
-    expect(response.json().priorityOrder).toBe(0);
+    expect(response.json<Todo>().priorityOrder).toBe(0);
   });
 });
 
@@ -245,7 +256,7 @@ describe("buckets", () => {
     const response = await as(bob).post("/api/buckets", { name: "groceries", color: "#00FF00" });
 
     expect(response.statusCode).toBe(201);
-    expect(response.json().sortOrder).toBe(0);
+    expect(response.json<Bucket>().sortOrder).toBe(0);
   });
 
   it("lets only one of two concurrent same-name creates through", async () => {
@@ -275,7 +286,7 @@ describe("buckets", () => {
 
     expect((await as(alice).delete(`/api/buckets/${aliceBucket.id}`)).statusCode).toBe(204);
 
-    const bobTodos = (await as(bob).get("/api/todos")).json().todos as Json[];
+    const bobTodos = (await as(bob).get("/api/todos")).json<ListTodosResponse>().todos;
     expect(bobTodos.map((todo) => todo.id)).toEqual([bobTodo.id]);
   });
 });
@@ -298,51 +309,55 @@ describe("meal plans", () => {
 
   it("refuses to repoint an entry at another user's recipe", async () => {
     const aliceRecipe = await createRecipe(alice);
-    const bobEntry = await createEntry(bob, (await createRecipe(bob)).id as string);
+    const bobEntry = await createEntry(bob, (await createRecipe(bob)).id);
 
     const response = await as(bob).patch(`/api/meal-plans/${bobEntry.id}`, { recipeId: aliceRecipe.id });
 
     expect(response.statusCode).toBe(404);
-    const stored = await mealPlansCollection().findOne({ _id: new ObjectId(bobEntry.id as string) });
+    const stored = await mealPlansCollection().findOne({ _id: new ObjectId(bobEntry.id) });
     expect(stored?.recipeId.toHexString()).toBe(bobEntry.recipeId);
   });
 
   it("generates a shopping list from the caller's plan only", async () => {
-    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id as string);
-    await createEntry(bob, (await createRecipe(bob, "Bob stew")).id as string);
+    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id);
+    await createEntry(bob, (await createRecipe(bob, "Bob stew")).id);
 
     const bobResponse = await generate(bob);
 
     expect(bobResponse.statusCode).toBe(200);
-    const titles = (bobResponse.json().todos as Json[]).map((todo) => todo.title);
+    const titles = bobResponse.json<GenerateShoppingListResponse>().todos.map((todo) => todo.title);
     expect(titles).toEqual(["Bob stew base"]);
   });
 
   it("gives each user their own Groceries bucket and writes nothing into the other's", async () => {
-    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id as string);
+    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id);
 
-    const aliceGenerated = (await generate(alice)).json();
-    const bobGenerated = (await generate(bob)).json();
+    const aliceGenerated = (await generate(alice)).json<GenerateShoppingListResponse>();
+    const bobGenerated = (await generate(bob)).json<GenerateShoppingListResponse>();
 
     expect(bobGenerated.todos).toEqual([]);
     expect(bobGenerated.bucketId).not.toBe(aliceGenerated.bucketId);
-    const bobBuckets = (await as(bob).get("/api/buckets")).json().buckets as Json[];
+    const bobBuckets = (await as(bob).get("/api/buckets")).json<ListBucketsResponse>().buckets;
     expect(bobBuckets.map((bucket) => bucket.id)).toEqual([bobGenerated.bucketId]);
-    expect((await as(bob).get("/api/todos")).json().todos).toEqual([]);
+    expect((await as(bob).get("/api/todos")).json<ListTodosResponse>().todos).toEqual([]);
 
-    const aliceTodos = (await as(alice).get("/api/todos")).json().todos as Json[];
-    expect(aliceTodos.map((todo) => [todo.title, todo.bucketId])).toEqual([["Alice chili base", aliceGenerated.bucketId]]);
+    const aliceTodos = (await as(alice).get("/api/todos")).json<ListTodosResponse>().todos;
+    expect(aliceTodos.map((todo) => [todo.title, todo.bucketId])).toEqual([
+      ["Alice chili base", aliceGenerated.bucketId],
+    ]);
   });
 
   it("never takes over a bucket the user made under the Groceries name", async () => {
-    const mine = created(await as(alice).post("/api/buckets", { name: "groceries", type: "packing", color: "#FF8800" }));
+    const mine = created(
+      await as(alice).post("/api/buckets", { name: "groceries", type: "packing", color: "#FF8800" }),
+    );
     await as(alice).patch(`/api/buckets/${mine.id}`, { archivedAt: new Date().toISOString() });
-    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id as string);
+    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id);
 
-    const generated = (await generate(alice)).json();
+    const generated = (await generate(alice)).json<GenerateShoppingListResponse>();
 
     expect(generated.bucketId).not.toBe(mine.id);
-    const buckets = (await as(alice).get("/api/buckets")).json().buckets as Json[];
+    const buckets = (await as(alice).get("/api/buckets")).json<ListBucketsResponse>().buckets;
     const byId = new Map(buckets.map((bucket) => [bucket.id, bucket]));
     expect(byId.get(mine.id)).toMatchObject({ name: "groceries", type: "packing", system: null });
     expect(byId.get(mine.id)?.archivedAt).not.toBeNull();
@@ -355,35 +370,37 @@ describe("meal plans", () => {
   });
 
   it("keeps using the Groceries bucket after the user renames, retypes or archives it", async () => {
-    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id as string);
-    const first = (await generate(alice)).json();
+    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id);
+    const first = (await generate(alice)).json<GenerateShoppingListResponse>();
     await as(alice).patch(`/api/buckets/${first.bucketId}`, {
       name: "Food shop",
       type: "general",
       archivedAt: new Date().toISOString(),
     });
 
-    const second = (await generate(alice)).json();
+    const second = (await generate(alice)).json<GenerateShoppingListResponse>();
 
     expect(second.bucketId).toBe(first.bucketId);
-    const buckets = (await as(alice).get("/api/buckets")).json().buckets as Json[];
+    const buckets = (await as(alice).get("/api/buckets")).json<ListBucketsResponse>().buckets;
     expect(buckets).toHaveLength(1);
     expect(buckets[0]).toMatchObject({ name: "Food shop", type: "general", system: "groceries", archivedAt: null });
   });
 
   it("creates one Groceries bucket when two generates race", async () => {
-    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id as string);
+    await createEntry(alice, (await createRecipe(alice, "Alice chili")).id);
 
     const [first, second] = await Promise.all([generate(alice), generate(alice)]);
 
     expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
-    expect(first.json().bucketId).toBe(second.json().bucketId);
+    expect(first.json<GenerateShoppingListResponse>().bucketId).toBe(
+      second.json<GenerateShoppingListResponse>().bucketId,
+    );
     expect(await bucketsCollection().countDocuments({ userId: alice.userId })).toBe(1);
   });
 
   it("regenerating with an exclusion deletes only the caller's generated task", async () => {
-    await createEntry(alice, (await createRecipe(alice, "Onion soup")).id as string);
-    await createEntry(bob, (await createRecipe(bob, "Onion soup")).id as string);
+    await createEntry(alice, (await createRecipe(alice, "Onion soup")).id);
+    await createEntry(bob, (await createRecipe(bob, "Onion soup")).id);
     await generate(alice);
     await generate(bob);
 

@@ -102,9 +102,10 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
       <div className="auth-shell">
         <div className="auth-card">
           <p className="eyebrow">Todo Planner</p>
-          <h1>You're already signed in</h1>
+          <h1>You&apos;re already signed in</h1>
           <p>
-            You're signed in as {session.user.displayName}. To create a new account with this invite, log out first.
+            You&apos;re signed in as {session.user.displayName}. To create a new account with this invite, log out
+            first.
           </p>
           <div className="auth-actions">
             <button type="button" className="primary-button" onClick={() => void handleSignOut()}>
@@ -127,7 +128,7 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
   const activeView: View = view === "invites" && !isAdmin ? "priorities" : view;
 
   const selectedBucketEntry = selectedBucketId
-    ? todoStore.groupedByBucket.find((entry) => entry.bucket.id === selectedBucketId) ?? null
+    ? (todoStore.groupedByBucket.find((entry) => entry.bucket.id === selectedBucketId) ?? null)
     : null;
 
   const headerTitle =
@@ -139,7 +140,7 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
           ? "Meal Planning"
           : activeView === "invites"
             ? "Invites"
-            : selectedBucketEntry?.bucket.name ?? "Bucket";
+            : (selectedBucketEntry?.bucket.name ?? "Bucket");
 
   const showHeaderActions = activeView === "priorities" || activeView === "bucket";
   const headerRemainingCount = !showHeaderActions

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 export type FormErrors<K extends string> = Partial<Record<K, string>>;
 
@@ -10,25 +10,24 @@ export type FormErrors<K extends string> = Partial<Record<K, string>>;
  * the field together with its new description. `order` should be a constant
  * defined outside the component.
  */
-export function useFormErrors<K extends string>(
-  order: readonly K[],
-  refs: Record<K, RefObject<HTMLElement | null>>,
-) {
+export function useFormErrors<K extends string>(order: readonly K[], refs: Record<K, RefObject<HTMLElement | null>>) {
   const [errors, setErrors] = useState<FormErrors<K>>({});
-  const [focusTarget, setFocusTarget] = useState<K | null>(null);
+  // Where to move focus once the errors just passed to showErrors have rendered.
+  const pendingFocus = useRef<K | null>(null);
 
   useEffect(() => {
-    if (focusTarget === null) {
+    const target = pendingFocus.current;
+    if (target === null) {
       return;
     }
-    refs[focusTarget].current?.focus();
-    setFocusTarget(null);
-  }, [focusTarget, refs]);
+    pendingFocus.current = null;
+    refs[target].current?.focus();
+  }, [errors, refs]);
 
   const showErrors = useCallback(
     (next: FormErrors<K>) => {
+      pendingFocus.current = order.find((key) => next[key]) ?? null;
       setErrors(next);
-      setFocusTarget(order.find((key) => next[key]) ?? null);
     },
     [order],
   );

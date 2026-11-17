@@ -6,6 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createInviteResponseSchema, inviteStatusResponseSchema, listInvitesResponseSchema } from "@todo-app/shared";
 
+import type { CreateInviteResponse } from "@todo-app/shared";
+
 import { buildApp } from "../src/app";
 import { invitesCollection, usersCollection } from "../src/db/collections";
 import { generateInviteToken, hashToken } from "../src/lib/tokens";
@@ -102,8 +104,8 @@ describe("POST /api/invites", () => {
   });
 
   it("returns a different token every time", async () => {
-    const first = (await send("POST", "/api/invites", { cookies: adminCookies })).json();
-    const second = (await send("POST", "/api/invites", { cookies: adminCookies })).json();
+    const first = (await send("POST", "/api/invites", { cookies: adminCookies })).json<CreateInviteResponse>();
+    const second = (await send("POST", "/api/invites", { cookies: adminCookies })).json<CreateInviteResponse>();
     expect(tokenOf(first.url)).not.toBe(tokenOf(second.url));
     expect(first.id).not.toBe(second.id);
   });
@@ -121,9 +123,7 @@ describe("inviteUrl", () => {
   it("builds the link from FRONTEND_ORIGIN's origin, ignoring a trailing slash or path", () => {
     expect(inviteUrl("abc_-123", TEST_ORIGIN)).toBe(`${TEST_ORIGIN}/signup#invite=abc_-123`);
     expect(inviteUrl("abc", "https://app.example.com/")).toBe("https://app.example.com/signup#invite=abc");
-    expect(inviteUrl("abc", "https://app.example.com/some/path?x=1")).toBe(
-      "https://app.example.com/signup#invite=abc",
-    );
+    expect(inviteUrl("abc", "https://app.example.com/some/path?x=1")).toBe("https://app.example.com/signup#invite=abc");
   });
 });
 
@@ -216,7 +216,7 @@ describe("GET /api/invites", () => {
       (await send("GET", "/api/invites", { cookies: adminCookies })).json(),
     );
     expect(invites).toHaveLength(LIST_INVITES_LIMIT);
-    expect(invites[0]!.createdAt).toBe(new Date(base + LIST_INVITES_LIMIT + 4).toISOString());
+    expect(invites[0].createdAt).toBe(new Date(base + LIST_INVITES_LIMIT + 4).toISOString());
     expect(invites.at(-1)!.createdAt).toBe(new Date(base + 5).toISOString());
   });
 });
@@ -250,9 +250,9 @@ describe("DELETE /api/invites/:id", () => {
     const otherAdminId = await insertTestUser({ email: "other-admin@example.com", role: "admin" });
     const { id, token } = await createInvite(otherAdminId);
 
-    expect((await send("DELETE", `/api/invites/${new ObjectId().toHexString()}`, { cookies: adminCookies })).statusCode).toBe(
-      404,
-    );
+    expect(
+      (await send("DELETE", `/api/invites/${new ObjectId().toHexString()}`, { cookies: adminCookies })).statusCode,
+    ).toBe(404);
     expect((await send("DELETE", `/api/invites/${id.toHexString()}`, { cookies: adminCookies })).statusCode).toBe(404);
     expect(await getInviteStatus(token)).toEqual({ valid: true });
   });
@@ -404,7 +404,7 @@ describe("logging", () => {
 
       const created = await send("POST", "/api/invites", { cookies, instance: logged });
       expect(created.statusCode).toBe(201);
-      const token = tokenOf(created.json().url);
+      const token = tokenOf(created.json<CreateInviteResponse>().url);
       const status = await send("POST", "/api/auth/invite-status", { payload: { token }, instance: logged });
       expect(status.json()).toEqual({ valid: true });
       expect((await send("GET", "/api/invites", { cookies, instance: logged })).statusCode).toBe(200);

@@ -24,7 +24,12 @@ type MealPlanningViewProps = {
   onCreateRecipe: (input: CreateRecipeRequest) => Promise<void>;
   onUpdateRecipe: (recipeId: string, input: UpdateRecipeRequest) => Promise<void>;
   onDeleteRecipe: (recipeId: string) => Promise<void>;
-  onAddEntry: (input: { recipeId: string; dayOfWeek: MealPlanDay; slot: MealSlot; servingsPlanned: number }) => Promise<void>;
+  onAddEntry: (input: {
+    recipeId: string;
+    dayOfWeek: MealPlanDay;
+    slot: MealSlot;
+    servingsPlanned: number;
+  }) => Promise<void>;
   onUpdateEntry: (entryId: string, input: { servingsPlanned?: number; include?: boolean }) => Promise<void>;
   onDeleteEntry: (entryId: string) => Promise<void>;
   onGenerate: (overrides: Omit<GenerateShoppingListRequest, "weekOf">) => Promise<void>;
@@ -53,19 +58,36 @@ export function MealPlanningView({
   return (
     <section className="card meal-planning">
       <div className="meal-tabs">
-        <button type="button" className={tab === "recipes" ? "meal-tab active" : "meal-tab"} onClick={() => setTab("recipes")}>
+        <button
+          type="button"
+          className={tab === "recipes" ? "meal-tab active" : "meal-tab"}
+          onClick={() => setTab("recipes")}
+        >
           Recipes
         </button>
-        <button type="button" className={tab === "week" ? "meal-tab active" : "meal-tab"} onClick={() => setTab("week")}>
+        <button
+          type="button"
+          className={tab === "week" ? "meal-tab active" : "meal-tab"}
+          onClick={() => setTab("week")}
+        >
           Weekly Plan
         </button>
-        <button type="button" className={tab === "list" ? "meal-tab active" : "meal-tab"} onClick={() => setTab("list")}>
+        <button
+          type="button"
+          className={tab === "list" ? "meal-tab active" : "meal-tab"}
+          onClick={() => setTab("list")}
+        >
           Shopping List
         </button>
       </div>
 
       {tab === "recipes" ? (
-        <RecipeLibrary recipes={recipes} onCreateRecipe={onCreateRecipe} onUpdateRecipe={onUpdateRecipe} onDeleteRecipe={onDeleteRecipe} />
+        <RecipeLibrary
+          recipes={recipes}
+          onCreateRecipe={onCreateRecipe}
+          onUpdateRecipe={onUpdateRecipe}
+          onDeleteRecipe={onDeleteRecipe}
+        />
       ) : null}
 
       {tab === "week" ? (

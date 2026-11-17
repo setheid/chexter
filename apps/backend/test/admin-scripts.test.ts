@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 
 import type { FastifyInstance } from "fastify";
-import { Collection, ObjectId } from "mongodb";
+import { Collection } from "mongodb";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runCreateAdmin } from "../src/cli/create-admin";
@@ -17,6 +17,7 @@ import { runResetPassword } from "../src/cli/reset-password";
 import { sessionsCollection, usersCollection } from "../src/db/collections";
 import { verifyPassword } from "../src/lib/passwords";
 import { createAdminUser, resetUserPassword } from "../src/modules/users/service";
+import { originalCollectionMethod } from "./helpers/collection-methods";
 import {
   TEST_PASSWORD,
   cookiesOf,
@@ -104,7 +105,7 @@ function terminalIO(): TestIO & { input: PassThrough } {
 
 /** Output as it reads on screen, without readline's cursor-control escapes. */
 function screen(io: TestIO): string {
-  return io.out().replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
+  return stripVTControlCharacters(io.out());
 }
 
 /** Waits until the output ends with `prompt`, i.e. the CLI is waiting on it. */
@@ -134,8 +135,8 @@ describe("create-admin", () => {
     });
     expect(user).not.toHaveProperty("inviteId");
     expect(user).not.toHaveProperty("pendingSince");
-    expect(user!.passwordHash.startsWith("$argon2id$")).toBe(true);
-    await expect(verifyPassword(user!.passwordHash, TEST_PASSWORD)).resolves.toBe(true);
+    expect(user.passwordHash.startsWith("$argon2id$")).toBe(true);
+    await expect(verifyPassword(user.passwordHash, TEST_PASSWORD)).resolves.toBe(true);
 
     expect(io.out()).toContain("Created admin owner@example.com");
     expect(io.out() + io.err()).not.toContain(TEST_PASSWORD);
@@ -214,8 +215,12 @@ describe("create-admin", () => {
   it("creates another admin with --force (with or without pnpm's -- separator)", async () => {
     await insertTestUser({ role: "admin" });
 
-    expect(await runCreateAdmin(["--force"], cliIO(["second@example.com", "Second", TEST_PASSWORD, TEST_PASSWORD]))).toBe(0);
-    expect(await runCreateAdmin(["--", "--force"], cliIO(["third@example.com", "Third", TEST_PASSWORD, TEST_PASSWORD]))).toBe(0);
+    expect(
+      await runCreateAdmin(["--force"], cliIO(["second@example.com", "Second", TEST_PASSWORD, TEST_PASSWORD])),
+    ).toBe(0);
+    expect(
+      await runCreateAdmin(["--", "--force"], cliIO(["third@example.com", "Third", TEST_PASSWORD, TEST_PASSWORD])),
+    ).toBe(0);
 
     expect(await usersCollection().countDocuments({ role: "admin" })).toBe(3);
   });
@@ -238,8 +243,8 @@ describe("create-admin", () => {
   describe("when the check after the insert fails", () => {
     /** Fail createAdminUser's other-admin lookup, and its backing out too if `failRollback`. */
     function failAfterInsert({ failRollback }: { failRollback: boolean }) {
-      const findOne = Collection.prototype.findOne as (...args: unknown[]) => Promise<unknown>;
-      const deleteOne = Collection.prototype.deleteOne as (...args: unknown[]) => Promise<unknown>;
+      const findOne = originalCollectionMethod("findOne");
+      const deleteOne = originalCollectionMethod("deleteOne");
       const spies = [
         vi.spyOn(Collection.prototype, "findOne").mockImplementation(function (this: Collection, ...args: unknown[]) {
           const filter = args[0] as { _id?: { $ne?: unknown } } | undefined;

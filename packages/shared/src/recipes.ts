@@ -29,7 +29,11 @@ export const ingredientSchema = z.object({
   name: z.string().min(1).max(120),
   quantity: z.string().min(1).max(60).describe('Cooking amount shown in the recipe, e.g. "8 thighs", "1/2 cup".'),
   bestStore: z.string().min(1).max(120).nullable(),
-  storeQuantity: z.string().min(1).max(120).describe('How you buy it, e.g. "2 lbs", "1 block". Drives the shopping list.'),
+  storeQuantity: z
+    .string()
+    .min(1)
+    .max(120)
+    .describe('How you buy it, e.g. "2 lbs", "1 block". Drives the shopping list.'),
   // Pantry staple (spices, oil, milk): the shopping list caps this at the
   // largest single-recipe request instead of summing across recipes.
   bulk: z.boolean().optional().default(false),

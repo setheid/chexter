@@ -121,8 +121,7 @@ export async function adminExists(): Promise<boolean> {
 export type CreateAdminInput = { email: string; displayName: string; password: string };
 
 export type CreateAdminResult =
-  | { ok: true; user: WithId<ActiveUserDocument> }
-  | { ok: false; reason: "admin-exists" | "email-taken" | "conflict" };
+  { ok: true; user: WithId<ActiveUserDocument> } | { ok: false; reason: "admin-exists" | "email-taken" | "conflict" };
 
 /**
  * Bootstrap an admin outside the invite flow (T7, `pnpm create-admin`).

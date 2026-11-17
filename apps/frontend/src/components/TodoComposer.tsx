@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Bucket, CreateTodoRequest, Todo } from "@todo-app/shared";
 
+import { closeOnBackdropClick } from "../lib/backdrop";
 import { PRESET_BUCKET_COLORS } from "../lib/constants";
 
 type TodoComposerProps = {
@@ -23,14 +24,23 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
   const [isCreatingBucket, setIsCreatingBucket] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
+  // Each opening starts with the bucket builder closed and empty (the task
+  // draft itself is kept). Reset while rendering, not in an effect, so the
+  // stale builder never paints.
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) {
+      setIsBucketBuilderOpen(false);
+      setNewBucketName("");
+      setNewBucketColor(PRESET_BUCKET_COLORS[0]);
+    }
+  }
+
   useEffect(() => {
     if (!isOpen) {
       return;
     }
-
-    setIsBucketBuilderOpen(false);
-    setNewBucketName("");
-    setNewBucketColor(PRESET_BUCKET_COLORS[0]);
 
     const frame = window.requestAnimationFrame(() => {
       titleInputRef.current?.focus();
@@ -108,8 +118,8 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <section className="composer-modal card" onClick={(event) => event.stopPropagation()}>
+    <div className="modal-backdrop" role="presentation" {...closeOnBackdropClick(onClose)}>
+      <section className="composer-modal card">
         <div className="composer-modal-header">
           <div>
             <p className="eyebrow">New to-do</p>
@@ -173,7 +183,11 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
               <div className="bucket-builder card">
                 <label className="field-stack">
                   <span>Bucket name</span>
-                  <input value={newBucketName} onChange={(event) => setNewBucketName(event.target.value)} placeholder="Errands" />
+                  <input
+                    value={newBucketName}
+                    onChange={(event) => setNewBucketName(event.target.value)}
+                    placeholder="Errands"
+                  />
                 </label>
 
                 <div className="field-stack">

@@ -22,7 +22,9 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
   app.addHook("preHandler", requireSession);
 
   app.get("/", async (request, reply) => {
-    return reply.send(listMealPlanEntriesResponseSchema.parse({ entries: await listMealPlanEntries(sessionUserId(request)) }));
+    return reply.send(
+      listMealPlanEntriesResponseSchema.parse({ entries: await listMealPlanEntries(sessionUserId(request)) }),
+    );
   });
 
   app.post("/", async (request, reply) => {

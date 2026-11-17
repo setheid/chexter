@@ -14,6 +14,8 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { KrogerTokenResponse } from "./kroger-types";
+
 const backendRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 try {
   process.loadEnvFile(join(backendRoot, ".env"));
@@ -46,7 +48,7 @@ async function tokenRequest(params: Record<string, string>) {
     headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: basic },
     body: new URLSearchParams(params),
   });
-  const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+  const json = (await res.json().catch(() => ({}))) as KrogerTokenResponse;
   return { status: res.status, json };
 }
 
@@ -63,10 +65,17 @@ function waitForCode(): Promise<string> {
       const code = u.searchParams.get("code");
       const ok = !err && code && u.searchParams.get("state") === state;
       res.writeHead(ok ? 200 : 400, { "Content-Type": "text/plain" });
-      res.end(ok ? "Signed in. You can close this tab and return to the terminal." : "Sign-in failed. See the terminal.");
+      res.end(
+        ok ? "Signed in. You can close this tab and return to the terminal." : "Sign-in failed. See the terminal.",
+      );
       server.close();
-      if (ok) resolve(code!);
-      else reject(new Error(`callback error: ${err ?? "state mismatch or missing code"} ${u.searchParams.get("error_description") ?? ""}`));
+      if (ok) resolve(code);
+      else
+        reject(
+          new Error(
+            `callback error: ${err ?? "state mismatch or missing code"} ${u.searchParams.get("error_description") ?? ""}`,
+          ),
+        );
     });
     server.on("error", reject);
     server.listen(Number(url.port), url.hostname, () => {
@@ -80,16 +89,19 @@ function waitForCode(): Promise<string> {
           state,
           code_challenge: challenge,
           code_challenge_method: "S256",
-        });
+        }).toString();
       console.log("Opening your browser to sign in to Kroger (waiting up to 5 minutes)…");
       execFile("open", [authUrl], (e) => {
         if (e) console.log("Couldn't open a browser automatically. Open this URL manually:\n" + authUrl);
       });
     });
-    setTimeout(() => {
-      server.close();
-      reject(new Error("timed out waiting for sign-in"));
-    }, 5 * 60 * 1000).unref();
+    setTimeout(
+      () => {
+        server.close();
+        reject(new Error("timed out waiting for sign-in"));
+      },
+      5 * 60 * 1000,
+    ).unref();
   });
 }
 
@@ -103,39 +115,58 @@ async function main() {
     redirect_uri: redirectUri!,
     code_verifier: verifier,
   });
-  if (t.status !== 200) {
-    console.error(`Token exchange failed: HTTP ${t.status}`, { error: t.json.error, error_description: t.json.error_description });
+  if (t.status !== 200 || !t.json.access_token) {
+    console.error(`Token exchange failed: HTTP ${t.status}`, {
+      error: t.json.error,
+      error_description: t.json.error_description,
+    });
     process.exit(1);
   }
   console.log(
     `✔ token exchange: HTTP 200 | expires_in=${t.json.expires_in}s | refresh_token issued: ${Boolean(t.json.refresh_token)} | ` +
-      `token fields: ${Object.keys(t.json).filter((k) => !/token$/.test(k)).join(", ")}`,
+      `token fields: ${Object.keys(t.json)
+        .filter((k) => !/token$/.test(k))
+        .join(", ")}`,
   );
-  const accessToken: string = t.json.access_token;
+  const accessToken = t.json.access_token;
 
   if (t.json.refresh_token) {
     const r = await tokenRequest({ grant_type: "refresh_token", refresh_token: t.json.refresh_token });
     // Compare in memory only; never print either token.
     const returned = typeof r.json.refresh_token === "string" ? r.json.refresh_token : null;
-    const rotation = returned === null ? "no refresh_token returned" : returned !== t.json.refresh_token ? "ROTATED (new value)" : "NOT rotated (same value)";
+    const rotation =
+      returned === null
+        ? "no refresh_token returned"
+        : returned !== t.json.refresh_token
+          ? "ROTATED (new value)"
+          : "NOT rotated (same value)";
     console.log(
       `✔ refresh: HTTP ${r.status} | expires_in=${r.json.expires_in}s | refresh token: ${rotation}` +
         (r.status !== 200 ? ` | error=${r.json.error}` : ""),
     );
   }
 
-  const authed = { Authorization: `Bearer ${accessToken}`, Accept: "application/json", "Content-Type": "application/json" };
+  const authed = {
+    Authorization: `Bearer ${accessToken}`,
+    Accept: "application/json",
+    "Content-Type": "application/json",
+  };
 
   if (addToCart) {
     // Try the documented-by-mirrors shape first, then variants if rejected.
     const variants: Array<{ label: string; body: unknown }> = [
       { label: "items[{upc,quantity}]", body: { items: [{ upc: TEST_UPC, quantity: 1 }] } },
-      { label: "items[{upc,quantity,modality:PICKUP}]", body: { items: [{ upc: TEST_UPC, quantity: 1, modality: "PICKUP" }] } },
+      {
+        label: "items[{upc,quantity,modality:PICKUP}]",
+        body: { items: [{ upc: TEST_UPC, quantity: 1, modality: "PICKUP" }] },
+      },
     ];
     for (const v of variants) {
       const res = await fetch(`${BASE}/cart/add`, { method: "PUT", headers: authed, body: JSON.stringify(v.body) });
       const text = await res.text();
-      console.log(`\n▸ PUT /cart/add [${v.label}] → HTTP ${res.status}${text ? ` | ${text.slice(0, 300)}` : " | (empty body)"}`);
+      console.log(
+        `\n▸ PUT /cart/add [${v.label}] → HTTP ${res.status}${text ? ` | ${text.slice(0, 300)}` : " | (empty body)"}`,
+      );
       if (res.ok) break;
       // Re-sending ADDS again (there is no cart sync), so only try the next payload after a definite
       // validation rejection (400/422). A 5xx, 401/403, 429, or anything else is ambiguous: the first request
