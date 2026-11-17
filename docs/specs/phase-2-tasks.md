@@ -221,7 +221,9 @@ Actions workflow that runs everything.
    pnpm exec playwright test` (the seed and `webServer` come from the config; no `pnpm build` here). Upload
    `playwright-report` and `test-results` on failure. From T3 on, the axe scan is a spec in this job, so this job
    *is* the accessibility gate.
-6. Branch protection on `main` requires all of these jobs (set in the GitHub repo settings; note it in the README).
+6. ~~Branch protection on `main` requires all of these jobs.~~ Dropped (2026-11-16): branch protection and rulesets
+   aren't available for private repos on GitHub's free plan. The checks run on every PR, but nothing blocks a merge
+   on red. The README says so.
    Secrets: none. The e2e environment is entirely in the config; `.env` is never read in CI.
 
 **Done when:** `pnpm e2e` passes locally on both projects from a clean database; the seed script's `_e2e` guard has
@@ -464,8 +466,8 @@ Two rules that span tasks:
 - [ ] Every dialog is the shared `Dialog`; every control has a non-glyph accessible name; every async result is
       announced (unit-tested).
 - [ ] `pnpm lint` is real ESLint + Prettier with jsx-a11y strict and zero disables.
-- [ ] GitHub Actions runs typecheck, lint, unit, build and e2e (+ axe) on every PR and push to `main`, and `main`
-      is protected on those checks.
+- [ ] GitHub Actions runs typecheck, lint, unit, build and e2e (+ axe) on every PR and push to `main` (not
+      enforced by branch protection, which the free plan doesn't offer for private repos).
 - [ ] The smoke spec from the enhancement plan exists and passes.
 - [ ] README documents the standard, the tests and the CI; the roadmap and this doc carry the done status.
 - [ ] No `.env` values in git; no secrets in the workflow.

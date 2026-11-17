@@ -1,0 +1,126 @@
+import { Api, expect, MEMBER_PASSWORD, test } from "./fixtures";
+
+// A recipe every new account is seeded with (apps/backend/src/db/seed.ts), and
+// one of its ingredients, which becomes a Groceries task.
+const SEEDED_RECIPE = "Sheet-Pan Chicken Thighs";
+const SEEDED_INGREDIENT = "Chicken thighs";
+
+/**
+ * The enhancement plan's end-to-end smoke: an admin invites someone, they sign
+ * up and use every feature once, and all of it survives a reload.
+ */
+test("invite, sign up, and use every feature; everything survives a reload", async ({
+  adminPage,
+  newContext,
+  unique,
+}) => {
+  const email = `${unique("smoke").replace(/\W+/g, "-")}@example.com`;
+  const displayName = unique("Smoke");
+  const bucketName = unique("Bucket");
+  const firstTask = unique("First task");
+  const secondTask = unique("Second task");
+
+  await test.step("admin creates and copies an invite link", async () => {
+    await adminPage.goto("/");
+    await adminPage.getByRole("button", { name: "Invites" }).click();
+    await adminPage.getByRole("button", { name: "Create invite" }).click();
+    await expect(adminPage.getByLabel("Invite link")).toHaveValue(/\/signup#invite=/);
+    await adminPage.getByRole("button", { name: "Copy link" }).click();
+    // Either outcome leaves the link ready to copy; which one depends on the browser's clipboard permission.
+    await expect(adminPage.getByRole("status")).toHaveText(/Copied|Couldn't copy automatically/);
+  });
+  const inviteUrl = await adminPage.getByLabel("Invite link").inputValue();
+
+  const page = await (await newContext()).newPage();
+
+  await test.step("the invitee opens the link and signs up", async () => {
+    await page.goto(inviteUrl);
+    await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Display name").fill(displayName);
+    await page.getByLabel("Password").fill(MEMBER_PASSWORD);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByRole("heading", { name: "My to-dos" })).toBeVisible();
+    await expect(page.getByText(`Signed in as ${displayName}`)).toBeVisible();
+  });
+
+  await test.step("create a bucket from the sidebar", async () => {
+    await page.getByRole("button", { name: "+ New bucket" }).click();
+    await page.getByPlaceholder("Bucket name").fill(bucketName);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 2, name: bucketName })).toBeVisible();
+  });
+
+  for (const title of [firstTask, secondTask]) {
+    await test.step(`create "${title}" from the composer and prioritize it`, async () => {
+      await page.getByRole("button", { name: "+ New to-do" }).click();
+      const composer = page.locator(".composer-modal");
+      await composer.getByLabel("Task").fill(title);
+      // The only select in the composer. Its wrapping <label> folds the selected option into its name until T7.
+      await composer.getByRole("combobox").selectOption({ label: bucketName });
+      await composer.getByRole("button", { name: "Add task" }).click();
+      await expect(composer).toBeHidden();
+
+      const card = page.locator("article", { hasText: title });
+      await card.getByRole("button", { name: "Prioritize", exact: true }).click();
+      await expect(card.getByRole("button", { name: "Unprioritize", exact: true })).toBeVisible();
+    });
+  }
+
+  await test.step("reorder Priorities so the second task comes first", async () => {
+    // Through the API until T6 adds a keyboard and touch path; page.request carries the member's session.
+    const api = new Api(page.request);
+    const todos = await api.listTodos();
+    const idOf = (title: string) => todos.find((todo) => todo.title === title)!.id;
+    await api.reorderTodos([idOf(secondTask), idOf(firstTask)]);
+  });
+
+  const sundayLunch = page.locator(".week-day-column").nth(6).locator(".week-slot").nth(1);
+
+  await test.step("add a recipe to an empty slot", async () => {
+    await page.getByRole("button", { name: "Meal planning" }).click();
+    await page.getByRole("button", { name: "Weekly Plan" }).click();
+    await expect(sundayLunch.locator(".meal-chip")).toHaveCount(0);
+    await sundayLunch.locator(".add-slot-button").click();
+    const picker = page.locator(".composer-modal");
+    await picker.getByRole("button", { name: SEEDED_RECIPE }).click();
+    await expect(picker).toBeHidden();
+    await expect(sundayLunch.locator(".meal-chip-name")).toHaveText(SEEDED_RECIPE);
+  });
+
+  await test.step("generate the shopping list", async () => {
+    await page.getByRole("button", { name: "Shopping List" }).click();
+    await page.getByRole("button", { name: "Generate shopping list" }).click();
+    // Appears once the Groceries bucket exists.
+    await expect(page.getByRole("button", { name: "Go to Groceries List" })).toBeVisible();
+  });
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "My to-dos" })).toBeVisible();
+
+  await test.step("after reload: Priorities keep the new order", async () => {
+    await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+    await expect(page.locator("article.todo-card")).toHaveText([new RegExp(secondTask), new RegExp(firstTask)]);
+  });
+
+  await test.step("after reload: the bucket has both prioritized tasks", async () => {
+    await page.locator(".sidebar-bucket-row", { hasText: bucketName }).click();
+    await expect(page.getByRole("heading", { level: 2, name: bucketName })).toBeVisible();
+    for (const title of [firstTask, secondTask]) {
+      const card = page.locator("article", { hasText: title });
+      await expect(card.getByRole("button", { name: "Unprioritize", exact: true })).toBeVisible();
+    }
+  });
+
+  await test.step("after reload: the planned meal is still in its slot", async () => {
+    await page.getByRole("button", { name: "Meal planning" }).click();
+    await page.getByRole("button", { name: "Weekly Plan" }).click();
+    await expect(sundayLunch.locator(".meal-chip-name")).toHaveText(SEEDED_RECIPE);
+  });
+
+  await test.step("after reload: the shopping list is in Groceries", async () => {
+    await page.locator(".sidebar-bucket-row", { hasText: "Groceries" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeVisible();
+    await expect(page.locator("article", { hasText: SEEDED_INGREDIENT })).toBeVisible();
+  });
+});

@@ -33,6 +33,34 @@ To run it the way production does (one process serving both), build everything w
 - Confirm your `.env` uses `MONGODB_URI=mongodb://127.0.0.1:27017`.
 - Restart backend dev server.
 
+## End-to-end tests
+
+Playwright specs live in `e2e/`, configured by `playwright.config.ts` at the root. They run against the production topology: one backend process serving the built frontend (`node apps/backend/dist/index.js --serve-frontend`), not the Vite dev server.
+
+1. Start MongoDB with `pnpm mongo:up`.
+2. Install the browsers once: `pnpm exec playwright install chromium webkit`.
+3. Run `pnpm e2e`. It builds everything, starts the server on port **3101** (so a dev backend on 3001 doesn't collide), seeds the database, and runs every spec on two projects: `desktop-chromium` (1280×800) and `mobile-webkit` (iPhone 14, under the phone breakpoint). After a build, `pnpm exec playwright test` skips the build step, and `pnpm e2e:ui` opens Playwright's UI mode.
+
+The server's settings come from `e2e/env.ts`, never from `.env`. The database is `todo_app_e2e` on `mongodb://127.0.0.1:27017` (set `E2E_MONGODB_URI` to use another server). Before each run, `pnpm --filter @todo-app/backend e2e:seed` drops that database and creates one admin, `admin@example.com` / `correct horse battery staple`. The seed refuses any database whose name doesn't end in `_e2e`, so it can't wipe a real one. Specs reuse the admin's saved session (`e2e/.auth/admin.json`) and create their own uniquely named data; see `e2e/fixtures.ts` for the `adminPage`, `api` and `freshMember` fixtures.
+
+Locally an already-running server on 3101 is reused, so rebuild and restart it if you changed the code. To see a failure, open the HTML report with `pnpm exec playwright show-report`; failed tests keep a trace, a screenshot and the page's accessibility snapshot under `test-results/`.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on every push to `main`. It uses no secrets. The jobs, and how to reproduce each locally:
+
+| Job | What it runs | Locally |
+|---|---|---|
+| `typecheck` | Every package's typecheck, plus the e2e code | `pnpm typecheck` |
+| `lint` | Every package's lint | `pnpm lint` |
+| `unit (backend / frontend / shared)` | Each package's vitest suite, one job per package. The backend job builds `packages/shared` first: its admin-scripts test runs the CLI in a subprocess that loads the built shared package | `pnpm --filter @todo-app/backend test` (or `frontend`, `shared`); build `shared` once first |
+| `build` | `pnpm build`; uploads the three `dist` folders as the `build` artifact | `pnpm build` |
+| `e2e` | Downloads `build`, starts MongoDB 7 as a service, runs `playwright test` on both projects; uploads `playwright-report` and `test-results` when it fails | `pnpm mongo:up && pnpm e2e` |
+
+Node comes from `.nvmrc` and pnpm from `packageManager` in `package.json`. The pnpm store, the MongoDB binary used by the backend unit tests, and the Playwright browsers are cached.
+
+Nothing enforces these checks: GitHub's branch protection isn't available for private repositories on a free plan. Don't merge a PR unless every job is green.
+
 ## Auth model
 
 Each person has their own account and signs in with email and password. On login the backend sets a signed, httpOnly session cookie, which every later request relies on.
@@ -79,6 +107,7 @@ The hostname below is a placeholder: `app.example.com` is the deployed app. The 
   - Start: `node apps/backend/dist/index.js --serve-frontend`. It runs node directly so Railway's SIGTERM reaches the graceful shutdown in `src/index.ts`. `--serve-frontend` makes the server serve the frontend from `apps/frontend/dist` (it refuses to start if that build is missing): `index.html` for every non-API path without a file extension (so `/signup` invite links work), revalidated on each load, and the hashed files in `assets/` cached for a year. A path with an extension that matches no built file (`/favicon.ico`, an old bundle) is a 404. Responses are compressed (brotli or gzip) by the server.
   - Variables: `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, `FRONTEND_ORIGIN=https://app.example.com`, `MONGODB_URI`, `MONGODB_DB_NAME`, `COOKIE_SECRET`. Leave `SIGNUP_ENABLED` unset for now. `FRONTEND_ORIGIN` must be exactly the address people open: if it is wrong, pages load but every login and write is refused with 403.
   - Database: Railway's MongoDB service, added to the same project. Set `MONGODB_URI` to a reference to that service's **private** connection URL (e.g. `${{MongoDB.MONGO_URL}}`; copy the exact name from the Mongo service's Variables tab), so traffic stays on Railway's private network and the password is never copied by hand. To run the [admin commands](#admin-commands) from a laptop, use the Mongo service's **public** URL instead; the private hostname only resolves inside Railway.
+  - Deploys: every push to `main`, with **Wait for CI** on (service settings), so Railway deploys a commit only after its [CI](#ci) checks pass. Nothing else gates `main` (no branch protection on this plan), so this is the gate. Phase work merges to `main` one task PR at a time; there is no integration branch.
   - Custom domain `app.example.com`, on the port the server listens on (Railway's `PORT`). The default `*.up.railway.app` hostname also works (set `FRONTEND_ORIGIN` to it), but a domain you own keeps invite links, the installed PWA and the Kroger redirect URI stable.
 - **Cloudflare DNS:** create the record exactly as Railway shows it, with the proxy **off** (grey cloud, "DNS only"): `app` as a CNAME to the target Railway gives, plus the `_railway-verify` TXT record if Railway asks for one.
 
