@@ -2,6 +2,7 @@ import type { Bucket, Todo } from "@todo-app/shared";
 
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
+import { TaskCount } from "./TaskCount";
 
 type BucketBoardProps = {
   bucket: Bucket;
@@ -27,7 +28,9 @@ export function BucketBoard({
           <span className="bucket-pill" style={bucketPillStyle(bucket.color)}>
             {bucket.name}
           </span>
-          <strong>{todos.length}</strong>
+          <strong>
+            <TaskCount count={todos.length} />
+          </strong>
         </div>
         <div className="bucket-action-row">
           <button type="button" className="ghost-button bucket-action-button" onClick={() => onDeleteBucket(bucket)}>

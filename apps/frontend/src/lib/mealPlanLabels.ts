@@ -1,13 +1,13 @@
 import type { MealPlanDay, MealSlot } from "@todo-app/shared";
 
-export const DAYS: Array<{ day: MealPlanDay; short: string }> = [
-  { day: "monday", short: "Mon" },
-  { day: "tuesday", short: "Tue" },
-  { day: "wednesday", short: "Wed" },
-  { day: "thursday", short: "Thu" },
-  { day: "friday", short: "Fri" },
-  { day: "saturday", short: "Sat" },
-  { day: "sunday", short: "Sun" },
+export const DAYS: Array<{ day: MealPlanDay; short: string; label: string }> = [
+  { day: "monday", short: "Mon", label: "Monday" },
+  { day: "tuesday", short: "Tue", label: "Tuesday" },
+  { day: "wednesday", short: "Wed", label: "Wednesday" },
+  { day: "thursday", short: "Thu", label: "Thursday" },
+  { day: "friday", short: "Fri", label: "Friday" },
+  { day: "saturday", short: "Sat", label: "Saturday" },
+  { day: "sunday", short: "Sun", label: "Sunday" },
 ];
 
 export const SLOTS: Array<{ slot: MealSlot; label: string }> = [

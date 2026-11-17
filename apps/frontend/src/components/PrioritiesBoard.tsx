@@ -34,13 +34,16 @@ export function PrioritiesBoard({
         return (
           <article
             key={todo.id}
+            aria-label={`${index + 1} of ${flaggedTodos.length}: ${todo.title}`}
             className={todo.status === "completed" ? "todo-card completed" : "todo-card"}
             draggable
             onDragStart={() => onDragStart(todo.id)}
             onDragOver={(event) => event.preventDefault()}
             onDrop={() => void onDrop(todo.id)}
           >
-            <div className="todo-rank">{index + 1}</div>
+            <span className="todo-rank" aria-hidden="true">
+              {index + 1}
+            </span>
             <div className="todo-main">
               <label className="todo-title-row">
                 <input
@@ -59,7 +62,9 @@ export function PrioritiesBoard({
                 <span>{formatDueLabel(todo.dueDate)}</span>
               </div>
             </div>
-            <div className="drag-handle">⋮⋮</div>
+            <div className="drag-handle" aria-hidden="true">
+              ⋮⋮
+            </div>
           </article>
         );
       })}

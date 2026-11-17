@@ -8,7 +8,9 @@ import {
   type MeResponse,
 } from "@todo-app/shared";
 
+import { useFocusOnChange } from "../hooks/useFocusOnChange";
 import { useFormErrors, type FormErrors } from "../hooks/useFormErrors";
+import { usePageTitle } from "../hooks/usePageTitle";
 import { ApiError, getInviteStatus, signup } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 import { FormField } from "./FormField";
@@ -55,6 +57,22 @@ const INVALID_SCREENS: Record<InviteInvalidReason | "missing", { title: string; 
   },
 };
 
+/** Each screen's heading, which is also its tab title. */
+function screenTitle(screen: Screen): string {
+  switch (screen.kind) {
+    case "checking":
+      return "Checking your invite";
+    case "form":
+      return "Create your account";
+    case "invalid":
+      return INVALID_SCREENS[screen.reason].title;
+    case "unavailable":
+      return "Signups are closed right now";
+    case "error":
+      return "We couldn't check your invite";
+  }
+}
+
 function fieldMessage(field: Field, value: string, schemaMessage: string): string {
   switch (field) {
     case "email":
@@ -89,11 +107,10 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
     displayName: displayNameRef,
     password: passwordRef,
   });
-  // Both refs survive StrictMode's dev-only second effect run, so these guards
-  // hold across it: one invite-status request per token (the endpoint is rate
-  // limited), and no focus move on the first screen.
+  // The ref survives StrictMode's dev-only second effect run, so this guard
+  // holds across it: one invite-status request per token (the endpoint is
+  // rate limited).
   const checkedToken = useRef<string | null>(null);
-  const focusedScreenKind = useRef<Screen["kind"]>(screen.kind);
 
   const checkInvite = useCallback(async () => {
     if (!inviteToken) {
@@ -120,17 +137,12 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
     void checkInvite();
   }, [inviteToken, checkInvite]);
 
+  const title = screenTitle(screen);
+  usePageTitle(title);
   // When the page swaps to a different screen, move focus to its heading so
-  // screen reader users hear what changed. Not on first render.
-  useEffect(() => {
-    if (focusedScreenKind.current === screen.kind) {
-      return;
-    }
-    focusedScreenKind.current = screen.kind;
-    if (screen.kind !== "checking") {
-      headingRef.current?.focus();
-    }
-  }, [screen.kind]);
+  // screen reader users hear what changed. The checking screen has no heading,
+  // so the ref is empty there and nothing moves.
+  useFocusOnChange(screen.kind, headingRef);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -197,12 +209,12 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
   }
 
   return (
-    <div className="auth-shell">
+    <main className="auth-shell">
       <div className="auth-card">
         <p className="eyebrow">Todo Planner</p>
         {renderScreen()}
       </div>
-    </div>
+    </main>
   );
 
   function renderScreen() {
@@ -214,26 +226,24 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
           </p>
         );
 
-      case "invalid": {
-        const copy = INVALID_SCREENS[screen.reason];
+      case "invalid":
         return (
           <>
             <h1 ref={headingRef} tabIndex={-1}>
-              {copy.title}
+              {title}
             </h1>
-            <p>{copy.body}</p>
+            <p>{INVALID_SCREENS[screen.reason].body}</p>
             <a className="text-link standalone-link" href="/">
               Go to sign in
             </a>
           </>
         );
-      }
 
       case "unavailable":
         return (
           <>
             <h1 ref={headingRef} tabIndex={-1}>
-              Signups are closed right now
+              {title}
             </h1>
             <p>New accounts can&apos;t be created at the moment. Try your invite link again later.</p>
             <a className="text-link standalone-link" href="/">
@@ -246,7 +256,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
         return (
           <>
             <h1 ref={headingRef} tabIndex={-1}>
-              We couldn&apos;t check your invite
+              {title}
             </h1>
             <p className="form-error">{screen.message}</p>
             <button type="button" className="primary-button" onClick={() => void checkInvite()}>
@@ -259,7 +269,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
         return (
           <>
             <h1 ref={headingRef} tabIndex={-1}>
-              Create your account
+              {title}
             </h1>
             <form
               onSubmit={(event) => void handleSubmit(event)}

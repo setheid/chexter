@@ -1401,7 +1401,8 @@ code {
 }
 /* Auth screens (login, signup) and admin invites */
 
-.sr-only {
+.sr-only,
+.skip-link:not(:focus) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1411,6 +1412,22 @@ code {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* The app shell's first Tab stop: hidden by the .sr-only rule above until it has focus. */
+.skip-link {
+  position: absolute;
+  top: 24px;
+  left: 24px;
+  z-index: 100;
+  padding: 10px 16px;
+  border: 2px solid var(--line);
+  border-radius: 11px;
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 2px 2px 0 var(--line);
 }
 
 .form-field {

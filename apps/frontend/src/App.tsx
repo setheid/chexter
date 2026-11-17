@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Bucket, MeResponse } from "@todo-app/shared";
 
@@ -13,10 +13,12 @@ import { Sidebar } from "./components/Sidebar";
 import { SignupPage } from "./components/SignupPage";
 import { TodoComposer } from "./components/TodoComposer";
 import { useAuth } from "./hooks/useAuth";
+import { useFocusOnChange } from "./hooks/useFocusOnChange";
 import { useMealPlanning } from "./hooks/useMealPlanning";
+import { usePageTitle } from "./hooks/usePageTitle";
 import { useTodos } from "./hooks/useTodos";
 import { isSignupPath, locationHasInvite, takeInviteTokenFromLocation } from "./lib/inviteToken";
-import type { View } from "./lib/views";
+import { VIEW_LABELS, type View } from "./lib/views";
 
 type AppProps = {
   /** Captured from the URL fragment before the first render (see main.tsx). */
@@ -59,6 +61,53 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
     };
   }, []);
 
+  // A view left over from an admin session never shows to anyone else.
+  const activeView: View = view === "invites" && !isAdmin ? "priorities" : view;
+
+  const selectedBucketEntry = selectedBucketId
+    ? (todoStore.groupedByBucket.find((entry) => entry.bucket.id === selectedBucketId) ?? null)
+    : null;
+
+  const headerTitle =
+    activeView === "bucket" ? (selectedBucketEntry?.bucket.name ?? "Bucket") : VIEW_LABELS[activeView];
+
+  const showSignupPage = isSignupPath(pathname) && session.state !== "loading";
+  const isAlreadySignedInPage = showSignupPage && session.state === "authenticated";
+
+  // No router, so the tab title follows the view. SignupPage names its own
+  // screens (the form, and each invalid-invite page).
+  usePageTitle(
+    isAlreadySignedInPage
+      ? "You're already signed in"
+      : showSignupPage
+        ? null
+        : session.state === "authenticated"
+          ? headerTitle
+          : session.state === "unauthenticated"
+            ? "Sign in"
+            : null,
+  );
+
+  // The view buttons swap the content in place instead of loading a page, so
+  // move focus to the new page title: that is how a screen reader user learns
+  // where they landed, and the button that was pressed may be gone (the new
+  // bucket form, "Go to Groceries List", "Go to my to-dos" on the
+  // already-signed-in page, the signup form). Not on the first view after the
+  // session check or sign-in. A mouse click leaves no ring: script focus after
+  // a click isn't :focus-visible, and the title is tabIndex -1 (see styles.css).
+  const pageTitleRef = useRef<HTMLHeadingElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  useFocusOnChange(
+    showSignupPage
+      ? "signup"
+      : session.state !== "authenticated"
+        ? null
+        : activeView === "bucket"
+          ? `bucket:${selectedBucketId}`
+          : activeView,
+    pageTitleRef,
+  );
+
   function goHome() {
     window.history.pushState(null, "", "/");
     setPathname("/");
@@ -92,14 +141,14 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
     }
   }
 
-  if (isSignupPath(pathname) && session.state !== "loading") {
-    if (session.state !== "authenticated") {
+  if (showSignupPage) {
+    if (!isAlreadySignedInPage) {
       // Keyed so a new invite starts a fresh page rather than inheriting the old one's screen.
       return <SignupPage key={inviteToken ?? ""} inviteToken={inviteToken} onSignedUp={handleSignedUp} />;
     }
     // Signing up would replace the current session, so make that a choice.
     return (
-      <div className="auth-shell">
+      <main className="auth-shell">
         <div className="auth-card">
           <p className="eyebrow">Todo Planner</p>
           <h1>You&apos;re already signed in</h1>
@@ -116,31 +165,13 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
             </button>
           </div>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (session.state !== "authenticated") {
     return <AuthGate authState={session.state} errorMessage={errorMessage} onSignIn={auth.signIn} />;
   }
-
-  // A view left over from an admin session never shows to anyone else.
-  const activeView: View = view === "invites" && !isAdmin ? "priorities" : view;
-
-  const selectedBucketEntry = selectedBucketId
-    ? (todoStore.groupedByBucket.find((entry) => entry.bucket.id === selectedBucketId) ?? null)
-    : null;
-
-  const headerTitle =
-    activeView === "priorities"
-      ? "Priorities"
-      : activeView === "due-date"
-        ? "Due date"
-        : activeView === "meal-planning"
-          ? "Meal Planning"
-          : activeView === "invites"
-            ? "Invites"
-            : (selectedBucketEntry?.bucket.name ?? "Bucket");
 
   const showHeaderActions = activeView === "priorities" || activeView === "bucket";
   const headerRemainingCount = !showHeaderActions
@@ -151,6 +182,18 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
 
   return (
     <div className="app-shell">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(event) => {
+          // Focus <main> directly: following the link would add #main to the
+          // address bar and a history entry.
+          event.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <Sidebar
         view={activeView}
         selectedBucketId={selectedBucketId}
@@ -163,9 +206,10 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
         isAdmin={isAdmin}
       />
 
-      <main className="content-shell">
+      <main ref={mainRef} id="main" className="content-shell" tabIndex={-1}>
         <DeskHeader
           title={headerTitle}
+          titleRef={pageTitleRef}
           remainingCount={headerRemainingCount}
           showActions={showHeaderActions}
           onCreateNewTodo={() => setIsComposerOpen(true)}

@@ -67,7 +67,7 @@ export function MealPlanBoard({
       </div>
 
       <div className="week-board">
-        {DAYS.map(({ day, short }) => (
+        {DAYS.map(({ day, short, label: dayLabel }) => (
           <div key={day} className="week-day-column">
             <div className="week-day-head">{short}</div>
             {SLOTS.map(({ slot, label }) => (
@@ -75,15 +75,23 @@ export function MealPlanBoard({
                 <div className="week-slot-label">{label}</div>
                 {mealsFor(day, slot).map((entry) => {
                   const recipe = recipeById.get(entry.recipeId);
+                  const recipeName = recipe?.name ?? "Unknown recipe";
+                  // The same recipe can sit in several slots, so each name says which one.
+                  const where = `${dayLabel} ${label}`;
                   return (
                     <div key={entry.id} className="meal-chip">
-                      <span className="meal-chip-stripe" style={{ background: recipe?.color ?? "var(--muted)" }} />
+                      <span
+                        className="meal-chip-stripe"
+                        style={{ background: recipe?.color ?? "var(--muted)" }}
+                        aria-hidden="true"
+                      />
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="meal-chip-name">{recipe?.name ?? "Unknown recipe"}</div>
+                        <div className="meal-chip-name">{recipeName}</div>
                         <div className="meal-chip-stepper">
                           <button
                             type="button"
                             className="stepper-btn"
+                            aria-label={`Fewer servings of ${recipeName} on ${where}`}
                             onClick={() =>
                               void onUpdateEntry(entry.id, { servingsPlanned: Math.max(1, entry.servingsPlanned - 1) })
                             }
@@ -94,6 +102,7 @@ export function MealPlanBoard({
                           <button
                             type="button"
                             className="stepper-btn"
+                            aria-label={`More servings of ${recipeName} on ${where}`}
                             onClick={() => void onUpdateEntry(entry.id, { servingsPlanned: entry.servingsPlanned + 1 })}
                           >
                             +
@@ -103,7 +112,7 @@ export function MealPlanBoard({
                       <button
                         type="button"
                         className="remove-row-button"
-                        aria-label="Remove meal"
+                        aria-label={`Remove ${recipeName} from ${where}`}
                         onClick={() => void onDeleteEntry(entry.id)}
                       >
                         ×
@@ -111,7 +120,12 @@ export function MealPlanBoard({
                     </div>
                   );
                 })}
-                <button type="button" className="add-slot-button" onClick={() => setPicker({ day, slot })}>
+                <button
+                  type="button"
+                  className="add-slot-button"
+                  aria-label={`Add a meal to ${dayLabel} ${label}`}
+                  onClick={() => setPicker({ day, slot })}
+                >
                   ＋
                 </button>
               </div>
@@ -129,7 +143,12 @@ export function MealPlanBoard({
                     Add to {DAYS.find((d) => d.day === picker.day)?.short} ·{" "}
                     {SLOTS.find((s) => s.slot === picker.slot)?.label}
                   </h3>
-                  <button type="button" className="modal-close-button" onClick={() => setPicker(null)}>
+                  <button
+                    type="button"
+                    className="modal-close-button"
+                    aria-label="Close"
+                    onClick={() => setPicker(null)}
+                  >
                     ×
                   </button>
                 </div>
@@ -142,7 +161,7 @@ export function MealPlanBoard({
                       className="picker-row"
                       onClick={() => void handlePick(recipe)}
                     >
-                      <span className="swatch-dot" style={{ background: recipe.color }} />
+                      <span className="swatch-dot" style={{ background: recipe.color }} aria-hidden="true" />
                       <span style={{ flex: 1, minWidth: 0, fontWeight: 700, textAlign: "left" }}>{recipe.name}</span>
                       <span className="servings-pill">{recipe.servings} serv</span>
                     </button>

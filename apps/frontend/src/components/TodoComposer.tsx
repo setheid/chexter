@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Bucket, CreateTodoRequest, Todo } from "@todo-app/shared";
 
 import { closeOnBackdropClick } from "../lib/backdrop";
-import { PRESET_BUCKET_COLORS } from "../lib/constants";
+import { DEFAULT_BUCKET_COLOR, PRESET_BUCKET_COLORS } from "../lib/constants";
 
 type TodoComposerProps = {
   isOpen: boolean;
@@ -20,7 +20,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
   const [dueDate, setDueDate] = useState("");
   const [isBucketBuilderOpen, setIsBucketBuilderOpen] = useState(false);
   const [newBucketName, setNewBucketName] = useState("");
-  const [newBucketColor, setNewBucketColor] = useState(PRESET_BUCKET_COLORS[0]);
+  const [newBucketColor, setNewBucketColor] = useState<string>(DEFAULT_BUCKET_COLOR);
   const [isCreatingBucket, setIsCreatingBucket] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
@@ -33,7 +33,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
     if (isOpen) {
       setIsBucketBuilderOpen(false);
       setNewBucketName("");
-      setNewBucketColor(PRESET_BUCKET_COLORS[0]);
+      setNewBucketColor(DEFAULT_BUCKET_COLOR);
     }
   }
 
@@ -106,7 +106,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
 
       setSelectedBucketId(created.id);
       setNewBucketName("");
-      setNewBucketColor(PRESET_BUCKET_COLORS[0]);
+      setNewBucketColor(DEFAULT_BUCKET_COLOR);
       setIsBucketBuilderOpen(false);
     } finally {
       setIsCreatingBucket(false);
@@ -125,7 +125,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
             <p className="eyebrow">New to-do</p>
             <h2>Create a task</h2>
           </div>
-          <button type="button" className="modal-close-button" onClick={onClose} aria-label="Close new to-do form">
+          <button type="button" className="modal-close-button" onClick={onClose} aria-label="Close">
             ×
           </button>
         </div>
@@ -193,14 +193,15 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
                 <div className="field-stack">
                   <span>Color</span>
                   <div className="color-row">
-                    {PRESET_BUCKET_COLORS.map((color) => (
+                    {PRESET_BUCKET_COLORS.map(({ name, hex }) => (
                       <button
-                        key={color}
+                        key={hex}
                         type="button"
-                        className={newBucketColor === color ? "color-swatch active" : "color-swatch"}
-                        style={{ backgroundColor: color }}
-                        onClick={() => setNewBucketColor(color)}
-                        aria-label={`Select ${color}`}
+                        className={newBucketColor === hex ? "color-swatch active" : "color-swatch"}
+                        style={{ backgroundColor: hex }}
+                        onClick={() => setNewBucketColor(hex)}
+                        aria-label={name}
+                        aria-pressed={newBucketColor === hex}
                       />
                     ))}
                   </div>

@@ -31,7 +31,7 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
   });
 
   if (authState === "loading") {
-    return <div className="screen-center">Checking session…</div>;
+    return <main className="screen-center">Checking session…</main>;
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -67,7 +67,7 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
   const formError = errors.form ?? errorMessage;
 
   return (
-    <div className="auth-shell">
+    <main className="auth-shell">
       <div className="auth-card">
         <p className="eyebrow">Todo Planner</p>
         <h1>Sign in</h1>
@@ -103,6 +103,6 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
         </form>
         <p className="muted auth-footnote">New here? Accounts are invite-only. Open the invite link you were sent.</p>
       </div>
-    </div>
+    </main>
   );
 }

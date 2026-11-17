@@ -171,7 +171,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
         {recipes.map((recipe) => (
           <button key={recipe.id} type="button" className="recipe-card" onClick={() => setViewingId(recipe.id)}>
             <div className="recipe-card-top">
-              <span className="swatch-dot" style={{ background: recipe.color }} />
+              <span className="swatch-dot" style={{ background: recipe.color }} aria-hidden="true" />
               <span className="slot-tag">{slotLabel(recipe.slot)}</span>
               <span className="servings-pill">{recipe.servings} serv</span>
             </div>
@@ -197,7 +197,11 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
               <div className="composer-modal card">
                 <div className="composer-modal-header">
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
-                    <span className="swatch-dot" style={{ width: 16, height: 16, background: viewingRecipe.color }} />
+                    <span
+                      className="swatch-dot"
+                      style={{ width: 16, height: 16, background: viewingRecipe.color }}
+                      aria-hidden="true"
+                    />
                     <div>
                       <h3 style={{ margin: 0 }}>{viewingRecipe.name}</h3>
                       <p className="muted" style={{ margin: "3px 0 0" }}>
@@ -205,7 +209,12 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
                       </p>
                     </div>
                   </div>
-                  <button type="button" className="modal-close-button" onClick={() => setViewingId(null)}>
+                  <button
+                    type="button"
+                    className="modal-close-button"
+                    aria-label="Close"
+                    onClick={() => setViewingId(null)}
+                  >
                     ×
                   </button>
                 </div>
@@ -260,7 +269,12 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
               <div className="composer-modal card">
                 <div className="composer-modal-header">
                   <h3 style={{ margin: 0 }}>{editingId ? "Edit recipe" : "New recipe"}</h3>
-                  <button type="button" className="modal-close-button" onClick={() => setEditorOpen(false)}>
+                  <button
+                    type="button"
+                    className="modal-close-button"
+                    aria-label="Close"
+                    onClick={() => setEditorOpen(false)}
+                  >
                     ×
                   </button>
                 </div>
@@ -280,6 +294,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
                       <button
                         type="button"
                         className="stepper-btn"
+                        aria-label="Fewer servings"
                         onClick={() =>
                           setForm((current) => ({
                             ...current,
@@ -293,6 +308,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
                       <button
                         type="button"
                         className="stepper-btn"
+                        aria-label="More servings"
                         onClick={() =>
                           setForm((current) => ({
                             ...current,

@@ -1,22 +1,26 @@
-import { useMemo } from "react";
+import { useMemo, type Ref } from "react";
 
 import { formatHeaderDate } from "../lib/format";
 
 type DeskHeaderProps = {
   title: string;
+  /** The page title, focused by App when the view changes so a screen reader announces where focus landed. */
+  titleRef?: Ref<HTMLHeadingElement>;
   remainingCount: number | null;
   showActions: boolean;
   onCreateNewTodo: () => void;
 };
 
-export function DeskHeader({ title, remainingCount, showActions, onCreateNewTodo }: DeskHeaderProps) {
+export function DeskHeader({ title, titleRef, remainingCount, showActions, onCreateNewTodo }: DeskHeaderProps) {
   const headerDate = useMemo(() => formatHeaderDate(), []);
 
   return (
-    <section className="desk-header">
+    <header className="desk-header">
       <div>
         <p className="date-label">{headerDate}</p>
-        <h2 className="page-title">{title}</h2>
+        <h2 ref={titleRef} className="page-title" tabIndex={-1}>
+          {title}
+        </h2>
       </div>
       {showActions ? (
         <div className="header-actions">
@@ -26,6 +30,6 @@ export function DeskHeader({ title, remainingCount, showActions, onCreateNewTodo
           </button>
         </div>
       ) : null}
-    </section>
+    </header>
   );
 }

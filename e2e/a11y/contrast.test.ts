@@ -93,7 +93,10 @@ const SURFACES: Record<string, Rgba> = {
 // Surfaces only --ink text sits on: bucket pills in the preset colors (any
 // other color gets its text from bucketTextColor; see "bucket pills" below).
 const INK_ONLY_SURFACES = Object.fromEntries(
-  [...PRESET_BUCKET_COLORS, GROCERIES_BUCKET.color].map((color) => [`bucket color ${color}`, parseColor(color)]),
+  [...PRESET_BUCKET_COLORS.map(({ hex }) => hex), GROCERIES_BUCKET.color].map((color) => [
+    `bucket color ${color}`,
+    parseColor(color),
+  ]),
 ) as Record<string, Rgba>;
 
 // The light surfaces secondary and error text appear on.

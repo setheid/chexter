@@ -1,7 +1,7 @@
 # Phase 2 Task Breakdown — Accessibility (WCAG 2.2 AA) + e2e harness
 
 **Status:** in progress. Written 2026-11-16 and reorganized the same day into nine tasks in five batches, one PR per
-task. Batch 1 (T1, T2) merged 2026-11-16; T3 in review 2026-11-17.
+task. Batch 1 (T1, T2) merged 2026-11-16; T3 merged 2026-11-17; T4 in review 2026-11-17.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 2). Phase 1 is deployed and in use. Written so it can be picked up
 with no prior conversation context.
 
@@ -92,7 +92,12 @@ values before the fix.
 | `--ink` on `--accent` | | 11.32 | ok |
 | `--ink` on each of the five bucket colors | | 4.61–8.00 | ok |
 
-**Structure and names:**
+**Structure and names:** all fixed in T4. The auth pages render in a `<main>`; the hidden-text helper is the existing
+`.sr-only` (no second `.visually-hidden` class); the meal-chip buttons name their recipe and slot ("Fewer servings
+of Soup on Monday Dinner", "Remove Soup from Monday Dinner"), since a week can plan the same recipe twice; the Bucket
+view's count got the same "tasks" unit as the sidebar's; and focus moves to the page title on every view change, by
+mouse too. A script can't reliably tell a keyboard activation from a screen reader's, and after a click the moved
+focus shows no ring.
 
 - No skip link; the sidebar (nav + bucket list + form) precedes `<main>` in DOM order on every view.
 - `document.title` is always "Todo App"; it never reflects the view or page (SC 2.4.2).
@@ -187,9 +192,9 @@ second rebases onto `main` and resolves. Known overlaps:
 
 - Batch 1: both edit the root `package.json` scripts. T2's `pnpm lint` must pass over T1's new `e2e/` files and
   `playwright.config.ts` (or the reverse, if T1 merges second): run `pnpm format` and fix lint before merging.
-- Batch 2: both edit `styles.css` (T3 changes tokens and adds focus/motion rules; T4 appends `.visually-hidden` and
-  `.skip-link`). T3 creates the known-violations list from whatever is on `main` when it merges. If T4 merged first,
-  its rules never enter the list. If T3 merged first, T4 deletes its own entries.
+- Batch 2: both edit `styles.css` (T3 changes tokens and adds focus/motion rules; T4 appends `.skip-link`). T3
+  creates the known-violations list from whatever is on `main` when it merges. If T4 merged first, its rules never
+  enter the list. If T3 merged first, T4 deletes its own entries.
 - Batch 3: only `styles.css` (dialog styles vs. reorder buttons). Each task writes its own e2e spec file, so specs
   don't collide.
 - Batch 4: only `styles.css`. T8 puts every announcement in the data hooks (`useTodos`, `useMealPlanning`) and
@@ -337,21 +342,25 @@ the branch). The screenshots are how a reviewer sees that the palette still read
 
 ### T4 — Landmarks, headings, names, page titles, skip link
 Runs alongside T3. Closes the "Structure and names" findings.
-- In `App.tsx`, set `document.title` to `"${viewTitle} · Todo App"` on every view and route change (`useEffect`),
-  and to "Sign in · Todo App" / "Create your account · Todo App" on the auth pages. The view buttons don't
-  navigate, so also move focus to the `<h2>` page title (`tabIndex={-1}`, like `SignupPage`'s heading) when the
-  view changes by keyboard. That focus move is what tells a screen reader user where they landed.
+- Set `document.title` to `"${viewTitle} · Todo App"` on every view and route change (`usePageTitle`), to
+  "Sign in · Todo App" on the sign-in page, and to each signup screen's own heading ("Create your account",
+  "This invite has expired", "You're already signed in", …). The view buttons don't navigate, so also move focus
+  to the `<h2>` page title (`tabIndex={-1}`, like `SignupPage`'s heading) on every view change, by mouse too
+  (`useFocusOnChange`, shared with `SignupPage`). That focus move is what tells a screen reader user where they
+  landed.
 - Skip link as the first element in the app shell: `<a className="skip-link" href="#main">Skip to content</a>`,
   visually hidden until focused; `<main id="main" tabIndex={-1}>`.
 - Sidebar: `<aside aria-label="Navigation and buckets">`; `<nav aria-label="Views">`; active view button
   `aria-current="page"`; the bucket list becomes a `<nav aria-label="Buckets">` with the selected row
   `aria-current="true"`; every glyph (`⚑ ◷ 🍳 ✉ ✓ ⋮⋮`) in a `<span aria-hidden="true">`; bucket counts get
-  visually hidden text (`<span className="visually-hidden">tasks</span>`; add `.visually-hidden` to the stylesheet).
+  visually hidden text (`TaskCount`, using the existing `.sr-only` class).
 - Names: `.add-slot-button` → `` aria-label={`Add a meal to ${day} ${slot}`} ``; stepper buttons →
-  `aria-label="Fewer servings"` / `"More servings"`; every modal close button → `aria-label="Close"`; color
-  swatches get named colors (`Orange, Green, Teal, Rose, Purple` in `constants.ts` next to the hex) and
-  `aria-pressed`; the Priorities rank becomes `<span className="todo-rank" aria-hidden="true">`, with the position
-  carried in the card's name instead (`` <article aria-label={`${index + 1} of ${total}: ${todo.title}`}> ``).
+  `` aria-label={`Fewer servings of ${recipe} on ${day} ${slot}`} `` (likewise "More servings of…" and
+  "Remove … from …"), since the same recipe can be planned in several slots; every modal close button →
+  `aria-label="Close"`; color swatches get named colors (`Orange, Green, Teal, Rose, Purple` in `constants.ts`
+  next to the hex) and `aria-pressed`; the Priorities rank becomes `<span className="todo-rank" aria-hidden="true">`,
+  with the position carried in the card's name instead
+  (`` <article aria-label={`${index + 1} of ${total}: ${todo.title}`}> ``).
 - Invites panel: confirm the expiry input has a visible label, not only its `aria-describedby`.
 - Decorative dots and stripes: `aria-hidden="true"`.
 - `DeskHeader`'s `<section>` has no heading of its own; make it a `<header>` inside `<main>`.

@@ -2,8 +2,16 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Bucket, Todo } from "@todo-app/shared";
 
-import { PRESET_BUCKET_COLORS } from "../lib/constants";
-import type { View } from "../lib/views";
+import { DEFAULT_BUCKET_COLOR, PRESET_BUCKET_COLORS } from "../lib/constants";
+import { VIEW_LABELS, type View } from "../lib/views";
+import { TaskCount } from "./TaskCount";
+
+const VIEW_ICONS: Array<[Exclude<View, "bucket">, string]> = [
+  ["priorities", "⚑"],
+  ["due-date", "◷"],
+  ["meal-planning", "🍳"],
+  ["invites", "✉"],
+];
 
 type SidebarProps = {
   view: View;
@@ -30,7 +38,7 @@ export function Sidebar({
 }: SidebarProps) {
   const [isCreatingBucket, setIsCreatingBucket] = useState(false);
   const [newBucketName, setNewBucketName] = useState("");
-  const [newBucketColor, setNewBucketColor] = useState(PRESET_BUCKET_COLORS[0]);
+  const [newBucketColor, setNewBucketColor] = useState<string>(DEFAULT_BUCKET_COLOR);
   const [isSavingBucket, setIsSavingBucket] = useState(false);
   const bucketNameInputRef = useRef<HTMLInputElement>(null);
 
@@ -45,7 +53,7 @@ export function Sidebar({
   function closeBucketForm() {
     setIsCreatingBucket(false);
     setNewBucketName("");
-    setNewBucketColor(PRESET_BUCKET_COLORS[0]);
+    setNewBucketColor(DEFAULT_BUCKET_COLOR);
   }
 
   async function handleCreateBucket() {
@@ -66,49 +74,51 @@ export function Sidebar({
   }
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label="Navigation and buckets">
       <div className="brand-row">
-        <span className="brand-mark">✓</span>
+        <span className="brand-mark" aria-hidden="true">
+          ✓
+        </span>
         <h1 className="brand-title">My to-dos</h1>
       </div>
 
       <p className="eyebrow">Views</p>
-      <nav className="view-nav">
-        {[
-          ["priorities", "⚑", "Priorities"],
-          ["due-date", "◷", "Due date"],
-          ["meal-planning", "🍳", "Meal planning"],
-          ...(isAdmin ? [["invites", "✉", "Invites"]] : []),
-        ].map(([nextView, icon, label]) => (
+      <nav className="view-nav" aria-label="Views">
+        {VIEW_ICONS.filter(([nextView]) => nextView !== "invites" || isAdmin).map(([nextView, icon]) => (
           <button
             key={nextView}
             type="button"
             className={view === nextView ? "nav-button active" : "nav-button"}
-            onClick={() => onViewChange(nextView as View)}
+            aria-current={view === nextView ? "page" : undefined}
+            onClick={() => onViewChange(nextView)}
           >
-            <span>{icon}</span>
-            {label}
+            <span aria-hidden="true">{icon}</span>
+            {VIEW_LABELS[nextView]}
           </button>
         ))}
       </nav>
 
       <p className="eyebrow">Buckets</p>
-      <div className="sidebar-buckets">
-        {groupedByBucket.map(({ bucket, todos: bucketTodos }) => (
-          <button
-            key={bucket.id}
-            type="button"
-            className={
-              view === "bucket" && selectedBucketId === bucket.id ? "sidebar-bucket-row active" : "sidebar-bucket-row"
-            }
-            onClick={() => onSelectBucket(bucket)}
-          >
-            <span className="sidebar-bucket-dot" style={{ backgroundColor: bucket.color }} />
-            <span className="sidebar-bucket-name">{bucket.name}</span>
-            <span className="sidebar-bucket-count">{bucketTodos.length}</span>
-          </button>
-        ))}
-      </div>
+      <nav className="sidebar-buckets" aria-label="Buckets">
+        {groupedByBucket.map(({ bucket, todos: bucketTodos }) => {
+          const isSelected = view === "bucket" && selectedBucketId === bucket.id;
+          return (
+            <button
+              key={bucket.id}
+              type="button"
+              className={isSelected ? "sidebar-bucket-row active" : "sidebar-bucket-row"}
+              aria-current={isSelected ? "true" : undefined}
+              onClick={() => onSelectBucket(bucket)}
+            >
+              <span className="sidebar-bucket-dot" style={{ backgroundColor: bucket.color }} aria-hidden="true" />
+              <span className="sidebar-bucket-name">{bucket.name}</span>{" "}
+              <span className="sidebar-bucket-count">
+                <TaskCount count={bucketTodos.length} />
+              </span>
+            </button>
+          );
+        })}
+      </nav>
 
       {isCreatingBucket ? (
         <div className="bucket-create">
@@ -126,14 +136,15 @@ export function Sidebar({
             }}
           />
           <div className="color-row">
-            {PRESET_BUCKET_COLORS.map((color) => (
+            {PRESET_BUCKET_COLORS.map(({ name, hex }) => (
               <button
-                key={color}
+                key={hex}
                 type="button"
-                className={newBucketColor === color ? "color-swatch active" : "color-swatch"}
-                style={{ backgroundColor: color }}
-                onClick={() => setNewBucketColor(color)}
-                aria-label={`Select ${color}`}
+                className={newBucketColor === hex ? "color-swatch active" : "color-swatch"}
+                style={{ backgroundColor: hex }}
+                onClick={() => setNewBucketColor(hex)}
+                aria-label={name}
+                aria-pressed={newBucketColor === hex}
               />
             ))}
           </div>

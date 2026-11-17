@@ -111,7 +111,11 @@ export function ShoppingListPanel({
                 <span className={entry.include ? "check-box checked" : "check-box"} aria-hidden="true">
                   {entry.include ? "✓" : ""}
                 </span>
-                <span className="swatch-dot" style={{ background: recipe?.color ?? "var(--muted)" }} />
+                <span
+                  className="swatch-dot"
+                  style={{ background: recipe?.color ?? "var(--muted)" }}
+                  aria-hidden="true"
+                />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: "0.85rem" }}>{recipe?.name ?? "Unknown recipe"}</div>
                   <div className="muted" style={{ fontSize: "0.68rem", fontWeight: 600 }}>

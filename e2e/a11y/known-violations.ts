@@ -22,31 +22,10 @@ export type KnownViolation = {
   /** Set when it fails on one Playwright project only, e.g. "mobile-webkit". */
   project?: string;
   /** The Phase 2 task that removes this entry. */
-  task: "T4" | "T5" | "T6" | "T7" | "T8";
+  task: "T5" | "T6" | "T7" | "T8";
 };
 
-// The signed-out pages and "already signed in" render outside the app shell,
-// with no <main> and no landmark around their content.
-const AUTH_PAGES = [
-  "sign in",
-  "signup: valid invite",
-  "signup: used invite",
-  "signup: expired invite",
-  "signup: revoked invite",
-  "signup: unknown invite",
-  "signup: missing invite",
-  "already signed in",
-];
-
 export const KNOWN_VIOLATIONS: readonly KnownViolation[] = [
-  ...AUTH_PAGES.flatMap((state) => [
-    // A page-level rule: axe reports it on <html>.
-    { rule: "landmark-one-main", state, within: "html", task: "T4" } as const,
-    // axe reports the highest ancestor with nothing in a landmark, which on the
-    // invite error screens is #root itself. Anything portaled to <body> is new.
-    { rule: "region", state, within: "#root", task: "T4" } as const,
-  ]),
-
   // Portaled to <body>, outside every landmark. A <dialog> counts as a region,
   // so the shared Dialog clears these.
   { rule: "region", state: "recipe viewer", within: ".composer-modal", task: "T5" },

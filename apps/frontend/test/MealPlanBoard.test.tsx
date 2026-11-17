@@ -61,10 +61,7 @@ describe("MealPlanBoard slot picker", () => {
     const user = userEvent.setup();
     const { onAddEntry } = renderBoard();
 
-    // Columns render Mon..Sun, each with Breakfast/Lunch/Dinner in order, so
-    // the first "＋" button is Monday's Breakfast slot.
-    const addButtons = screen.getAllByRole("button", { name: "＋" });
-    await user.click(addButtons[0]);
+    await user.click(screen.getByRole("button", { name: "Add a meal to Monday Breakfast" }));
 
     await user.click(screen.getByRole("button", { name: /Soup/ }));
 
@@ -80,8 +77,8 @@ describe("MealPlanBoard slot picker", () => {
     const user = userEvent.setup();
     const { onAddEntry } = renderBoard();
 
-    await user.click(screen.getAllByRole("button", { name: "＋" })[0]);
-    await user.click(screen.getByRole("button", { name: "×" }));
+    await user.click(screen.getByRole("button", { name: "Add a meal to Monday Breakfast" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
 
     expect(onAddEntry).not.toHaveBeenCalled();
   });
@@ -95,10 +92,10 @@ describe("MealPlanBoard planned meal chip", () => {
     expect(screen.getByText("Soup")).toBeInTheDocument();
     expect(screen.getByText("4")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "+" }));
+    await user.click(screen.getByRole("button", { name: "More servings of Soup on Monday Dinner" }));
     expect(onUpdateEntry).toHaveBeenCalledWith("e1", { servingsPlanned: 5 });
 
-    await user.click(screen.getByRole("button", { name: "−" }));
+    await user.click(screen.getByRole("button", { name: "Fewer servings of Soup on Monday Dinner" }));
     expect(onUpdateEntry).toHaveBeenCalledWith("e1", { servingsPlanned: 3 });
   });
 
@@ -106,7 +103,7 @@ describe("MealPlanBoard planned meal chip", () => {
     const user = userEvent.setup();
     const { onDeleteEntry } = renderBoard({ entries: [makeEntry()] });
 
-    await user.click(screen.getByRole("button", { name: "Remove meal" }));
+    await user.click(screen.getByRole("button", { name: "Remove Soup from Monday Dinner" }));
     expect(onDeleteEntry).toHaveBeenCalledWith("e1");
   });
 
