@@ -10,8 +10,19 @@ import {
   type SessionDocument,
   type UserDocument,
 } from "../../db/collections";
+import { hashToken } from "../../lib/tokens";
 
-const sessionCookieName = "todo_app_session";
+/**
+ * The __Host- prefix in production makes the browser refuse the cookie unless
+ * it is Secure, host-only and Path=/, so no sibling subdomain can plant or
+ * overwrite it. Browsers only accept that prefix on HTTPS, so local
+ * development (plain http://localhost) uses the bare name.
+ */
+export function sessionCookieName(production: boolean): string {
+  return production ? "__Host-todo_app_session" : "todo_app_session";
+}
+
+const cookieName = sessionCookieName(isProduction);
 
 /**
  * Host-only (no Domain attribute): a Domain cookie would be sent to every
@@ -52,32 +63,32 @@ export async function createSession(
   user: WithId<ActiveUserDocument>,
 ): Promise<Date | null> {
   const previous = readSessionToken(request);
-  if (previous) await sessionsCollection().deleteOne({ token: previous });
+  if (previous) await sessionsCollection().deleteOne({ token: hashToken(previous) });
 
   const token = randomUUID();
   const createdAt = new Date();
   const expiresAt = new Date(createdAt);
   expiresAt.setDate(expiresAt.getDate() + env.SESSION_TTL_DAYS);
 
-  await sessionsCollection().insertOne({ token, userId: user._id, createdAt, expiresAt });
+  await sessionsCollection().insertOne({ token: hashToken(token), userId: user._id, createdAt, expiresAt });
 
   const unchanged = await usersCollection().findOne(
     { _id: user._id, status: "active", passwordHash: user.passwordHash },
     { projection: { _id: 1 } },
   );
   if (!unchanged) {
-    await sessionsCollection().deleteOne({ token });
+    await sessionsCollection().deleteOne({ token: hashToken(token) });
     return null;
   }
 
-  reply.setCookie(sessionCookieName, token, { ...cookieOptions, expires: expiresAt });
+  reply.setCookie(cookieName, token, { ...cookieOptions, expires: expiresAt });
 
   return expiresAt;
 }
 
 /** The session token from the signed cookie, or null if missing or tampered with. */
 function readSessionToken(request: FastifyRequest): string | null {
-  const rawCookie = request.cookies[sessionCookieName];
+  const rawCookie = request.cookies[cookieName];
   if (!rawCookie) return null;
   const unsigned = request.unsignCookie(rawCookie);
   return unsigned.valid ? unsigned.value : null;
@@ -104,7 +115,7 @@ export async function getSessionIdentity(request: FastifyRequest): Promise<Sessi
   // server version.
   const [found] = await sessionsCollection()
     .aggregate<SessionWithUser>([
-      { $match: { token } },
+      { $match: { token: hashToken(token) } },
       { $limit: 1 },
       { $lookup: { from: usersCollection().collectionName, localField: "userId", foreignField: "_id", as: "users" } },
     ])
@@ -127,8 +138,8 @@ export async function getSessionIdentity(request: FastifyRequest): Promise<Sessi
 export async function clearSession(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   const token = readSessionToken(request);
   if (token) {
-    await sessionsCollection().deleteOne({ token });
+    await sessionsCollection().deleteOne({ token: hashToken(token) });
   }
 
-  reply.clearCookie(sessionCookieName, cookieOptions);
+  reply.clearCookie(cookieName, cookieOptions);
 }

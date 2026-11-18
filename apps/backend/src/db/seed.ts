@@ -203,6 +203,7 @@ export async function seedMealPlanningData(userId: ObjectId): Promise<void> {
         quantity: ingredient.quantity,
         bestStore: null,
         storeQuantity: ingredient.storeQuantity,
+        bulk: false,
       })),
       slot: seedRecipe.slot,
       createdAt: now,

@@ -7,11 +7,11 @@ export const todoSourceSchema = z.enum(["manual", "mealPlan"]);
 export const todoSchema = z.object({
   id: z.string(),
   title: z.string().min(1).max(240),
-  notes: z.string().max(2000).nullable().optional().default(null),
+  notes: z.string().max(2000).nullable(),
   bucketId: z.string().nullable(),
   status: todoStatusSchema,
-  isFlagged: z.boolean().optional().default(false),
-  source: todoSourceSchema.optional().default("manual"),
+  isFlagged: z.boolean(),
+  source: todoSourceSchema,
   dueDate: z.string().datetime().nullable(),
   priorityOrder: z.number().int().nonnegative(),
   completedAt: z.string().datetime().nullable(),
@@ -38,8 +38,13 @@ export const updateTodoRequestSchema = z.object({
   source: todoSourceSchema.optional(),
 });
 
+// Reorder sends the flagged todos, so this is far above any real list. It
+// bounds the work (one write per id) a single request can ask for.
+export const REORDER_MAX_IDS = 1000;
+
 export const reorderTodosRequestSchema = z.object({
-  orderedIds: z.array(z.string()).min(1),
+  // An ObjectId is 24 hex characters; anything else is skipped as malformed.
+  orderedIds: z.array(z.string().max(24)).min(1).max(REORDER_MAX_IDS),
 });
 
 export const listTodosResponseSchema = z.object({

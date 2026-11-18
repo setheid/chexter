@@ -7,7 +7,7 @@ import {
   updateTodoRequestSchema,
 } from "@todo-app/shared";
 
-import { parseInput, parseObjectId, sendNotFound } from "../../lib/http";
+import { type IdParams, parseInput, parseObjectId, sendNotFound } from "../../lib/http";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { createTodo, deleteTodo, listTodos, reorderTodos, updateTodo } from "./service";
 
@@ -32,8 +32,8 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(201).send(created);
   });
 
-  app.patch("/:id", async (request, reply) => {
-    const id = parseObjectId(reply, (request.params as { id: string }).id);
+  app.patch<{ Params: IdParams }>("/:id", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
     const body = id && parseInput(reply, updateTodoRequestSchema, request.body);
     if (!id || !body) {
       return reply;
@@ -60,8 +60,8 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
-  app.delete("/:id", async (request, reply) => {
-    const id = parseObjectId(reply, (request.params as { id: string }).id);
+  app.delete<{ Params: IdParams }>("/:id", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
     if (!id) {
       return reply;
     }

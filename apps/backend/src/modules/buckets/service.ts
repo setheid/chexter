@@ -2,12 +2,12 @@ import type { ObjectId } from "mongodb";
 
 import type { Bucket, CreateBucketRequest, UpdateBucketRequest } from "@todo-app/shared";
 
-import { bucketsCollection, type BucketDocument } from "../../db/collections";
+import { bucketsCollection, nextPosition, type BucketDocument } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { deleteTodosInBucket } from "../todos/service";
 import { mapBucket } from "./mapper";
 
-// Names are stored trimmed and are unique per user, case-insensitively, so two
+// Names are stored trimmed (the request schemas trim them) and are unique per user, case-insensitively, so two
 // users can each have a "Groceries". The unique index (userId_name_ci_unique)
 // enforces it; a write it rejects is reported as "duplicate".
 
@@ -17,14 +17,13 @@ export async function listBuckets(userId: ObjectId): Promise<Bucket[]> {
 }
 
 export async function createBucket(userId: ObjectId, input: CreateBucketRequest): Promise<Bucket | "duplicate"> {
-  const name = input.name.trim();
   const now = new Date();
   const doc: BucketDocument = {
     userId,
-    name,
+    name: input.name,
     type: input.type ?? "general",
     color: input.color,
-    sortOrder: await bucketsCollection().countDocuments({ userId }),
+    sortOrder: await nextPosition(bucketsCollection(), { userId }, "sortOrder"),
     archivedAt: null,
     system: null,
     createdAt: now,
@@ -51,9 +50,8 @@ export async function updateBucket(
     return null;
   }
 
-  const name = input.name?.trim() ?? existing.name;
   const next = {
-    name,
+    name: input.name ?? existing.name,
     type: input.type ?? existing.type,
     color: input.color ?? existing.color,
     archivedAt:

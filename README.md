@@ -128,13 +128,13 @@ The server reads `apps/backend/.env` (names in `apps/backend/.env.example`) and 
 |---|---|---|
 | `MONGODB_URI` | | Database connection string. Required. |
 | `MONGODB_DB_NAME` | `todo_app` | Database name. |
-| `COOKIE_SECRET` | | Signs the session cookie. Required, at least 16 characters. |
+| `COOKIE_SECRET` | | Signs the session cookie. Required, at least 16 characters, and not the `.env.example` placeholder, which the server refuses. Generate one with `openssl rand -base64 32`. |
 | `NODE_ENV` | `development` | `development`, `test` or `production`. Set `production` when deployed: it marks the session cookie `Secure`. |
 | `PORT` | `3001` | Port the server listens on. |
 | `FRONTEND_ORIGIN` | `http://localhost:5173` | The origin the app is opened on in the browser (the Vite dev server locally, the deployed hostname in production). Used for the Origin check on every non-GET request and to build invite links. |
 | `SESSION_TTL_DAYS` | `14` | Session lifetime. |
 | `SIGNUP_ENABLED` | `false` | `true` turns on `POST /api/auth/signup` and the invite admin routes. Must be exactly `true` or `false`; any other value (`1`, `TRUE`) stops the server at startup. |
-| `TRUST_PROXY_HOPS` | `0` | Reverse proxies in front of the server, used to get the client IP for rate limits. `0` locally; `1` behind Railway. Never higher than the real number of proxies: clients could then spoof their IP. |
+| `TRUST_PROXY_HOPS` | `0` | Reverse proxies in front of the server, used to get the client IP for rate limits. `0` locally; `1` behind Railway. Never higher than the real number of proxies: clients could then spoof their IP. A hop count is only safe where the server can't be reached except through the proxy, as on Railway. |
 
 `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` and `KROGER_REDIRECT_URI` are read only by the `kroger:*` probe scripts in `apps/backend/scripts`; the server does not use them yet.
 

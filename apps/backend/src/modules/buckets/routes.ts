@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 
 import { createBucketRequestSchema, listBucketsResponseSchema, updateBucketRequestSchema } from "@todo-app/shared";
 
-import { parseInput, parseObjectId, sendNotFound } from "../../lib/http";
+import { type IdParams, parseInput, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { createBucket, deleteBucket, listBuckets, updateBucket } from "./service";
 
@@ -23,14 +23,14 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
 
     const created = await createBucket(sessionUserId(request), body);
     if (created === "duplicate") {
-      return reply.code(409).send({ message: DUPLICATE_NAME_MESSAGE });
+      return sendError(reply, 409, DUPLICATE_NAME_MESSAGE);
     }
 
     return reply.code(201).send(created);
   });
 
-  app.patch("/:id", async (request, reply) => {
-    const id = parseObjectId(reply, (request.params as { id: string }).id);
+  app.patch<{ Params: IdParams }>("/:id", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
     const body = id && parseInput(reply, updateBucketRequestSchema, request.body);
     if (!id || !body) {
       return reply;
@@ -41,14 +41,14 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
       return sendNotFound(reply, "Bucket not found");
     }
     if (updated === "duplicate") {
-      return reply.code(409).send({ message: DUPLICATE_NAME_MESSAGE });
+      return sendError(reply, 409, DUPLICATE_NAME_MESSAGE);
     }
 
     return reply.send(updated);
   });
 
-  app.delete("/:id", async (request, reply) => {
-    const id = parseObjectId(reply, (request.params as { id: string }).id);
+  app.delete<{ Params: IdParams }>("/:id", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
     if (!id) {
       return reply;
     }

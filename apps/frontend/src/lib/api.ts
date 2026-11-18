@@ -57,6 +57,11 @@ import {
 // Vite dev server proxies this prefix to it in development (vite.config.ts).
 const apiBaseUrl = "/api";
 
+/** `collection/id`, with the id encoded so it can only ever name one path segment. */
+function itemPath(collection: string, id: string): string {
+  return `${collection}/${encodeURIComponent(id)}`;
+}
+
 /**
  * A non-2xx response. `message` is the backend's `{ message }` when it sent
  * one; `status` lets callers branch (e.g. 404 means signup is switched off,
@@ -141,7 +146,7 @@ export async function listInvites(): Promise<ListInvitesResponse> {
 }
 
 export async function revokeInvite(id: string): Promise<void> {
-  await requestJson(`/invites/${encodeURIComponent(id)}`, { method: "DELETE" });
+  await requestJson(itemPath("/invites", id), { method: "DELETE" });
 }
 
 export async function listBuckets(): Promise<ListBucketsResponse> {
@@ -155,11 +160,11 @@ export async function createBucket(input: CreateBucketRequest): Promise<Bucket> 
 
 export async function updateBucket(id: string, input: UpdateBucketRequest): Promise<Bucket> {
   const body = updateBucketRequestSchema.parse(input);
-  return request(`/buckets/${id}`, { method: "PATCH", body: JSON.stringify(body) }, bucketSchema);
+  return request(itemPath("/buckets", id), { method: "PATCH", body: JSON.stringify(body) }, bucketSchema);
 }
 
 export async function deleteBucket(id: string): Promise<void> {
-  await requestJson(`/buckets/${id}`, { method: "DELETE" });
+  await requestJson(itemPath("/buckets", id), { method: "DELETE" });
 }
 
 export async function listTodos(): Promise<ListTodosResponse> {
@@ -173,11 +178,11 @@ export async function createTodo(input: CreateTodoRequest): Promise<Todo> {
 
 export async function updateTodo(id: string, input: UpdateTodoRequest): Promise<Todo> {
   const body = updateTodoRequestSchema.parse(input);
-  return request(`/todos/${id}`, { method: "PATCH", body: JSON.stringify(body) }, todoSchema);
+  return request(itemPath("/todos", id), { method: "PATCH", body: JSON.stringify(body) }, todoSchema);
 }
 
 export async function deleteTodo(id: string): Promise<void> {
-  await requestJson(`/todos/${id}`, { method: "DELETE" });
+  await requestJson(itemPath("/todos", id), { method: "DELETE" });
 }
 
 export async function reorderTodos(input: ReorderTodosRequest): Promise<void> {
@@ -196,11 +201,11 @@ export async function createRecipe(input: CreateRecipeRequest): Promise<Recipe> 
 
 export async function updateRecipe(id: string, input: UpdateRecipeRequest): Promise<Recipe> {
   const body = updateRecipeRequestSchema.parse(input);
-  return request(`/recipes/${id}`, { method: "PATCH", body: JSON.stringify(body) }, recipeSchema);
+  return request(itemPath("/recipes", id), { method: "PATCH", body: JSON.stringify(body) }, recipeSchema);
 }
 
 export async function deleteRecipe(id: string): Promise<void> {
-  await requestJson(`/recipes/${id}`, { method: "DELETE" });
+  await requestJson(itemPath("/recipes", id), { method: "DELETE" });
 }
 
 export async function listMealPlanEntries(): Promise<ListMealPlanEntriesResponse> {
@@ -214,11 +219,11 @@ export async function createMealPlanEntry(input: CreateMealPlanEntryRequest): Pr
 
 export async function updateMealPlanEntry(id: string, input: UpdateMealPlanEntryRequest): Promise<MealPlanEntry> {
   const body = updateMealPlanEntryRequestSchema.parse(input);
-  return request(`/meal-plans/${id}`, { method: "PATCH", body: JSON.stringify(body) }, mealPlanEntrySchema);
+  return request(itemPath("/meal-plans", id), { method: "PATCH", body: JSON.stringify(body) }, mealPlanEntrySchema);
 }
 
 export async function deleteMealPlanEntry(id: string): Promise<void> {
-  await requestJson(`/meal-plans/${id}`, { method: "DELETE" });
+  await requestJson(itemPath("/meal-plans", id), { method: "DELETE" });
 }
 
 export async function generateShoppingList(input: GenerateShoppingListRequest): Promise<GenerateShoppingListResponse> {

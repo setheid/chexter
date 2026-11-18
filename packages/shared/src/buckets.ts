@@ -9,23 +9,27 @@ export const bucketSystemRoleSchema = z.enum(["groceries"]);
 export const bucketSchema = z.object({
   id: z.string(),
   name: z.string().min(1).max(60),
-  type: bucketTypeSchema.optional().default("general"),
+  type: bucketTypeSchema,
   color: bucketColorSchema,
   sortOrder: z.number().int().nonnegative(),
-  archivedAt: z.string().datetime().nullable().optional().default(null),
+  archivedAt: z.string().datetime().nullable(),
   system: bucketSystemRoleSchema.nullable(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
 
+// Trimmed before the length check, so a name of only spaces is refused
+// instead of being stored as "" (which the response schema then rejects).
+const bucketNameInputSchema = z.string().trim().min(1).max(60);
+
 export const createBucketRequestSchema = z.object({
-  name: z.string().min(1).max(60),
+  name: bucketNameInputSchema,
   color: bucketColorSchema,
   type: bucketTypeSchema.optional(),
 });
 
 export const updateBucketRequestSchema = z.object({
-  name: z.string().min(1).max(60).optional(),
+  name: bucketNameInputSchema.optional(),
   color: bucketColorSchema.optional(),
   type: bucketTypeSchema.optional(),
   archivedAt: z.string().datetime().nullable().optional(),

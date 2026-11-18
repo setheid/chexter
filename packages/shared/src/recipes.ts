@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const INGREDIENT_NAME_MAX_LENGTH = 120;
+export const STORE_QUANTITY_MAX_LENGTH = 120;
+
 export const mealSlotSchema = z.enum(["breakfast", "lunch", "dinner"]);
 
 // Per PRD §2: recipe accent color is assigned deterministically from the
@@ -26,24 +29,24 @@ export function colorForRecipeId(id: string): string {
 export const ingredientSchema = z.object({
   id: z.string(),
   recipeId: z.string(),
-  name: z.string().min(1).max(120),
+  name: z.string().min(1).max(INGREDIENT_NAME_MAX_LENGTH),
   quantity: z.string().min(1).max(60).describe('Cooking amount shown in the recipe, e.g. "8 thighs", "1/2 cup".'),
   bestStore: z.string().min(1).max(120).nullable(),
   storeQuantity: z
     .string()
     .min(1)
-    .max(120)
+    .max(STORE_QUANTITY_MAX_LENGTH)
     .describe('How you buy it, e.g. "2 lbs", "1 block". Drives the shopping list.'),
   // Pantry staple (spices, oil, milk): the shopping list caps this at the
   // largest single-recipe request instead of summing across recipes.
-  bulk: z.boolean().optional().default(false),
+  bulk: z.boolean(),
 });
 
 export const ingredientInputSchema = z.object({
-  name: z.string().min(1).max(120),
+  name: z.string().min(1).max(INGREDIENT_NAME_MAX_LENGTH),
   quantity: z.string().min(1).max(60),
   bestStore: z.string().min(1).max(120).nullable(),
-  storeQuantity: z.string().min(1).max(120),
+  storeQuantity: z.string().min(1).max(STORE_QUANTITY_MAX_LENGTH),
   bulk: z.boolean().optional(),
 });
 

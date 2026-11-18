@@ -4,7 +4,12 @@ import { ObjectId } from "mongodb";
 
 import type { CreateRecipeRequest, IngredientInput, Recipe, UpdateRecipeRequest } from "@todo-app/shared";
 
-import { recipesCollection, type IngredientDocument, type RecipeDocument } from "../../db/collections";
+import {
+  mealPlansCollection,
+  recipesCollection,
+  type IngredientDocument,
+  type RecipeDocument,
+} from "../../db/collections";
 import { mapRecipe } from "./mapper";
 
 function buildIngredients(recipeId: string, ingredients: IngredientInput[]): IngredientDocument[] {
@@ -63,7 +68,16 @@ export async function updateRecipe(userId: ObjectId, id: ObjectId, input: Update
   return mapRecipe({ ...existing, ...next });
 }
 
+/**
+ * Deletes the user's recipe and every meal-plan entry that uses it. Recipe
+ * first, then its entries: an entry written concurrently relies on this order
+ * (see dropEntryIfRecipeGone). False if they don't own one with this id.
+ */
 export async function deleteRecipe(userId: ObjectId, id: ObjectId): Promise<boolean> {
   const result = await recipesCollection().deleteOne({ _id: id, userId });
-  return result.deletedCount > 0;
+  if (result.deletedCount === 0) {
+    return false;
+  }
+  await mealPlansCollection().deleteMany({ userId, recipeId: id });
+  return true;
 }

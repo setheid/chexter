@@ -1,4 +1,4 @@
-import { ObjectId } from "mongodb";
+import { ObjectId, type AnyBulkWriteOperation } from "mongodb";
 
 import {
   aggregateShoppingList,
@@ -6,6 +6,7 @@ import {
   ingredientLine,
   type CreateMealPlanEntryRequest,
   type GenerateShoppingListResponse,
+  type IngredientQuantityOverride,
   type MealPlanEntry,
   type ShoppingSource,
   type UpdateMealPlanEntryRequest,
@@ -14,11 +15,15 @@ import {
 import {
   bucketsCollection,
   mealPlansCollection,
+  nextPosition,
   recipesCollection,
+  previousValues,
   todosCollection,
+  undoIfParentGone,
   userOwns,
   type MealPlanEntryDocument,
   type RecipeDocument,
+  type TodoDocument,
 } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { mapTodo } from "../todos/mapper";
@@ -33,13 +38,26 @@ export async function listMealPlanEntries(userId: ObjectId): Promise<MealPlanEnt
   return entries.map(mapMealPlanEntry);
 }
 
+/**
+ * Call after inserting an entry that points at `recipeId`; true if the recipe
+ * turned out to be gone (or never was the user's), in which case the entry
+ * has been deleted. See undoIfParentGone.
+ */
+async function dropEntryIfRecipeGone(userId: ObjectId, entryId: ObjectId, recipeId: ObjectId): Promise<boolean> {
+  return undoIfParentGone(recipesCollection(), userId, recipeId, () =>
+    mealPlansCollection().deleteOne({ _id: entryId, userId }),
+  );
+}
+
 export async function createMealPlanEntry(
   userId: ObjectId,
   input: CreateMealPlanEntryRequest,
 ): Promise<MealPlanEntry | "recipe-not-found"> {
   // A plan can never point at another user's recipe (generation would
-  // otherwise read its ingredients).
-  if (!(await userOwns(recipesCollection(), userId, input.recipeId))) {
+  // otherwise read its ingredients). Checked after the insert, by
+  // dropEntryIfRecipeGone, which also catches a recipe deleted meanwhile; a
+  // malformed id can't even be written.
+  if (!ObjectId.isValid(input.recipeId)) {
     return "recipe-not-found";
   }
 
@@ -57,6 +75,9 @@ export async function createMealPlanEntry(
   };
 
   const result = await mealPlansCollection().insertOne(doc);
+  if (await dropEntryIfRecipeGone(userId, result.insertedId, doc.recipeId)) {
+    return "recipe-not-found";
+  }
   return mapMealPlanEntry({ ...doc, _id: result.insertedId });
 }
 
@@ -85,7 +106,25 @@ export async function updateMealPlanEntry(
     updatedAt: new Date(),
   };
 
-  await mealPlansCollection().updateOne({ _id: existing._id, userId }, { $set: next });
+  const result = await mealPlansCollection().updateOne({ _id: existing._id, userId }, { $set: next });
+  if (result.matchedCount === 0) {
+    return null; // Deleted since the lookup (e.g. with its recipe).
+  }
+  // Moved to a recipe that was deleted meanwhile: the update is taken back,
+  // so the 404 means nothing changed. Back on its old recipe, the entry
+  // checks that one too, which may have been deleted while it was away.
+  if (
+    input.recipeId &&
+    (await undoIfParentGone(recipesCollection(), userId, next.recipeId, () =>
+      mealPlansCollection().updateOne(
+        { _id: existing._id, userId, recipeId: next.recipeId },
+        { $set: previousValues(existing, next) },
+      ),
+    ))
+  ) {
+    await dropEntryIfRecipeGone(userId, existing._id, existing.recipeId);
+    return "recipe-not-found";
+  }
   return mapMealPlanEntry({ ...existing, ...next });
 }
 
@@ -128,7 +167,7 @@ async function ensureGroceriesBucket(userId: ObjectId): Promise<GroceriesBucket>
         name,
         type: GROCERIES_BUCKET.type,
         color: GROCERIES_BUCKET.color,
-        sortOrder: await bucketsCollection().countDocuments({ userId }),
+        sortOrder: await nextPosition(bucketsCollection(), { userId }, "sortOrder"),
         archivedAt: null,
         system: GROCERIES_BUCKET.system,
         createdAt: now,
@@ -173,7 +212,7 @@ export async function generateShoppingListForWeek(
   userId: ObjectId,
   weekOfIso: string,
   excludedIngredientNames: string[] = [],
-  ingredientQuantityOverrides: Record<string, string> = {},
+  ingredientQuantityOverrides: IngredientQuantityOverride[] = [],
 ): Promise<GenerateShoppingListResponse> {
   const weekOf = new Date(weekOfIso);
   const entries = await mealPlansCollection().find({ userId, weekOf, include: true }).toArray();
@@ -213,10 +252,13 @@ export async function generateShoppingListForWeek(
   }
 
   const excludedSet = new Set(excludedIngredientNames);
+  // A Map, not a plain object: an ingredient named "constructor" must not
+  // find Object.prototype's member as its override.
+  const overrideByName = new Map(ingredientQuantityOverrides.map(({ name, quantity }) => [name, quantity.trim()]));
   const lines = aggregateShoppingList(sources)
     .filter((line) => !excludedSet.has(line.normalizedName))
     .map((line) => {
-      const override = ingredientQuantityOverrides[line.normalizedName]?.trim();
+      const override = overrideByName.get(line.normalizedName);
       if (!override) {
         return line;
       }
@@ -241,43 +283,45 @@ export async function generateShoppingListForWeek(
     await todosCollection().deleteMany({ _id: { $in: excludedExistingIds }, userId });
   }
 
-  let nextPriority = await todosCollection().countDocuments({ userId });
+  let nextPriority = await nextPosition(todosCollection(), { userId }, "priorityOrder");
   const now = new Date();
-
-  for (const line of lines) {
+  // One round trip for the whole list: update each line's existing task in
+  // place, insert the rest with ids chosen here so listIds is known up front.
+  const writes: AnyBulkWriteOperation<TodoDocument>[] = lines.map((line) => {
     const existing = existingByName.get(line.normalizedName);
-
     if (existing) {
-      await todosCollection().updateOne(
-        { _id: existing._id, userId },
-        {
-          $set: {
-            notes: line.detail,
-            updatedAt: now,
-            source: "mealPlan",
-          },
-        },
-      );
       listIds.push(existing._id);
-      continue;
+      return {
+        updateOne: {
+          filter: { _id: existing._id, userId },
+          update: { $set: { notes: line.detail, updatedAt: now, source: "mealPlan" } },
+        },
+      };
     }
-
-    const inserted = await todosCollection().insertOne({
-      userId,
-      title: line.name,
-      notes: line.detail,
-      bucketId,
-      status: "active",
-      isFlagged: false,
-      source: "mealPlan",
-      dueDate: null,
-      priorityOrder: nextPriority,
-      completedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    });
-    listIds.push(inserted.insertedId);
-    nextPriority += 1;
+    const _id = new ObjectId();
+    listIds.push(_id);
+    return {
+      insertOne: {
+        document: {
+          _id,
+          userId,
+          title: line.name,
+          notes: line.detail,
+          bucketId,
+          status: "active",
+          isFlagged: false,
+          source: "mealPlan",
+          dueDate: null,
+          priorityOrder: nextPriority++,
+          completedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    };
+  });
+  if (writes.length) {
+    await todosCollection().bulkWrite(writes);
   }
 
   // The user may have deleted the bucket while we were writing into it.

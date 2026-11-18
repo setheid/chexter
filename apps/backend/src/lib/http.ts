@@ -21,6 +21,9 @@ export function parseInput<T>(reply: FastifyReply, schema: ZodType<T>, input: un
   return parsed.data;
 }
 
+/** Route params for `/:id`: `app.patch<{ Params: IdParams }>("/:id", ...)`. */
+export type IdParams = { id: string };
+
 /** Parse a route id, or reply 400 and return null. On null, the handler returns `reply`. */
 export function parseObjectId(reply: FastifyReply, id: string): ObjectId | null {
   if (!ObjectId.isValid(id)) {

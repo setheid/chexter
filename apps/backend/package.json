@@ -19,15 +19,16 @@
   },
   "dependencies": {
     "@fastify/compress": "^9.3.0",
-    "@fastify/cookie": "^11.0.2",
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/helmet": "^13.2.0",
     "@fastify/rate-limit": "^11.2.2",
     "@fastify/static": "^10.1.11",
     "@todo-app/shared": "workspace:*",
     "argon2": "^0.45.2",
     "dotenv": "^17.0.1",
-    "fastify": "^5.4.0",
+    "fastify": "^5.12.8",
     "mongodb": "^6.17.0",
-    "zod": "^4.0.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.10",

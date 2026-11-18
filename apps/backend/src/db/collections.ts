@@ -5,6 +5,9 @@ import { getDb } from "./mongo";
 
 export type SessionDocument = {
   _id?: ObjectId;
+  // SHA-256 hex (hashToken) of the cookie's session token, never the token
+  // itself, so someone who can read the database cannot sign in as anyone
+  // with what they find there. Every lookup hashes the cookie's token first.
   token: string;
   userId: ObjectId;
   createdAt: Date;
@@ -105,7 +108,7 @@ export type TodoDocument = {
   notes: string | null;
   bucketId: ObjectId | null;
   status: "active" | "completed";
-  isFlagged?: boolean;
+  isFlagged: boolean;
   source: "manual" | "mealPlan";
   dueDate: Date | null;
   priorityOrder: number;
@@ -121,7 +124,7 @@ export type IngredientDocument = {
   quantity: string;
   bestStore: string | null;
   storeQuantity: string;
-  bulk?: boolean;
+  bulk: boolean;
 };
 
 export type RecipeDocument = {
@@ -194,14 +197,62 @@ export async function userOwns<T extends UserOwned>(
   return (await collection.findOne(filter, { projection: { _id: 1 } })) !== null;
 }
 
+/**
+ * Call right after a write that points a user's record at `parentId` in
+ * `parents`. True if the parent turned out to be gone, in which case `undo`
+ * has run to take the write back.
+ *
+ * An ownership check before the write can't stop a delete of the parent that
+ * runs between check and write. Every parent delete removes the parent before
+ * its children, so a record written meanwhile either existed when the
+ * children were deleted (and went with them) or finds the parent gone here.
+ * Either way nothing is left pointing at a missing parent.
+ */
+export async function undoIfParentGone<T extends UserOwned>(
+  parents: Collection<T>,
+  userId: ObjectId,
+  parentId: ObjectId,
+  undo: () => Promise<unknown>,
+): Promise<boolean> {
+  if (await userOwns(parents, userId, parentId.toHexString())) return false;
+  await undo();
+  return true;
+}
+
+/**
+ * `existing`'s values for the fields in `written`: the $set that takes an
+ * update back, touching nothing the update didn't.
+ */
+export function previousValues<T extends object>(existing: T, written: Partial<T>): Partial<T> {
+  return Object.fromEntries(Object.keys(written).map((key) => [key, existing[key as keyof T]])) as Partial<T>;
+}
+
+/** The fields of `T` that hold a number. */
+type NumericField<T> = { [K in keyof T & string]-?: T[K] extends number ? K : never }[keyof T & string];
+
+/**
+ * One past the highest `field` among the documents matching `filter`, or 0
+ * when none match: where a new item goes to land last in an ordered list.
+ * Not a count, which collides with an existing position once anything before
+ * the end has been deleted (or, for flagged todos, unflagged).
+ */
+export async function nextPosition<T extends { _id?: ObjectId }>(
+  collection: Collection<T>,
+  filter: Filter<T>,
+  field: NumericField<T>,
+): Promise<number> {
+  const last = await collection.findOne(filter, { sort: { [field]: -1 }, projection: { [field]: 1 } });
+  const position: unknown = (last as T | null)?.[field];
+  return typeof position === "number" ? position + 1 : 0;
+}
+
 export async function ensureIndexes(): Promise<void> {
   await Promise.all([
     sessionsCollection().createIndex({ token: 1 }, { unique: true }),
     sessionsCollection().createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     // Lets T7's reset-password and user deletion drop all of a user's sessions.
     sessionsCollection().createIndex({ userId: 1 }),
-    // Case-insensitive unique email. Named explicitly so it doesn't collide with
-    // a plain email_1 index from an earlier build of this branch.
+    // Case-insensitive unique email, named for the collation it carries.
     usersCollection().createIndex(
       { email: 1 },
       { name: "email_ci_unique", unique: true, collation: userEmailCollation },

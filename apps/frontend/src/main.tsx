@@ -1,3 +1,6 @@
+// First: configures Zod before @todo-app/shared builds its schemas.
+import "./zodConfig";
+
 import React from "react";
 import ReactDOM from "react-dom/client";
 

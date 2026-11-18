@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Collection, ObjectId } from "mongodb";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   GenerateShoppingListResponse,
@@ -8,10 +9,14 @@ import type {
   Recipe,
 } from "@todo-app/shared";
 
+import { mealPlansCollection } from "../src/db/collections";
+import { deleteRecipe } from "../src/modules/recipes/service";
+import { originalCollectionMethod } from "./helpers/collection-methods";
 import { createUserSession, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 let app: FastifyInstance;
 let cookies: Record<string, string>;
+let userId: ObjectId;
 
 const WEEK_OF = "2026-06-29T00:00:00.000Z";
 
@@ -47,7 +52,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDb();
-  cookies = (await createUserSession(app)).cookies;
+  ({ cookies, userId } = await createUserSession(app));
 });
 
 describe("meal-plan entry CRUD", () => {
@@ -175,6 +180,95 @@ describe("meal-plan entry CRUD", () => {
 
     const list = await app.inject({ method: "GET", url: "/api/meal-plans", cookies });
     expect(list.json<ListMealPlanEntriesResponse>().entries).toHaveLength(0);
+  });
+});
+
+describe("meal-plan entries and a deleted recipe", () => {
+  const soup = {
+    name: "Soup",
+    servings: 4,
+    instructions: ["Simmer"],
+    ingredients: [{ name: "Carrot", quantity: "3", bestStore: null, storeQuantity: "3" }],
+  };
+
+  it("deletes a recipe's entries with it", async () => {
+    const recipe = await createRecipe(soup);
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    const deleted = await app.inject({
+      method: "DELETE",
+      headers: originHeaders,
+      url: `/api/recipes/${recipe.id}`,
+      cookies,
+    });
+    expect(deleted.statusCode).toBe(204);
+
+    const list = await app.inject({ method: "GET", url: "/api/meal-plans", cookies });
+    expect(list.json<ListMealPlanEntriesResponse>().entries).toEqual([]);
+  });
+
+  it("does not leave a new entry pointing at a recipe deleted after the ownership check", async () => {
+    const recipe = await createRecipe(soup);
+    const original = originalCollectionMethod("insertOne");
+    const spy = vi.spyOn(Collection.prototype, "insertOne").mockImplementation(async function (
+      this: Collection,
+      ...args: unknown[]
+    ) {
+      if (this.collectionName === "mealPlans") {
+        spy.mockRestore();
+        await deleteRecipe(userId, new ObjectId(recipe.id));
+      }
+      return original.apply(this, args);
+    } as never);
+    try {
+      const response = await addEntry({
+        recipeId: recipe.id,
+        weekOf: WEEK_OF,
+        dayOfWeek: "monday",
+        slot: "dinner",
+        servingsPlanned: 4,
+      });
+      expect(response.statusCode).toBe(404);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await mealPlansCollection().countDocuments({ recipeId: new ObjectId(recipe.id) })).toBe(0);
+  });
+
+  it("takes back a move to a recipe deleted after the ownership check", async () => {
+    const kept = await createRecipe(soup);
+    const doomed = await createRecipe({ ...soup, name: "Stew" });
+    const entry = (
+      await addEntry({ recipeId: kept.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 })
+    ).json<MealPlanEntry>();
+
+    const original = originalCollectionMethod("updateOne");
+    const spy = vi.spyOn(Collection.prototype, "updateOne").mockImplementation(async function (
+      this: Collection,
+      ...args: unknown[]
+    ) {
+      if (this.collectionName === "mealPlans") {
+        spy.mockRestore();
+        await deleteRecipe(userId, new ObjectId(doomed.id));
+      }
+      return original.apply(this, args);
+    } as never);
+    try {
+      const response = await app.inject({
+        method: "PATCH",
+        headers: originHeaders,
+        url: `/api/meal-plans/${entry.id}`,
+        cookies,
+        payload: { recipeId: doomed.id, servingsPlanned: 8 },
+      });
+      expect(response.statusCode).toBe(404);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const after = await mealPlansCollection().findOne({ _id: new ObjectId(entry.id) });
+    expect(after?.recipeId.toHexString()).toBe(kept.id);
+    expect(after?.servingsPlanned).toBe(4);
   });
 });
 
@@ -385,11 +479,59 @@ describe("generate shopping list", () => {
       headers: originHeaders,
       url: "/api/meal-plans/generate-shopping-list",
       cookies,
-      payload: { weekOf: WEEK_OF, ingredientQuantityOverrides: { "chili powder": "2 jars" } },
+      payload: { weekOf: WEEK_OF, ingredientQuantityOverrides: [{ name: "chili powder", quantity: "2 jars" }] },
     });
 
     const todo = response.json<GenerateShoppingListResponse>().todos[0];
     expect(todo.notes).toBe("2 jars · Aldi");
+  });
+
+  it("generates for an ingredient named after an Object.prototype member", async () => {
+    const recipe = await createRecipe({
+      name: "Odd",
+      servings: 1,
+      instructions: ["Mix"],
+      ingredients: [
+        { name: "Constructor", quantity: "1", bestStore: null, storeQuantity: "1 box" },
+        { name: "toString", quantity: "1", bestStore: null, storeQuantity: "1 box" },
+        { name: "__proto__", quantity: "1", bestStore: null, storeQuantity: "1 box" },
+      ],
+    });
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 1 });
+
+    const response = await app.inject({
+      method: "POST",
+      headers: { ...originHeaders, "content-type": "application/json" },
+      url: "/api/meal-plans/generate-shopping-list",
+      cookies,
+      // Sent as the browser sends it, so the server's JSON parser sees the names.
+      payload: JSON.stringify({
+        weekOf: WEEK_OF,
+        ingredientQuantityOverrides: [
+          { name: "tostring", quantity: "2 boxes" },
+          { name: "__proto__", quantity: "3 boxes" },
+        ],
+      }),
+    });
+
+    expect(response.statusCode).toBe(200);
+    const notes = response.json<GenerateShoppingListResponse>().todos.map((todo) => [todo.title, todo.notes]);
+    expect(notes).toEqual([
+      ["Constructor", "1 box"],
+      ["__proto__", "3 boxes"],
+      ["toString", "2 boxes"],
+    ]);
+  });
+
+  it("rejects a quantity override too long for a task note", async () => {
+    const response = await app.inject({
+      method: "POST",
+      headers: originHeaders,
+      url: "/api/meal-plans/generate-shopping-list",
+      cookies,
+      payload: { weekOf: WEEK_OF, ingredientQuantityOverrides: [{ name: "milk", quantity: "9".repeat(121) }] },
+    });
+    expect(response.statusCode).toBe(400);
   });
 
   it("regenerating updates the owned task in place rather than duplicating", async () => {

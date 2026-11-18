@@ -113,7 +113,7 @@ describe("ShoppingListPanel pending preview", () => {
     const { onGenerate } = renderPanel();
 
     await user.click(screen.getByRole("button", { name: "Generate shopping list →" }));
-    expect(onGenerate).toHaveBeenCalledWith({ excludedIngredientNames: [], ingredientQuantityOverrides: {} });
+    expect(onGenerate).toHaveBeenCalledWith({ excludedIngredientNames: [], ingredientQuantityOverrides: [] });
   });
 
   it("ignoring a pending line excludes it from the generate call", async () => {
@@ -125,7 +125,7 @@ describe("ShoppingListPanel pending preview", () => {
 
     expect(onGenerate).toHaveBeenCalledWith({
       excludedIngredientNames: ["chicken thighs"],
-      ingredientQuantityOverrides: {},
+      ingredientQuantityOverrides: [],
     });
   });
 
@@ -138,8 +138,30 @@ describe("ShoppingListPanel pending preview", () => {
 
     expect(onGenerate).toHaveBeenCalledWith({
       excludedIngredientNames: [],
-      ingredientQuantityOverrides: { "chicken thighs": "5 lbs" },
+      ingredientQuantityOverrides: [{ name: "chicken thighs", quantity: "5 lbs" }],
     });
+  });
+
+  it("starts an ingredient named after an Object.prototype member with an empty amount", async () => {
+    const user = userEvent.setup();
+    const recipe = makeRecipe({
+      ingredients: [
+        {
+          id: "i1",
+          recipeId: "r1",
+          name: "Constructor",
+          quantity: "1",
+          bestStore: null,
+          storeQuantity: "1",
+          bulk: false,
+        },
+      ],
+    });
+    const { onGenerate } = renderPanel({ recipes: [recipe] });
+
+    expect(screen.getByLabelText("Amount for Constructor")).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Generate shopping list →" }));
+    expect(onGenerate).toHaveBeenCalledWith({ excludedIngredientNames: [], ingredientQuantityOverrides: [] });
   });
 });
 

@@ -3,7 +3,15 @@ import { ObjectId, type Filter } from "mongodb";
 
 import type { CreateTodoRequest, Todo, UpdateTodoRequest } from "@todo-app/shared";
 
-import { bucketsCollection, todosCollection, userOwns, type TodoDocument } from "../../db/collections";
+import {
+  bucketsCollection,
+  nextPosition,
+  previousValues,
+  todosCollection,
+  undoIfParentGone,
+  userOwns,
+  type TodoDocument,
+} from "../../db/collections";
 import { mapTodo } from "./mapper";
 
 const COMPLETED_DUE_TODO_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -78,25 +86,19 @@ export function startTodoPurgeSweep(log: PurgeLogger, intervalMs = TODO_PURGE_IN
 }
 
 /**
- * Call after writing todos into `bucketId`; true if the bucket turned out to be
- * gone, in which case its todos have been deleted. The ownership check before
- * a write can't stop a deleteBucket that runs between check and write, so this
- * closes the gap: deleteBucket removes the bucket before its todos, so a todo
- * written meanwhile either existed when the bucket's todos were deleted (and
- * went with them) or finds the bucket gone here. Either way no todo is left
- * pointing at a missing bucket.
+ * Call after writing new todos into `bucketId`; true if the bucket turned out
+ * to be gone (or never was the user's), in which case its todos have been
+ * deleted. See undoIfParentGone.
  */
 export async function dropTodosIfBucketGone(userId: ObjectId, bucketId: ObjectId): Promise<boolean> {
-  if (await userOwns(bucketsCollection(), userId, bucketId.toHexString())) {
-    return false;
-  }
-  await deleteTodosInBucket(userId, bucketId);
-  return true;
+  return undoIfParentGone(bucketsCollection(), userId, bucketId, () => deleteTodosInBucket(userId, bucketId));
 }
 
 export async function createTodo(userId: ObjectId, input: CreateTodoRequest): Promise<Todo | "bucket-not-found"> {
-  // A todo may only sit in one of its owner's buckets (or none).
-  if (input.bucketId && !(await userOwns(bucketsCollection(), userId, input.bucketId))) {
+  // A todo may only sit in one of its owner's buckets (or none). Checked
+  // after the insert, by dropTodosIfBucketGone, which also catches a bucket
+  // deleted meanwhile; a malformed id can't even be written.
+  if (input.bucketId && !ObjectId.isValid(input.bucketId)) {
     return "bucket-not-found";
   }
 
@@ -110,7 +112,7 @@ export async function createTodo(userId: ObjectId, input: CreateTodoRequest): Pr
     isFlagged: input.isFlagged ?? false,
     source: input.source ?? "manual",
     dueDate: input.dueDate ? new Date(input.dueDate) : null,
-    priorityOrder: await todosCollection().countDocuments({ userId }),
+    priorityOrder: await nextPosition(todosCollection(), { userId }, "priorityOrder"),
     completedAt: null,
     createdAt: now,
     updatedAt: now,
@@ -138,21 +140,20 @@ export async function updateTodo(
   }
 
   const status = input.status ?? existing.status;
-  const existingIsFlagged = existing.isFlagged ?? false;
-  const isFlagged = input.isFlagged ?? existingIsFlagged;
+  const isFlagged = input.isFlagged ?? existing.isFlagged;
   const next = {
     title: input.title ?? existing.title,
-    notes: input.notes === undefined ? (existing.notes ?? null) : input.notes,
+    notes: input.notes === undefined ? existing.notes : input.notes,
     bucketId: input.bucketId === undefined ? existing.bucketId : input.bucketId ? new ObjectId(input.bucketId) : null,
     dueDate: input.dueDate === undefined ? existing.dueDate : input.dueDate ? new Date(input.dueDate) : null,
     status,
     isFlagged,
-    source: input.source ?? existing.source ?? "manual",
+    source: input.source ?? existing.source,
     // A newly flagged todo goes to the end of the priorities list. Otherwise
     // priorityOrder stays out of the write, so it can't undo a reorder saved
     // since `existing` was read.
-    ...(isFlagged && !existingIsFlagged
-      ? { priorityOrder: await todosCollection().countDocuments({ userId, isFlagged: true }) }
+    ...(isFlagged && !existing.isFlagged
+      ? { priorityOrder: await nextPosition(todosCollection(), { userId, isFlagged: true }, "priorityOrder") }
       : {}),
     completedAt: status === "completed" ? (existing.completedAt ?? new Date()) : null,
     updatedAt: new Date(),
@@ -162,9 +163,20 @@ export async function updateTodo(
   if (result.matchedCount === 0) {
     return null; // Deleted since the lookup (e.g. with its bucket).
   }
-  // Moved into a bucket that was deleted meanwhile: it goes with the bucket,
-  // as it would have had the move landed a moment sooner.
-  if (input.bucketId && next.bucketId && (await dropTodosIfBucketGone(userId, next.bucketId))) {
+  // Moved into a bucket that was deleted meanwhile: the update is taken back,
+  // so the 404 means nothing changed. Back where it was, the todo checks its
+  // old bucket too, which may have been deleted while it was away.
+  const movedTo = input.bucketId ? next.bucketId : null;
+  if (
+    movedTo &&
+    (await undoIfParentGone(bucketsCollection(), userId, movedTo, () =>
+      todosCollection().updateOne(
+        { _id: existing._id, userId, bucketId: movedTo },
+        { $set: previousValues(existing, next) },
+      ),
+    ))
+  ) {
+    if (existing.bucketId) await dropTodosIfBucketGone(userId, existing.bucketId);
     return "bucket-not-found";
   }
   return mapTodo({ ...existing, ...next });

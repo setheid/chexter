@@ -12,7 +12,8 @@ import { hashPassword } from "../src/lib/passwords";
 import { FailedLoginThrottle, loginThrottleKey } from "../src/modules/auth/login-throttle";
 import { requireAdmin, requireSession } from "../src/modules/auth/require-session";
 import type { SignupHooks } from "../src/modules/auth/service";
-import { sessionCookieOptions } from "../src/modules/auth/session";
+import { hashToken } from "../src/lib/tokens";
+import { sessionCookieName, sessionCookieOptions } from "../src/modules/auth/session";
 import {
   createInvite,
   getInviteStatus,
@@ -502,16 +503,37 @@ describe("POST /api/auth/login", () => {
     expect(cookie.domain).toBeUndefined();
     expect(cookie.secure).toBeFalsy(); // not production
 
-    // Signed: the stored token is not the cookie value, and tampering is refused.
-    const session = await sessionsCollection().findOne({});
-    expect(cookie.value).not.toBe(session!.token);
-    expect(cookie.value.startsWith(`${session!.token}.`)).toBe(true);
+    // Signed, and tampering is refused.
+    const token = cookie.value.slice(0, cookie.value.lastIndexOf("."));
     const tampered = await app.inject({
       method: "GET",
       url: "/api/auth/session",
-      cookies: { todo_app_session: `${session!.token}.forged` },
+      cookies: { todo_app_session: `${token}.forged` },
     });
     expect(tampered.json()).toMatchObject({ authenticated: false });
+  });
+
+  it("stores only a hash of the session token, which does not sign anyone in", async () => {
+    await insertTestUser({ email: "me@example.com" });
+    const response = await login("me@example.com", TEST_PASSWORD);
+    const cookie = response.cookies.find((c) => c.name === "todo_app_session")!;
+    const token = cookie.value.slice(0, cookie.value.lastIndexOf("."));
+
+    const session = await sessionsCollection().findOne({});
+    expect(session!.token).toBe(hashToken(token));
+
+    // Even correctly signed, what the database holds is not a session cookie.
+    const fromDatabase = await app.inject({
+      method: "GET",
+      url: "/api/auth/session",
+      cookies: { todo_app_session: app.signCookie(session!.token) },
+    });
+    expect(fromDatabase.json()).toMatchObject({ authenticated: false });
+  });
+
+  it("names the cookie with the __Host- prefix only in production", () => {
+    expect(sessionCookieName(true)).toBe("__Host-todo_app_session");
+    expect(sessionCookieName(false)).toBe("todo_app_session");
   });
 
   it("marks the cookie secure in production", () => {
@@ -813,6 +835,14 @@ describe("Origin check", () => {
       payload: { email: "admin@example.com", password: TEST_PASSWORD },
     });
     expect(response.statusCode).toBe(403);
+  });
+
+  it("sends the security headers on the 403 too", async () => {
+    const response = await app.inject({ method: "POST", url: "/api/auth/login", payload: {} });
+    expect(response.statusCode).toBe(403);
+    expect(response.headers["content-security-policy"]).toBeTruthy();
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    expect(response.headers["x-frame-options"]).toBe("SAMEORIGIN");
   });
 
   it("rejects writes to protected routes from another origin even with a valid session", async () => {

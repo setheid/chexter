@@ -13,7 +13,7 @@ export function mapRecipe(recipe: RecipeDocument): Recipe {
       ...ingredient,
       recipeId,
     })),
-    slot: recipe.slot ?? null,
+    slot: recipe.slot,
     color: colorForRecipeId(recipeId),
     createdAt: recipe.createdAt.toISOString(),
     updatedAt: recipe.updatedAt.toISOString(),

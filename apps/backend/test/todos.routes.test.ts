@@ -163,17 +163,49 @@ describe("todos and a concurrently deleted bucket", () => {
     expect(await todosCollection().countDocuments({ bucketId: new ObjectId(bucket.id) })).toBe(0);
   });
 
-  it("does not leave a moved todo pointing at a bucket deleted after the ownership check", async () => {
+  it("takes back a move to a bucket deleted after the ownership check", async () => {
     const bucket = (await post("/api/buckets", { name: "Errands", color: "#FF8800" })).json<Bucket>();
     const todo = (await post("/api/todos", { title: "Move me", bucketId: null, dueDate: null })).json<Todo>();
     const spy = deleteBucketBeforeTodoWrite("updateOne", bucket.id);
     try {
-      const response = await patch(`/api/todos/${todo.id}`, { bucketId: bucket.id });
+      const response = await patch(`/api/todos/${todo.id}`, { bucketId: bucket.id, title: "Moved" });
       expect(response.statusCode).toBe(404);
     } finally {
       spy.mockRestore();
     }
     expect(await todosCollection().countDocuments({ bucketId: new ObjectId(bucket.id) })).toBe(0);
+    const after = await todosCollection().findOne({ _id: new ObjectId(todo.id) });
+    expect(after?.bucketId).toBeNull();
+    expect(after?.title).toBe("Move me");
+  });
+});
+
+describe("positions for new and newly flagged todos", () => {
+  const post = (payload: Record<string, unknown>) =>
+    app.inject({ method: "POST", url: "/api/todos", headers: originHeaders, cookies, payload });
+  const patch = (id: string, payload: Record<string, unknown>) =>
+    app.inject({ method: "PATCH", url: `/api/todos/${id}`, headers: originHeaders, cookies, payload });
+
+  it("puts a new todo after every other one, even after a deletion", async () => {
+    const first = (await post({ title: "First", bucketId: null, dueDate: null })).json<Todo>();
+    const second = (await post({ title: "Second", bucketId: null, dueDate: null })).json<Todo>();
+    await app.inject({ method: "DELETE", url: `/api/todos/${first.id}`, headers: originHeaders, cookies });
+
+    const third = (await post({ title: "Third", bucketId: null, dueDate: null })).json<Todo>();
+    expect(third.priorityOrder).toBeGreaterThan(second.priorityOrder);
+  });
+
+  it("puts a newly flagged todo after every flagged one, even after an unflag", async () => {
+    // Created first, so a tie on priorityOrder would sort it ahead of the others.
+    const late = (await post({ title: "Late", bucketId: null, dueDate: null })).json<Todo>();
+    const a = (await post({ title: "A", bucketId: null, dueDate: null, isFlagged: true })).json<Todo>();
+    const b = (
+      await patch((await post({ title: "B", bucketId: null, dueDate: null })).json<Todo>().id, { isFlagged: true })
+    ).json<Todo>();
+    await patch(a.id, { isFlagged: false });
+
+    const flagged = (await patch(late.id, { isFlagged: true })).json<Todo>();
+    expect(flagged.priorityOrder).toBeGreaterThan(b.priorityOrder);
   });
 });
 

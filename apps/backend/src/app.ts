@@ -5,10 +5,11 @@ import { constants as zlib } from "node:zlib";
 import compress, { type FastifyCompressOptions } from "@fastify/compress";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
+import helmet from "@fastify/helmet";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
-import { env } from "./config/env";
+import { env, isProduction } from "./config/env";
 import { decorateSessionRequest } from "./modules/auth/require-session";
 import { registerAuthRoutes } from "./modules/auth/routes";
 import type { SignupHooks } from "./modules/auth/service";
@@ -44,6 +45,50 @@ export type BuildAppOptions = {
 /** Every API route lives under this prefix; all other paths belong to the frontend. */
 const API_PREFIX = "/api";
 
+/**
+ * Fastify's trustProxy for `hops` proxies in front of the server: trust the
+ * nearest `hops` addresses (the socket peer first, then X-Forwarded-For from
+ * the right), so request.ip is the address the outermost proxy saw. 0 trusts
+ * no header.
+ *
+ * Fastify 5.12 stopped accepting a bare hop count (it now trusts nothing),
+ * because a client that can reach the server directly, past the proxy, could
+ * then forge its address. That can't happen on Railway: the service has no
+ * public address of its own, only the edge proxy in front of it. Spelled out
+ * as a function so the hop count keeps working, and so this assumption is
+ * written down where it is relied on. Behind a host whose origin is reachable
+ * directly, trust the proxy's IP/CIDR instead.
+ */
+export function trustProxyHops(hops: number): false | ((address: string, hop: number) => boolean) {
+  return hops === 0 ? false : (_address, hop) => hop < hops;
+}
+
+/**
+ * The page loads only its own bundle, plus the Google Fonts stylesheet and
+ * font files that styles.css imports. React sets `style` props through the
+ * DOM, which style-src does not govern, so no 'unsafe-inline' is needed.
+ */
+export function contentSecurityPolicy(production: boolean) {
+  return {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      imgSrc: ["'self'", "data:"],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
+      // Only deployed, behind HTTPS; locally it would send the page's own
+      // http://localhost requests to https.
+      ...(production ? { upgradeInsecureRequests: [] } : {}),
+    },
+  };
+}
+
 // Methods that never change state; everything else must come from the frontend.
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -62,27 +107,44 @@ export function buildApp(options: BuildAppOptions = {}) {
     // Behind Railway's proxy every request arrives from the proxy; trust only
     // the configured hops so request.ip is the real client and per-IP rate
     // limits don't lump every user together (or trust client-forged entries).
-    trustProxy: env.TRUST_PROXY_HOPS,
+    trustProxy: trustProxyHops(env.TRUST_PROXY_HOPS),
   });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
-    request.log.error(error);
     const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
+    // A client error (bad JSON, a body over the limit) is the client's
+    // problem, not the server's: logged, but not as an error.
+    if (statusCode >= 500) {
+      request.log.error(error);
+    } else {
+      request.log.info({ err: error }, "Client error");
+    }
     reply.code(statusCode).send({ message: statusCode >= 500 ? "Internal server error" : error.message });
   });
 
   decorateSessionRequest(app);
 
+  // Security headers on every response: the CSP above, no framing, nosniff,
+  // HSTS. The referrer policy matches index.html's: "no-referrer" (helmet's
+  // default) makes browsers send "Origin: null" on some same-origin writes,
+  // which the CSRF check refuses.
+  app.register(helmet, {
+    contentSecurityPolicy: contentSecurityPolicy(isProduction),
+    referrerPolicy: { policy: "same-origin" },
+  });
   // CSRF defense. Other apps on sibling subdomains are the same *site* as this
   // one, so SameSite=Lax alone would let them send credentialed writes. Every
   // state-changing request must carry an Origin header naming this app
   // exactly; a missing Origin is refused too. Runs before body parsing and
-  // before any route.
-  app.addHook("onRequest", async (request, reply) => {
-    if (SAFE_METHODS.has(request.method)) return;
-    if (request.headers.origin !== frontendOrigin) {
-      return reply.code(403).send({ message: "Forbidden" });
-    }
+  // before any route. Added once helmet has loaded, so helmet's own onRequest
+  // hook runs first and a 403 sent here still carries the security headers.
+  app.after(() => {
+    app.addHook("onRequest", async (request, reply) => {
+      if (SAFE_METHODS.has(request.method)) return;
+      if (request.headers.origin !== frontendOrigin) {
+        return reply.code(403).send({ message: "Forbidden" });
+      }
+    });
   });
 
   // No CDN sits in front of this process, so it compresses its own responses

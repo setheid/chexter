@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { mealSlotSchema } from "./recipes";
+import { INGREDIENT_NAME_MAX_LENGTH, mealSlotSchema, STORE_QUANTITY_MAX_LENGTH } from "./recipes";
 import { todoSchema } from "./todos";
 
 export const mealPlanDaySchema = z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]);
@@ -41,12 +41,35 @@ export const listMealPlanEntriesResponseSchema = z.object({
   entries: z.array(mealPlanEntrySchema),
 });
 
+// Far above the distinct ingredients any real week has. Bounds the work a
+// single generate request can ask for.
+export const SHOPPING_LIST_MAX_LINES = 1000;
+
+// Ignored names and override names are normalizeIngredientName() output, and
+// lowercasing can lengthen a string: "İ" (U+0130), the one character that
+// grows, becomes two UTF-16 units. So a valid ingredient name normalizes to
+// at most twice its cap.
+export const NORMALIZED_INGREDIENT_NAME_MAX_LENGTH = 2 * INGREDIENT_NAME_MAX_LENGTH;
+const normalizedIngredientNameSchema = z.string().max(NORMALIZED_INGREDIENT_NAME_MAX_LENGTH);
+
 export const generateShoppingListRequestSchema = z.object({
   weekOf: z.string().datetime(),
-  // Ingredients the user ignored on the pending-list preview, keyed by
-  // normalized name, plus any manual quantity overrides they typed in.
-  excludedIngredientNames: z.array(z.string()).optional(),
-  ingredientQuantityOverrides: z.record(z.string(), z.string()).optional(),
+  // Ingredients the user ignored on the pending-list preview, by normalized
+  // name, plus any manual quantity overrides they typed in. An override
+  // replaces a store quantity in the task note, so it has the same length
+  // cap; anything longer would overflow the todo notes contract. Overrides
+  // are a list, not an object keyed by name: an ingredient may be named
+  // "__proto__", which the server's JSON parser refuses as an object key.
+  excludedIngredientNames: z.array(normalizedIngredientNameSchema).max(SHOPPING_LIST_MAX_LINES).optional(),
+  ingredientQuantityOverrides: z
+    .array(
+      z.object({
+        name: normalizedIngredientNameSchema,
+        quantity: z.string().max(STORE_QUANTITY_MAX_LENGTH),
+      }),
+    )
+    .max(SHOPPING_LIST_MAX_LINES)
+    .optional(),
 });
 
 /**
@@ -66,4 +89,7 @@ export type CreateMealPlanEntryRequest = z.infer<typeof createMealPlanEntryReque
 export type UpdateMealPlanEntryRequest = z.infer<typeof updateMealPlanEntryRequestSchema>;
 export type ListMealPlanEntriesResponse = z.infer<typeof listMealPlanEntriesResponseSchema>;
 export type GenerateShoppingListRequest = z.infer<typeof generateShoppingListRequestSchema>;
+export type IngredientQuantityOverride = NonNullable<
+  GenerateShoppingListRequest["ingredientQuantityOverrides"]
+>[number];
 export type GenerateShoppingListResponse = z.infer<typeof generateShoppingListResponseSchema>;

@@ -5,7 +5,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { buildApp } from "../src/app";
+import { buildApp, contentSecurityPolicy } from "../src/app";
 import { originHeaders } from "./helpers/server";
 
 const INDEX_HTML = "<!doctype html><title>app shell</title>";
@@ -38,6 +38,27 @@ describe("serving the built frontend", () => {
     expect(response.headers["content-type"]).toContain("text/html");
     expect(response.headers["cache-control"]).toBe("no-cache");
     expect(response.body).toBe(INDEX_HTML);
+  });
+
+  it("sends the security headers with the app shell", async () => {
+    const response = await get("/");
+    const csp = String(response.headers["content-security-policy"]);
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).not.toContain("unsafe-inline");
+    // Off outside production: it would upgrade http://localhost requests.
+    expect(csp).not.toContain("upgrade-insecure-requests");
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    expect(response.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    // Not helmet's "no-referrer", which makes some same-origin writes send Origin: null.
+    expect(response.headers["referrer-policy"]).toBe("same-origin");
+    expect(response.headers["strict-transport-security"]).toContain("max-age=");
+  });
+
+  it("upgrades insecure requests only in production", () => {
+    expect(contentSecurityPolicy(true).directives).toHaveProperty("upgradeInsecureRequests");
+    expect(contentSecurityPolicy(false).directives).not.toHaveProperty("upgradeInsecureRequests");
   });
 
   it("serves hashed assets as immutable", async () => {

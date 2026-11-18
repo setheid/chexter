@@ -69,7 +69,7 @@ function formFromRecipe(recipe: Recipe): RecipeForm {
       quantity: ingredient.quantity,
       storeQuantity: ingredient.storeQuantity,
       bestStore: ingredient.bestStore ?? "",
-      bulk: ingredient.bulk ?? false,
+      bulk: ingredient.bulk,
     })),
     steps: recipe.instructions.slice(),
   };

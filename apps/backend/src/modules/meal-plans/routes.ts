@@ -8,7 +8,7 @@ import {
   updateMealPlanEntryRequestSchema,
 } from "@todo-app/shared";
 
-import { parseInput, parseObjectId, sendNotFound } from "../../lib/http";
+import { type IdParams, parseInput, parseObjectId, sendNotFound } from "../../lib/http";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import {
   createMealPlanEntry,
@@ -41,8 +41,8 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
     return reply.code(201).send(created);
   });
 
-  app.patch("/:id", async (request, reply) => {
-    const id = parseObjectId(reply, (request.params as { id: string }).id);
+  app.patch<{ Params: IdParams }>("/:id", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
     const body = id && parseInput(reply, updateMealPlanEntryRequestSchema, request.body);
     if (!id || !body) {
       return reply;
@@ -59,8 +59,8 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
     return reply.send(updated);
   });
 
-  app.delete("/:id", async (request, reply) => {
-    const id = parseObjectId(reply, (request.params as { id: string }).id);
+  app.delete<{ Params: IdParams }>("/:id", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
     if (!id) {
       return reply;
     }

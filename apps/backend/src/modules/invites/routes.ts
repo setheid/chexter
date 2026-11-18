@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 
 import { createInviteResponseSchema, type ListInvitesResponse } from "@todo-app/shared";
 
-import { parseObjectId, sendError, sendNotFound } from "../../lib/http";
+import { type IdParams, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { requireAdmin, requireSession, sessionUserId } from "../auth/require-session";
 import { createInvite, listInvites, revokeInvite } from "./service";
 
@@ -60,8 +60,8 @@ export async function registerInviteRoutes(app: FastifyInstance, options: Invite
     return reply.send(body);
   });
 
-  app.delete("/:id", async (request, reply) => {
-    const id = parseObjectId(reply, (request.params as { id: string }).id);
+  app.delete<{ Params: IdParams }>("/:id", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
     if (!id) {
       return reply;
     }

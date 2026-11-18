@@ -1,0 +1,20 @@
+# Weekly update PRs, grouped so routine bumps arrive as one PR per ecosystem.
+# Security updates are separate and immediate (enable "Dependabot security
+# updates" in the repository settings).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
