@@ -57,8 +57,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
       await page.getByRole("button", { name: "+ New to-do" }).click();
       const composer = page.getByRole("dialog");
       await composer.getByLabel("Task").fill(title);
-      // The only select in the composer. Its wrapping <label> folds the selected option into its name until T7.
-      await composer.getByRole("combobox").selectOption({ label: bucketName });
+      await composer.getByRole("combobox", { name: "Bucket" }).selectOption({ label: bucketName });
       await composer.getByRole("button", { name: "Add task" }).click();
       await expect(composer).toBeHidden();
 
@@ -97,6 +96,17 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(page.getByRole("button", { name: "Go to Groceries List" })).toBeVisible();
   });
 
+  const groceryTask = page.locator("article", { hasText: SEEDED_INGREDIENT });
+
+  await test.step("mark a grocery task complete", async () => {
+    await page.getByRole("button", { name: "Go to Groceries List" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeVisible();
+    // Not check(): the box is controlled and turns checked only once the server has saved it.
+    await groceryTask.getByRole("checkbox").click();
+    await expect(groceryTask.getByRole("checkbox")).toBeChecked();
+    await expect(page.getByTestId("announcer")).toHaveText(`${SEEDED_INGREDIENT} completed`);
+  });
+
   await page.reload();
   await expect(page.getByRole("heading", { name: "My to-dos" })).toBeVisible();
 
@@ -120,9 +130,9 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(sundayLunch.locator(".meal-chip-name")).toHaveText(SEEDED_RECIPE);
   });
 
-  await test.step("after reload: the shopping list is in Groceries", async () => {
+  await test.step("after reload: the shopping list is in Groceries, its task still complete", async () => {
     await page.locator(".sidebar-bucket-row", { hasText: "Groceries" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeVisible();
-    await expect(page.locator("article", { hasText: SEEDED_INGREDIENT })).toBeVisible();
+    await expect(groceryTask.getByRole("checkbox")).toBeChecked();
   });
 });

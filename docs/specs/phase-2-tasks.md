@@ -1,7 +1,10 @@
 # Phase 2 Task Breakdown — Accessibility (WCAG 2.2 AA) + e2e harness
 
-**Status:** in progress. Written 2026-11-16 and reorganized the same day into nine tasks in five batches, one PR per
-task. Batch 1 (T1, T2) merged 2026-11-16; T3, T4 and T5 merged 2026-11-17; T6 and T7 merged 2026-11-18; T8 in review 2026-11-18.
+**Status:** done 2026-11-18. Written 2026-11-16 and reorganized the same day into nine tasks in five batches, one PR
+per task. Batch 1 (T1, T2) merged 2026-11-16; T3, T4 and T5 merged 2026-11-17; T6, T7 and T8 merged 2026-11-18; T9
+(this close-out) 2026-11-18. The axe scan is strict, and every item under Findings is closed below with the task that
+fixed it. One definition-of-done item is not met (keyboard-only specs for some flows); see T9's "Where the build
+differs".
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 2). Phase 1 is deployed and in use. Written so it can be picked up
 with no prior conversation context.
 
@@ -76,8 +79,9 @@ names only.
 
 ## Findings from the programmatic survey (2026-11-16)
 
-Found by reading the source and computing contrast from the tokens. The axe run in T3 will add to this list; each
-fix task names the items it closes. Keep this list current: it is the audit.
+Found by reading the source and computing contrast from the tokens. The axe run in T3 added to this list; each
+fix task named the items it closed. This list is the audit. Closed out in T9: every item ends with the task that
+fixed it.
 
 **Contrast (SC 1.4.3), computed.** All fixed in T3: `--muted` is now #6f6252 (4.91 on the page background, 5.58 on
 `--cream`, 5.92 on white), `--danger` #c62434 (5.57 on `--paper`), and bucket pills use `--ink`. The table shows the
@@ -99,47 +103,54 @@ view's count got the same "tasks" unit as the sidebar's; and focus moves to the 
 mouse too. A script can't reliably tell a keyboard activation from a screen reader's, and after a click the moved
 focus shows no ring.
 
-- No skip link; the sidebar (nav + bucket list + form) precedes `<main>` in DOM order on every view.
-- `document.title` is always "Todo App"; it never reflects the view or page (SC 2.4.2).
-- Active view button has only a CSS class (`.active`); no `aria-current`. Same for the selected bucket row.
+- No skip link; the sidebar (nav + bucket list + form) precedes `<main>` in DOM order on every view. **Fixed in T4.**
+- `document.title` is always "Todo App"; it never reflects the view or page (SC 2.4.2). **Fixed in T4.**
+- Active view button has only a CSS class (`.active`); no `aria-current`. Same for the selected bucket row. **Fixed
+  in T4.**
 - Nav icons are literal emoji/text glyphs inside the button (`⚑`, `◷`, `🍳`, `✉`, `✓`, `⋮⋮`, `×`, `＋`, `−`, `+`),
   so screen readers announce "black flag Priorities", and several buttons have *only* a glyph as their name
   (`.add-slot-button` "＋", `.stepper-btn` "−"/"+", the recipe viewer/editor and meal-picker close buttons).
+  **Fixed in T4** (T2 had given the glyph-only buttons stopgap `aria-label`s).
 - Bucket rows in the sidebar expose a bare count ("3") with no unit; the Priorities rank number is a bare `div`.
-- Color swatch buttons are named by hex (`Select #F97316`) and carry no selected state.
+  **Fixed in T4.**
+- Color swatch buttons are named by hex (`Select #F97316`) and carry no selected state. **Fixed in T4** (names and
+  `aria-pressed`); T7 added the ✓ and the `<fieldset>`.
 - `.sidebar-bucket-dot`, `.meal-chip-stripe`, `.swatch-dot` are decorative `span`s with no `aria-hidden` (harmless
   but noisy); the `.check-box` fake checkbox in the shopping list is a `span` inside a button that has
   `aria-pressed`, while the ingredient rows use a `role="checkbox"` button. Two patterns for one control.
+  **Fixed in T4** (`aria-hidden` on the decorative spans) **and T7** (both toggles are real checkboxes).
 
 **Keyboard:**
 
-- Priorities reorder has no keyboard or touch path (see above).
+- Priorities reorder has no keyboard or touch path (see above). **Fixed in T6.**
 - Modals: no focus trap, no focus return, Tab leaves the dialog into the page behind it; the recipe viewer, recipe
-  editor and meal picker do not close on Esc.
+  editor and meal picker do not close on Esc. **Fixed in T5.**
 - Sidebar bucket form: `autoFocus` on open is right, but Cancel/Save return focus nowhere (the "+ New bucket"
-  button has unmounted).
+  button has unmounted). **Fixed in T5.**
 - No visible focus style is defined, so focus visibility depends on the browser default, which the heavy borders
-  (2.5px `--line`) make hard to see on buttons.
+  (2.5px `--line`) make hard to see on buttons. **Fixed in T3.**
 
 **Forms:**
 
 - Recipe editor: ingredient name/quantity/store-quantity/best-store inputs and step textareas have placeholders
   only (placeholders are not labels, and they vanish on input). The `<label className="field-stack">` wrappers
-  around "Serves" wrap two buttons and a span, not an input, so the label labels nothing.
+  around "Serves" wrap two buttons and a span, not an input, so the label labels nothing. **Fixed in T7.**
 - Sidebar "Bucket name" input: placeholder only. Composer inputs: wrapped in `<label>` (acceptable), but the
   hint/error pattern of `FormField` is not used and there are no error states at all (the submit button is
-  simply disabled while the title is empty, which gives no explanation).
+  simply disabled while the title is empty, which gives no explanation). **Fixed in T7.**
 - Servings steppers show the value in a `span` that is not associated with the buttons and does not announce
-  changes.
+  changes. **Fixed in T7.**
 
 **Status and motion:**
 
 - "Saving new priority order…" and the global error banner are plain `<p>`s, not live regions; shopping-list
-  generation, bucket creation, task creation and recipe save/delete give no announcement.
+  generation, bucket creation, task creation and recipe save/delete give no announcement. **Fixed in T8** (the
+  saving banner itself was replaced in T6 by a silent "Saving…" note, with the result announced).
 - Completed todos are distinguished by the `.completed` class (styling) and the checkbox state. Fine as long as the
-  checkbox is the control; confirm the class doesn't carry meaning the checkbox doesn't.
+  checkbox is the control; confirm the class doesn't carry meaning the checkbox doesn't. **Confirmed in T8**: the
+  title is struck through.
 - No `prefers-reduced-motion` rule, but also no animation today. Add the rule anyway so Phase 8's polish sweep
-  (skeleton loaders, toasts) lands inside it.
+  (skeleton loaders, toasts) lands inside it. **Fixed in T3.**
 
 **From the lint run (T2, 2026-11-16).** jsx-a11y strict found the items above plus nothing new; these are the
 stopgaps T2 left for later tasks:
@@ -151,7 +162,7 @@ stopgaps T2 left for later tasks:
 - **T6:** `eslint.config.mjs` lets `<article>` carry `onDragStart`/`onDragOver`/`onDrop` (the rule's own per-element
   option, not a disable), because the Priorities card is a mouse drag-and-drop target. That stays after T6, since
   drag stays as a mouse shortcut, but the comment there names the Move up/down buttons as the accessible path, so
-  they must exist.
+  they must exist. **Done in T6**: they do.
 - **T7:** the recipe editor's "Serves" was a `<label>` around two buttons; it is now a `role="group"` labelled by
   its text. **Done in T7**: the value is an `<output>`.
 
@@ -167,23 +178,24 @@ not by axe. What axe found:
 - Targets under 24×24 (the size check, not axe): the meal-chip steppers (18px) and the pending-list check boxes
   (21px). **Fixed in T3.** The recipe editor's steppers were already larger, because `.composer-grid button` pads them.
 - `landmark-one-main` and `region` on the sign-in page, all six signup screens and "already signed in": they render
-  outside the app shell, with no `<main>`. **T4.**
+  outside the app shell, with no `<main>`. **Fixed in T4.**
 - `region` on the recipe viewer, recipe editor and meal picker: portaled to `<body>`, outside every landmark. Axe
   counts a `<dialog>` as a region, so the shared `Dialog` clears these. **Fixed in T5**; the known-violations list
   is empty from then on. (The composer renders inside `<main>`,
-  so it has no entry.)
+  so it has no entry.) **T9** deleted the empty list, so the scan is strict.
 - Nothing for T6, T7 or T8. Their checks are their own unit and e2e specs.
 
 **From the dialog work (T5, 2026-11-17).**
 
 - **T6:** WebKit's Tab, like Safari's by default, stops only on text fields and skips buttons and links. Option+Tab
   stops on everything. `e2e/fixtures.ts` exports `tabKey(page, { shift })`, which returns `Alt+Tab` on WebKit. The
-  reorder spec's "Tab and Enter only" must use it, or `mobile-webkit` never reaches the Move buttons.
+  reorder spec's "Tab and Enter only" must use it, or `mobile-webkit` never reaches the Move buttons. **Done in T6**
+  (and the T7 forms spec uses it too).
 - **T7:** on phones the recipe editor's ingredient row (four inputs, Bulk, remove) is wider than the dialog and
   scrolls sideways inside it. Before T5 it spilled past the card's edge. T7 rebuilds those rows with labels, so it
   should also let them wrap. **Done in T7**: under 720px the name takes its own line and the rest wrap below it.
 - Deleting a recipe from its viewer returns focus to its card, which the delete removed, so focus drops to `<body>`.
-  Not owned by any task. Leave it unless a later check flags it.
+  **Fixed in T5**: `RecipeLibrary` moves focus to "+ New recipe" after a delete, and `dialogs.spec.ts` checks it.
 
 **From the reorder work (T6, 2026-11-17).**
 
@@ -222,7 +234,7 @@ not by axe. What axe found:
   `announce(text)` is unchanged for T8.
 - **T8:** the reorder failure is already announced through `useAnnouncer` (the banner isn't a live region yet).
   When the banner becomes `role="alert"`, drop "Unable to save the new order" from that announcement (keep the
-  saved moves) so it isn't read twice. A "Signed out" announcement is safe from `useTodos`' sign-out `clear()` as
+  saved moves) so it isn't read twice. **Done in T8.** A "Signed out" announcement is safe from `useTodos`' sign-out `clear()` as
   long as it isn't sent from `useTodos`.
 
 **From the forms work (T7, 2026-11-18).**
@@ -251,9 +263,9 @@ not by axe. What axe found:
 - **T8:** each meal-chip stepper's value is an `<output>`, so the Weekly Plan has a polite `role="status"` region per
   planned meal, inside `main`. A spec that looks for the announcer by role on that view must use
   `getByTestId("announcer")`; a `main`-scoped `getByRole("status")` would match the steppers too.
-- Not owned by any task: `useMealPlanning`'s `createRecipe` and `updateRecipe` catch their own errors and resolve,
-  so the editor closes on a failed save and the draft is lost (the banner says why). Returning a boolean, as
-  `createTodo` does, would let the editor stay open. Leave it unless a later check flags it.
+- `useMealPlanning`'s `createRecipe` and `updateRecipe` catch their own errors and resolve, so the editor closed on
+  a failed save and the draft was lost (the banner says why). **Fixed in T7**: they return `Recipe | null`, and
+  `RecipeLibrary` closes the editor only when a recipe comes back, so a failed save keeps the draft.
 
 **From the status work (T8, 2026-11-18).**
 
@@ -600,8 +612,25 @@ A small PR. If any entry is still in the known-violations list, the task that ow
 **Done when:** grep for `known-violations` finds nothing; `pnpm e2e` is strict and green on both projects; CI is
 green.
 
+**Where the build differs (T9, 2026-11-18).**
+
+- The grep for `known-violations` still finds this document, which keeps the history of the list. It finds nothing
+  in code, config or the README.
+- `e2e/a11y/known-violations.test.ts`, which checked each entry's state against `views.spec.ts`, went with the list.
+- The README had no "Testing" section; T9 made one ("Unit tests", "End-to-end tests", "Accessibility scan") from the
+  old "End-to-end tests" section, and added "Accessibility" before "CI".
+- The definition of done's keyboard-only item is not met, and is left unticked rather than closed here. The
+  keyboard specs drive bucket creation (composer builder and sidebar), task creation, reordering and the recipe
+  editor. Nothing drives sign-in, signup, flagging, adding a meal to a slot or list generation with the keyboard
+  alone: `reorder.spec.ts` creates its tasks already flagged through the API, and `dialogs.spec.ts` only opens and
+  closes the meal-planning dialogs. Those specs are under Deferred.
+- Added to the task: the smoke spec now marks the generated Groceries task complete and checks it is still complete
+  after the reload, since `implementation-plan.md` item 12's smoke path includes "mark complete". Its stale "until
+  T7" comment went too: the composer's select is found by its name, "Bucket".
+
 ### Deferred (don't build now)
-Custom confirm dialogs; toasts and skeleton loaders (Phase 8 polish; they land inside T3's motion rule and T6's
+Custom confirm dialogs; keyboard-only e2e specs for sign-in, signup, flagging, adding a meal to a slot and
+generating the shopping list (the definition of done's unticked item; see T9's "Where the build differs"); toasts and skeleton loaders (Phase 8 polish; they land inside T3's motion rule and T6's
 announcer); coverage upload and ratchets (Phase 8); self-service password reset; a dark theme (would need a second
 contrast table); automated screenshot diffing (the scan keeps screenshots as artifacts, nothing compares them).
 
@@ -623,16 +652,18 @@ Two rules that span tasks:
 
 ## Phase 2 definition of done
 
-- [ ] `e2e/a11y/views.spec.ts` scans every view and modal state on desktop Chromium and mobile WebKit with no
+All met 2026-11-18 (T9) except the keyboard-only item, which is unticked; see T9's "Where the build differs".
+
+- [x] `e2e/a11y/views.spec.ts` scans every view and modal state on desktop Chromium and mobile WebKit with no
       known-violations list and no violations (`wcag2a/aa`, `wcag21a/aa`, `wcag22aa`, `best-practice`).
-- [ ] The contrast test passes for every text/background pair and the focus ring.
+- [x] The contrast test passes for every text/background pair and the focus ring.
 - [ ] The dialogs, reorder and forms specs drive sign-in, signup, bucket creation, task creation, flagging,
       reordering, meal planning and list generation with the keyboard only, on both projects.
-- [ ] Every dialog is the shared `Dialog`; every control has a non-glyph accessible name; every async result is
+- [x] Every dialog is the shared `Dialog`; every control has a non-glyph accessible name; every async result is
       announced (unit-tested).
-- [ ] `pnpm lint` is real ESLint + Prettier with jsx-a11y strict and zero disables.
-- [ ] GitHub Actions runs typecheck, lint, unit, build and e2e (+ axe) on every PR and push to `main` (not
+- [x] `pnpm lint` is real ESLint + Prettier with jsx-a11y strict and zero disables.
+- [x] GitHub Actions runs typecheck, lint, unit, build and e2e (+ axe) on every PR and push to `main` (not
       enforced by branch protection, which the free plan doesn't offer for private repos).
-- [ ] The smoke spec from the enhancement plan exists and passes.
-- [ ] README documents the standard, the tests and the CI; the roadmap and this doc carry the done status.
-- [ ] No `.env` values in git; no secrets in the workflow.
+- [x] The smoke spec from the enhancement plan exists and passes.
+- [x] README documents the standard, the tests and the CI; the roadmap and this doc carry the done status.
+- [x] No `.env` values in git; no secrets in the workflow.

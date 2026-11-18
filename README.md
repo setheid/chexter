@@ -43,7 +43,20 @@ To run it the way production does (one process serving both), build everything w
 - Prettier skips `docs/`, `prototype/`, Markdown and the Kroger fixtures (`.prettierignore`).
 - ESLint is pinned to 9 because `eslint-plugin-react` and `eslint-plugin-jsx-a11y` don't support ESLint 10 yet.
 
-## End-to-end tests
+## Testing
+
+`pnpm test` runs every unit suite, then the root suite. `pnpm e2e` builds the app and runs the Playwright specs, which include the accessibility scan. CI runs all of them on every pull request (see [CI](#ci)).
+
+### Unit tests
+
+Each package has its own vitest suite under `test/`; run one with `pnpm --filter <package> test`.
+
+- **Backend** (`apps/backend/test`): the API routes, services and admin scripts against an in-memory MongoDB (`mongodb-memory-server`), started through `test/helpers/server.ts`. `isolation.test.ts` runs every endpoint as two users and checks neither can see the other's records.
+- **Frontend** (`apps/frontend/test`): components and hooks with Testing Library on jsdom. Tests find elements by role and accessible name, so a control without a name fails them. jsdom has no `showModal`; `test/setup.ts` stubs it.
+- **Shared** (`packages/shared/test`): the Zod contracts.
+- **Root** (`pnpm test:root`, config in `e2e/vitest.config.ts`): checks of the repo as a whole that need no browser, today the stylesheet contrast check (see [Accessibility scan](#accessibility-scan)).
+
+### End-to-end tests
 
 Playwright specs live in `e2e/`, configured by `playwright.config.ts` at the root. They run against the production topology: one backend process serving the built frontend (`node apps/backend/dist/index.js --serve-frontend`), not the Vite dev server.
 
@@ -55,11 +68,26 @@ The server's settings come from `e2e/env.ts`, never from `.env`. The database is
 
 ### Accessibility scan
 
-`e2e/a11y/views.spec.ts` walks every view and modal state (signed out, each signup screen, every view, each modal, the shopping list before and after generation) on both projects. On each state it runs axe (`e2e/a11y/scan.ts`: WCAG 2.0/2.1/2.2 A and AA plus best practices), fails on any control smaller than 24×24 px, and saves a screenshot to `test-results/a11y-screenshots/<project>/`. Violations that predate the scan are listed in `e2e/a11y/known-violations.ts`, each with the Phase 2 task that fixes it. The scan fails on anything not listed, and on a listed violation that no longer occurs, so when you fix one, delete its entry. Never add entries.
+`e2e/a11y/views.spec.ts` walks every view and modal state (signed out, each signup screen, every view, each modal, the shopping list before and after generation) on both projects. On each state it runs axe (`e2e/a11y/scan.ts`: WCAG 2.0/2.1/2.2 A and AA plus best practices), fails on any control smaller than 24×24 px, and saves a screenshot to `test-results/a11y-screenshots/<project>/`. Any violation fails the test, with axe's full report attached. There is no allowlist: fix a violation in the PR that introduces it.
+
+The other specs in `e2e/a11y/` drive the app with the keyboard alone: `dialogs.spec.ts` (focus trap, Esc, focus return), `reorder.spec.ts` (Priorities with Tab and Enter) and `forms.spec.ts` (the composer, the sidebar's bucket form and the recipe editor). On WebKit, Tab skips buttons as Safari does, so specs press Tab through `tabKey()` from `e2e/fixtures.ts`.
 
 `e2e/a11y/contrast.test.ts` checks the stylesheet's colors from source, with no browser: every text color against every surface it's used on (4.5:1), and the focus ring against the surfaces and the black borders (3:1). It also fails if `styles.css` uses a text or background color it doesn't test. Run it with `pnpm test:root` (`pnpm test` runs it too).
 
 Locally an already-running server on 3101 is reused, so rebuild and restart it if you changed the code. To see a failure, open the HTML report with `pnpm exec playwright show-report`; failed tests keep a trace, a screenshot and the page's accessibility snapshot under `test-results/`.
+
+## Accessibility
+
+The app targets **WCAG 2.2 AA**. Every pull request must keep it there:
+
+- **Every control has a name** a screen reader can read: a `<label>` for form fields (`FormField`, `TextAreaField`, `SelectField` in `components/FormField.tsx`), visible text or an `aria-label` for buttons, never a glyph alone. Decorative glyphs are `aria-hidden`.
+- **Every dialog is `Dialog`** (`components/Dialog.tsx`, a native `<dialog>`), which brings the focus trap, Esc, and focus return to the opener. Keep it mounted and drive `open`.
+- **Every async result is announced.** Successes go through `useAnnouncer()` from the data hooks (`useTodos`, `useMealPlanning`) or the component that made the request: short and past tense ("Bucket Errands created"). Failures go to the app's error banner (`ErrorBanner`, a `role="alert"`), never to both.
+- **Every status color has a text or shape twin**: completed tasks are struck through, the selected swatch has a check, statuses are words.
+- **Everything works with the keyboard alone**, and on touch, without drag and drop.
+- **No `eslint-disable`**, for jsx-a11y or anything else (see [Linting and formatting](#linting-and-formatting)).
+
+CI enforces this through `pnpm lint` (jsx-a11y `strict`), the frontend unit tests, the contrast check, and the `e2e` job's axe scan and keyboard specs (see [Testing](#testing)). Colors come from the tokens in `styles.css`'s `:root`; a new text or background color must be added to `e2e/a11y/contrast.test.ts`, which fails on any it doesn't test.
 
 ## CI
 
