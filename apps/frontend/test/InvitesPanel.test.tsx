@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InviteSummary } from "@todo-app/shared";
 
 import { InvitesPanel } from "../src/components/InvitesPanel";
+import { LiveAnnouncer } from "../src/components/LiveAnnouncer";
 import * as api from "../src/lib/api";
 
 vi.mock("../src/lib/api", async (importOriginal) => {
@@ -39,10 +40,26 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** As App renders it: inside <main>, with the app-wide announcer outside it. Returns its `onError`, App's banner. */
+function renderPanel() {
+  const onError = vi.fn();
+  render(
+    <LiveAnnouncer>
+      <main>
+        <InvitesPanel onError={onError} />
+      </main>
+    </LiveAnnouncer>,
+  );
+  return onError;
+}
+
+/** The panel's own "Copied" line, not the app-wide announcer. */
+const copyStatus = () => within(screen.getByRole("main")).getByRole("status");
+
 describe("InvitesPanel", () => {
   it("creates an invite and shows its link", async () => {
     const user = userEvent.setup();
-    render(<InvitesPanel />);
+    renderPanel();
 
     await user.click(screen.getByRole("button", { name: "Create invite" }));
 
@@ -52,7 +69,7 @@ describe("InvitesPanel", () => {
 
   it("copies the link with the keyboard and announces it", async () => {
     const user = userEvent.setup();
-    render(<InvitesPanel />);
+    renderPanel();
 
     await user.click(screen.getByRole("button", { name: "Create invite" }));
     const copyButton = await screen.findByRole("button", { name: "Copy link" });
@@ -60,19 +77,19 @@ describe("InvitesPanel", () => {
     await user.keyboard("{Enter}");
 
     expect(await navigator.clipboard.readText()).toBe(INVITE_URL);
-    expect(screen.getByRole("status")).toHaveTextContent("Copied");
-    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
+    expect(copyStatus()).toHaveTextContent("Copied");
+    expect(copyStatus()).toHaveAttribute("aria-live", "polite");
   });
 
   it("falls back to selecting the link when the clipboard refuses", async () => {
     const user = userEvent.setup();
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
-    render(<InvitesPanel />);
+    renderPanel();
 
     await user.click(screen.getByRole("button", { name: "Create invite" }));
     await user.click(await screen.findByRole("button", { name: "Copy link" }));
 
-    expect(screen.getByRole("status")).toHaveTextContent("Couldn't copy automatically");
+    expect(copyStatus()).toHaveTextContent("Couldn't copy automatically");
     const input = screen.getByLabelText<HTMLInputElement>("Invite link");
     expect(input.selectionStart).toBe(0);
     expect(input.selectionEnd).toBe(INVITE_URL.length);
@@ -90,7 +107,7 @@ describe("InvitesPanel", () => {
         makeInvite({ id: "r1", status: "revoked" }),
       ],
     });
-    render(<InvitesPanel />);
+    renderPanel();
 
     const table = await screen.findByRole("table", { name: "Your invites" });
     const rows = within(table).getAllByRole("row").slice(1);
@@ -103,11 +120,36 @@ describe("InvitesPanel", () => {
     expect(mocked.revokeInvite).toHaveBeenCalledWith("p1");
   });
 
+  it("announces a new invite link and a revoked invite", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mocked.listInvites.mockResolvedValue({ invites: [makeInvite()] });
+    renderPanel();
+
+    await user.click(screen.getByRole("button", { name: "Create invite" }));
+    await waitFor(() => expect(screen.getByTestId("announcer")).toHaveTextContent(/^Invite link ready$/));
+
+    await user.click(screen.getByRole("button", { name: /Revoke invite/ }));
+    await waitFor(() => expect(screen.getByTestId("announcer")).toHaveTextContent(/^Invite revoked$/));
+  });
+
+  it("sends a failure to App's banner, with no alert of its own, and announces nothing", async () => {
+    const user = userEvent.setup();
+    mocked.createInvite.mockRejectedValue(new api.ApiError(500, "Server is down"));
+    const onError = renderPanel();
+
+    await user.click(screen.getByRole("button", { name: "Create invite" }));
+
+    await waitFor(() => expect(onError).toHaveBeenLastCalledWith("Server is down"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByTestId("announcer")).toBeEmptyDOMElement();
+  });
+
   it("doesn't revoke when the admin cancels the confirmation", async () => {
     const user = userEvent.setup();
     vi.spyOn(window, "confirm").mockReturnValue(false);
     mocked.listInvites.mockResolvedValue({ invites: [makeInvite()] });
-    render(<InvitesPanel />);
+    renderPanel();
 
     await user.click(await screen.findByRole("button", { name: /Revoke invite/ }));
 
@@ -116,7 +158,7 @@ describe("InvitesPanel", () => {
 
   it("explains that invites are off when the backend returns 404", async () => {
     mocked.listInvites.mockRejectedValue(new api.ApiError(404, "Route GET:/invites not found"));
-    render(<InvitesPanel />);
+    renderPanel();
 
     expect(await screen.findByRole("heading", { name: "Invites are turned off" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create invite" })).not.toBeInTheDocument();
@@ -129,11 +171,13 @@ describe("InvitesPanel", () => {
       .mockResolvedValueOnce({ invites: [makeInvite({ id: "p1" })] })
       .mockResolvedValue({ invites: [] });
     mocked.revokeInvite.mockRejectedValue(new api.ApiError(404, "Invite not found"));
-    render(<InvitesPanel />);
+    const onError = renderPanel();
 
     await user.click(await screen.findByRole("button", { name: /Revoke invite/ }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("That invite no longer exists");
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith("That invite no longer exists. The list below is up to date."),
+    );
     expect(screen.queryByRole("heading", { name: "Invites are turned off" })).not.toBeInTheDocument();
     expect(await screen.findByText("No invites yet.")).toBeInTheDocument();
   });
@@ -144,7 +188,7 @@ describe("InvitesPanel", () => {
     mocked.listInvites
       .mockReturnValueOnce(new Promise((resolve) => (resolveInitial = resolve)))
       .mockResolvedValue({ invites: [makeInvite({ id: "inv1" })] });
-    render(<InvitesPanel />);
+    renderPanel();
 
     await user.click(screen.getByRole("button", { name: "Create invite" }));
     expect(await screen.findByRole("button", { name: /Revoke invite/ })).toBeInTheDocument();
@@ -167,7 +211,7 @@ describe("InvitesPanel", () => {
     mocked.listInvites.mockResolvedValue({ invites: [makeInvite({ id: "A" })] });
     let finishRevoke!: () => void;
     mocked.revokeInvite.mockReturnValue(new Promise<void>((resolve) => (finishRevoke = resolve)));
-    render(<InvitesPanel />);
+    renderPanel();
 
     await user.click(screen.getByRole("button", { name: "Create invite" }));
     expect(await screen.findByLabelText("Invite link")).toHaveValue(urlA);

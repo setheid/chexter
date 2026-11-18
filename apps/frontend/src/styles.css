@@ -5,7 +5,9 @@
    * Every text color here reads at 4.5:1 or better on every surface it's used
    * on, and the focus ring at 3:1 against both the surfaces and the black
    * control borders. e2e/a11y/contrast.test.ts checks each pair from this
-   * source; run it after changing a color.
+   * source; run it after changing a color. Every status color has a text or
+   * shape twin: a completed task is struck through, the selected swatch has a
+   * check, an invite's status is a word. Nothing is told by color alone.
    */
   --ink: #1a1410;
   --page: #efe9df;

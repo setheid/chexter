@@ -1,7 +1,7 @@
 # Phase 2 Task Breakdown — Accessibility (WCAG 2.2 AA) + e2e harness
 
 **Status:** in progress. Written 2026-11-16 and reorganized the same day into nine tasks in five batches, one PR per
-task. Batch 1 (T1, T2) merged 2026-11-16; T3, T4 and T5 merged 2026-11-17; T6 merged 2026-11-18; T7 in review 2026-11-18.
+task. Batch 1 (T1, T2) merged 2026-11-16; T3, T4 and T5 merged 2026-11-17; T6 and T7 merged 2026-11-18; T8 in review 2026-11-18.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 2). Phase 1 is deployed and in use. Written so it can be picked up
 with no prior conversation context.
 
@@ -254,6 +254,38 @@ not by axe. What axe found:
 - Not owned by any task: `useMealPlanning`'s `createRecipe` and `updateRecipe` catch their own errors and resolve,
   so the editor closes on a failed save and the draft is lost (the banner says why). Returning a boolean, as
   `createTodo` does, would let the editor stay open. Leave it unless a later check flags it.
+
+**From the status work (T8, 2026-11-18).**
+
+- Every failure lands in App's error banner (`ErrorBanner`, fed by `useErrorReport`), now a `role="alert"` that is
+  always rendered and empty until a message goes in: a region inserted together with its text isn't read reliably.
+  Each report is keyed, so a failure repeating the last one's text replaces the node and is read again rather than
+  leaving the region unchanged. `InvitesPanel` reports through App's banner too (an `onError` prop) instead of
+  keeping its own, so the page never has two alerts. Every success clears the banner, in both data hooks.
+- Both data hooks drop a response that lands after sign-out: no state, no announcement (which may name a task or
+  recipe), no error for the next user. `useMealPlanning` keeps a session token for this, as `useTodos` already did.
+- Successes are announced from the hooks through `useAnnouncer`, short and past tense: in `useTodos`, "Bucket
+  Errands created", "Task Buy stamps created", "Buy stamps completed" / "reopened", "Buy stamps flagged" /
+  "unflagged"; in `useMealPlanning`, "Recipe Chicken bake saved" (new or edited) / "deleted", "Added Chicken bake to
+  Monday Dinner", "Shopping list generated: 12 items in Groceries"; in `InvitesPanel`, "Invite link ready" and
+  "Invite revoked". A failure is never announced as well: the alert reads it.
+- Beyond the task's list, because the definition of done says every async result is announced: "Task Buy stamps
+  deleted", "Bucket Errands deleted" and "Removed Chicken bake from Monday Dinner". Each one removes the control
+  that was pressed, so nothing else tells a screen reader user it worked. Servings changes aren't announced: the
+  stepper's `<output>` reads the new count.
+- The shopping-list count is the generated list's items. Added to the task: `POST /api/meal-plans/generate-shopping-list`
+  now returns only the tasks this run wrote (it used to return every meal-plan task in the bucket, other weeks'
+  included) plus `bucketName`, the Groceries bucket's current name, since the user may have renamed it. The
+  announcement goes out once the todos reload has finished. A meal is announced by its recipe's name as it is when
+  the response lands, not when the request was sent.
+- `useMealPlanning` clears its own announcement on sign-out, as `useTodos` does, since it names the user's recipes.
+- The reorder failure is no longer announced, only alerted (the banner shows the server's message). Moves that
+  saved earlier in the run are still announced.
+- Not done: the "Saving new priority order…" banner the task names no longer exists. T6 replaced it with a
+  " · Saving…" note on the Priorities hint, and the result is announced once the save returns. Making the note a
+  status region as well would read two messages per move, so it stays silent.
+- Color independence needed no change beyond the stylesheet's header note: `.completed` already strikes the title
+  through, the selected swatch has a ✓ (T7), and invite statuses are words.
 
 ## How the work is batched
 

@@ -200,6 +200,9 @@ test("member: empty priorities and meal planning", async ({ freshMember: { page 
 
   await page.getByRole("button", { name: "Generate shopping list" }).click();
   await expect(page.getByRole("button", { name: "Go to Groceries List" })).toBeVisible();
+  // The app-wide announcer, by test id: each planned meal's servings <output>
+  // is a status region inside <main> too.
+  await expect(page.getByTestId("announcer")).toHaveText(/^Shopping list generated: \d+ items? in Groceries$/);
   await checkState(page, "shopping list after generation");
 
   await page.getByRole("button", { name: "Weekly Plan" }).click();

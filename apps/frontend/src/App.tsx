@@ -6,6 +6,7 @@ import { AuthGate } from "./components/AuthGate";
 import { BucketBoard } from "./components/BucketBoard";
 import { DeskHeader } from "./components/DeskHeader";
 import { DueDateBoard } from "./components/DueDateBoard";
+import { ErrorBanner, useErrorReport } from "./components/ErrorBanner";
 import { InvitesPanel } from "./components/InvitesPanel";
 import { LiveAnnouncer } from "./components/LiveAnnouncer";
 import { MealPlanningView } from "./components/MealPlanningView";
@@ -43,13 +44,13 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const [view, setView] = useState<View>("priorities");
   const [selectedBucketId, setSelectedBucketId] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [error, reportError] = useErrorReport();
 
-  const auth = useAuth(setErrorMessage);
+  const auth = useAuth(reportError);
   const { session } = auth;
   const isAuthenticated = session.state === "authenticated";
-  const todoStore = useTodos(isAuthenticated, setErrorMessage);
-  const mealPlanning = useMealPlanning(isAuthenticated, setErrorMessage, todoStore.refresh);
+  const todoStore = useTodos(isAuthenticated, reportError);
+  const mealPlanning = useMealPlanning(isAuthenticated, reportError, todoStore.refresh);
   const isAdmin = session.state === "authenticated" && session.user.role === "admin";
 
   useEffect(() => {
@@ -181,7 +182,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   }
 
   if (session.state !== "authenticated") {
-    return <AuthGate authState={session.state} errorMessage={errorMessage} onSignIn={auth.signIn} />;
+    return <AuthGate authState={session.state} errorMessage={error?.message ?? null} onSignIn={auth.signIn} />;
   }
 
   const showHeaderActions = activeView === "priorities" || activeView === "bucket";
@@ -234,7 +235,8 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
           onCreateTodo={todoStore.createTodo}
         />
 
-        {errorMessage ? <p className="error-text banner">{errorMessage}</p> : null}
+        {/* Every failure lands here: the data hooks' and the Invites panel's. */}
+        <ErrorBanner error={error} />
 
         {activeView === "priorities" ? (
           <PrioritiesBoard
@@ -291,7 +293,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
           </section>
         ) : null}
 
-        {activeView === "invites" ? <InvitesPanel /> : null}
+        {activeView === "invites" ? <InvitesPanel onError={reportError} /> : null}
       </main>
     </div>
   );

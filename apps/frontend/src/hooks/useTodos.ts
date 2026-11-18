@@ -70,7 +70,9 @@ type UnannouncedMoves = { moved: Todo[]; orderedIds: string[] };
  * Owns todos and buckets together — they are coupled (deleting a bucket
  * cascades to its todos, grouping views join the two) — plus every derived
  * view of them. Mutations report failures through `onError` and never throw;
- * ones a caller needs to branch on return `null` on failure.
+ * ones a caller needs to branch on return `null` on failure. Each success is
+ * announced through `useAnnouncer` ("Bucket Errands created"); a failure is
+ * read from the error banner, a `role="alert"` in App.tsx.
  */
 export function useTodos(enabled: boolean, onError: ErrorReporter) {
   const [todos, setTodos] = useState<Todo[]>([]);
@@ -219,26 +221,47 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
 
     return sections;
   }, [sortedTodos]);
+  // Each mutation below notes the session it started in and, if the user has
+  // signed out by the time the response lands, drops it: no state, no
+  // announcement (which may name the task), no error banner for the next user.
+
+  /** Reports a failure, unless the session the request was made in has ended. */
+  function reportFor(token: object | null, message: string): void {
+    if (sessionToken.current === token) {
+      onError(message);
+    }
+  }
+
   async function createTodo(input: CreateTodoRequest): Promise<Todo | null> {
+    const token = sessionToken.current;
     try {
       const created = await api.createTodo(input);
+      if (sessionToken.current !== token) {
+        return null;
+      }
       setTodos((current) => [...current, created]);
       onError(null);
+      announce(`Task ${created.title} created`);
       return created;
     } catch (error) {
-      onError(toErrorMessage(error, "Unable to create task"));
+      reportFor(token, toErrorMessage(error, "Unable to create task"));
       return null;
     }
   }
 
   async function createBucket(name: string, color: string): Promise<Bucket | null> {
+    const token = sessionToken.current;
     try {
       const created = await api.createBucket({ name: name.trim(), color });
+      if (sessionToken.current !== token) {
+        return null;
+      }
       setBuckets((current) => [...current, created].sort((left, right) => left.sortOrder - right.sortOrder));
       onError(null);
+      announce(`Bucket ${created.name} created`);
       return created;
     } catch (error) {
-      onError(toErrorMessage(error, "Unable to create bucket"));
+      reportFor(token, toErrorMessage(error, "Unable to create bucket"));
       return null;
     }
   }
@@ -251,10 +274,16 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   }
 
   async function toggleComplete(todo: Todo): Promise<void> {
+    const token = sessionToken.current;
     try {
       const nextStatus = todo.status === "completed" ? "active" : "completed";
       const updated = await updateTodo(todo.id, { status: nextStatus });
+      if (sessionToken.current !== token) {
+        return;
+      }
       setTodos((current) => current.map((item) => (item.id === todo.id ? updated : item)));
+      onError(null);
+      announce(`${updated.title} ${updated.status === "completed" ? "completed" : "reopened"}`);
 
       if (!todo.isFlagged) {
         return;
@@ -268,40 +297,57 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
         return current.filter((id) => id !== todo.id);
       });
     } catch (error) {
-      onError(toErrorMessage(error, "Unable to update task"));
+      reportFor(token, toErrorMessage(error, "Unable to update task"));
     }
   }
 
   async function toggleFlag(todo: Todo): Promise<void> {
+    const token = sessionToken.current;
     try {
       const updated = await updateTodo(todo.id, { isFlagged: !todo.isFlagged });
+      if (sessionToken.current !== token) {
+        return;
+      }
       setTodos((current) => current.map((item) => (item.id === todo.id ? updated : item)));
+      onError(null);
+      announce(`${updated.title} ${updated.isFlagged ? "flagged" : "unflagged"}`);
       if (todo.isFlagged) {
         setSessionCompletedFlaggedIds((current) => current.filter((id) => id !== todo.id));
       }
     } catch (error) {
-      onError(toErrorMessage(error, "Unable to update task"));
+      reportFor(token, toErrorMessage(error, "Unable to update task"));
     }
   }
 
   async function deleteTodo(todo: Todo): Promise<void> {
+    const token = sessionToken.current;
     try {
       await api.deleteTodo(todo.id);
+      if (sessionToken.current !== token) {
+        return;
+      }
       setTodos((current) => current.filter((item) => item.id !== todo.id));
       setSessionCompletedFlaggedIds((current) => current.filter((id) => id !== todo.id));
+      onError(null);
+      announce(`Task ${todo.title} deleted`);
     } catch (error) {
-      onError(toErrorMessage(error, "Unable to delete task"));
+      reportFor(token, toErrorMessage(error, "Unable to delete task"));
     }
   }
 
   async function deleteBucket(bucket: Bucket): Promise<void> {
+    const token = sessionToken.current;
     try {
       await api.deleteBucket(bucket.id);
+      if (sessionToken.current !== token) {
+        return;
+      }
       setBuckets((current) => current.filter((item) => item.id !== bucket.id));
       setTodos((current) => current.filter((todo) => todo.bucketId !== bucket.id));
       onError(null);
+      announce(`Bucket ${bucket.name} deleted`);
     } catch (error) {
-      onError(toErrorMessage(error, "Unable to delete bucket"));
+      reportFor(token, toErrorMessage(error, "Unable to delete bucket"));
     }
   }
 
@@ -374,7 +420,8 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
    * After a failed save: drops the unsaved order and anything queued behind
    * it, so the board goes back to the last saved order, then reloads, since
    * the server may have saved it anyway and only the response was lost.
-   * Announces the failure, after any earlier moves that did save.
+   * Announces any earlier moves that did save; the failure itself is read
+   * from the error banner (an alert), so it isn't announced twice.
    */
   function failReorder(token: object, error: unknown): void {
     queuedReorder.current = null;
@@ -382,11 +429,9 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     onError(toErrorMessage(error, "Unable to save the new order"));
     const saved = unannouncedMoves.current;
     unannouncedMoves.current = null;
-    announce(
-      [saved && describeMoves(saved.moved, saved.orderedIds), "Unable to save the new order"]
-        .filter(Boolean)
-        .join(". "),
-    );
+    if (saved) {
+      announce(describeMoves(saved.moved, saved.orderedIds));
+    }
     void load(token);
   }
 

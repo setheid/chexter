@@ -187,6 +187,45 @@ describe("generate shopping list", () => {
     expect(body.todos).toHaveLength(0);
   });
 
+  it("returns only this run's list, under the Groceries bucket's current name", async () => {
+    const recipe = await createRecipe({
+      name: "Chili",
+      servings: 4,
+      instructions: ["Simmer"],
+      ingredients: [{ name: "Ground beef", quantity: "1 lb", bestStore: null, storeQuantity: "1 lb" }],
+    });
+    const other = await createRecipe({
+      name: "Omelette",
+      servings: 2,
+      instructions: ["Cook"],
+      ingredients: [{ name: "Eggs", quantity: "4 each", bestStore: null, storeQuantity: "4 each" }],
+    });
+    const nextWeek = "2026-07-06T00:00:00.000Z";
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    await addEntry({
+      recipeId: other.id,
+      weekOf: nextWeek,
+      dayOfWeek: "monday",
+      slot: "breakfast",
+      servingsPlanned: 2,
+    });
+
+    const first = (await generate()).json<GenerateShoppingListResponse>();
+    expect(first.bucketName).toBe("Groceries");
+    await app.inject({
+      method: "PATCH",
+      headers: originHeaders,
+      url: `/api/buckets/${first.bucketId}`,
+      cookies,
+      payload: { name: "Food shop" },
+    });
+
+    // Week 1's beef is still in the bucket, but it isn't part of week 2's list.
+    const second = (await generate(nextWeek)).json<GenerateShoppingListResponse>();
+    expect(second.bucketName).toBe("Food shop");
+    expect(second.todos.map((todo) => todo.title)).toEqual(["Eggs"]);
+  });
+
   it("creates grocery tasks scaled by planned servings", async () => {
     const recipe = await createRecipe({
       name: "Chicken bake",

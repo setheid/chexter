@@ -64,10 +64,24 @@ test("reorder Priorities with Tab and Enter only; the order survives a reload", 
 
   await test.step("a failed save puts the card back, keeps focus on the button and says so", async () => {
     await page.route("**/api/todos/reorder", (route) => route.fulfill({ status: 500, json: { message: "Down" } }));
+    // Every change to the announcer from here on. An announcement empties the
+    // region in the same render that fills the alert, so a failure announced
+    // there too would show up here by the time the alert has its text.
+    const announcerChanges = await announcer.evaluateHandle((region) => {
+      const changes: string[] = [];
+      new MutationObserver(() => changes.push(region.textContent ?? "")).observe(region, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+      return changes;
+    });
     // Focus is still on the second task's Move up, pressed in the last step.
     await page.keyboard.press("Enter");
-    await expect(announcer).toHaveText("Unable to save the new order");
+    // Said once, by the alert banner; the announcer is left alone.
+    await expect(page.getByRole("alert")).toHaveText("Down");
     await expectOrder([third, second, first]);
+    expect(await announcerChanges.evaluate((changes) => changes)).toEqual([]);
     await expect(page.getByRole("button", { name: `Move "${second}" up` })).toBeFocused();
     await page.unroute("**/api/todos/reorder");
   });

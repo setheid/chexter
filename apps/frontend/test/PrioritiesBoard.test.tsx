@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Todo } from "@todo-app/shared";
 
 import App from "../src/App";
+import { ANNOUNCE_DELAY_MS } from "../src/components/LiveAnnouncer";
 import * as api from "../src/lib/api";
 
 vi.mock("../src/lib/api", async (importOriginal) => {
@@ -98,7 +99,7 @@ describe("PrioritiesBoard reordering", () => {
     expect(screen.getByRole("button", { name: 'Move "Call mom" down' })).toHaveFocus();
   });
 
-  it("puts focus back on the pressed button when a failed save moves the card back, and announces the failure", async () => {
+  it("puts focus back on the pressed button when a failed save moves the card back, and alerts the failure", async () => {
     let failSave!: (error: unknown) => void;
     mocked.reorderTodos.mockReturnValue(new Promise((_resolve, reject) => (failSave = reject)));
     const user = userEvent.setup();
@@ -119,7 +120,10 @@ describe("PrioritiesBoard reordering", () => {
 
     expect(cardTitles()).toEqual(["1 of 3: Buy stamps", "2 of 3: Return books", "3 of 3: Call mom"]);
     expect(moveUp).toHaveFocus();
-    await waitFor(() => expect(screen.getByTestId("announcer")).toHaveTextContent("Unable to save the new order"));
+    // Read once, from the alert banner, not also from the announcer.
+    expect(screen.getByRole("alert")).toHaveTextContent(/^Server is down$/);
+    await act(() => new Promise((resolve) => setTimeout(resolve, ANNOUNCE_DELAY_MS * 2)));
+    expect(screen.getByTestId("announcer")).toBeEmptyDOMElement();
   });
 
   it("announces the move in the app's status region", async () => {

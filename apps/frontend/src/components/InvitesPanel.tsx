@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { CreateInviteResponse, InviteListStatus, InviteSummary } from "@todo-app/shared";
 
+import { useAnnouncer } from "../hooks/useAnnouncer";
 import { ApiError, createInvite, listInvites, revokeInvite } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 import { formatDateTime } from "../lib/format";
@@ -16,32 +17,37 @@ const STATUS_LABELS: Record<InviteListStatus, string> = {
 /**
  * Admin-only: create one-time invite links, copy them, see what happened to
  * each, and revoke unused ones. Rendered only for admins; the backend enforces
- * that too (403 for members).
+ * that too (403 for members). Creating and revoking are announced through
+ * `useAnnouncer`; "Copied" has the panel's own status line, next to the link.
+ * Failures go to `onError`, App's error banner, so the page has one alert.
  */
-export function InvitesPanel() {
+export function InvitesPanel({ onError }: { onError: (message: string | null) => void }) {
   const [invites, setInvites] = useState<InviteSummary[] | null>(null);
   // 404 from the invite routes: SIGNUP_ENABLED is off on the backend.
   const [isUnavailable, setIsUnavailable] = useState(false);
   const [created, setCreated] = useState<CreateInviteResponse | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const linkInputRef = useRef<HTMLInputElement>(null);
   // Refreshes can overlap (mount, create, revoke); only the newest may update the panel.
   const latestRefresh = useRef(0);
+  const { announce } = useAnnouncer();
 
   // Only for list and create: when the switch is off those routes don't exist.
   // DELETE /invites/:id also returns 404 for an invite that's gone or not
   // yours, so revoke handles its own errors (and the refresh after it would
   // still catch the switch being off).
-  const handleError = useCallback((error: unknown, fallback: string) => {
-    if (error instanceof ApiError && error.status === 404) {
-      setIsUnavailable(true);
-      return;
-    }
-    setErrorMessage(toErrorMessage(error, fallback));
-  }, []);
+  const handleError = useCallback(
+    (error: unknown, fallback: string) => {
+      if (error instanceof ApiError && error.status === 404) {
+        setIsUnavailable(true);
+        return;
+      }
+      onError(toErrorMessage(error, fallback));
+    },
+    [onError],
+  );
 
   // State is set only in the promise callbacks, never synchronously, so the
   // mount effect below can call this directly.
@@ -70,10 +76,11 @@ export function InvitesPanel() {
       return;
     }
     setIsCreating(true);
-    setErrorMessage(null);
+    onError(null);
     setCopyStatus("");
     try {
       setCreated(await createInvite());
+      announce("Invite link ready");
       await refresh();
     } catch (error) {
       handleError(error, "Unable to create an invite");
@@ -107,15 +114,16 @@ export function InvitesPanel() {
       return;
     }
     setRevokingId(invite.id);
-    setErrorMessage(null);
+    onError(null);
     try {
       await revokeInvite(invite.id);
       // Check the current link, not the one captured when Revoke was clicked:
       // a newer invite may have been created meanwhile, and its link is shown
       // only once. The copy status is hidden along with the link.
       setCreated((current) => (current?.id === invite.id ? null : current));
+      announce("Invite revoked");
     } catch (error) {
-      setErrorMessage(
+      onError(
         error instanceof ApiError && error.status === 404
           ? "That invite no longer exists. The list below is up to date."
           : toErrorMessage(error, "Unable to revoke the invite"),
@@ -178,12 +186,6 @@ export function InvitesPanel() {
           {created ? copyStatus : ""}
         </p>
       </div>
-
-      {errorMessage ? (
-        <p className="error-text banner" role="alert">
-          {errorMessage}
-        </p>
-      ) : null}
 
       <div className="card invites-card">
         <h3 id="invites-heading">Your invites</h3>

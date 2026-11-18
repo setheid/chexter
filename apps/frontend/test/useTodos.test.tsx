@@ -2,9 +2,9 @@ import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Todo } from "@todo-app/shared";
+import type { Bucket, Todo } from "@todo-app/shared";
 
-import { LiveAnnouncer } from "../src/components/LiveAnnouncer";
+import { ANNOUNCE_DELAY_MS, LiveAnnouncer } from "../src/components/LiveAnnouncer";
 import { useAnnouncer } from "../src/hooks/useAnnouncer";
 import { useTodos } from "../src/hooks/useTodos";
 import * as api from "../src/lib/api";
@@ -17,6 +17,10 @@ vi.mock("../src/lib/api", async (importOriginal) => {
     listTodos: vi.fn(),
     reorderTodos: vi.fn(),
     updateTodo: vi.fn(),
+    createTodo: vi.fn(),
+    createBucket: vi.fn(),
+    deleteTodo: vi.fn(),
+    deleteBucket: vi.fn(),
   };
 });
 
@@ -199,7 +203,7 @@ describe("useTodos moveTodo", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved Task a to position 2 of 3"));
   });
 
-  it("puts the order back, and reports and announces the error, when the save fails", async () => {
+  it("puts the order back, and reports the error without announcing it, when the save fails", async () => {
     mocked.reorderTodos.mockRejectedValue(new api.ApiError(500, "Server is down"));
     const { result, onError } = await renderTodos();
 
@@ -211,8 +215,10 @@ describe("useTodos moveTodo", () => {
     await waitFor(() => expect(result.current.isSyncing).toBe(false));
     expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "b", "c"]);
     expect(onError).toHaveBeenLastCalledWith("Server is down");
-    // Never announced as a move.
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Unable to save the new order$/));
+    // Never announced as a move, and the failure is read from App's alert
+    // banner (onError), so it isn't announced here too.
+    await act(() => new Promise((resolve) => setTimeout(resolve, ANNOUNCE_DELAY_MS * 2)));
+    expect(screen.getByTestId("announcer")).toBeEmptyDOMElement();
   });
 
   it("reloads after a failed save, since the server may have saved it before the response was lost", async () => {
@@ -228,7 +234,7 @@ describe("useTodos moveTodo", () => {
     await waitFor(() => expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "c", "b"]));
   });
 
-  it("announces the moves that saved before a later one failed, then the failure", async () => {
+  it("announces the moves that saved before a later one failed", async () => {
     const calls = holdReorders();
     const { result } = await renderTodos();
     mocked.listTodos.mockResolvedValue({ todos: serverReorder(initialTodos, ["b", "a", "c"]) });
@@ -243,11 +249,7 @@ describe("useTodos moveTodo", () => {
     await settle(() => calls[1].reject(new api.ApiError(500, "Server is down")));
 
     expect(flaggedIds(result.current.flaggedTodos)).toEqual(["b", "a", "c"]);
-    await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(
-        /^Moved Task a to position 2 of 3. Unable to save the new order$/,
-      ),
-    );
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Moved Task a to position 2 of 3$/));
   });
 
   it("clears the error once a later save succeeds", async () => {
@@ -340,7 +342,7 @@ describe("useTodos and responses racing a reorder", () => {
     const reload = deferred<{ todos: Todo[] }>();
     mocked.listTodos.mockReturnValueOnce(reload.promise);
 
-    let refreshed!: Promise<void>;
+    let refreshed!: Promise<unknown>;
     act(() => {
       refreshed = result.current.refresh();
     });
@@ -453,5 +455,115 @@ describe("useTodos dropOnTodo", () => {
 
     expect(mocked.reorderTodos).toHaveBeenCalledWith({ orderedIds: ["b", "c", "a"] });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved Task a to position 3 of 3"));
+  });
+});
+
+const errands: Bucket = {
+  id: "bk1",
+  name: "Errands",
+  type: "general",
+  color: "#F97316",
+  sortOrder: 0,
+  archivedAt: null,
+  system: null,
+  createdAt: STAMP,
+  updatedAt: STAMP,
+};
+
+/** The app-wide announcer's text once its message has gone in. */
+async function expectAnnounced(text: string) {
+  await waitFor(() => expect(screen.getByTestId("announcer").textContent).toBe(text));
+}
+
+describe("useTodos announcements", () => {
+  it("announces a created bucket and task", async () => {
+    mocked.createBucket.mockResolvedValue(errands);
+    mocked.createTodo.mockResolvedValue(makeTodo("n", 4, { title: "Buy stamps", bucketId: errands.id }));
+    const { result } = await renderTodos();
+
+    await act(() => result.current.createBucket(" Errands ", errands.color));
+    await expectAnnounced("Bucket Errands created");
+
+    await act(() => result.current.createTodo({ title: "Buy stamps", bucketId: errands.id, dueDate: null }));
+    await expectAnnounced("Task Buy stamps created");
+  });
+
+  it("announces a task completed and reopened", async () => {
+    const { result } = await renderTodos();
+    const todo = result.current.flaggedTodos[0];
+
+    mocked.updateTodo.mockResolvedValue({ ...todo, status: "completed" });
+    await act(() => result.current.toggleComplete(todo));
+    await expectAnnounced("Task a completed");
+
+    mocked.updateTodo.mockResolvedValue({ ...todo, status: "active" });
+    await act(() => result.current.toggleComplete({ ...todo, status: "completed" }));
+    await expectAnnounced("Task a reopened");
+  });
+
+  it("announces a task flagged and unflagged", async () => {
+    const { result } = await renderTodos();
+    const todo = result.current.todos.find((item) => item.id === "x")!;
+
+    mocked.updateTodo.mockResolvedValue({ ...todo, isFlagged: true });
+    await act(() => result.current.toggleFlag(todo));
+    await expectAnnounced("Task x flagged");
+
+    mocked.updateTodo.mockResolvedValue({ ...todo, isFlagged: false });
+    await act(() => result.current.toggleFlag({ ...todo, isFlagged: true }));
+    await expectAnnounced("Task x unflagged");
+  });
+
+  it("announces a deleted task and bucket", async () => {
+    mocked.deleteTodo.mockResolvedValue();
+    mocked.deleteBucket.mockResolvedValue();
+    const { result } = await renderTodos();
+
+    await act(() => result.current.deleteTodo(result.current.flaggedTodos[0]));
+    await expectAnnounced("Task Task a deleted");
+
+    await act(() => result.current.deleteBucket(errands));
+    await expectAnnounced("Bucket Errands deleted");
+  });
+
+  it("reports a failure through onError and announces nothing", async () => {
+    mocked.createTodo.mockRejectedValue(new api.ApiError(500, "Server is down"));
+    const { result, onError } = await renderTodos();
+
+    let created: Todo | null = makeTodo("n", 4);
+    await act(async () => {
+      created = await result.current.createTodo({ title: "Buy stamps", bucketId: null, dueDate: null });
+    });
+
+    expect(created).toBeNull();
+    expect(onError).toHaveBeenLastCalledWith("Server is down");
+    await act(() => new Promise((resolve) => setTimeout(resolve, ANNOUNCE_DELAY_MS * 2)));
+    expect(screen.getByTestId("announcer")).toBeEmptyDOMElement();
+  });
+
+  it("drops a result that lands after sign-out: no announcement, state or error", async () => {
+    const { result, rerender, onError } = await renderTodos();
+    const todo = result.current.flaggedTodos[0];
+    const update = deferred<Todo>();
+    mocked.updateTodo.mockReturnValue(update.promise);
+    const failed = deferred<void>();
+    mocked.deleteTodo.mockReturnValue(failed.promise);
+
+    let requests: Array<Promise<void>> = [];
+    act(() => {
+      requests = [result.current.toggleComplete(todo), result.current.deleteTodo(todo)];
+    });
+    rerender({ enabled: false });
+    onError.mockClear();
+    await act(async () => {
+      update.resolve({ ...todo, status: "completed" });
+      failed.reject(new api.ApiError(500, "Server is down"));
+      await Promise.all(requests);
+    });
+
+    await act(() => new Promise((resolve) => setTimeout(resolve, ANNOUNCE_DELAY_MS * 2)));
+    expect(screen.getByTestId("announcer")).toBeEmptyDOMElement();
+    expect(result.current.todos).toEqual([]);
+    expect(onError).not.toHaveBeenCalled();
   });
 });

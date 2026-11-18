@@ -49,8 +49,14 @@ export const generateShoppingListRequestSchema = z.object({
   ingredientQuantityOverrides: z.record(z.string(), z.string()).optional(),
 });
 
+/**
+ * The Groceries bucket (its name as the user last set it) and the list this
+ * generate wrote: one task per line, sorted by title. Earlier runs' tasks
+ * still in the bucket aren't included.
+ */
 export const generateShoppingListResponseSchema = z.object({
   bucketId: z.string(),
+  bucketName: z.string(),
   todos: z.array(todoSchema),
 });
 

@@ -20,6 +20,10 @@ export function dayShort(day: MealPlanDay) {
   return DAYS.find((entry) => entry.day === day)?.short ?? day;
 }
 
+export function dayLabel(day: MealPlanDay) {
+  return DAYS.find((entry) => entry.day === day)?.label ?? day;
+}
+
 export function slotLabel(slot: MealSlot | null) {
   if (!slot) {
     return "Meal";
