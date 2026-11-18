@@ -202,15 +202,16 @@ describe("todos", () => {
     expect(first.priorityOrder).toBe(0);
   });
 
-  it("reorder with another user's ids changes nothing and returns only the caller's todos", async () => {
+  it("reorder with another user's ids changes nothing of theirs", async () => {
     const a1 = await createTodo(alice, "A1");
     const a2 = await createTodo(alice, "A2");
     const b1 = await createTodo(bob, "B1");
 
     const response = await as(bob).post("/api/todos/reorder", { orderedIds: [a2.id, a1.id, b1.id] });
 
-    expect(response.statusCode).toBe(200);
-    expect(response.json<ListTodosResponse>().todos.map((todo) => todo.id)).toEqual([b1.id]);
+    expect(response.statusCode).toBe(204);
+    const bobTodos = (await as(bob).get("/api/todos")).json<ListTodosResponse>().todos;
+    expect(bobTodos.map((todo) => [todo.id, todo.priorityOrder])).toEqual([[b1.id, 2]]);
     const aliceTodos = (await as(alice).get("/api/todos")).json<ListTodosResponse>().todos;
     expect(aliceTodos.map((todo) => [todo.id, todo.priorityOrder])).toEqual([
       [a1.id, 0],

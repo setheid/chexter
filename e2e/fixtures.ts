@@ -35,7 +35,7 @@ export class Api {
     if (!response.ok()) {
       throw new Error(`${method} ${url} failed: ${response.status()} ${await response.text()}`);
     }
-    return (await response.json()) as T;
+    return (response.status() === 204 ? undefined : await response.json()) as T;
   }
 
   createBucket(name: string, color = "#06B6D4"): Promise<Bucket> {
@@ -65,7 +65,7 @@ export class Api {
     return (await this.send<{ todos: Todo[] }>("GET", "/api/todos")).todos;
   }
 
-  reorderTodos(orderedIds: string[]): Promise<unknown> {
+  reorderTodos(orderedIds: string[]): Promise<void> {
     return this.send("POST", "/api/todos/reorder", { orderedIds });
   }
 

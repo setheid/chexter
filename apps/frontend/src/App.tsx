@@ -7,6 +7,7 @@ import { BucketBoard } from "./components/BucketBoard";
 import { DeskHeader } from "./components/DeskHeader";
 import { DueDateBoard } from "./components/DueDateBoard";
 import { InvitesPanel } from "./components/InvitesPanel";
+import { LiveAnnouncer } from "./components/LiveAnnouncer";
 import { MealPlanningView } from "./components/MealPlanningView";
 import { PrioritiesBoard } from "./components/PrioritiesBoard";
 import { Sidebar } from "./components/Sidebar";
@@ -25,8 +26,18 @@ type AppProps = {
   inviteToken?: string | null;
 };
 
+// The one live region every hook and component announces through (useAnnouncer)
+// wraps everything, the signed-out pages included.
+export default function App(props: AppProps) {
+  return (
+    <LiveAnnouncer>
+      <AppContent {...props} />
+    </LiveAnnouncer>
+  );
+}
+
 // No router: the only path besides "/" is the invite signup page.
-export default function App({ inviteToken: initialInviteToken = null }: AppProps) {
+function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const [pathname, setPathname] = useState(() => window.location.pathname);
   const [inviteToken, setInviteToken] = useState(initialInviteToken);
   const [view, setView] = useState<View>("priorities");
@@ -224,7 +235,6 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
         />
 
         {errorMessage ? <p className="error-text banner">{errorMessage}</p> : null}
-        {todoStore.isSyncing ? <p className="muted banner">Saving new priority order…</p> : null}
 
         {activeView === "priorities" ? (
           <PrioritiesBoard
@@ -233,6 +243,8 @@ export default function App({ inviteToken: initialInviteToken = null }: AppProps
             onToggleComplete={todoStore.toggleComplete}
             onDragStart={todoStore.startDrag}
             onDrop={todoStore.dropOnTodo}
+            onMove={todoStore.moveTodo}
+            isSaving={todoStore.isSyncing}
           />
         ) : null}
 

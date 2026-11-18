@@ -1,7 +1,7 @@
 # Phase 2 Task Breakdown — Accessibility (WCAG 2.2 AA) + e2e harness
 
 **Status:** in progress. Written 2026-11-16 and reorganized the same day into nine tasks in five batches, one PR per
-task. Batch 1 (T1, T2) merged 2026-11-16; T3 and T4 merged 2026-11-17; T5 in review 2026-11-17.
+task. Batch 1 (T1, T2) merged 2026-11-16; T3, T4 and T5 merged 2026-11-17; T6 in review 2026-11-17.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 2). Phase 1 is deployed and in use. Written so it can be picked up
 with no prior conversation context.
 
@@ -184,6 +184,46 @@ not by axe. What axe found:
   should also let them wrap.
 - Deleting a recipe from its viewer returns focus to its card, which the delete removed, so focus drops to `<body>`.
   Not owned by any task. Leave it unless a later check flags it.
+
+**From the reorder work (T6, 2026-11-17).**
+
+- Reordering is optimistic. `useTodos` keeps `todos` as what the server has saved and shows the unsaved order over
+  it, so a failed save drops just that overlay: the board goes back to the last saved order and other changes made
+  meanwhile stay. Saves go to the server one at a time (two at once could land out of order or interleave in the
+  `bulkWrite`); moves made while one is in flight collapse into the latest order, sent next. Responses from a
+  session that has since ended are ignored, and each session sends its own reorders, so a request left hanging by
+  the last user can't hold up the next. A "Saving…" note in the board's hint line shows while an order is
+  unsaved; it is always laid out, only hidden, so it never shifts the cards.
+- A failed save also reloads, since the server may have saved it and only the response was lost. A successful save
+  clears the error banner.
+- A todo list or todo the server read before a reorder saved (a refresh from meal planning, a toggle's PATCH) can
+  land after it. `useTodos` remembers each saved reorder and puts its order back over such a response, so the
+  board can't jump back to the old order. On the server, `PATCH /todos/:id` now writes `priorityOrder` only when
+  flagging assigns one, so an update racing a reorder no longer undoes it there either.
+- `POST /todos/reorder` answers 204 with no body. The full list it used to return was ignored by the client, which
+  can't trust it over changes made meanwhile.
+- The reorder announcement goes out once the last queued save returns, not on the press, so a failed save is never
+  announced as a move. It names every task moved in that run ("Moved A to position 3 of 5. Moved B to position 1
+  of 5"). A failed save announces "Unable to save the new order", after any moves in the run that did save.
+- After a press, the board keeps the pressed Move button until the save settles. If a failed save moves the card
+  back and focus drops to `<body>` (or sits on the card's other Move button), it goes back to the pressed one.
+- Sign-out clears the announcer, so one user's task titles don't linger for the next. `clear()` empties the
+  region only if this caller sent the message there, so it can't cancel a message another caller sends while
+  signing out.
+- **T8:** `LiveAnnouncer` wraps all of `App` (the signed-out pages too), so every hook `App` calls can use
+  `useAnnouncer()`. Its region carries `data-testid="announcer"`: there are now two `role="status"` regions on the
+  Invites view (the panel's own "Copied" and the announcer), so e2e specs scope a `status` query to `main` or use
+  the test id. The smoke spec does the former.
+- The drag grip is hidden under `(pointer: coarse)`: HTML drag and drop doesn't work with touch, and the Move
+  buttons are the path there.
+- Where the build differs from the T6 plan: `moveTodo` returns a boolean (nothing used the index, and index 0 is
+  falsy); the board keeps the pressed button element in one ref (it finds the partner through the shared parent),
+  not a per-button ref map; and `useAnnouncer()` returns `{ announce, clear }`, where `clear` is for sign-out.
+  `announce(text)` is unchanged for T8.
+- **T8:** the reorder failure is already announced through `useAnnouncer` (the banner isn't a live region yet).
+  When the banner becomes `role="alert"`, drop "Unable to save the new order" from that announcement (keep the
+  saved moves) so it isn't read twice. A "Signed out" announcement is safe from `useTodos`' sign-out `clear()` as
+  long as it isn't sent from `useTodos`.
 
 ## How the work is batched
 

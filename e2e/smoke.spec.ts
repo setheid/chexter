@@ -1,4 +1,4 @@
-import { Api, expect, MEMBER_PASSWORD, test } from "./fixtures";
+import { expect, MEMBER_PASSWORD, test } from "./fixtures";
 
 // A recipe every new account is seeded with (apps/backend/src/db/seed.ts), and
 // one of its ingredients, which becomes a Groceries task.
@@ -27,7 +27,8 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(adminPage.getByLabel("Invite link")).toHaveValue(/\/signup#invite=/);
     await adminPage.getByRole("button", { name: "Copy link" }).click();
     // Either outcome leaves the link ready to copy; which one depends on the browser's clipboard permission.
-    await expect(adminPage.getByRole("status")).toHaveText(/Copied|Couldn't copy automatically/);
+    // The panel's own status, not the app-wide announcer outside <main>.
+    await expect(adminPage.getByRole("main").getByRole("status")).toHaveText(/Copied|Couldn't copy automatically/);
   });
   const inviteUrl = await adminPage.getByLabel("Invite link").inputValue();
 
@@ -68,11 +69,12 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   }
 
   await test.step("reorder Priorities so the second task comes first", async () => {
-    // Through the API until T6 adds a keyboard and touch path; page.request carries the member's session.
-    const api = new Api(page.request);
-    const todos = await api.listTodos();
-    const idOf = (title: string) => todos.find((todo) => todo.title === title)!.id;
-    await api.reorderTodos([idOf(secondTask), idOf(firstTask)]);
+    await page.getByRole("button", { name: "Priorities" }).click();
+    await expect(page.locator("article.todo-card")).toHaveText([new RegExp(firstTask), new RegExp(secondTask)]);
+    // The Move buttons are the reorder path that works on touch as well as with a mouse or keyboard.
+    await page.getByRole("button", { name: `Move "${secondTask}" up` }).click();
+    await expect(page.getByTestId("announcer")).toHaveText(`Moved ${secondTask} to position 1 of 2`);
+    await expect(page.locator("article.todo-card")).toHaveText([new RegExp(secondTask), new RegExp(firstTask)]);
   });
 
   const sundayLunch = page.locator(".week-day-column").nth(6).locator(".week-slot").nth(1);

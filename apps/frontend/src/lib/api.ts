@@ -180,9 +180,9 @@ export async function deleteTodo(id: string): Promise<void> {
   await requestJson(`/todos/${id}`, { method: "DELETE" });
 }
 
-export async function reorderTodos(input: ReorderTodosRequest): Promise<ListTodosResponse> {
+export async function reorderTodos(input: ReorderTodosRequest): Promise<void> {
   const body = reorderTodosRequestSchema.parse(input);
-  return request("/todos/reorder", { method: "POST", body: JSON.stringify(body) }, listTodosResponseSchema);
+  await requestJson("/todos/reorder", { method: "POST", body: JSON.stringify(body) });
 }
 
 export async function listRecipes(): Promise<ListRecipesResponse> {

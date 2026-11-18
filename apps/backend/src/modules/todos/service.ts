@@ -148,11 +148,12 @@ export async function updateTodo(
     status,
     isFlagged,
     source: input.source ?? existing.source ?? "manual",
-    // A newly flagged todo goes to the end of the priorities list.
-    priorityOrder:
-      isFlagged && !existingIsFlagged
-        ? await todosCollection().countDocuments({ userId, isFlagged: true })
-        : existing.priorityOrder,
+    // A newly flagged todo goes to the end of the priorities list. Otherwise
+    // priorityOrder stays out of the write, so it can't undo a reorder saved
+    // since `existing` was read.
+    ...(isFlagged && !existingIsFlagged
+      ? { priorityOrder: await todosCollection().countDocuments({ userId, isFlagged: true }) }
+      : {}),
     completedAt: status === "completed" ? (existing.completedAt ?? new Date()) : null,
     updatedAt: new Date(),
   };
@@ -173,7 +174,7 @@ export async function updateTodo(
  * Ids the user does not own are skipped (each update is filtered by userId),
  * and so are malformed ones, which own nothing.
  */
-export async function reorderTodos(userId: ObjectId, orderedIds: string[]): Promise<Todo[]> {
+export async function reorderTodos(userId: ObjectId, orderedIds: string[]): Promise<void> {
   const updatedAt = new Date();
   const updates = orderedIds.flatMap((id, index) =>
     ObjectId.isValid(id)
@@ -190,8 +191,6 @@ export async function reorderTodos(userId: ObjectId, orderedIds: string[]): Prom
   if (updates.length) {
     await todosCollection().bulkWrite(updates);
   }
-
-  return listTodos(userId);
 }
 
 export async function deleteTodo(userId: ObjectId, id: ObjectId): Promise<boolean> {

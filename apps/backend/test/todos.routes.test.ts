@@ -178,6 +178,11 @@ describe("todos and a concurrently deleted bucket", () => {
 });
 
 describe("reorder", () => {
+  const priorityOrders = async () =>
+    (await app.inject({ method: "GET", url: "/api/todos", cookies }))
+      .json<ListTodosResponse>()
+      .todos.map((todo) => [todo.id, todo.priorityOrder]);
+
   it("skips malformed ids instead of failing the request", async () => {
     const first = await insertTodo({ title: "First", priorityOrder: 0 });
     const second = await insertTodo({ title: "Second", priorityOrder: 1 });
@@ -190,8 +195,9 @@ describe("reorder", () => {
       payload: { orderedIds: ["not-an-id", second, first] },
     });
 
-    expect(response.statusCode).toBe(200);
-    expect(response.json<ListTodosResponse>().todos.map((t) => [t.id, t.priorityOrder])).toEqual([
+    expect(response.statusCode).toBe(204);
+    expect(response.body).toBe("");
+    expect(await priorityOrders()).toEqual([
       [second, 1],
       [first, 2],
     ]);
@@ -206,6 +212,44 @@ describe("reorder", () => {
       payload: { orderedIds: ["not-an-id"] },
     });
 
-    expect(response.statusCode).toBe(200);
+    expect(response.statusCode).toBe(204);
+  });
+
+  it("is not undone by an update that read the todo before the reorder saved", async () => {
+    const first = await insertTodo({ title: "First", isFlagged: true, priorityOrder: 0 });
+    const second = await insertTodo({ title: "Second", isFlagged: true, priorityOrder: 1 });
+
+    // The PATCH reads `first`, then the reorder lands before the PATCH writes.
+    const original = originalCollectionMethod("updateOne");
+    const spy = vi.spyOn(Collection.prototype, "updateOne").mockImplementation(async function (
+      this: Collection,
+      ...args: unknown[]
+    ) {
+      if (this.collectionName === "todos") {
+        spy.mockRestore();
+        await todosCollection().bulkWrite([
+          { updateOne: { filter: { _id: new ObjectId(second) }, update: { $set: { priorityOrder: 0 } } } },
+          { updateOne: { filter: { _id: new ObjectId(first) }, update: { $set: { priorityOrder: 1 } } } },
+        ]);
+      }
+      return original.apply(this, args);
+    } as never);
+    try {
+      const response = await app.inject({
+        method: "PATCH",
+        url: `/api/todos/${first}`,
+        headers: originHeaders,
+        cookies,
+        payload: { status: "completed" },
+      });
+      expect(response.statusCode).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(await priorityOrders()).toEqual([
+      [second, 0],
+      [first, 1],
+    ]);
   });
 });

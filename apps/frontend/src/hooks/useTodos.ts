@@ -1,13 +1,70 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
-import { deriveDueGroup, type Bucket, type CreateTodoRequest, type Todo } from "@todo-app/shared";
+import {
+  deriveDueGroup,
+  type Bucket,
+  type CreateTodoRequest,
+  type Todo,
+  type UpdateTodoRequest,
+} from "@todo-app/shared";
 
 import * as api from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
+import { useAnnouncer } from "./useAnnouncer";
 
 type ErrorReporter = (message: string | null) => void;
 
 const loadAppData = () => Promise.all([api.listBuckets(), api.listTodos()]);
+
+/** What the server does on reorder: each listed todo's priorityOrder becomes its index; the rest keep theirs. */
+function applyPriorityOrder(todos: Todo[], orderedIds: string[]): Todo[] {
+  const indexById = new Map(orderedIds.map((id, index) => [id, index]));
+  return todos.map((todo) => {
+    const priorityOrder = indexById.get(todo.id);
+    return priorityOrder === undefined ? todo : { ...todo, priorityOrder };
+  });
+}
+
+/**
+ * Per todo, the priorityOrder its latest saved reorder gave it and that
+ * save's number (saves are counted 1, 2, … per session).
+ */
+type SavedOrders = Map<string, { priorityOrder: number; save: number }>;
+
+/**
+ * `todo` as the server sent it in reply to a request made when `since` saves
+ * had finished, with the priorityOrder of any reorder saved after that put
+ * back: the reply may have been read before that save landed.
+ */
+function withLaterSaves(todo: Todo, saved: SavedOrders, since: number): Todo {
+  const later = saved.get(todo.id);
+  return later && later.save > since && later.priorityOrder !== todo.priorityOrder
+    ? { ...todo, priorityOrder: later.priorityOrder }
+    : todo;
+}
+
+/** `moved` then `more`, each todo once, at its latest place. */
+function mergeMoved(moved: Todo[], more: Todo[]): Todo[] {
+  const ids = new Set(more.map((todo) => todo.id));
+  return [...moved.filter((todo) => !ids.has(todo.id)), ...more];
+}
+
+/** "Moved A to position 2 of 5. Moved B to position 1 of 5", with positions in `orderedIds`. */
+function describeMoves(moved: Todo[], orderedIds: string[]): string {
+  return moved
+    .map((todo) => `Moved ${todo.title} to position ${orderedIds.indexOf(todo.id) + 1} of ${orderedIds.length}`)
+    .join(". ");
+}
+
+/**
+ * A reorder waiting to be sent, tagged with the session it was made in.
+ * `moved` is every todo moved since the last order was sent, for the
+ * announcement.
+ */
+type QueuedReorder = { orderedIds: string[]; moved: Todo[]; token: object };
+
+/** Saved moves not yet announced, and the order they were saved in. */
+type UnannouncedMoves = { moved: Todo[]; orderedIds: string[] };
 
 /**
  * Owns todos and buckets together — they are coupled (deleting a bucket
@@ -22,7 +79,26 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   // session so checking one off doesn't make it vanish mid-review.
   const [sessionCompletedFlaggedIds, setSessionCompletedFlaggedIds] = useState<string[]>([]);
   const [draggedTodoId, setDraggedTodoId] = useState<string | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
+  // The Priorities order the user has made but the server hasn't saved yet,
+  // shown over `todos` (which only ever holds what the server has). Dropping
+  // it puts the board back to the saved order without touching anything else.
+  const [unsavedOrder, setUnsavedOrder] = useState<string[] | null>(null);
+  // Reorders go to the server one at a time, so two can't land out of order
+  // (or interleave) there. Moves made while one is in flight collapse into
+  // the latest order, sent when it finishes.
+  const queuedReorder = useRef<QueuedReorder | null>(null);
+  // The session whose reorders are being sent, null when none are. Kept per
+  // session, so a request left hanging by a signed-out user can't hold up the
+  // next user's moves.
+  const sendingFor = useRef<object | null>(null);
+  // A save with another queued behind it isn't announced yet: its moves are
+  // announced with the next one's, so a quick run of moves is read once.
+  const unannouncedMoves = useRef<UnannouncedMoves | null>(null);
+  // Saved reorders, so that a todo list or todo the server read before a save
+  // landed (a load or update racing the reorder) can't put an older order back.
+  const saveCount = useRef(0);
+  const savedOrders = useRef<SavedOrders>(new Map());
+  const { announce, clear: clearAnnouncement } = useAnnouncer();
 
   // Signing out drops the previous user's data. Reset while rendering, not in
   // an effect, so it never paints after the switch.
@@ -33,6 +109,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       setTodos([]);
       setBuckets([]);
       setSessionCompletedFlaggedIds([]);
+      setUnsavedOrder(null);
     }
   }
 
@@ -46,12 +123,13 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   // sign-in effect below can call this (react-hooks/set-state-in-effect
   // misreads `await` as synchronous).
   const load = useCallback(
-    (token: object): Promise<void> =>
-      loadAppData().then(
+    (token: object): Promise<void> => {
+      const since = saveCount.current;
+      return loadAppData().then(
         ([bucketResponse, todoResponse]) => {
           if (sessionToken.current === token) {
             setBuckets(bucketResponse.buckets);
-            setTodos(todoResponse.todos);
+            setTodos(todoResponse.todos.map((todo) => withLaterSaves(todo, savedOrders.current, since)));
           }
         },
         (error: unknown) => {
@@ -59,7 +137,8 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
             onError(toErrorMessage(error, "Unable to load app data"));
           }
         },
-      ),
+      );
+    },
     [onError],
   );
 
@@ -77,8 +156,14 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     loadForNewSession(token);
     return () => {
       sessionToken.current = null;
+      queuedReorder.current = null;
+      unannouncedMoves.current = null;
+      savedOrders.current = new Map();
+      // The last announcement may name one of this user's tasks. This clears
+      // only what this hook announced.
+      clearAnnouncement();
     };
-  }, [enabled]);
+  }, [enabled, clearAnnouncement]);
 
   /** Reloads todos and buckets for the current session; a no-op while signed out. */
   const refresh = useCallback(async (): Promise<void> => {
@@ -88,14 +173,18 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     }
   }, [load]);
 
+  const displayedTodos = useMemo(
+    () => (unsavedOrder ? applyPriorityOrder(todos, unsavedOrder) : todos),
+    [todos, unsavedOrder],
+  );
   const bucketMap = useMemo(() => new Map(buckets.map((bucket) => [bucket.id, bucket])), [buckets]);
   const activeBuckets = useMemo(() => buckets.filter((bucket) => bucket.archivedAt === null), [buckets]);
   const sortedTodos = useMemo(
     () =>
-      [...todos].sort(
+      [...displayedTodos].sort(
         (left, right) => left.priorityOrder - right.priorityOrder || left.createdAt.localeCompare(right.createdAt),
       ),
-    [todos],
+    [displayedTodos],
   );
   const flaggedTodos = useMemo(
     () =>
@@ -154,10 +243,17 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     }
   }
 
+  /** Sends a todo update; resolves to the updated todo, its order kept up to date with saves made meanwhile. */
+  async function updateTodo(id: string, patch: UpdateTodoRequest): Promise<Todo> {
+    const since = saveCount.current;
+    const updated = await api.updateTodo(id, patch);
+    return withLaterSaves(updated, savedOrders.current, since);
+  }
+
   async function toggleComplete(todo: Todo): Promise<void> {
     try {
       const nextStatus = todo.status === "completed" ? "active" : "completed";
-      const updated = await api.updateTodo(todo.id, { status: nextStatus });
+      const updated = await updateTodo(todo.id, { status: nextStatus });
       setTodos((current) => current.map((item) => (item.id === todo.id ? updated : item)));
 
       if (!todo.isFlagged) {
@@ -178,7 +274,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
 
   async function toggleFlag(todo: Todo): Promise<void> {
     try {
-      const updated = await api.updateTodo(todo.id, { isFlagged: !todo.isFlagged });
+      const updated = await updateTodo(todo.id, { isFlagged: !todo.isFlagged });
       setTodos((current) => current.map((item) => (item.id === todo.id ? updated : item)));
       if (todo.isFlagged) {
         setSessionCompletedFlaggedIds((current) => current.filter((id) => id !== todo.id));
@@ -209,44 +305,130 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     }
   }
 
-  async function dropOnTodo(targetTodoId: string): Promise<void> {
-    if (!draggedTodoId || draggedTodoId === targetTodoId) {
-      setDraggedTodoId(null);
+  /**
+   * Shows `reordered` (the flagged todos in their new order) at once and
+   * queues it to be saved. `moved` is the todo the user moved, for the
+   * announcement. Returns false, changing nothing, while signed out.
+   */
+  function saveOrder(reordered: Todo[], moved: Todo): boolean {
+    const token = sessionToken.current;
+    if (!token) {
+      return false;
+    }
+    const orderedIds = reordered.map((todo) => todo.id);
+    setUnsavedOrder(orderedIds);
+    queuedReorder.current = { orderedIds, moved: mergeMoved(queuedReorder.current?.moved ?? [], [moved]), token };
+    if (sendingFor.current !== token) {
+      void sendQueuedReorders(token);
+    }
+    return true;
+  }
+
+  /**
+   * Sends this session's queued reorders one at a time until none is left,
+   * and stops once the session ends. A success is announced (with any moves
+   * saved but not yet announced) when nothing is queued behind it.
+   */
+  async function sendQueuedReorders(token: object): Promise<void> {
+    sendingFor.current = token;
+    try {
+      for (let next = queuedReorder.current; next?.token === token; next = queuedReorder.current) {
+        queuedReorder.current = null;
+        const { orderedIds, moved } = next;
+        try {
+          // No response body: it would be a full todo list, which this
+          // ignores anyway because it may predate a change made meanwhile.
+          await api.reorderTodos({ orderedIds });
+        } catch (error) {
+          if (sessionToken.current === token) {
+            failReorder(token, error);
+          }
+          continue;
+        }
+        if (sessionToken.current !== token) {
+          continue;
+        }
+        saveCount.current += 1;
+        for (const [priorityOrder, id] of orderedIds.entries()) {
+          savedOrders.current.set(id, { priorityOrder, save: saveCount.current });
+        }
+        setTodos((current) => applyPriorityOrder(current, orderedIds));
+        onError(null);
+        const saved = { moved: mergeMoved(unannouncedMoves.current?.moved ?? [], moved), orderedIds };
+        if (queuedReorder.current) {
+          unannouncedMoves.current = saved;
+        } else {
+          unannouncedMoves.current = null;
+          setUnsavedOrder(null);
+          announce(describeMoves(saved.moved, saved.orderedIds));
+        }
+      }
+    } finally {
+      if (sendingFor.current === token) {
+        sendingFor.current = null;
+      }
+    }
+  }
+
+  /**
+   * After a failed save: drops the unsaved order and anything queued behind
+   * it, so the board goes back to the last saved order, then reloads, since
+   * the server may have saved it anyway and only the response was lost.
+   * Announces the failure, after any earlier moves that did save.
+   */
+  function failReorder(token: object, error: unknown): void {
+    queuedReorder.current = null;
+    setUnsavedOrder(null);
+    onError(toErrorMessage(error, "Unable to save the new order"));
+    const saved = unannouncedMoves.current;
+    unannouncedMoves.current = null;
+    announce(
+      [saved && describeMoves(saved.moved, saved.orderedIds), "Unable to save the new order"]
+        .filter(Boolean)
+        .join(". "),
+    );
+    void load(token);
+  }
+
+  function dropOnTodo(targetTodoId: string): void {
+    const sourceIndex = flaggedTodos.findIndex((todo) => todo.id === draggedTodoId);
+    const targetIndex = flaggedTodos.findIndex((todo) => todo.id === targetTodoId);
+    setDraggedTodoId(null);
+    if (sourceIndex === -1 || targetIndex === -1 || sourceIndex === targetIndex) {
       return;
     }
 
     const reordered = [...flaggedTodos];
-    const sourceIndex = reordered.findIndex((todo) => todo.id === draggedTodoId);
-    const targetIndex = reordered.findIndex((todo) => todo.id === targetTodoId);
-
-    if (sourceIndex === -1 || targetIndex === -1) {
-      setDraggedTodoId(null);
-      return;
-    }
-
     const [moved] = reordered.splice(sourceIndex, 1);
     reordered.splice(targetIndex, 0, moved);
+    saveOrder(reordered, moved);
+  }
 
-    setIsSyncing(true);
-    try {
-      const response = await api.reorderTodos({ orderedIds: reordered.map((todo) => todo.id) });
-      setTodos(response.todos);
-    } catch (error) {
-      onError(toErrorMessage(error, "Unable to save the new order"));
-    } finally {
-      setDraggedTodoId(null);
-      setIsSyncing(false);
+  /**
+   * Moves a Priorities todo one place up (-1) or down (1) and saves the new
+   * order. Returns false, changing nothing, if it was already at that edge
+   * (or isn't on the board, or the session has ended).
+   */
+  function moveTodo(todoId: string, direction: -1 | 1): boolean {
+    const index = flaggedTodos.findIndex((todo) => todo.id === todoId);
+    const target = index + direction;
+    if (index === -1 || target < 0 || target >= flaggedTodos.length) {
+      return false;
     }
+
+    const reordered = [...flaggedTodos];
+    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+    return saveOrder(reordered, reordered[target]);
   }
 
   return {
-    todos,
+    todos: displayedTodos,
     activeBuckets,
     bucketMap,
     flaggedTodos,
     groupedByBucket,
     dueDateSections,
-    isSyncing,
+    isSyncing: unsavedOrder !== null,
     refresh,
     createTodo,
     createBucket,
@@ -256,5 +438,6 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     deleteBucket,
     startDrag: setDraggedTodoId,
     dropOnTodo,
+    moveTodo,
   };
 }

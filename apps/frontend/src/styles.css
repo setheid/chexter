@@ -582,6 +582,51 @@ html:has(.dialog[open]) {
   letter-spacing: 0.08em;
 }
 
+/* Rank, title and meta, the Move buttons, the grip. Outranks the phone rule that stacks other cards. */
+.single-column .todo-card.priority-card {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+/* The keyboard and touch way to reorder; drag is the mouse shortcut. Always shown: touch has no hover. */
+.move-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.move-button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  border: 2px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* At the top or bottom of the list. Disabled controls are exempt from contrast; these stay readable anyway. */
+.move-button:disabled {
+  background: var(--cream);
+  color: var(--muted);
+  border-color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* HTML drag and drop doesn't work with touch, so the grip would promise something it can't do. */
+@media (pointer: coarse) {
+  .drag-handle {
+    display: none;
+  }
+
+  /* No grip, so no empty fourth track (and its gap) after the Move buttons. */
+  .single-column .todo-card.priority-card {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+}
+
 .color-row {
   display: flex;
   gap: 10px;
@@ -613,6 +658,11 @@ html:has(.dialog[open]) {
   color: var(--muted);
   font-weight: 600;
   font-size: 0.84rem;
+}
+
+/* Hidden from screen readers too; the live region announces the saved move. */
+.saving-note.idle {
+  visibility: hidden;
 }
 
 .sidebar-buckets {

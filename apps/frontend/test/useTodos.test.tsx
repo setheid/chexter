@@ -1,0 +1,457 @@
+import { act, renderHook, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Todo } from "@todo-app/shared";
+
+import { LiveAnnouncer } from "../src/components/LiveAnnouncer";
+import { useAnnouncer } from "../src/hooks/useAnnouncer";
+import { useTodos } from "../src/hooks/useTodos";
+import * as api from "../src/lib/api";
+
+vi.mock("../src/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/api")>();
+  return {
+    ...actual,
+    listBuckets: vi.fn(),
+    listTodos: vi.fn(),
+    reorderTodos: vi.fn(),
+    updateTodo: vi.fn(),
+  };
+});
+
+const mocked = vi.mocked(api);
+
+const STAMP = "2026-11-01T00:00:00.000Z";
+
+function makeTodo(id: string, priorityOrder: number, overrides: Partial<Todo> = {}): Todo {
+  return {
+    id,
+    title: `Task ${id}`,
+    notes: null,
+    bucketId: null,
+    status: "active",
+    isFlagged: true,
+    source: "manual",
+    dueDate: null,
+    priorityOrder,
+    completedAt: null,
+    createdAt: STAMP,
+    updatedAt: STAMP,
+    ...overrides,
+  };
+}
+
+/** The server's todos after a reorder: the listed ids take their index as priorityOrder. */
+function serverReorder(todos: Todo[], orderedIds: string[]): Todo[] {
+  return todos.map((todo) =>
+    orderedIds.includes(todo.id) ? { ...todo, priorityOrder: orderedIds.indexOf(todo.id) } : todo,
+  );
+}
+
+const wrapper = ({ children }: { children: ReactNode }) => <LiveAnnouncer>{children}</LiveAnnouncer>;
+
+const initialTodos = [
+  makeTodo("a", 0),
+  makeTodo("b", 1),
+  // Not on the Priorities board: it isn't flagged.
+  makeTodo("x", 2, { isFlagged: false }),
+  makeTodo("c", 3),
+];
+
+async function renderTodos() {
+  const onError = vi.fn();
+  const view = renderHook(({ enabled }) => useTodos(enabled, onError), { wrapper, initialProps: { enabled: true } });
+  await waitFor(() => expect(view.result.current.flaggedTodos).toHaveLength(3));
+  return { ...view, onError };
+}
+
+/** A promise the test settles by hand, to hold a request in flight. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Settles a held request inside act, letting the hook's follow-up work run. */
+async function settle(settleRequest: () => void) {
+  await act(async () => {
+    settleRequest();
+    await Promise.resolve();
+  });
+}
+
+/** Makes each reorder call wait for the test; returns the calls' handles in order. */
+function holdReorders() {
+  const calls: Array<ReturnType<typeof deferred<void>>> = [];
+  mocked.reorderTodos.mockImplementation(() => {
+    const call = deferred<void>();
+    calls.push(call);
+    return call.promise;
+  });
+  return calls;
+}
+
+const flaggedIds = (todos: Todo[]) => todos.map((todo) => todo.id);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocked.listBuckets.mockResolvedValue({ buckets: [] });
+  mocked.listTodos.mockResolvedValue({ todos: initialTodos });
+  mocked.reorderTodos.mockResolvedValue();
+});
+
+describe("useTodos moveTodo", () => {
+  it("does nothing at the edges, and for a todo that isn't on the board", async () => {
+    const { result } = await renderTodos();
+
+    let moves: boolean[] = [];
+    act(() => {
+      moves = [result.current.moveTodo("a", -1), result.current.moveTodo("c", 1), result.current.moveTodo("x", 1)];
+    });
+
+    expect(moves).toEqual([false, false, false]);
+    expect(mocked.reorderTodos).not.toHaveBeenCalled();
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "b", "c"]);
+  });
+
+  it("sends the board's new order, shows it at once, and reports that it moved", async () => {
+    const { result } = await renderTodos();
+
+    let moved = false;
+    act(() => {
+      moved = result.current.moveTodo("c", -1);
+    });
+
+    expect(moved).toBe(true);
+    // Only the flagged todos, in their new order.
+    expect(mocked.reorderTodos).toHaveBeenCalledWith({ orderedIds: ["a", "c", "b"] });
+    // Before the response: the list already shows the move.
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "c", "b"]);
+    expect(result.current.isSyncing).toBe(true);
+
+    await waitFor(() => expect(result.current.isSyncing).toBe(false));
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "c", "b"]);
+  });
+
+  it("builds a second move on the first before the first is saved", async () => {
+    const { result } = await renderTodos();
+
+    act(() => {
+      result.current.moveTodo("c", -1);
+    });
+    act(() => {
+      result.current.moveTodo("c", -1);
+    });
+
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["c", "a", "b"]);
+    await waitFor(() => expect(result.current.isSyncing).toBe(false));
+    expect(mocked.reorderTodos).toHaveBeenLastCalledWith({ orderedIds: ["c", "a", "b"] });
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["c", "a", "b"]);
+  });
+
+  it("sends one reorder at a time, collapsing moves made meanwhile into the latest order", async () => {
+    const calls = holdReorders();
+    const { result } = await renderTodos();
+
+    act(() => {
+      result.current.moveTodo("c", -1);
+    });
+    act(() => {
+      result.current.moveTodo("c", -1);
+    });
+    act(() => {
+      result.current.moveTodo("a", 1);
+    });
+
+    // The first is in flight; the others wait so the server can't save them out of order.
+    expect(mocked.reorderTodos).toHaveBeenCalledTimes(1);
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["c", "b", "a"]);
+
+    await settle(() => calls[0].resolve());
+    expect(mocked.reorderTodos).toHaveBeenCalledTimes(2);
+    expect(mocked.reorderTodos).toHaveBeenLastCalledWith({ orderedIds: ["c", "b", "a"] });
+    expect(result.current.isSyncing).toBe(true);
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+
+    await settle(() => calls[1].resolve());
+    expect(result.current.isSyncing).toBe(false);
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["c", "b", "a"]);
+    // Every todo moved in the run, at its final place.
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^Moved Task c to position 1 of 3. Moved Task a to position 3 of 3$/,
+      ),
+    );
+  });
+
+  it("announces where the todo landed once the order is saved", async () => {
+    const { result } = await renderTodos();
+
+    act(() => {
+      result.current.moveTodo("a", 1);
+    });
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved Task a to position 2 of 3"));
+  });
+
+  it("puts the order back, and reports and announces the error, when the save fails", async () => {
+    mocked.reorderTodos.mockRejectedValue(new api.ApiError(500, "Server is down"));
+    const { result, onError } = await renderTodos();
+
+    act(() => {
+      result.current.moveTodo("b", 1);
+    });
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "c", "b"]);
+
+    await waitFor(() => expect(result.current.isSyncing).toBe(false));
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "b", "c"]);
+    expect(onError).toHaveBeenLastCalledWith("Server is down");
+    // Never announced as a move.
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Unable to save the new order$/));
+  });
+
+  it("reloads after a failed save, since the server may have saved it before the response was lost", async () => {
+    mocked.reorderTodos.mockRejectedValue(new api.ApiError(502, "Bad gateway"));
+    const { result } = await renderTodos();
+    mocked.listTodos.mockResolvedValue({ todos: serverReorder(initialTodos, ["a", "c", "b"]) });
+
+    act(() => {
+      result.current.moveTodo("b", 1);
+    });
+
+    await waitFor(() => expect(mocked.listTodos).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "c", "b"]));
+  });
+
+  it("announces the moves that saved before a later one failed, then the failure", async () => {
+    const calls = holdReorders();
+    const { result } = await renderTodos();
+    mocked.listTodos.mockResolvedValue({ todos: serverReorder(initialTodos, ["b", "a", "c"]) });
+
+    act(() => {
+      result.current.moveTodo("a", 1);
+    });
+    act(() => {
+      result.current.moveTodo("c", -1);
+    });
+    await settle(() => calls[0].resolve());
+    await settle(() => calls[1].reject(new api.ApiError(500, "Server is down")));
+
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["b", "a", "c"]);
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^Moved Task a to position 2 of 3. Unable to save the new order$/,
+      ),
+    );
+  });
+
+  it("clears the error once a later save succeeds", async () => {
+    mocked.reorderTodos.mockRejectedValueOnce(new api.ApiError(500, "Server is down"));
+    const { result, onError } = await renderTodos();
+
+    act(() => {
+      result.current.moveTodo("b", 1);
+    });
+    await waitFor(() => expect(onError).toHaveBeenLastCalledWith("Server is down"));
+    // Wait for the reload after the failure.
+    await waitFor(() => expect(mocked.listTodos).toHaveBeenCalledTimes(2));
+
+    act(() => {
+      result.current.moveTodo("b", 1);
+    });
+    await waitFor(() => expect(result.current.isSyncing).toBe(false));
+    expect(onError).toHaveBeenLastCalledWith(null);
+  });
+
+  it("goes back to the last saved order, not to an unsaved one, and drops moves queued behind a failure", async () => {
+    const calls = holdReorders();
+    const { result, onError } = await renderTodos();
+
+    act(() => {
+      result.current.moveTodo("c", -1);
+    });
+    act(() => {
+      result.current.moveTodo("c", -1);
+    });
+
+    await settle(() => calls[0].reject(new api.ApiError(500, "Server is down")));
+
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "b", "c"]);
+    expect(result.current.isSyncing).toBe(false);
+    expect(mocked.reorderTodos).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenLastCalledWith("Server is down");
+  });
+
+  it("keeps changes made while a failed reorder was pending", async () => {
+    const calls = holdReorders();
+    mocked.updateTodo.mockImplementation((id, patch) =>
+      Promise.resolve({ ...initialTodos.find((todo) => todo.id === id)!, ...patch }),
+    );
+    const { result } = await renderTodos();
+
+    act(() => {
+      result.current.moveTodo("c", -1);
+    });
+    await act(() => result.current.toggleComplete(initialTodos[0]));
+    // What the reload after the failure finds on the server.
+    mocked.listTodos.mockResolvedValue({
+      todos: initialTodos.map((todo) => (todo.id === "a" ? { ...todo, status: "completed" } : todo)),
+    });
+    await settle(() => calls[0].reject(new api.ApiError(500, "Server is down")));
+
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "b", "c"]);
+    expect(result.current.todos.find((todo) => todo.id === "a")?.status).toBe("completed");
+    await waitFor(() => expect(mocked.listTodos).toHaveBeenCalledTimes(2));
+    expect(result.current.todos.find((todo) => todo.id === "a")?.status).toBe("completed");
+  });
+
+  it("ignores a reorder that finishes after sign-out, and clears the announcement", async () => {
+    const calls = holdReorders();
+    const { result, rerender } = await renderTodos();
+
+    act(() => {
+      result.current.moveTodo("a", 1);
+    });
+    await settle(() => calls[0].resolve());
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved Task a"));
+    act(() => {
+      result.current.moveTodo("a", 1);
+    });
+
+    rerender({ enabled: false });
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+
+    await settle(() => calls[1].resolve());
+
+    expect(result.current.todos).toEqual([]);
+    expect(result.current.isSyncing).toBe(false);
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+});
+
+describe("useTodos and responses racing a reorder", () => {
+  it("keeps the saved order when a load read before the save lands after it", async () => {
+    const { result } = await renderTodos();
+    const reload = deferred<{ todos: Todo[] }>();
+    mocked.listTodos.mockReturnValueOnce(reload.promise);
+
+    let refreshed!: Promise<void>;
+    act(() => {
+      refreshed = result.current.refresh();
+    });
+    act(() => {
+      result.current.moveTodo("c", -1);
+    });
+    await waitFor(() => expect(result.current.isSyncing).toBe(false));
+
+    // Read before the save: the old order, and a rename made meanwhile.
+    const stale = initialTodos.map((todo) => (todo.id === "b" ? { ...todo, title: "Renamed" } : todo));
+    await act(async () => {
+      reload.resolve({ todos: stale });
+      await refreshed;
+    });
+
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["a", "c", "b"]);
+    expect(result.current.todos.find((todo) => todo.id === "b")?.title).toBe("Renamed");
+  });
+
+  it("keeps the saved order when an update read before the save lands after it", async () => {
+    const { result } = await renderTodos();
+    const update = deferred<Todo>();
+    mocked.updateTodo.mockReturnValueOnce(update.promise);
+
+    let toggled!: Promise<void>;
+    act(() => {
+      toggled = result.current.toggleComplete(initialTodos[0]);
+    });
+    act(() => {
+      result.current.moveTodo("a", 1);
+    });
+    await waitFor(() => expect(result.current.isSyncing).toBe(false));
+
+    await act(async () => {
+      update.resolve({ ...initialTodos[0], status: "completed" });
+      await toggled;
+    });
+
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["b", "a", "c"]);
+    expect(result.current.todos.find((todo) => todo.id === "a")?.status).toBe("completed");
+  });
+});
+
+describe("useTodos across sessions", () => {
+  it("sends a new session's moves without waiting for a reorder left over from the last one", async () => {
+    const calls = holdReorders();
+    const { result, rerender } = await renderTodos();
+
+    act(() => {
+      result.current.moveTodo("a", 1);
+    });
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    await waitFor(() => expect(result.current.flaggedTodos).toHaveLength(3));
+
+    act(() => {
+      result.current.moveTodo("a", 1);
+    });
+    expect(mocked.reorderTodos).toHaveBeenCalledTimes(2);
+
+    await settle(() => calls[1].resolve());
+    expect(result.current.isSyncing).toBe(false);
+    // The old request finishing late changes nothing.
+    await settle(() => calls[0].resolve());
+    expect(flaggedIds(result.current.flaggedTodos)).toEqual(["b", "a", "c"]);
+    expect(mocked.reorderTodos).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports no move once the session has ended", async () => {
+    const { result, rerender } = await renderTodos();
+    // A handler from the last render, still holding the signed-in board.
+    const { moveTodo } = result.current;
+    rerender({ enabled: false });
+
+    let moved = true;
+    act(() => {
+      moved = moveTodo("a", 1);
+    });
+
+    expect(moved).toBe(false);
+    expect(mocked.reorderTodos).not.toHaveBeenCalled();
+  });
+
+  it("clears only its own announcement on sign-out, not one sent elsewhere as it happens", async () => {
+    const onError = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ enabled }) => ({ store: useTodos(enabled, onError), announcer: useAnnouncer() }),
+      { wrapper, initialProps: { enabled: true } },
+    );
+    await waitFor(() => expect(result.current.store.flaggedTodos).toHaveLength(3));
+    act(() => {
+      result.current.store.moveTodo("a", 1);
+    });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved Task a"));
+
+    // A sign-out handler announces, then the session ends and useTodos clears.
+    act(() => result.current.announcer.announce("Signed out"));
+    rerender({ enabled: false });
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Signed out$/));
+  });
+});
+
+describe("useTodos dropOnTodo", () => {
+  it("saves the dragged todo at the drop target's place, through the same path", async () => {
+    const { result } = await renderTodos();
+
+    act(() => result.current.startDrag("a"));
+    act(() => result.current.dropOnTodo("c"));
+
+    expect(mocked.reorderTodos).toHaveBeenCalledWith({ orderedIds: ["b", "c", "a"] });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved Task a to position 3 of 3"));
+  });
+});

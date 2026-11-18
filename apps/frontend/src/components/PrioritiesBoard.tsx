@@ -1,14 +1,22 @@
+import { useEffect, useRef } from "react";
+
 import type { Bucket, Todo } from "@todo-app/shared";
 
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
+
+type Direction = -1 | 1;
 
 type PrioritiesBoardProps = {
   flaggedTodos: Todo[];
   bucketMap: Map<string, Bucket>;
   onToggleComplete: (todo: Todo) => Promise<void>;
   onDragStart: (todoId: string) => void;
-  onDrop: (todoId: string) => Promise<void>;
+  onDrop: (todoId: string) => void;
+  /** Moves a todo one place; returns false if it didn't move. */
+  onMove: (todoId: string, direction: Direction) => boolean;
+  /** A new order is showing but not saved yet. */
+  isSaving: boolean;
 };
 
 export function PrioritiesBoard({
@@ -17,7 +25,45 @@ export function PrioritiesBoard({
   onToggleComplete,
   onDragStart,
   onDrop,
+  onMove,
+  isSaving,
 }: PrioritiesBoardProps) {
+  // The Move button last pressed, kept until its order is saved or put back.
+  // A move re-renders the list in its new order, and so does a failed save
+  // putting the card back; React moves the cards' DOM nodes, which can drop
+  // focus to <body>. The effect below puts it back on this button, so pressing
+  // Enter again keeps moving the same task.
+  const pressed = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const button = pressed.current;
+    if (!button) {
+      return;
+    }
+    if (!isSaving) {
+      pressed.current = null;
+    }
+    const focused = document.activeElement;
+    // Only when focus was lost or is on this card's Move buttons (the pressed
+    // one or, after reaching an edge, its partner): never take it from elsewhere.
+    const onCard = focused?.parentElement === button.parentElement;
+    if (!button.isConnected || (focused && focused !== document.body && !onCard)) {
+      return;
+    }
+    // At the top or bottom the pressed button is now disabled and can't hold
+    // focus; its partner on the same card can.
+    (button.disabled
+      ? button.parentElement?.querySelector<HTMLButtonElement>(".move-button:enabled")
+      : button
+    )?.focus();
+  }, [flaggedTodos, isSaving]);
+
+  function move(button: HTMLButtonElement, todoId: string, direction: Direction) {
+    if (onMove(todoId, direction)) {
+      pressed.current = button;
+    }
+  }
+
   if (!flaggedTodos.length) {
     return (
       <section className="board single-column">
@@ -28,18 +74,33 @@ export function PrioritiesBoard({
 
   return (
     <section className="board single-column">
-      <p className="priority-hint">Drag the grip to set this week&apos;s order</p>
+      <p className="priority-hint">
+        Set this week&apos;s order with the arrows, or drag a card
+        {/* Always laid out, only hidden, so showing it never shifts the cards under the pointer. */}
+        <span className={isSaving ? "saving-note" : "saving-note idle"}> · Saving…</span>
+      </p>
       {flaggedTodos.map((todo, index) => {
         const bucket = todo.bucketId ? bucketMap.get(todo.bucketId) : null;
+        const moveButton = (direction: Direction, label: string, glyph: string, disabled: boolean) => (
+          <button
+            type="button"
+            className="move-button"
+            aria-label={`Move "${todo.title}" ${label}`}
+            disabled={disabled}
+            onClick={(event) => move(event.currentTarget, todo.id, direction)}
+          >
+            <span aria-hidden="true">{glyph}</span>
+          </button>
+        );
         return (
           <article
             key={todo.id}
             aria-label={`${index + 1} of ${flaggedTodos.length}: ${todo.title}`}
-            className={todo.status === "completed" ? "todo-card completed" : "todo-card"}
+            className={todo.status === "completed" ? "todo-card priority-card completed" : "todo-card priority-card"}
             draggable
             onDragStart={() => onDragStart(todo.id)}
             onDragOver={(event) => event.preventDefault()}
-            onDrop={() => void onDrop(todo.id)}
+            onDrop={() => onDrop(todo.id)}
           >
             <span className="todo-rank" aria-hidden="true">
               {index + 1}
@@ -61,6 +122,10 @@ export function PrioritiesBoard({
                 ) : null}
                 <span>{formatDueLabel(todo.dueDate)}</span>
               </div>
+            </div>
+            <div className="move-buttons" role="group" aria-label="Reorder">
+              {moveButton(-1, "up", "↑", index === 0)}
+              {moveButton(1, "down", "↓", index === flaggedTodos.length - 1)}
             </div>
             <div className="drag-handle" aria-hidden="true">
               ⋮⋮
