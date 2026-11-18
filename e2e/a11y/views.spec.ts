@@ -129,7 +129,7 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
   await checkState(page, "invites");
 
   await page.getByRole("button", { name: "+ New bucket" }).click();
-  await expect(page.getByPlaceholder("Bucket name")).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Bucket name" })).toBeFocused();
   await checkState(page, "sidebar bucket form");
   await page.getByRole("button", { name: "Cancel" }).click();
 
@@ -137,6 +137,10 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
   await page.getByRole("button", { name: "+ New to-do" }).click();
   await expect(page.getByRole("heading", { name: "Create a task" })).toBeVisible();
   await checkState(page, "composer");
+
+  await page.getByRole("button", { name: "Add task" }).click();
+  await expect(page.getByText("Enter a task")).toBeVisible();
+  await checkState(page, "composer with an error");
 
   await page.getByRole("button", { name: "+ Create a new bucket" }).click();
   await expect(page.getByPlaceholder("Errands")).toBeVisible();
@@ -190,7 +194,7 @@ test("member: empty priorities and meal planning", async ({ freshMember: { page 
   // Left-out meals and ignored items are styled as dimmed; dimmed text must still read.
   await page.locator(".plan-select-row").first().click();
   await expect(page.locator(".plan-select-row.excluded")).toHaveCount(1);
-  await page.locator(".pending-row [role=checkbox]").first().click();
+  await page.locator(".pending-row").getByRole("checkbox").first().click();
   await expect(page.locator(".pending-row.ignored")).toHaveCount(1);
   await checkState(page, "shopping list with exclusions");
 

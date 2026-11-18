@@ -6,6 +6,7 @@ import type { MeResponse, User } from "@todo-app/shared";
 
 import App from "../src/App";
 import * as api from "../src/lib/api";
+import { expectEveryFieldNamed } from "./fields";
 
 vi.mock("../src/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/lib/api")>();
@@ -56,8 +57,8 @@ describe("login", () => {
     mocked.login.mockResolvedValue(signedInAs("member"));
     render(<App />);
 
-    await user.type(await screen.findByLabelText("Email"), "ada@example.com");
-    await user.type(screen.getByLabelText("Password"), "correct horse battery");
+    await user.type(await screen.findByLabelText(/^Email/), "ada@example.com");
+    await user.type(screen.getByLabelText(/^Password/), "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(mocked.login).toHaveBeenCalledWith({ email: "ada@example.com", password: "correct horse battery" });
@@ -71,13 +72,13 @@ describe("login", () => {
     mocked.login.mockRejectedValue(new api.ApiError(401, "Invalid email or password"));
     render(<App />);
 
-    await user.type(await screen.findByLabelText("Email"), "ada@example.com");
-    await user.type(screen.getByLabelText("Password"), "wrong password!");
+    await user.type(await screen.findByLabelText(/^Email/), "ada@example.com");
+    await user.type(screen.getByLabelText(/^Password/), "wrong password!");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     const error = await screen.findByText("Invalid email or password");
     expect(error).toHaveFocus();
-    expect(screen.getByLabelText("Password")).toHaveValue("");
+    expect(screen.getByLabelText(/^Password/)).toHaveValue("");
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 
@@ -88,12 +89,36 @@ describe("login", () => {
 
     await user.click(await screen.findByRole("button", { name: "Sign in" }));
 
-    const email = screen.getByLabelText("Email");
+    const email = screen.getByLabelText(/^Email/);
     expect(email).toHaveFocus();
     expect(email).toHaveAttribute("aria-invalid", "true");
     expect(email).toHaveAccessibleDescription("Enter your email address");
-    expect(screen.getByLabelText("Password")).toHaveAccessibleDescription("Enter your password");
+    expect(screen.getByLabelText(/^Password/)).toHaveAccessibleDescription("Enter your password");
     expect(mocked.login).not.toHaveBeenCalled();
+  });
+
+  it("names both fields, marks them required, and marks the form busy while signing in", async () => {
+    const user = userEvent.setup();
+    mocked.getSession.mockResolvedValue(signedOut);
+    let finish: (session: MeResponse) => void = () => {};
+    mocked.login.mockImplementation(() => new Promise<MeResponse>((resolve) => (finish = resolve)));
+    render(<App />);
+
+    const email = await screen.findByRole("textbox", { name: "Email" });
+    expect(email).toBeRequired();
+    expect(screen.getByLabelText(/^Password/)).toBeRequired();
+    expectEveryFieldNamed();
+
+    await user.type(email, "ada@example.com");
+    await user.type(screen.getByLabelText(/^Password/), "correct horse battery{Enter}");
+    expect(screen.getByRole("form", { name: "Sign in" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Signing in…" })).toBeDisabled();
+
+    await act(async () => {
+      finish(signedInAs("member"));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("Signed in as Ada")).toBeInTheDocument();
   });
 
   it("returns to the sign-in form after logging out", async () => {
@@ -138,8 +163,8 @@ describe("invites screen visibility", () => {
 
     await user.click(await screen.findByRole("button", { name: /Invites/ }));
     await user.click(screen.getByRole("button", { name: "Log out" }));
-    await user.type(await screen.findByLabelText("Email"), "bob@example.com");
-    await user.type(screen.getByLabelText("Password"), "a long password");
+    await user.type(await screen.findByLabelText(/^Email/), "bob@example.com");
+    await user.type(screen.getByLabelText(/^Password/), "a long password");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByRole("heading", { name: "Priorities" })).toBeInTheDocument();
@@ -215,7 +240,7 @@ describe("/signup path", () => {
     });
 
     expect(await screen.findByRole("heading", { name: "You need an invite to sign up" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Password/)).not.toBeInTheDocument();
     expect(window.location.hash).toBe("");
   });
 

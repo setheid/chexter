@@ -154,7 +154,7 @@ test("meal planning dialogs", async ({ freshMember: { page } }) => {
     page,
     page.getByRole("button", { name: "+ New recipe" }),
     "New recipe",
-    page.getByRole("heading", { name: "New recipe" }),
+    page.getByRole("textbox", { name: "Recipe name" }),
   );
 
   await page.getByRole("button", { name: "Weekly Plan" }).click();

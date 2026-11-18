@@ -276,6 +276,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
               className="stack-form"
               noValidate
               aria-label="Create your account"
+              aria-busy={isSubmitting || undefined}
             >
               {errors.form ? (
                 <p ref={formErrorRef} id="signup-form-error" className="form-error" tabIndex={-1}>
@@ -285,6 +286,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
               <FormField
                 ref={emailRef}
                 id="signup-email"
+                required
                 label="Email"
                 type="email"
                 autoComplete="email"
@@ -295,6 +297,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
               <FormField
                 ref={displayNameRef}
                 id="signup-display-name"
+                required
                 label="Display name"
                 autoComplete="nickname"
                 hint={`What the app calls you. Up to ${DISPLAY_NAME_MAX_LENGTH} characters.`}
@@ -305,6 +308,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
               <FormField
                 ref={passwordRef}
                 id="signup-password"
+                required
                 label="Password"
                 type="password"
                 autoComplete="new-password"

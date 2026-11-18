@@ -1,7 +1,7 @@
 # Phase 2 Task Breakdown — Accessibility (WCAG 2.2 AA) + e2e harness
 
 **Status:** in progress. Written 2026-11-16 and reorganized the same day into nine tasks in five batches, one PR per
-task. Batch 1 (T1, T2) merged 2026-11-16; T3, T4 and T5 merged 2026-11-17; T6 in review 2026-11-17.
+task. Batch 1 (T1, T2) merged 2026-11-16; T3, T4 and T5 merged 2026-11-17; T6 merged 2026-11-18; T7 in review 2026-11-18.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 2). Phase 1 is deployed and in use. Written so it can be picked up
 with no prior conversation context.
 
@@ -153,7 +153,7 @@ stopgaps T2 left for later tasks:
   drag stays as a mouse shortcut, but the comment there names the Move up/down buttons as the accessible path, so
   they must exist.
 - **T7:** the recipe editor's "Serves" was a `<label>` around two buttons; it is now a `role="group"` labelled by
-  its text. The `<output>` for the value is still T7's.
+  its text. **Done in T7**: the value is an `<output>`.
 
 **From the axe run (T3, 2026-11-17).** `e2e/a11y/views.spec.ts` scans 24 states on both projects. Axe found
 less than the survey above, because it accepts any text as a name (a "×" button passes `button-name`) and a
@@ -181,7 +181,7 @@ not by axe. What axe found:
   reorder spec's "Tab and Enter only" must use it, or `mobile-webkit` never reaches the Move buttons.
 - **T7:** on phones the recipe editor's ingredient row (four inputs, Bulk, remove) is wider than the dialog and
   scrolls sideways inside it. Before T5 it spilled past the card's edge. T7 rebuilds those rows with labels, so it
-  should also let them wrap.
+  should also let them wrap. **Done in T7**: under 720px the name takes its own line and the rest wrap below it.
 - Deleting a recipe from its viewer returns focus to its card, which the delete removed, so focus drops to `<body>`.
   Not owned by any task. Leave it unless a later check flags it.
 
@@ -224,6 +224,36 @@ not by axe. What axe found:
   When the banner becomes `role="alert"`, drop "Unable to save the new order" from that announcement (keep the
   saved moves) so it isn't read twice. A "Signed out" announcement is safe from `useTodos`' sign-out `clear()` as
   long as it isn't sent from `useTodos`.
+
+**From the forms work (T7, 2026-11-18).**
+
+- Every form control has a `<label>`. `FormField` gained `hideLabel` (an `.sr-only` label, for the recipe editor's
+  ingredient columns and steps) and `fieldClassName` (`field-stack` for the app's small uppercase labels), plus two
+  siblings, `TextAreaField` and `SelectField`. The bucket color swatches are one `BucketColorField`, a
+  `<fieldset><legend>Color</legend>` shared by the sidebar and the composer's builder; the pressed swatch shows a ✓.
+- A required field carries `required` and a visible "(required)" in its label, `aria-hidden` so the name stays the
+  label alone and a screen reader says "required" once, from the attribute. Testing Library's `getByLabelText`
+  reads the label's whole text, hidden part included, so unit tests find these fields by role and name, or by a
+  `/^Password/` prefix (a password input has no role). Playwright's `getByLabel` matches a substring and is unaffected.
+- Submit buttons are no longer disabled while a required field is empty. Submitting shows the error on the field
+  ("Enter a task", "Enter a bucket name", "Enter a recipe name") and `useFormErrors` moves focus to it. They are
+  disabled only while the request is in flight, when they show "Adding task…", "Creating bucket…", "Saving…",
+  "Signing in…" or "Creating account…" and the form has `aria-busy="true"`. The composer's bucket builder can't be
+  a `<form>` (it sits inside the composer's), so `aria-busy` is on its container.
+- The recipe editor is a `<form>` now, so Enter in one of its text fields saves the recipe, as it does in every
+  other form. Its first focus is the Recipe name field, not the heading. Adding an ingredient or step moves focus
+  into the new row; removing one moves it to that list's add button, since the pressed button is gone.
+- In the composer, Enter in the bucket builder's name field creates the bucket instead of submitting the task.
+  The builder then closes, and focus goes to the Bucket select, which now shows the new bucket.
+- The shopping list's two toggles are real `<input type="checkbox">`s inside a `<label>` (`appearance: none`, the
+  check drawn with an SVG background). A meal's name is its whole row ("Chicken bake Mon · Dinner 6 serv"), and a
+  pending line's name is the ingredient ("Chicken thighs").
+- **T8:** each meal-chip stepper's value is an `<output>`, so the Weekly Plan has a polite `role="status"` region per
+  planned meal, inside `main`. A spec that looks for the announcer by role on that view must use
+  `getByTestId("announcer")`; a `main`-scoped `getByRole("status")` would match the steppers too.
+- Not owned by any task: `useMealPlanning`'s `createRecipe` and `updateRecipe` catch their own errors and resolve,
+  so the editor closes on a failed save and the draft is lost (the banner says why). Returning a boolean, as
+  `createTodo` does, would let the editor stay open. Leave it unless a later check flags it.
 
 ## How the work is batched
 

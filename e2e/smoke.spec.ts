@@ -47,7 +47,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
 
   await test.step("create a bucket from the sidebar", async () => {
     await page.getByRole("button", { name: "+ New bucket" }).click();
-    await page.getByPlaceholder("Bucket name").fill(bucketName);
+    await page.getByRole("textbox", { name: "Bucket name" }).fill(bucketName);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("heading", { level: 2, name: bucketName })).toBeVisible();
   });

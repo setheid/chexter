@@ -1,10 +1,11 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { MealPlanEntry, Recipe } from "@todo-app/shared";
 
 import { MealPlanBoard } from "../src/components/MealPlanBoard";
+import { expectEveryFieldNamed } from "./fields";
 
 function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
   return {
@@ -120,6 +121,20 @@ describe("MealPlanBoard planned meal chip", () => {
 
     await user.click(screen.getByRole("button", { name: "Fewer servings of Soup on Monday Dinner" }));
     expect(onUpdateEntry).toHaveBeenCalledWith("e1", { servingsPlanned: 3 });
+  });
+
+  it("groups each chip's stepper under its meal, with the count in an output that reads out changes", () => {
+    renderBoard({ entries: [makeEntry()] });
+
+    const stepper = screen.getByRole("group", { name: "Servings of Soup on Monday Dinner" });
+    const output = within(stepper).getByRole("status");
+    expect(output.tagName).toBe("OUTPUT");
+    expect(output).toHaveTextContent("4");
+  });
+
+  it("names the week picker", () => {
+    renderBoard();
+    expectEveryFieldNamed();
   });
 
   it("removes the meal when the remove control is clicked", async () => {

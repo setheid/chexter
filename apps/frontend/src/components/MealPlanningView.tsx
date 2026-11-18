@@ -21,8 +21,9 @@ type MealPlanningViewProps = {
   recipes: Recipe[];
   buckets: Bucket[];
   onWeekOfChange: (value: string) => void;
-  onCreateRecipe: (input: CreateRecipeRequest) => Promise<void>;
-  onUpdateRecipe: (recipeId: string, input: UpdateRecipeRequest) => Promise<void>;
+  /** Resolves to null when the save fails (the error is already reported). */
+  onCreateRecipe: (input: CreateRecipeRequest) => Promise<Recipe | null>;
+  onUpdateRecipe: (recipeId: string, input: UpdateRecipeRequest) => Promise<Recipe | null>;
   onDeleteRecipe: (recipeId: string) => Promise<void>;
   onAddEntry: (input: {
     recipeId: string;

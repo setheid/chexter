@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Bucket, MealPlanEntry, Recipe } from "@todo-app/shared";
 
 import { ShoppingListPanel } from "../src/components/ShoppingListPanel";
+import { expectEveryFieldNamed } from "./fields";
 
 function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
   return {
@@ -91,7 +92,7 @@ describe("ShoppingListPanel pending preview", () => {
     const user = userEvent.setup();
     const { onToggleInclude } = renderPanel();
 
-    await user.click(screen.getByText("Chicken bake").closest(".plan-select-row") as HTMLElement);
+    await user.click(screen.getByRole("checkbox", { name: /Chicken bake/ }));
 
     expect(onToggleInclude).toHaveBeenCalledWith("e1", false);
   });
@@ -119,7 +120,7 @@ describe("ShoppingListPanel pending preview", () => {
     const user = userEvent.setup();
     const { onGenerate } = renderPanel();
 
-    await user.click(screen.getByRole("checkbox", { name: "Include Chicken thighs" }));
+    await user.click(screen.getByRole("checkbox", { name: "Chicken thighs" }));
     await user.click(screen.getByRole("button", { name: "Generate shopping list →" }));
 
     expect(onGenerate).toHaveBeenCalledWith({
@@ -139,6 +140,36 @@ describe("ShoppingListPanel pending preview", () => {
       excludedIngredientNames: [],
       ingredientQuantityOverrides: { "chicken thighs": "5 lbs" },
     });
+  });
+});
+
+describe("ShoppingListPanel controls", () => {
+  it("uses real, labeled checkboxes for both the meals and the pending lines", () => {
+    renderPanel({ entries: [makeEntry(), makeEntry({ id: "e2", dayOfWeek: "tuesday", include: false })] });
+
+    const meal = screen.getByRole("checkbox", { name: "Chicken bake Mon · Dinner 6 serv" });
+    expect(meal).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Chicken bake Tue · Dinner 6 serv" })).not.toBeChecked();
+    const line = screen.getByRole("checkbox", { name: "Chicken thighs" });
+    expect(line).toBeChecked();
+    for (const checkbox of [meal, line]) {
+      expect(checkbox).toHaveAttribute("type", "checkbox");
+    }
+    expectEveryFieldNamed();
+  });
+
+  it("unchecking a pending line strikes it through and checking it again restores it", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const line = screen.getByRole("checkbox", { name: "Chicken thighs" });
+
+    await user.click(line);
+    expect(line).not.toBeChecked();
+    expect(line.closest(".pending-row")).toHaveClass("ignored");
+
+    await user.click(line);
+    expect(line).toBeChecked();
+    expect(line.closest(".pending-row")).not.toHaveClass("ignored");
   });
 });
 

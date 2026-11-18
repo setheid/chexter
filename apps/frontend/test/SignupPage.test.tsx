@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +8,7 @@ import type { MeResponse } from "@todo-app/shared";
 
 import { SignupPage } from "../src/components/SignupPage";
 import * as api from "../src/lib/api";
+import { expectEveryFieldNamed } from "./fields";
 
 vi.mock("../src/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/lib/api")>();
@@ -29,9 +30,9 @@ function renderSignup(inviteToken: string | null = "invite-token") {
 }
 
 async function fillForm(user: ReturnType<typeof userEvent.setup>, password = "twelve chars!") {
-  await user.type(screen.getByLabelText("Email"), " Friend@Example.com ");
-  await user.type(screen.getByLabelText("Display name"), "Friend");
-  await user.type(screen.getByLabelText("Password"), password);
+  await user.type(screen.getByLabelText(/^Email/), " Friend@Example.com ");
+  await user.type(screen.getByLabelText(/^Display name/), "Friend");
+  await user.type(screen.getByLabelText(/^Password/), password);
 }
 
 afterEach(() => {
@@ -46,7 +47,7 @@ describe("SignupPage invite states", () => {
     expect(screen.getByText("Checking your invite…")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Create your account" })).toBeInTheDocument();
     expect(mocked.getInviteStatus).toHaveBeenCalledWith("invite-token");
-    expect(screen.getByLabelText("Password")).toHaveAccessibleDescription("At least 12 characters.");
+    expect(screen.getByLabelText(/^Password/)).toHaveAccessibleDescription("At least 12 characters.");
   });
 
   it.each([
@@ -59,7 +60,7 @@ describe("SignupPage invite states", () => {
     renderSignup();
 
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Password/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Go to sign in" })).toHaveAttribute("href", "/");
   });
 
@@ -90,6 +91,32 @@ describe("SignupPage invite states", () => {
 });
 
 describe("SignupPage form", () => {
+  it("names every field, marks them required, and marks the form busy while creating the account", async () => {
+    const user = userEvent.setup();
+    mocked.getInviteStatus.mockResolvedValue({ valid: true });
+    let finish: (value: MeResponse) => void = () => {};
+    mocked.signup.mockImplementation(() => new Promise<MeResponse>((resolve) => (finish = resolve)));
+    renderSignup();
+    await screen.findByRole("heading", { name: "Create your account" });
+
+    for (const name of ["Email", "Display name"]) {
+      expect(screen.getByRole("textbox", { name })).toBeRequired();
+    }
+    expect(screen.getByLabelText(/^Password/)).toBeRequired();
+    expectEveryFieldNamed();
+
+    await fillForm(user, "a long enough password");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    expect(screen.getByRole("form", { name: "Create your account" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Creating account…" })).toBeDisabled();
+
+    await act(async () => {
+      finish(session);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("form", { name: "Create your account" })).not.toHaveAttribute("aria-busy");
+  });
+
   it("submits the normalized details with the in-memory token", async () => {
     const user = userEvent.setup();
     mocked.getInviteStatus.mockResolvedValue({ valid: true });
@@ -118,7 +145,7 @@ describe("SignupPage form", () => {
     await fillForm(user, "elevenchars");
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
-    const password = screen.getByLabelText("Password");
+    const password = screen.getByLabelText(/^Password/);
     expect(password).toHaveFocus();
     expect(password).toHaveAttribute("aria-invalid", "true");
     expect(password).toHaveAccessibleDescription("Password must be at least 12 characters At least 12 characters.");
@@ -131,15 +158,15 @@ describe("SignupPage form", () => {
     renderSignup();
 
     await screen.findByRole("heading", { name: "Create your account" });
-    await user.type(screen.getByLabelText("Email"), "not-an-email");
+    await user.type(screen.getByLabelText(/^Email/), "not-an-email");
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
-    expect(screen.getByLabelText("Email")).toHaveFocus();
-    expect(screen.getByLabelText("Email")).toHaveAccessibleDescription(
+    expect(screen.getByLabelText(/^Email/)).toHaveFocus();
+    expect(screen.getByLabelText(/^Email/)).toHaveAccessibleDescription(
       "Enter a valid email address, like name@example.com",
     );
-    expect(screen.getByLabelText("Display name")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText(/^Display name/)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText(/^Password/)).toHaveAttribute("aria-invalid", "true");
   });
 
   it("puts a duplicate-email error on the email field and keeps the form", async () => {
@@ -152,7 +179,7 @@ describe("SignupPage form", () => {
     await fillForm(user);
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
-    const email = await screen.findByLabelText("Email");
+    const email = await screen.findByLabelText(/^Email/);
     expect(email).toHaveFocus();
     expect(email).toHaveAccessibleDescription("That email is already in use");
   });

@@ -373,10 +373,35 @@ html:has(.dialog[open]) {
   font-weight: 700;
 }
 
-.field-stack span {
+.field-stack > span,
+.field-stack > label,
+.color-fieldset legend {
   font-size: 0.8rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+/* "(required)" after a label: hidden from screen readers, which hear the control's required state. */
+.required-note {
+  color: var(--muted);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* The bucket color choice: a fieldset, so the swatches are grouped under "Color". */
+.color-fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-weight: 700;
+}
+
+.color-fieldset legend {
+  padding: 0;
+  margin-bottom: 8px;
 }
 
 .composer-grid-modal {
@@ -635,8 +660,15 @@ html:has(.dialog[open]) {
 .color-swatch {
   width: 24px;
   height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
   border-radius: 8px;
   border: 2px solid rgba(0, 0, 0, 0.15);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .color-swatch.active {
@@ -727,6 +759,8 @@ html:has(.dialog[open]) {
 }
 
 .bucket-create {
+  display: grid;
+  gap: 10px;
   margin-top: 6px;
   padding: 10px;
   border: 2px dashed var(--line);
@@ -1093,20 +1127,36 @@ code {
   align-items: flex-start;
 }
 
-.ingredient-editor-row input {
+/* Each input sits in its field's wrapper, which carries its visually hidden label. */
+.ingredient-field input,
+.step-field textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.ingredient-name,
+.step-field {
   flex: 1;
   min-width: 0;
 }
 
-.ingredient-editor-row input.qty {
+.ingredient-qty {
   flex: 0 0 110px;
 }
 
-.step-editor-row textarea {
-  flex: 1;
-  min-width: 0;
+.step-field textarea {
   resize: vertical;
   min-height: 42px;
+}
+
+.bulk-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--muted);
 }
 
 .step-move-col {
@@ -1323,8 +1373,6 @@ code {
   background: #fff;
   border: 2px solid var(--line);
   border-radius: 12px;
-  font: inherit;
-  text-align: left;
   cursor: pointer;
 }
 
@@ -1333,25 +1381,59 @@ code {
   color: var(--muted);
 }
 
-.check-box {
+.plan-select-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.plan-select-name {
+  display: block;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.plan-select-when {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+/* A real checkbox drawn as the app's box: an accent fill and an ink check when checked. */
+/* input.check-box: outranks the generic checkbox size and the text-input padding. */
+input.check-box {
+  appearance: none;
   width: 24px;
   height: 24px;
   flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
   border-radius: 6px;
   border: 2.5px solid var(--line);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.72rem;
-  font-weight: 800;
   background: #fff;
-  padding: 0;
-  box-sizing: border-box;
   cursor: pointer;
 }
 
-.check-box.checked {
-  background: var(--accent);
+input.check-box:checked {
+  background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%231a1410' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: center;
+  background-size: 14px;
+  background-repeat: no-repeat;
+}
+
+.pending-include {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.pending-name {
+  min-width: 0;
+  font-weight: 700;
+  font-size: 0.85rem;
 }
 
 .pending-box {
@@ -1472,6 +1554,19 @@ code {
     padding: 18px;
   }
 
+  /* The ingredient row is wider than a phone's dialog: the name gets its own line and the rest wrap under it. */
+  .ingredient-editor-row {
+    flex-wrap: wrap;
+  }
+
+  .ingredient-name {
+    flex: 1 1 100%;
+  }
+
+  .ingredient-qty {
+    flex: 1 1 90px;
+  }
+
   .composer-actions {
     flex-direction: column-reverse;
   }
@@ -1535,7 +1630,9 @@ code {
   content: "⚠ ";
 }
 
-.form-field input[aria-invalid="true"] {
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
   border-color: var(--danger);
 }
 

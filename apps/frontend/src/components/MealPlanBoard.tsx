@@ -88,7 +88,11 @@ export function MealPlanBoard({
                       />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div className="meal-chip-name">{recipeName}</div>
-                        <div className="meal-chip-stepper">
+                        <div
+                          className="meal-chip-stepper"
+                          role="group"
+                          aria-label={`Servings of ${recipeName} on ${where}`}
+                        >
                           <button
                             type="button"
                             className="stepper-btn"
@@ -99,7 +103,8 @@ export function MealPlanBoard({
                           >
                             −
                           </button>
-                          <span className="stepper-num">{entry.servingsPlanned}</span>
+                          {/* A polite live region: the new count is read once the server has it. */}
+                          <output className="stepper-num">{entry.servingsPlanned}</output>
                           <button
                             type="button"
                             className="stepper-btn"

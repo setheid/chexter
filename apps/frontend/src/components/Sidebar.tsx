@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Bucket, Todo } from "@todo-app/shared";
 
-import { DEFAULT_BUCKET_COLOR, PRESET_BUCKET_COLORS } from "../lib/constants";
+import { useNewBucket } from "../hooks/useNewBucket";
 import { VIEW_LABELS, type View } from "../lib/views";
+import { BucketColorField } from "./BucketColorField";
+import { FormField } from "./FormField";
 import { TaskCount } from "./TaskCount";
 
 const VIEW_ICONS: Array<[Exclude<View, "bucket">, string]> = [
@@ -37,10 +39,17 @@ export function Sidebar({
   isAdmin,
 }: SidebarProps) {
   const [isCreatingBucket, setIsCreatingBucket] = useState(false);
-  const [newBucketName, setNewBucketName] = useState("");
-  const [newBucketColor, setNewBucketColor] = useState<string>(DEFAULT_BUCKET_COLOR);
-  const [isSavingBucket, setIsSavingBucket] = useState(false);
-  const bucketNameInputRef = useRef<HTMLInputElement>(null);
+  const {
+    name: newBucketName,
+    setName: setNewBucketName,
+    color: newBucketColor,
+    setColor: setNewBucketColor,
+    isSaving: isSavingBucket,
+    nameRef: bucketNameInputRef,
+    error: bucketNameError,
+    create: createBucket,
+    reset: resetNewBucket,
+  } = useNewBucket(onCreateBucket);
   const newBucketButtonRef = useRef<HTMLButtonElement>(null);
   const refocusNewBucketButton = useRef(false);
 
@@ -55,12 +64,11 @@ export function Sidebar({
       refocusNewBucketButton.current = false;
       newBucketButtonRef.current?.focus();
     }
-  }, [isCreatingBucket]);
+  }, [isCreatingBucket, bucketNameInputRef]);
 
   function closeBucketForm() {
     setIsCreatingBucket(false);
-    setNewBucketName("");
-    setNewBucketColor(DEFAULT_BUCKET_COLOR);
+    resetNewBucket();
   }
 
   function cancelBucketForm() {
@@ -68,20 +76,12 @@ export function Sidebar({
     closeBucketForm();
   }
 
-  async function handleCreateBucket() {
-    if (!newBucketName.trim() || isSavingBucket) {
-      return;
-    }
-
-    setIsSavingBucket(true);
-    try {
-      const created = await onCreateBucket(newBucketName.trim(), newBucketColor);
-      if (created) {
-        closeBucketForm();
-        onSelectBucket(created);
-      }
-    } finally {
-      setIsSavingBucket(false);
+  async function handleCreateBucket(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const created = await createBucket();
+    if (created) {
+      closeBucketForm();
+      onSelectBucket(created);
     }
   }
 
@@ -133,47 +133,37 @@ export function Sidebar({
       </nav>
 
       {isCreatingBucket ? (
-        <div className="bucket-create">
-          <input
+        <form
+          className="bucket-create"
+          onSubmit={(event) => void handleCreateBucket(event)}
+          noValidate
+          aria-busy={isSavingBucket || undefined}
+        >
+          <FormField
             ref={bucketNameInputRef}
+            id="sidebar-bucket-name"
+            label="Bucket name"
+            fieldClassName="field-stack"
+            required
             value={newBucketName}
+            error={bucketNameError}
             onChange={(event) => setNewBucketName(event.target.value)}
-            placeholder="Bucket name"
             onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                void handleCreateBucket();
-              } else if (event.key === "Escape") {
+              if (event.key === "Escape") {
                 cancelBucketForm();
               }
             }}
           />
-          <div className="color-row">
-            {PRESET_BUCKET_COLORS.map(({ name, hex }) => (
-              <button
-                key={hex}
-                type="button"
-                className={newBucketColor === hex ? "color-swatch active" : "color-swatch"}
-                style={{ backgroundColor: hex }}
-                onClick={() => setNewBucketColor(hex)}
-                aria-label={name}
-                aria-pressed={newBucketColor === hex}
-              />
-            ))}
-          </div>
+          <BucketColorField value={newBucketColor} onChange={setNewBucketColor} />
           <div className="bucket-create-actions">
             <button type="button" className="ghost-button" onClick={cancelBucketForm}>
               Cancel
             </button>
-            <button
-              type="button"
-              className="primary-button"
-              disabled={!newBucketName.trim() || isSavingBucket}
-              onClick={() => void handleCreateBucket()}
-            >
+            <button type="submit" className="primary-button" disabled={isSavingBucket}>
               {isSavingBucket ? "Saving…" : "Save"}
             </button>
           </div>
-        </div>
+        </form>
       ) : (
         <button
           ref={newBucketButtonRef}

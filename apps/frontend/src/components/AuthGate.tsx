@@ -71,7 +71,13 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
       <div className="auth-card">
         <p className="eyebrow">Todo Planner</p>
         <h1>Sign in</h1>
-        <form onSubmit={(event) => void handleSubmit(event)} className="stack-form" noValidate aria-label="Sign in">
+        <form
+          onSubmit={(event) => void handleSubmit(event)}
+          className="stack-form"
+          noValidate
+          aria-label="Sign in"
+          aria-busy={isSubmitting || undefined}
+        >
           {formError ? (
             <p ref={formErrorRef} id="login-form-error" className="form-error" tabIndex={-1}>
               {formError}
@@ -80,6 +86,7 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
           <FormField
             ref={emailRef}
             id="login-email"
+            required
             label="Email"
             type="email"
             autoComplete="email"
@@ -90,6 +97,7 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
           <FormField
             ref={passwordRef}
             id="login-password"
+            required
             label="Password"
             type="password"
             autoComplete="current-password"

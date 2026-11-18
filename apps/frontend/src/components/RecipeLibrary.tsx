@@ -2,13 +2,16 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import type { CreateRecipeRequest, MealSlot, Recipe, UpdateRecipeRequest } from "@todo-app/shared";
 
+import { useFormErrors } from "../hooks/useFormErrors";
 import { SLOTS, slotLabel } from "../lib/mealPlanLabels";
 import { Dialog } from "./Dialog";
+import { FormField, SelectField, TextAreaField } from "./FormField";
 
 type RecipeLibraryProps = {
   recipes: Recipe[];
-  onCreateRecipe: (input: CreateRecipeRequest) => Promise<void>;
-  onUpdateRecipe: (recipeId: string, input: UpdateRecipeRequest) => Promise<void>;
+  /** Resolves to null when the save fails (the error is already reported). */
+  onCreateRecipe: (input: CreateRecipeRequest) => Promise<Recipe | null>;
+  onUpdateRecipe: (recipeId: string, input: UpdateRecipeRequest) => Promise<Recipe | null>;
   onDeleteRecipe: (recipeId: string) => Promise<void>;
 };
 
@@ -32,6 +35,19 @@ const slotOptions: Array<{ value: MealSlot | ""; label: string }> = [
   { value: "", label: "No suggested slot" },
   ...SLOTS.map(({ slot, label }) => ({ value: slot, label })),
 ];
+
+const FOCUS_ORDER = ["name"] as const;
+
+/**
+ * For an ingredient's fields and Bulk box: Enter there would submit the recipe
+ * with the row half-written, so it does nothing. Enter in the recipe name
+ * still saves.
+ */
+function ignoreEnter(event: React.KeyboardEvent<HTMLInputElement>) {
+  if (event.key === "Enter") {
+    event.preventDefault();
+  }
+}
 
 function emptyForm(): RecipeForm {
   return {
@@ -60,11 +76,32 @@ function formFromRecipe(recipe: Recipe): RecipeForm {
 }
 
 export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDeleteRecipe }: RecipeLibraryProps) {
-  const servesLabelId = useId();
+  const fieldId = useId();
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<RecipeForm>(emptyForm);
+  const [isSaving, setIsSaving] = useState(false);
+  // Bumped on every opening of the editor, so a save still running from an
+  // earlier opening can tell that it no longer owns the editor.
+  const editorSession = useRef(0);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const addIngredientRef = useRef<HTMLButtonElement>(null);
+  const addStepRef = useRef<HTMLButtonElement>(null);
+  // Adding or removing a row moves focus, once the rows have rendered: into a
+  // new row's first field, or from a removed row (whose button is gone) to
+  // its list's add button.
+  const pendingFocus = useRef<(() => HTMLElement | null) | null>(null);
+  const ingredientCount = form.ingredients.length;
+  const stepCount = form.steps.length;
+
+  useEffect(() => {
+    const target = pendingFocus.current;
+    pendingFocus.current = null;
+    target?.()?.focus();
+  }, [ingredientCount, stepCount]);
+
+  const { errors, showErrors, clearErrors } = useFormErrors(FOCUS_ORDER, { name: nameRef });
 
   const viewingRecipe = recipes.find((recipe) => recipe.id === viewingId) ?? null;
   const isViewing = viewingRecipe !== null;
@@ -85,16 +122,23 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     }
   }, [isViewing]);
 
-  function openCreate() {
-    setForm(emptyForm());
-    setEditingId(null);
+  function openEditor() {
+    editorSession.current += 1;
+    setIsSaving(false);
+    clearErrors();
     setEditorOpen(true);
   }
 
+  function openCreate() {
+    openEditor();
+    setForm(emptyForm());
+    setEditingId(null);
+  }
+
   function openEdit(recipe: Recipe) {
+    openEditor();
     setForm(formFromRecipe(recipe));
     setEditingId(recipe.id);
-    setEditorOpen(true);
     setViewingId(null);
   }
 
@@ -106,6 +150,8 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   }
 
   function addIngredientRow() {
+    const id = `${fieldId}-ingredient-${form.ingredients.length}-name`;
+    pendingFocus.current = () => document.getElementById(id);
     setForm((current) => ({
       ...current,
       ingredients: [...current.ingredients, { name: "", quantity: "", storeQuantity: "", bestStore: "", bulk: false }],
@@ -113,6 +159,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   }
 
   function removeIngredientRow(index: number) {
+    pendingFocus.current = () => addIngredientRef.current;
     setForm((current) => ({ ...current, ingredients: current.ingredients.filter((_, i) => i !== index) }));
   }
 
@@ -121,10 +168,13 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   }
 
   function addStepRow() {
+    const id = `${fieldId}-step-${form.steps.length}`;
+    pendingFocus.current = () => document.getElementById(id);
     setForm((current) => ({ ...current, steps: [...current.steps, ""] }));
   }
 
   function removeStepRow(index: number) {
+    pendingFocus.current = () => addStepRef.current;
     setForm((current) => ({ ...current, steps: current.steps.filter((_, i) => i !== index) }));
   }
 
@@ -140,9 +190,14 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     });
   }
 
-  async function handleSave() {
+  async function handleSave(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isSaving) {
+      return;
+    }
     const name = form.name.trim();
     if (!name) {
+      showErrors({ name: "Enter a recipe name" });
       return;
     }
 
@@ -159,12 +214,24 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     const instructions = form.steps.map((step) => step.trim()).filter(Boolean);
     const payload = { name, servings, instructions, ingredients, slot: form.slot || null };
 
-    if (editingId) {
-      await onUpdateRecipe(editingId, payload);
-    } else {
-      await onCreateRecipe(payload);
+    clearErrors();
+    setIsSaving(true);
+    const startedIn = editorSession.current;
+    let saved: Recipe | null;
+    try {
+      saved = editingId ? await onUpdateRecipe(editingId, payload) : await onCreateRecipe(payload);
+    } finally {
+      // A reopened editor has already reset this for its own opening.
+      if (editorSession.current === startedIn) {
+        setIsSaving(false);
+      }
     }
-    setEditorOpen(false);
+    // A failed save keeps the editor open with the draft, to try again. A save
+    // that finishes after the editor was closed and reopened leaves the new
+    // opening alone.
+    if (saved && editorSession.current === startedIn) {
+      setEditorOpen(false);
+    }
   }
 
   async function handleDelete(recipeId: string) {
@@ -173,7 +240,12 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     setViewingId(null);
   }
 
-  const canSave = form.name.trim().length > 0;
+  function changeServings(delta: -1 | 1) {
+    setForm((current) => ({
+      ...current,
+      servings: String(Math.max(1, (Number.parseInt(current.servings, 10) || 1) + delta)),
+    }));
+  }
 
   return (
     <div className="meal-tab-panel">
@@ -266,50 +338,47 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
       </Dialog>
 
       <Dialog open={editorOpen} onClose={() => setEditorOpen(false)} title={editingId ? "Edit recipe" : "New recipe"}>
-        <div className="composer-grid-modal composer-grid">
-          <label className="field-stack">
-            <span>Recipe name</span>
-            <input
+        <form onSubmit={(event) => void handleSave(event)} noValidate aria-busy={isSaving || undefined}>
+          <div className="composer-grid-modal composer-grid">
+            <FormField
+              ref={nameRef}
+              id={`${fieldId}-name`}
+              label="Recipe name"
+              fieldClassName="field-stack"
+              required
+              data-autofocus
               value={form.name}
+              error={errors.name}
               onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
               placeholder="e.g. Sheet-pan chicken"
             />
-          </label>
-          <div className="field-stack" role="group" aria-labelledby={servesLabelId}>
-            <span id={servesLabelId}>Serves</span>
-            <div className="servings-stepper">
-              <button
-                type="button"
-                className="stepper-btn"
-                aria-label="Fewer servings"
-                onClick={() =>
-                  setForm((current) => ({
-                    ...current,
-                    servings: String(Math.max(1, (Number.parseInt(current.servings, 10) || 1) - 1)),
-                  }))
-                }
-              >
-                −
-              </button>
-              <span className="stepper-num">{form.servings}</span>
-              <button
-                type="button"
-                className="stepper-btn"
-                aria-label="More servings"
-                onClick={() =>
-                  setForm((current) => ({
-                    ...current,
-                    servings: String(Math.max(1, (Number.parseInt(current.servings, 10) || 1) + 1)),
-                  }))
-                }
-              >
-                +
-              </button>
+            <div className="field-stack" role="group" aria-labelledby={`${fieldId}-serves`}>
+              <span id={`${fieldId}-serves`}>Serves</span>
+              <div className="servings-stepper">
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  aria-label="Fewer servings"
+                  onClick={() => changeServings(-1)}
+                >
+                  −
+                </button>
+                {/* An <output> is a polite live region: a press of either button reads the new count. */}
+                <output className="stepper-num">{form.servings}</output>
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  aria-label="More servings"
+                  onClick={() => changeServings(1)}
+                >
+                  +
+                </button>
+              </div>
             </div>
-          </div>
-          <label className="field-stack">
-            <span>Suggested slot</span>
-            <select
+            <SelectField
+              id={`${fieldId}-slot`}
+              label="Suggested slot"
+              fieldClassName="field-stack"
               value={form.slot}
               onChange={(event) => setForm((current) => ({ ...current, slot: event.target.value as MealSlot | "" }))}
             >
@@ -318,121 +387,142 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
                   {option.label}
                 </option>
               ))}
-            </select>
-          </label>
-        </div>
+            </SelectField>
+          </div>
 
-        <p className="detail-section-label">Ingredients</p>
-        {form.ingredients.map((ingredient, index) => (
-          <div key={index} className="ingredient-editor-row">
-            <input
-              value={ingredient.name}
-              onChange={(event) => updateIngredient(index, { name: event.target.value })}
-              placeholder="Chicken thighs"
-            />
-            <input
-              className="qty"
-              value={ingredient.quantity}
-              onChange={(event) => updateIngredient(index, { quantity: event.target.value })}
-              placeholder="8 thighs"
-            />
-            <input
-              className="qty"
-              value={ingredient.storeQuantity}
-              onChange={(event) => updateIngredient(index, { storeQuantity: event.target.value })}
-              placeholder="2 lbs"
-            />
-            <input
-              className="qty"
-              value={ingredient.bestStore}
-              onChange={(event) => updateIngredient(index, { bestStore: event.target.value })}
-              placeholder="Best store (optional)"
-            />
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                fontSize: "0.68rem",
-                fontWeight: 700,
-                color: "var(--muted)",
-                flex: "0 0 auto",
-              }}
-              title="Buy once regardless of how many recipes call for it (spices, oil, milk, etc.)"
-            >
-              <input
-                type="checkbox"
-                checked={ingredient.bulk}
-                onChange={(event) => updateIngredient(index, { bulk: event.target.checked })}
-              />
-              Bulk
-            </label>
-            <button
-              type="button"
-              className="remove-row-button"
-              onClick={() => removeIngredientRow(index)}
-              aria-label="Remove ingredient"
-            >
-              ×
+          <p className="detail-section-label">Ingredients</p>
+          {form.ingredients.map((ingredient, index) => {
+            const n = index + 1;
+            const id = `${fieldId}-ingredient-${index}`;
+            return (
+              <div key={index} className="ingredient-editor-row">
+                <FormField
+                  id={`${id}-name`}
+                  label={`Ingredient ${n} name`}
+                  hideLabel
+                  fieldClassName="ingredient-field ingredient-name"
+                  value={ingredient.name}
+                  onChange={(event) => updateIngredient(index, { name: event.target.value })}
+                  onKeyDown={ignoreEnter}
+                  placeholder="Chicken thighs"
+                />
+                <FormField
+                  id={`${id}-quantity`}
+                  label={`Ingredient ${n} quantity`}
+                  hideLabel
+                  fieldClassName="ingredient-field ingredient-qty"
+                  value={ingredient.quantity}
+                  onChange={(event) => updateIngredient(index, { quantity: event.target.value })}
+                  onKeyDown={ignoreEnter}
+                  placeholder="8 thighs"
+                />
+                <FormField
+                  id={`${id}-store-quantity`}
+                  label={`Ingredient ${n} store quantity`}
+                  hideLabel
+                  fieldClassName="ingredient-field ingredient-qty"
+                  value={ingredient.storeQuantity}
+                  onChange={(event) => updateIngredient(index, { storeQuantity: event.target.value })}
+                  onKeyDown={ignoreEnter}
+                  placeholder="2 lbs"
+                />
+                <FormField
+                  id={`${id}-best-store`}
+                  label={`Ingredient ${n} best store`}
+                  hideLabel
+                  fieldClassName="ingredient-field ingredient-qty"
+                  value={ingredient.bestStore}
+                  onChange={(event) => updateIngredient(index, { bestStore: event.target.value })}
+                  onKeyDown={ignoreEnter}
+                  placeholder="Best store (optional)"
+                />
+                <label
+                  className="bulk-toggle"
+                  title="Buy once regardless of how many recipes call for it (spices, oil, milk, etc.)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={ingredient.bulk}
+                    onChange={(event) => updateIngredient(index, { bulk: event.target.checked })}
+                    onKeyDown={ignoreEnter}
+                  />
+                  <span className="sr-only">Ingredient {n}</span> Bulk
+                </label>
+                <button
+                  type="button"
+                  className="remove-row-button"
+                  onClick={() => removeIngredientRow(index)}
+                  aria-label={`Remove ingredient ${n}`}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+          <button ref={addIngredientRef} type="button" className="dashed-add-line" onClick={addIngredientRow}>
+            + Add ingredient
+          </button>
+
+          <p className="detail-section-label">Instructions</p>
+          {form.steps.map((step, index) => {
+            const n = index + 1;
+            return (
+              <div key={index} className="step-editor-row">
+                <span className="step-index" style={{ marginTop: 4 }} aria-hidden="true">
+                  {n}
+                </span>
+                <TextAreaField
+                  id={`${fieldId}-step-${index}`}
+                  label={`Step ${n}`}
+                  hideLabel
+                  fieldClassName="step-field"
+                  value={step}
+                  onChange={(event) => updateStep(index, event.target.value)}
+                  rows={1}
+                  placeholder="Describe this step…"
+                />
+                <div className="step-move-col">
+                  <button
+                    type="button"
+                    className="mini-icon-button"
+                    onClick={() => moveStep(index, -1)}
+                    aria-label={`Move step ${n} up`}
+                  >
+                    ▲
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-icon-button"
+                    onClick={() => moveStep(index, 1)}
+                    aria-label={`Move step ${n} down`}
+                  >
+                    ▼
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="remove-row-button"
+                  onClick={() => removeStepRow(index)}
+                  aria-label={`Remove step ${n}`}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+          <button ref={addStepRef} type="button" className="dashed-add-line" onClick={addStepRow}>
+            + Add step
+          </button>
+
+          <div className="composer-actions" style={{ marginTop: 20 }}>
+            <button type="button" className="ghost-button" onClick={() => setEditorOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="primary-button" disabled={isSaving}>
+              {isSaving ? "Saving…" : editingId ? "Save changes" : "Create recipe"}
             </button>
           </div>
-        ))}
-        <button type="button" className="dashed-add-line" onClick={addIngredientRow}>
-          + Add ingredient
-        </button>
-
-        <p className="detail-section-label">Instructions</p>
-        {form.steps.map((step, index) => (
-          <div key={index} className="step-editor-row">
-            <span className="step-index" style={{ marginTop: 4 }}>
-              {index + 1}
-            </span>
-            <textarea
-              value={step}
-              onChange={(event) => updateStep(index, event.target.value)}
-              rows={1}
-              placeholder="Describe this step…"
-            />
-            <div className="step-move-col">
-              <button
-                type="button"
-                className="mini-icon-button"
-                onClick={() => moveStep(index, -1)}
-                aria-label="Move step up"
-              >
-                ▲
-              </button>
-              <button
-                type="button"
-                className="mini-icon-button"
-                onClick={() => moveStep(index, 1)}
-                aria-label="Move step down"
-              >
-                ▼
-              </button>
-            </div>
-            <button
-              type="button"
-              className="remove-row-button"
-              onClick={() => removeStepRow(index)}
-              aria-label="Remove step"
-            >
-              ×
-            </button>
-          </div>
-        ))}
-        <button type="button" className="dashed-add-line" onClick={addStepRow}>
-          + Add step
-        </button>
-
-        <div className="composer-actions" style={{ marginTop: 20 }}>
-          <button type="button" className="ghost-button" onClick={() => setEditorOpen(false)}>
-            Cancel
-          </button>
-          <button type="button" className="primary-button" disabled={!canSave} onClick={() => void handleSave()}>
-            {editingId ? "Save changes" : "Create recipe"}
-          </button>
-        </div>
+        </form>
       </Dialog>
     </div>
   );

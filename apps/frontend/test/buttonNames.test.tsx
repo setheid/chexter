@@ -150,8 +150,8 @@ describe("RecipeLibrary", () => {
     render(
       <RecipeLibrary
         recipes={[recipe]}
-        onCreateRecipe={vi.fn().mockResolvedValue(undefined)}
-        onUpdateRecipe={vi.fn().mockResolvedValue(undefined)}
+        onCreateRecipe={vi.fn().mockResolvedValue(recipe)}
+        onUpdateRecipe={vi.fn().mockResolvedValue(recipe)}
         onDeleteRecipe={vi.fn().mockResolvedValue(undefined)}
       />,
     );

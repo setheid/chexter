@@ -68,21 +68,25 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
     };
   }, [enabled]);
 
-  async function createRecipe(input: CreateRecipeRequest): Promise<void> {
+  async function createRecipe(input: CreateRecipeRequest): Promise<Recipe | null> {
     try {
       const recipe = await api.createRecipe(input);
       setRecipes((current) => [recipe, ...current]);
+      return recipe;
     } catch (error) {
       onError(toErrorMessage(error, "Unable to create recipe"));
+      return null;
     }
   }
 
-  async function updateRecipe(recipeId: string, input: UpdateRecipeRequest): Promise<void> {
+  async function updateRecipe(recipeId: string, input: UpdateRecipeRequest): Promise<Recipe | null> {
     try {
       const updated = await api.updateRecipe(recipeId, input);
       setRecipes((current) => current.map((recipe) => (recipe.id === recipeId ? updated : recipe)));
+      return updated;
     } catch (error) {
       onError(toErrorMessage(error, "Unable to update recipe"));
+      return null;
     }
   }
 

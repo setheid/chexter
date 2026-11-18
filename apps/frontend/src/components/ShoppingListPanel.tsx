@@ -101,29 +101,26 @@ export function ShoppingListPanel({
           {entriesForWeek.map((entry) => {
             const recipe = recipeById.get(entry.recipeId);
             return (
-              <button
-                key={entry.id}
-                type="button"
-                aria-pressed={entry.include}
-                className={entry.include ? "plan-select-row" : "plan-select-row excluded"}
-                onClick={() => void onToggleInclude(entry.id, !entry.include)}
-              >
-                <span className={entry.include ? "check-box checked" : "check-box"} aria-hidden="true">
-                  {entry.include ? "✓" : ""}
-                </span>
+              <label key={entry.id} className={entry.include ? "plan-select-row" : "plan-select-row excluded"}>
+                <input
+                  type="checkbox"
+                  className="check-box"
+                  checked={entry.include}
+                  onChange={(event) => void onToggleInclude(entry.id, event.target.checked)}
+                />
                 <span
                   className="swatch-dot"
                   style={{ background: recipe?.color ?? "var(--muted)" }}
                   aria-hidden="true"
                 />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 700, fontSize: "0.85rem" }}>{recipe?.name ?? "Unknown recipe"}</div>
-                  <div className="muted" style={{ fontSize: "0.68rem", fontWeight: 600 }}>
+                <span className="plan-select-text">
+                  <span className="plan-select-name">{recipe?.name ?? "Unknown recipe"}</span>{" "}
+                  <span className="plan-select-when muted">
                     {dayShort(entry.dayOfWeek)} · {slotLabel(entry.slot)}
-                  </div>
-                </div>
+                  </span>
+                </span>{" "}
                 <span className="servings-pill">{entry.servingsPlanned} serv</span>
-              </button>
+              </label>
             );
           })}
           {entriesForWeek.length === 0 ? (
@@ -145,17 +142,15 @@ export function ShoppingListPanel({
               const isIgnored = ignoredNames.has(line.normalizedName);
               return (
                 <div key={line.normalizedName} className={isIgnored ? "pending-row ignored" : "pending-row"}>
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={!isIgnored}
-                    aria-label={`Include ${line.name}`}
-                    className={isIgnored ? "check-box" : "check-box checked"}
-                    onClick={() => toggleIgnored(line.normalizedName)}
-                  >
-                    {isIgnored ? "" : "✓"}
-                  </button>
-                  <div style={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: "0.85rem" }}>{line.name}</div>
+                  <label className="pending-include">
+                    <input
+                      type="checkbox"
+                      className="check-box"
+                      checked={!isIgnored}
+                      onChange={() => toggleIgnored(line.normalizedName)}
+                    />
+                    <span className="pending-name">{line.name}</span>
+                  </label>
                   <input
                     className="pending-qty-input"
                     value={quantityOverrides[line.normalizedName] ?? ""}

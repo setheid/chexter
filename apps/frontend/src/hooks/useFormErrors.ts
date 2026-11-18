@@ -14,6 +14,12 @@ export function useFormErrors<K extends string>(order: readonly K[], refs: Recor
   const [errors, setErrors] = useState<FormErrors<K>>({});
   // Where to move focus once the errors just passed to showErrors have rendered.
   const pendingFocus = useRef<K | null>(null);
+  // Callers pass a fresh object literal each render; keep the latest in a ref
+  // so the focus effect runs only when the errors change.
+  const latestRefs = useRef(refs);
+  useEffect(() => {
+    latestRefs.current = refs;
+  });
 
   useEffect(() => {
     const target = pendingFocus.current;
@@ -21,8 +27,8 @@ export function useFormErrors<K extends string>(order: readonly K[], refs: Recor
       return;
     }
     pendingFocus.current = null;
-    refs[target].current?.focus();
-  }, [errors, refs]);
+    latestRefs.current[target].current?.focus();
+  }, [errors]);
 
   const showErrors = useCallback(
     (next: FormErrors<K>) => {

@@ -1,10 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Recipe } from "@todo-app/shared";
 
 import { RecipeLibrary } from "../src/components/RecipeLibrary";
+import { expectEveryFieldNamed } from "./fields";
 
 function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
   return {
@@ -40,9 +41,12 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
   };
 }
 
+type CreateRecipe = React.ComponentProps<typeof RecipeLibrary>["onCreateRecipe"];
+type UpdateRecipe = React.ComponentProps<typeof RecipeLibrary>["onUpdateRecipe"];
+
 function renderLibrary(overrides: Partial<React.ComponentProps<typeof RecipeLibrary>> = {}) {
-  const onCreateRecipe = vi.fn().mockResolvedValue(undefined);
-  const onUpdateRecipe = vi.fn().mockResolvedValue(undefined);
+  const onCreateRecipe = vi.fn<CreateRecipe>().mockResolvedValue(makeRecipe());
+  const onUpdateRecipe = vi.fn<UpdateRecipe>().mockResolvedValue(makeRecipe());
   const onDeleteRecipe = vi.fn().mockResolvedValue(undefined);
   render(
     <RecipeLibrary
@@ -62,11 +66,11 @@ describe("RecipeLibrary creation flow", () => {
     const { onCreateRecipe } = renderLibrary();
 
     await user.click(screen.getByRole("button", { name: "+ New recipe" }));
-    await user.type(screen.getByPlaceholderText("e.g. Sheet-pan chicken"), "Soup");
-    await user.type(screen.getByPlaceholderText("Chicken thighs"), "Carrot");
-    await user.type(screen.getByPlaceholderText("8 thighs"), "3 each");
-    await user.type(screen.getByPlaceholderText("2 lbs"), "3 each");
-    await user.type(screen.getByPlaceholderText("Describe this step…"), "Simmer");
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrot");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 quantity" }), "3 each");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 store quantity" }), "3 each");
+    await user.type(screen.getByRole("textbox", { name: "Step 1" }), "Simmer");
 
     await user.click(screen.getByRole("button", { name: "Create recipe" }));
 
@@ -80,12 +84,151 @@ describe("RecipeLibrary creation flow", () => {
     });
   });
 
-  it("keeps the create button disabled with no recipe name", async () => {
-    renderLibrary();
+  it("starts in the Recipe name field", async () => {
     const user = userEvent.setup();
+    renderLibrary();
     await user.click(screen.getByRole("button", { name: "+ New recipe" }));
 
-    expect(screen.getByRole("button", { name: "Create recipe" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Recipe name" })).toHaveFocus();
+  });
+
+  it("with no recipe name, says so on the field and focuses it instead of saving", async () => {
+    const user = userEvent.setup();
+    const { onCreateRecipe } = renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+
+    const name = screen.getByRole("textbox", { name: "Recipe name" });
+    expect(name).toHaveFocus();
+    expect(name).toBeRequired();
+    expect(name).toBeInvalid();
+    expect(name).toHaveAccessibleDescription("Enter a recipe name");
+    expect(onCreateRecipe).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "New recipe" })).toBeInTheDocument();
+  });
+
+  it("saves with Enter in a text field", async () => {
+    const user = userEvent.setup();
+    const { onCreateRecipe } = renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup{Enter}");
+
+    expect(onCreateRecipe).toHaveBeenCalledWith(expect.objectContaining({ name: "Soup" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("names every ingredient and step field by its row", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.click(screen.getByRole("button", { name: "+ Add ingredient" }));
+    await user.click(screen.getByRole("button", { name: "+ Add step" }));
+
+    for (const field of ["name", "quantity", "store quantity", "best store"]) {
+      expect(screen.getByRole("textbox", { name: `Ingredient 2 ${field}` })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("checkbox", { name: "Ingredient 2 Bulk" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove ingredient 2" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Step 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move step 2 up" })).toBeInTheDocument();
+    expectEveryFieldNamed();
+  });
+
+  it("moves focus into a new row, and from a removed row to its list's add button", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+
+    await user.click(screen.getByRole("button", { name: "+ Add ingredient" }));
+    expect(screen.getByRole("textbox", { name: "Ingredient 2 name" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Remove ingredient 2" }));
+    expect(screen.getByRole("button", { name: "+ Add ingredient" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "+ Add step" }));
+    expect(screen.getByRole("textbox", { name: "Step 2" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Remove step 1" }));
+    expect(screen.getByRole("button", { name: "+ Add step" })).toHaveFocus();
+  });
+
+  it("shows servings in an output inside the Serves group, so a change is read out", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+
+    const serves = screen.getByRole("group", { name: "Serves" });
+    await user.click(within(serves).getByRole("button", { name: "More servings" }));
+    const output = within(serves).getByRole("status");
+    expect(output.tagName).toBe("OUTPUT");
+    expect(output).toHaveTextContent("5");
+  });
+
+  it("marks the form busy and shows Saving… while the save is in flight", async () => {
+    const user = userEvent.setup();
+    let finish: (recipe: Recipe | null) => void = () => {};
+    const onCreateRecipe = vi.fn(() => new Promise<Recipe | null>((resolve) => (finish = resolve)));
+    renderLibrary({ onCreateRecipe });
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+
+    const form = screen.getByRole("dialog").querySelector("form")!;
+    expect(form).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+
+    await act(async () => {
+      finish(makeRecipe());
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the editor and its draft open when the save fails", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ onCreateRecipe: vi.fn<CreateRecipe>().mockResolvedValue(null) });
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrot");
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+
+    expect(screen.getByRole("dialog", { name: "New recipe" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Ingredient 1 name" })).toHaveValue("Carrot");
+    expect(screen.getByRole("button", { name: "Create recipe" })).toBeEnabled();
+  });
+
+  it("Enter in an ingredient's fields or Bulk box doesn't save the recipe", async () => {
+    const user = userEvent.setup();
+    const { onCreateRecipe } = renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrots{Enter}");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 quantity" }), "3{Enter}");
+    screen.getByRole("checkbox", { name: "Ingredient 1 Bulk" }).focus();
+    await user.keyboard("{Enter}");
+
+    expect(onCreateRecipe).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "New recipe" })).toBeInTheDocument();
+  });
+
+  it("a save still running when the editor is closed and reopened leaves the new opening alone", async () => {
+    const user = userEvent.setup();
+    let finish: (recipe: Recipe | null) => void = () => {};
+    const onCreateRecipe = vi.fn(() => new Promise<Recipe | null>((resolve) => (finish = resolve)));
+    renderLibrary({ recipes: [makeRecipe()], onCreateRecipe });
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: /Tacos/ }));
+    await user.click(screen.getByRole("button", { name: "Edit recipe" }));
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+
+    await act(async () => {
+      finish(makeRecipe({ id: "r2", name: "Soup" }));
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("dialog", { name: "Edit recipe" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 
   it("drops blank ingredient rows on save", async () => {
@@ -93,7 +236,7 @@ describe("RecipeLibrary creation flow", () => {
     const { onCreateRecipe } = renderLibrary();
 
     await user.click(screen.getByRole("button", { name: "+ New recipe" }));
-    await user.type(screen.getByPlaceholderText("e.g. Sheet-pan chicken"), "Empty ingredients");
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Empty ingredients");
     await user.click(screen.getByRole("button", { name: "Create recipe" }));
 
     expect(onCreateRecipe).toHaveBeenCalledWith(expect.objectContaining({ ingredients: [] }));

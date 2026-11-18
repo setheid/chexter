@@ -18,7 +18,14 @@ export const MEMBER_PASSWORD = "correct horse battery staple";
 
 /** The fields of the API's responses the specs use. */
 export type Bucket = { id: string; name: string; color: string };
-export type Todo = { id: string; title: string; bucketId: string | null; isFlagged: boolean; status: string };
+export type Todo = {
+  id: string;
+  title: string;
+  notes: string | null;
+  bucketId: string | null;
+  isFlagged: boolean;
+  status: string;
+};
 export type CreatedInvite = { id: string; url: string; expiresAt: string };
 
 /**
@@ -40,6 +47,10 @@ export class Api {
 
   createBucket(name: string, color = "#06B6D4"): Promise<Bucket> {
     return this.send("POST", "/api/buckets", { name, color });
+  }
+
+  async listBuckets(): Promise<Bucket[]> {
+    return (await this.send<{ buckets: Bucket[] }>("GET", "/api/buckets")).buckets;
   }
 
   createTodo(input: {

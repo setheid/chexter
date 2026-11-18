@@ -1,10 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Bucket } from "@todo-app/shared";
 
 import { Sidebar } from "../src/components/Sidebar";
+import { expectEveryFieldNamed } from "./fields";
 
 const STAMP = "2026-11-01T00:00:00.000Z";
 
@@ -43,7 +44,7 @@ describe("Sidebar new-bucket form", () => {
   it("moves focus into the name field when it opens", async () => {
     const { user } = renderSidebar();
     await user.click(screen.getByRole("button", { name: "+ New bucket" }));
-    expect(screen.getByPlaceholderText("Bucket name")).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Bucket name" })).toHaveFocus();
   });
 
   it("returns focus to + New bucket on Cancel", async () => {
@@ -64,11 +65,54 @@ describe("Sidebar new-bucket form", () => {
     // Saving opens the new bucket, and App moves focus to its page title.
     const { user, onCreateBucket, onSelectBucket } = renderSidebar();
     await user.click(screen.getByRole("button", { name: "+ New bucket" }));
-    await user.type(screen.getByPlaceholderText("Bucket name"), "Errands");
+    await user.type(screen.getByRole("textbox", { name: "Bucket name" }), "Errands");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(onCreateBucket).toHaveBeenCalledWith("Errands", expect.any(String));
     expect(onSelectBucket).toHaveBeenCalledWith(created);
     expect(screen.getByRole("button", { name: "+ New bucket" })).not.toHaveFocus();
+  });
+
+  it("labels the name field and groups the swatches under Color, the chosen one checked", async () => {
+    const { user } = renderSidebar();
+    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+
+    expect(screen.getByRole("textbox", { name: "Bucket name" })).toBeRequired();
+    expect(screen.getByText("(required)")).toHaveAttribute("aria-hidden", "true");
+    const colors = screen.getByRole("group", { name: "Color" });
+    await user.click(within(colors).getByRole("button", { name: "Green" }));
+    expect(within(colors).getByRole("button", { name: "Green" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(colors).getByRole("button", { name: "Green" })).toHaveTextContent("✓");
+    expect(within(colors).getByRole("button", { name: "Orange" })).toHaveTextContent("");
+    expectEveryFieldNamed();
+  });
+
+  it("with no name, says so on the field and focuses it instead of saving", async () => {
+    const { user, onCreateBucket } = renderSidebar();
+    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const name = screen.getByRole("textbox", { name: "Bucket name" });
+    expect(name).toHaveFocus();
+    expect(name).toHaveAccessibleDescription("Enter a bucket name");
+    expect(onCreateBucket).not.toHaveBeenCalled();
+  });
+
+  it("saves with Enter, marking the form busy until the bucket exists", async () => {
+    const { user, onCreateBucket, onSelectBucket } = renderSidebar();
+    let finish: (bucket: Bucket) => void = () => {};
+    onCreateBucket.mockImplementation(() => new Promise<Bucket>((resolve) => (finish = resolve)));
+    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.type(screen.getByRole("textbox", { name: "Bucket name" }), "Errands{Enter}");
+
+    expect(onCreateBucket).toHaveBeenCalledWith("Errands", expect.any(String));
+    expect(screen.getByRole("button", { name: "Saving…" }).closest("form")).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => {
+      finish(created);
+      await Promise.resolve();
+    });
+    expect(onSelectBucket).toHaveBeenCalledWith(created);
+    expect(screen.getByRole("button", { name: "+ New bucket" })).toBeInTheDocument();
   });
 });
