@@ -1,10 +1,10 @@
 # Phase 2 Task Breakdown — Accessibility (WCAG 2.2 AA) + e2e harness
 
 **Status:** done 2026-11-18. Written 2026-11-16 and reorganized the same day into nine tasks in five batches, one PR
-per task. Batch 1 (T1, T2) merged 2026-11-16; T3, T4 and T5 merged 2026-11-17; T6, T7 and T8 merged 2026-11-18; T9
+per task; T10 was added after the close-out. Batch 1 (T1, T2) merged 2026-11-16; T3, T4 and T5 merged 2026-11-17; T6, T7 and T8 merged 2026-11-18; T9
 (this close-out) 2026-11-18. The axe scan is strict, and every item under Findings is closed below with the task that
-fixed it. One definition-of-done item is not met (keyboard-only specs for some flows); see T9's "Where the build
-differs".
+fixed it. T9 left one definition-of-done item unmet (keyboard-only specs for some flows); T10, added after the
+close-out, meets it, so every item is now ticked.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 2). Phase 1 is deployed and in use. Written so it can be picked up
 with no prior conversation context.
 
@@ -623,14 +623,49 @@ green.
   keyboard specs drive bucket creation (composer builder and sidebar), task creation, reordering and the recipe
   editor. Nothing drives sign-in, signup, flagging, adding a meal to a slot or list generation with the keyboard
   alone: `reorder.spec.ts` creates its tasks already flagged through the API, and `dialogs.spec.ts` only opens and
-  closes the meal-planning dialogs. Those specs are under Deferred.
+  closes the meal-planning dialogs. Those specs were put under Deferred. (Met by T10, added after this close-out:
+  the specs exist, Deferred no longer lists them, and the item is ticked.)
 - Added to the task: the smoke spec now marks the generated Groceries task complete and checks it is still complete
   after the reload, since `implementation-plan.md` item 12's smoke path includes "mark complete". Its stale "until
   T7" comment went too: the composer's select is found by its name, "Bucket".
 
+### T10 — Keyboard-only specs for the remaining flows (added 2026-11-18, after T9)
+Not in the original breakdown. T9 left the definition of done's keyboard-only item unticked and listed these specs
+under Deferred; this task builds them, so that item is met. Specs only: no app code changes.
+- `e2e/fixtures.ts`: `tabTo`, `pressEnterOn` and `typeInto` move here from `forms.spec.ts`, next to `tabKey`, so
+  every keyboard spec shares them.
+- `forms.spec.ts` gains "signup from an invite, log out, sign back in, with the keyboard only": the invite link puts
+  focus on the form's heading; Enter with nothing filled in shows all three errors and focuses Email; filling the form
+  and pressing Enter in the password field signs up and focuses the Priorities title; Log out; Enter on an empty
+  sign-in form focuses Email; a wrong password focuses the form's error and clears the field; the right one signs in.
+  One invite, one signup and two logins per project.
+- Rate limits (added after review): with this task each project makes seven invites and six signups (the signup test
+  and the meal flow's fresh member add one of each), and both projects share one server. The limits allow 10 a minute
+  per IP in a fixed window from the first request; a local run put 9 invites in the first window. So
+  `sendPastRateLimit` in `e2e/fixtures.ts` waits out a 429's `Retry-After` and retries once, adding the wait to the
+  test's timeout. `Api` sends through it, as does `freshMember`'s signup. The limits themselves are unchanged.
+- New `e2e/a11y/flows.spec.ts`:
+  - "flag a task from its bucket": open the bucket from the sidebar (focus on its title), Enter on Prioritize
+    announces "<title> flagged" and leaves focus on the same button, now Unprioritize; the task is on Priorities and
+    flagged in the API.
+  - "plan a meal, generate the shopping list, check off an item" (a fresh member, for an untouched meal plan and
+    Groceries list; the admin's are changed by every run): open the
+    Weekly Plan, Enter on "Add a meal to Sunday Lunch", pick the recipe in the dialog, which announces "Added … to
+    Sunday Lunch" and returns focus to the slot's button; Generate shopping list announces "Shopping list generated:
+    N items in Groceries"; Go to Groceries List focuses the Groceries title; Space on an item's checkbox completes it
+    and announces it. The step to the Shopping List tab Tabs forward round the end of the page rather than
+    Shift+Tabbing back: on mobile WebKit, Shift+Tab out of the Weekly Plan's "Week of" date input drops focus to the
+    body.
+  - The flag test runs as the shared admin, so it unflags its task through the API at the end; later admin specs
+    see the Priorities list they expect.
+- Also: `reorder.spec.ts` drops its own `tabTo` for the shared one; `tabTo` and `pressEnterOn` take `{ shift }` to
+  walk backwards; `SEEDED_RECIPE` and `SEEDED_INGREDIENT` move to `e2e/fixtures.ts` from the four specs that each
+  had a copy.
+**Done when:** both specs pass on both projects; the definition of done's keyboard-only item is ticked; Deferred no
+longer lists these specs.
+
 ### Deferred (don't build now)
-Custom confirm dialogs; keyboard-only e2e specs for sign-in, signup, flagging, adding a meal to a slot and
-generating the shopping list (the definition of done's unticked item; see T9's "Where the build differs"); toasts and skeleton loaders (Phase 8 polish; they land inside T3's motion rule and T6's
+Custom confirm dialogs; toasts and skeleton loaders (Phase 8 polish; they land inside T3's motion rule and T6's
 announcer); coverage upload and ratchets (Phase 8); self-service password reset; a dark theme (would need a second
 contrast table); automated screenshot diffing (the scan keeps screenshots as artifacts, nothing compares them).
 
@@ -652,13 +687,13 @@ Two rules that span tasks:
 
 ## Phase 2 definition of done
 
-All met 2026-11-18 (T9) except the keyboard-only item, which is unticked; see T9's "Where the build differs".
+All met 2026-11-18: T9 met every item but the keyboard-only one, which T10 met.
 
 - [x] `e2e/a11y/views.spec.ts` scans every view and modal state on desktop Chromium and mobile WebKit with no
       known-violations list and no violations (`wcag2a/aa`, `wcag21a/aa`, `wcag22aa`, `best-practice`).
 - [x] The contrast test passes for every text/background pair and the focus ring.
-- [ ] The dialogs, reorder and forms specs drive sign-in, signup, bucket creation, task creation, flagging,
-      reordering, meal planning and list generation with the keyboard only, on both projects.
+- [x] The dialogs, reorder, forms and flows specs drive sign-in, signup, bucket creation, task creation, flagging,
+      reordering, meal planning and list generation with the keyboard only, on both projects (T10).
 - [x] Every dialog is the shared `Dialog`; every control has a non-glyph accessible name; every async result is
       announced (unit-tested).
 - [x] `pnpm lint` is real ESLint + Prettier with jsx-a11y strict and zero disables.

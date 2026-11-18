@@ -107,16 +107,16 @@ every list endpoint under two users and asserts zero crossover), login/signup ra
 
 Done second so every later feature lands inside the standards and the harness, not retrofitted.
 
-**Status:** done 2026-11-18 (T1–T9, [phase-2-tasks.md](phase-2-tasks.md)). Every PR now runs typecheck, real ESLint
+**Status:** done 2026-11-18 (T1–T10, [phase-2-tasks.md](phase-2-tasks.md)). Every PR now runs typecheck, real ESLint
 (jsx-a11y `strict`) and Prettier, the unit suites, a build, and the Playwright e2e suite on desktop Chromium and
 mobile WebKit, which includes a strict axe scan of every view and modal state and a 24×24 target check. The
 enhancement plan's smoke spec exists (`e2e/smoke.spec.ts`: invite → signup → bucket → task → flag → reorder → meal
 plan → shopping list → complete a task → reload). What landed: a contrast-checked palette and visible focus ring, landmarks, page
 titles and a skip link, one native-`<dialog>` `Dialog` for every modal, keyboard and touch reordering, labeled forms
 with described errors, and an announcer plus an alert banner for every async result. The manual audit below (axe
-DevTools, VoiceOver) was replaced by these programmatic checks; the findings log is in the task doc. Deferred: custom
-confirm dialogs, toasts and skeleton loaders (Phase 8), and keyboard-only specs for sign-in, signup, flagging,
-adding a meal and list generation (the one unmet definition-of-done item; details there).
+DevTools, VoiceOver) was replaced by these programmatic checks; the findings log is in the task doc. Keyboard-only
+specs drive every flow, sign-in to list generation (T10, added after the close-out). Deferred: custom confirm
+dialogs, toasts and skeleton loaders (Phase 8).
 
 ### Accessibility work items
 

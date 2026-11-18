@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, tabKey, test } from "../fixtures";
+import { expect, SEEDED_RECIPE, tabKey, test } from "../fixtures";
 
 /**
  * Every modal is the shared Dialog (a native <dialog> opened with
@@ -9,9 +9,6 @@ import { expect, tabKey, test } from "../fixtures";
  * the keyboard, focus starts inside, Tab and Shift+Tab cycle inside, Esc
  * closes, and focus is back on the control that opened it.
  */
-
-// A recipe every new account is seeded with (apps/backend/src/db/seed.ts).
-const SEEDED_RECIPE = "Sheet-Pan Chicken Thighs";
 
 /** Where focus is: inside the open dialog (and where), on the page behind it, or nowhere in the page. */
 type FocusStop =

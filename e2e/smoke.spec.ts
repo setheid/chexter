@@ -1,9 +1,4 @@
-import { expect, MEMBER_PASSWORD, test } from "./fixtures";
-
-// A recipe every new account is seeded with (apps/backend/src/db/seed.ts), and
-// one of its ingredients, which becomes a Groceries task.
-const SEEDED_RECIPE = "Sheet-Pan Chicken Thighs";
-const SEEDED_INGREDIENT = "Chicken thighs";
+import { expect, MEMBER_PASSWORD, SEEDED_INGREDIENT, SEEDED_RECIPE, test } from "./fixtures";
 
 /**
  * The enhancement plan's end-to-end smoke: an admin invites someone, they sign

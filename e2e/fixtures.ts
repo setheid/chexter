@@ -4,9 +4,12 @@ import {
   test as base,
   expect,
   type APIRequestContext,
+  type APIResponse,
   type BrowserContext,
   type BrowserContextOptions,
+  type Locator,
   type Page,
+  type TestInfo,
 } from "@playwright/test";
 
 import { ADMIN_STORAGE_STATE, ORIGIN } from "./env";
@@ -15,6 +18,13 @@ export { expect };
 
 /** The password every e2e-made member signs up with. */
 export const MEMBER_PASSWORD = "correct horse battery staple";
+
+/**
+ * A recipe every new account is seeded with (apps/backend/src/db/seed.ts), and
+ * one of its ingredients, which becomes a Groceries task.
+ */
+export const SEEDED_RECIPE = "Sheet-Pan Chicken Thighs";
+export const SEEDED_INGREDIENT = "Chicken thighs";
 
 /** The fields of the API's responses the specs use. */
 export type Bucket = { id: string; name: string; color: string };
@@ -29,16 +39,41 @@ export type Todo = {
 export type CreatedInvite = { id: string; url: string; expiresAt: string };
 
 /**
+ * Sends a request; on a 429 waits out the window the server reports
+ * (Retry-After, in seconds) and sends it once more, adding the wait to the
+ * test's timeout. Invite creation and signup are limited to 10 a minute per
+ * IP, in a fixed window from the first request. Each project makes about seven
+ * of each and both projects share one server, so a fast run can put the
+ * eleventh inside one window.
+ */
+export async function sendPastRateLimit(testInfo: TestInfo, send: () => Promise<APIResponse>): Promise<APIResponse> {
+  const response = await send();
+  if (response.status() !== 429) {
+    return response;
+  }
+  const waitMs = (Number(response.headers()["retry-after"] ?? 60) + 1) * 1000;
+  testInfo.setTimeout(testInfo.timeout + waitMs);
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
+  return send();
+}
+
+/**
  * Arrange data through the real API instead of the UI. Wraps a request
  * context that carries a session (a browser context's `request`, or the admin
  * one from the `api` fixture) and adds the Origin header the backend's CSRF
- * check requires on every non-GET request.
+ * check requires on every non-GET request. A rate-limited request is retried
+ * once (`sendPastRateLimit`).
  */
 export class Api {
-  constructor(readonly request: APIRequestContext) {}
+  constructor(
+    readonly request: APIRequestContext,
+    private readonly testInfo: TestInfo,
+  ) {}
 
   private async send<T>(method: string, url: string, data?: unknown): Promise<T> {
-    const response = await this.request.fetch(url, { method, data, headers: { Origin: ORIGIN } });
+    const response = await sendPastRateLimit(this.testInfo, () =>
+      this.request.fetch(url, { method, data, headers: { Origin: ORIGIN } }),
+    );
     if (!response.ok()) {
       throw new Error(`${method} ${url} failed: ${response.status()} ${await response.text()}`);
     }
@@ -96,6 +131,34 @@ export function tabKey(page: Page, { shift = false } = {}): string {
   return page.context().browser()?.browserType().name() === "webkit" ? `Alt+${tab}` : tab;
 }
 
+/**
+ * Presses Tab until `target` has focus. Pass `shift` to go backwards, for a
+ * target earlier in the page than the focused control, rather than relying on
+ * focus wrapping round the end of the document.
+ */
+export async function tabTo(page: Page, target: Locator, { shift = false } = {}): Promise<void> {
+  const key = tabKey(page, { shift });
+  for (let presses = 0; presses < 80; presses++) {
+    if (await target.evaluate((element) => element === document.activeElement)) {
+      return;
+    }
+    await page.keyboard.press(key);
+  }
+  throw new Error(`Tab never reached ${target.toString()}`);
+}
+
+/** Tabs to `target` (backwards with `shift`), presses Enter. */
+export async function pressEnterOn(page: Page, target: Locator, { shift = false } = {}): Promise<void> {
+  await tabTo(page, target, { shift });
+  await page.keyboard.press("Enter");
+}
+
+/** Tabs to `target`, types `text`. */
+export async function typeInto(page: Page, target: Locator, text: string): Promise<void> {
+  await tabTo(page, target);
+  await page.keyboard.type(text);
+}
+
 /** The token from an invite URL's `#invite=` fragment. */
 export function inviteTokenFrom(url: string): string {
   const token = new URLSearchParams(new URL(url).hash.slice(1)).get("invite");
@@ -117,8 +180,10 @@ type Fixtures = {
   /**
    * A new member: the admin creates an invite through the API and the member
    * signs up through the API, in a fresh context. Each one costs an invite and
-   * a signup against the 10-per-minute limits, so use it only where a spec
-   * needs a second account.
+   * a signup against the 10-per-minute limits (a 429 costs a minute's wait;
+   * see `sendPastRateLimit`), so use it only where a spec
+   * needs a second account, or an account's seeded state (meal plan, Groceries
+   * list, empty Priorities) that the shared admin's runs would have changed.
    */
   freshMember: Member;
   /** A name unique to this test and project, e.g. `unique("Bucket")` → "Bucket 3f9a1c2e-1". */
@@ -154,25 +219,27 @@ export const test = base.extend<Fixtures>({
     await use(await context.newPage());
   },
 
-  api: async ({ playwright, baseURL }, use) => {
+  api: async ({ playwright, baseURL }, use, testInfo) => {
     const request = await playwright.request.newContext({ baseURL, storageState: ADMIN_STORAGE_STATE });
-    await use(new Api(request));
+    await use(new Api(request, testInfo));
     await request.dispose();
   },
 
-  freshMember: async ({ api, newContext, unique }, use) => {
+  freshMember: async ({ api, newContext, unique }, use, testInfo) => {
     const invite = await api.createInvite();
     const context = await newContext();
     const email = `${unique("member").replace(/\W+/g, "-")}@example.com`;
     const displayName = unique("Member");
-    const response = await context.request.post("/api/auth/signup", {
-      headers: { Origin: ORIGIN },
-      data: { inviteToken: inviteTokenFrom(invite.url), email, displayName, password: MEMBER_PASSWORD },
-    });
+    const response = await sendPastRateLimit(testInfo, () =>
+      context.request.post("/api/auth/signup", {
+        headers: { Origin: ORIGIN },
+        data: { inviteToken: inviteTokenFrom(invite.url), email, displayName, password: MEMBER_PASSWORD },
+      }),
+    );
     if (!response.ok()) {
       throw new Error(`Signup failed: ${response.status()} ${await response.text()}`);
     }
-    await use({ page: await context.newPage(), api: new Api(context.request), email, displayName });
+    await use({ page: await context.newPage(), api: new Api(context.request, testInfo), email, displayName });
   },
 
   // Playwright requires the first argument to be a destructuring pattern, even an empty one.

@@ -1,6 +1,4 @@
-import type { Page } from "@playwright/test";
-
-import { expect, tabKey, test } from "../fixtures";
+import { expect, tabTo, test } from "../fixtures";
 
 /**
  * Priorities can be reordered without a mouse or drag and drop: each card's
@@ -11,18 +9,6 @@ import { expect, tabKey, test } from "../fixtures";
  *
  * A fresh member, so the Priorities list holds only this spec's tasks.
  */
-
-/** Presses Tab until the focused element is the button named `name`. */
-async function tabTo(page: Page, name: string): Promise<void> {
-  const key = tabKey(page);
-  for (let presses = 0; presses < 60; presses++) {
-    if (await page.getByRole("button", { name, exact: true }).evaluate((button) => button === document.activeElement)) {
-      return;
-    }
-    await page.keyboard.press(key);
-  }
-  throw new Error(`Tab never reached the "${name}" button`);
-}
 
 test("reorder Priorities with Tab and Enter only; the order survives a reload", async ({ freshMember, unique }) => {
   const { page, api } = freshMember;
@@ -40,7 +26,7 @@ test("reorder Priorities with Tab and Enter only; the order survives a reload", 
   await expectOrder([first, second, third]);
 
   await test.step("Enter twice on the third task's Move up takes it to the top", async () => {
-    await tabTo(page, `Move "${third}" up`);
+    await tabTo(page, page.getByRole("button", { name: `Move "${third}" up`, exact: true }));
     await page.keyboard.press("Enter");
     await expectOrder([first, third, second]);
     await expect(announcer).toHaveText(`Moved ${third} to position 2 of 3`);
@@ -56,7 +42,7 @@ test("reorder Priorities with Tab and Enter only; the order survives a reload", 
   });
 
   await test.step("Tab on to the last task's Move up and press Enter", async () => {
-    await tabTo(page, `Move "${second}" up`);
+    await tabTo(page, page.getByRole("button", { name: `Move "${second}" up`, exact: true }));
     await page.keyboard.press("Enter");
     await expectOrder([third, second, first]);
     await expect(announcer).toHaveText(`Moved ${second} to position 2 of 3`);

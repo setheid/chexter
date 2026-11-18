@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { Page } from "@playwright/test";
 
-import { expect, test } from "../fixtures";
+import { expect, SEEDED_RECIPE, test } from "../fixtures";
 import { expectNoA11yViolations, expectTargetSizes } from "./scan";
 
 /**
@@ -13,9 +13,6 @@ import { expectNoA11yViolations, expectTargetSizes } from "./scan";
  * default) so a reviewer can see what each state looks like. Uploaded by CI
  * on every run.
  */
-
-// A recipe every new account is seeded with (apps/backend/src/db/seed.ts).
-const SEEDED_RECIPE = "Sheet-Pan Chicken Thighs";
 
 function slug(state: string): string {
   return state
