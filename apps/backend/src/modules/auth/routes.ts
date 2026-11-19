@@ -9,6 +9,7 @@ import {
   type MeResponse,
 } from "@todo-app/shared";
 
+import { PRIVATE_CACHE_CONTROL, registerNoStore } from "../../lib/cache-headers";
 import { parseInput, sendError } from "../../lib/http";
 import { getInviteStatus } from "../invites/service";
 import { mapUser } from "../users/mapper";
@@ -48,10 +49,16 @@ const SIGNED_OUT: MeResponse = meResponseSchema.parse({ authenticated: false, us
 // Request bodies here carry passwords and invite tokens. Never log them: the
 // Fastify logger records only method and URL, which is why every secret
 // travels in a POST body.
+//
+// Every response here is no-store: login, signup and logout answer with the
+// session. The session check is the exception: an offline start reads it from
+// the service worker's cache to know who is signed in (Phase 3 T4).
 export async function registerAuthRoutes(app: FastifyInstance, options: AuthRoutesOptions): Promise<void> {
+  registerNoStore(app);
   const failedLogins = new FailedLoginThrottle();
 
   app.get("/session", async (request, reply) => {
+    reply.header("cache-control", PRIVATE_CACHE_CONTROL);
     const identity = await getSessionIdentity(request);
     return reply.send(identity ? signedIn(identity.user, identity.session.expiresAt) : SIGNED_OUT);
   });

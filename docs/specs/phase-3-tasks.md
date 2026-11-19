@@ -1,6 +1,7 @@
 # Phase 3 Task Breakdown — Installable PWA
 
-**Status:** draft, written 2026-11-18. Not started. Eight tasks in five batches, one PR per task.
+**Status:** in progress. Written 2026-11-18; batch 1 (T1, T2) started 2026-11-19. Eight tasks in five batches, one PR
+per task.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 3). Phases 1 and 2 are done; Phase 1 is deployed and in use. Written so
 it can be picked up with no prior conversation context.
 
@@ -132,7 +133,8 @@ service worker yet. Safe to deploy alone.
   `manifestSrc: ["'self'"]` (both already fall back to `default-src`; written out so a later change to
   `default-src` can't silently break the service worker or the manifest).
 - **Fonts:** add `@fontsource/dm-sans` and `@fontsource/bricolage-grotesque`, importing only the weights listed
-  above and only the Latin subset (e.g. `@fontsource/dm-sans/latin-400.css`), from `main.tsx`. Delete the
+  above and only the Latin subset (e.g. `@fontsource/dm-sans/latin-400.css`), from `main.tsx`. (Built with every
+  subset instead; see T1's Findings.) Delete the
   `@import` from `styles.css`. Keep `font-display: swap` (fontsource's default). Vite emits the `.woff2` files into
   `assets/` with hashed names, so they get the one-year cache and T3's precache picks them up.
 - **Tests:**
@@ -433,8 +435,35 @@ Lighthouse in CI.
 
 ## Findings
 
-Empty until T1 starts. Each task adds a "From the … work (Tn, date)" list here, as Phase 2 did: what it found for
-later tasks (with their numbers), and where the build differs from this doc.
+Each task adds a "From the … work (Tn, date)" list here, as Phase 2 did: what it found for later tasks (with their
+numbers), and where the build differs from this doc.
+
+### From the headers and fonts work (T1, 2026-11-19)
+
+- **Headers built as planned, with one change in how:** the `onSend` hook in `apps/backend/src/lib/cache-headers.ts`
+  (registered in the `/api` scope) sets only the default, `private, no-cache` and `Vary: Cookie`. `no-store` is not
+  picked from URL prefixes. `registerAuthRoutes` and `registerInviteRoutes` each call `registerNoStore`, an
+  `onRequest` hook in their own plugin scope, and `GET /api/auth/session` sets `private, no-cache` itself. The choice
+  then follows the route the router matched: matching the raw URL missed percent-encoded paths (`/api/%69nvites`
+  reaches the invite list), and a new sensitive plugin opts in where its routes are. An unmatched path under
+  `/api/auth` is the `/api` JSON 404 and gets the default. Tests in `apps/backend/test/cache-headers.test.ts` cover
+  the JSON 404, a `requireSession` 401, the CSRF check's 403, rate-limit 429s, `HEAD /api/auth/session` and the
+  encoded paths. `/health`, `index.html` and `assets/*` are unchanged and tested so.
+- **Fonts: every subset, not Latin only.** `main.tsx` imports fontsource's per-weight CSS (`@fontsource/dm-sans/400.css`),
+  which lists Latin, Latin Extended and (for Bricolage) Vietnamese, each behind a `unicode-range`, the same subsets
+  the Google stylesheet served. Latin only would have put characters like "ł" or "ă" in a system font mid-word. The
+  browser downloads a subset only when the page uses one of its characters. The weights are Bricolage 400/600/700/800
+  and DM Sans 400/700. DM Sans 500 was in the Google `@import`, but nothing uses it.
+- **Added:** `csp.spec.ts` loads each of those six faces with `document.fonts.load` and requires a loaded face of
+  exactly that weight, so one missing or blocked weight fails the run instead of quietly falling back to a near weight
+  or a system font. Its off-origin check skips `data:` and `blob:` URLs, which never leave the page.
+- **For T3:** fontsource's CSS lists a `.woff` fallback after each `.woff2`, so the build emits both into `assets/`
+  (16 `.woff2`, about 190 KB, of which the six Latin files are 115 KB, and 16 `.woff`, about 241 KB). Every browser
+  with service workers takes the `.woff2`, so T3's `globPatterns` (which has `woff2` and not `woff`) is right: don't
+  precache the `.woff` files. Precaching all 16 `.woff2` keeps the other subsets working offline.
+- **For T7:** the entry chunk on `main` is 384 KB (116 KB gzipped), not the 360 KB (108 KB) this doc measured on
+  2026-11-18; T1 doesn't change the JS. The CSS grew from 22.8 KB to 29.5 KB (5.15 → 5.9 KB gzipped) with the
+  `@font-face` rules. Set the budget from a fresh measurement.
 
 ## Why this order
 

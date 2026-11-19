@@ -47,6 +47,13 @@ describe("serving the built frontend", () => {
     expect(csp).toContain("script-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).not.toContain("unsafe-inline");
+    // Fonts are self-hosted: no other origin anywhere in the policy.
+    expect(csp).toContain("style-src 'self';");
+    expect(csp).toContain("font-src 'self';");
+    expect(csp).not.toMatch(/https?:/);
+    // Spelled out for the service worker and the manifest, not left to default-src.
+    expect(csp).toContain("worker-src 'self'");
+    expect(csp).toContain("manifest-src 'self'");
     // Off outside production: it would upgrade http://localhost requests.
     expect(csp).not.toContain("upgrade-insecure-requests");
     expect(response.headers["x-content-type-options"]).toBe("nosniff");

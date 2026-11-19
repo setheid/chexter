@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 
 import { createInviteResponseSchema, type ListInvitesResponse } from "@todo-app/shared";
 
+import { registerNoStore } from "../../lib/cache-headers";
 import { type IdParams, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { requireAdmin, requireSession, sessionUserId } from "../auth/require-session";
 import { createInvite, listInvites, revokeInvite } from "./service";
@@ -36,9 +37,11 @@ export function inviteUrl(token: string, frontendOrigin: string): string {
  * invites they created; anyone else's reads as not found.
  *
  * The create response carries the raw token, once. Fastify never logs
- * response bodies, and the service stores only the token's hash.
+ * response bodies, and the service stores only the token's hash. Every
+ * response is no-store, since invites carry signup links.
  */
 export async function registerInviteRoutes(app: FastifyInstance, options: InviteRoutesOptions): Promise<void> {
+  registerNoStore(app);
   app.addHook("preHandler", requireSession);
   app.addHook("preHandler", requireAdmin);
 

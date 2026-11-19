@@ -10,6 +10,7 @@ import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
 import { env, isProduction } from "./config/env";
+import { registerApiCacheHeaders } from "./lib/cache-headers";
 import { decorateSessionRequest } from "./modules/auth/require-session";
 import { registerAuthRoutes } from "./modules/auth/routes";
 import type { SignupHooks } from "./modules/auth/service";
@@ -64,9 +65,11 @@ export function trustProxyHops(hops: number): false | ((address: string, hop: nu
 }
 
 /**
- * The page loads only its own bundle, plus the Google Fonts stylesheet and
- * font files that styles.css imports. React sets `style` props through the
- * DOM, which style-src does not govern, so no 'unsafe-inline' is needed.
+ * The page loads only its own origin: the bundle, its stylesheet, and the
+ * self-hosted font files. React sets `style` props through the DOM, which
+ * style-src does not govern, so no 'unsafe-inline' is needed. worker-src and
+ * manifest-src would fall back to default-src; they are spelled out so a later
+ * change there can't silently break the service worker or the manifest.
  */
 export function contentSecurityPolicy(production: boolean) {
   return {
@@ -74,10 +77,12 @@ export function contentSecurityPolicy(production: boolean) {
     directives: {
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
-      styleSrc: ["'self'", "https://fonts.googleapis.com"],
-      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      styleSrc: ["'self'"],
+      fontSrc: ["'self'"],
       imgSrc: ["'self'", "data:"],
       connectSrc: ["'self'"],
+      workerSrc: ["'self'"],
+      manifestSrc: ["'self'"],
       objectSrc: ["'none'"],
       baseUri: ["'self'"],
       formAction: ["'self'"],
@@ -165,6 +170,7 @@ export function buildApp(options: BuildAppOptions = {}) {
       // The router decides what is an API path: anything under the prefix
       // that matches no route is a JSON 404, never the app shell.
       api.setNotFoundHandler(sendNotFound);
+      registerApiCacheHeaders(api);
       api.register(registerAuthRoutes, {
         prefix: "/auth",
         signupEnabled,

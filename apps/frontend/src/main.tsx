@@ -6,6 +6,16 @@ import ReactDOM from "react-dom/client";
 
 import App from "./App";
 import { takeInviteTokenFromLocation } from "./lib/inviteToken";
+// Self-hosted, so the page loads nothing from another origin (the CSP allows
+// only 'self'). Every subset (Latin, Latin Extended, and Vietnamese for
+// Bricolage), each behind a unicode-range, so a name with "ł" or "ă" stays in
+// the font, and the browser only downloads a subset the page uses.
+import "@fontsource/bricolage-grotesque/400.css";
+import "@fontsource/bricolage-grotesque/600.css";
+import "@fontsource/bricolage-grotesque/700.css";
+import "@fontsource/bricolage-grotesque/800.css";
+import "@fontsource/dm-sans/400.css";
+import "@fontsource/dm-sans/700.css";
 import "./styles.css";
 
 // Before the first render: see takeInviteTokenFromLocation.
