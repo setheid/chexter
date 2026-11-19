@@ -147,6 +147,16 @@ dialogs, toasts and skeleton loaders (Phase 8).
 
 ## Phase 3 — PWA
 
+**Status:** planned 2026-11-18. **Task breakdown:** [phase-3-tasks.md](phase-3-tasks.md) (8 tasks, T1–T8). The plan
+departs from the bullets below in five places, each explained under that doc's "Decisions": Workbox `injectManifest`
+instead of `generateSW` (the per-user cache needs custom logic). The page tells the worker about every session
+change and waits for its reply, not just after `GET /auth/session`. `GET /auth/session` is cached in the user's own
+cache, so an offline start knows who is signed in. The fonts are self-hosted. And Lighthouse 12 removed the PWA
+category, so installability is checked through Chromium's installability report and performance through a CI
+bundle-size budget. Also decided 2026-11-18: the app is renamed **Chexter** (T2). Installing and running it on the
+user's iPhone is required for the phase to be done: one manual check, run whenever the iPhone is at hand, which no
+task's PR waits on.
+
 - `vite-plugin-pwa`: manifest (name, theme colors, maskable 192/512 icons), Workbox service worker — precached app
   shell, navigation fallback, versioned with the build.
 - **Authenticated API caching must be per-user.** The API uses cookie auth on shared URLs (`/todos`, `/recipes`), and
@@ -470,7 +480,7 @@ apps/backend/src/jobs/   # lease-based worker loop (see Jobs)
 | Password hashing | `argon2` (argon2id, library defaults) |
 | Rate limiting | `@fastify/rate-limit` (per-IP on login/signup/invite-consume) |
 | LLM | `@anthropic-ai/sdk`, model `claude-sonnet-5-5`, structured output via tool schema |
-| PWA | `vite-plugin-pwa` (Workbox `generateSW`) |
+| PWA | `vite-plugin-pwa` (Workbox `injectManifest`; see [phase-3-tasks.md](phase-3-tasks.md)) |
 | e2e | `@playwright/test` + `@axe-core/playwright` |
 | Lint | ESLint flat config + `eslint-plugin-jsx-a11y` + Prettier |
 | Token crypto | Node `crypto` AES-256-GCM, per-record IV, key from `TOKEN_ENC_KEY` |

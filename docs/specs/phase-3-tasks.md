@@ -1,0 +1,468 @@
+# Phase 3 Task Breakdown — Installable PWA
+
+**Status:** draft, written 2026-11-18. Not started. Eight tasks in five batches, one PR per task.
+Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 3). Phases 1 and 2 are done; Phase 1 is deployed and in use. Written so
+it can be picked up with no prior conversation context.
+
+**Goal:** the app installs to the home screen or dock on iPhone, Android and desktop, opens from its own icon, starts
+offline, and shows the signed-in user's last-fetched lists read-only while offline. No cached response can ever reach
+another account on a shared browser. After this phase every PR also checks the manifest, the service worker, the
+per-user cache isolation, the offline mode and the bundle size.
+
+**Decisions already made (don't re-litigate):**
+
+- **`vite-plugin-pwa` with the `injectManifest` strategy**, not `generateSW` as the roadmap's library table says.
+  The per-user API cache needs logic `generateSW` can't express (a cache name per user, wiping on a change of user,
+  a header on responses served from cache). Workbox does only the precache and the navigation route. The API cache is
+  about 100 lines of hand-written Cache API code in the service worker, tested as plain functions.
+- **The service worker learns the user from the page, with an acknowledgement.** The roadmap's `postMessage` after
+  `GET /auth/session` alone has a race: after a sign-in there is no session request, so the data requests could be
+  cached under the previous user before any message arrives. The page tells the service worker about every session
+  change (session check, sign-in, signup, sign-out) and waits for its reply before the data hooks fetch (T4).
+- **`GET /api/auth/session` is the one `/auth/*` response that is cached**, in the signed-in user's own cache. Without
+  it an offline start can't know who is signed in and always shows the sign-in page. Every other `/auth/*` route,
+  `/invites`, and every non-GET still goes straight to the network.
+- **Updates wait for the user.** A new service worker waits until the user presses Reload in an "update available"
+  bar (`registerType: "prompt"`), and never takes over an open page by itself. Each deploy replaces the server's
+  hashed bundles, so a page taken over mid-session could ask for a lazy chunk that no longer exists. And the
+  frontend and API deploy together, so an old page shouldn't keep talking to a new API without asking.
+- **Self-host the fonts.** `styles.css` loads Google Fonts through an `@import`. Inside the service worker, the
+  backend's CSP (`connect-src 'self'`) would block those fetches, so offline the app would fall back to system fonts.
+  The import also blocks rendering while it waits on a second origin. Bundling the fonts fixes both and lets the CSP
+  drop both Google origins (T1).
+- **No Lighthouse PWA score.** Lighthouse 12 removed the PWA category, so the roadmap's "Lighthouse PWA checks pass"
+  can't be met as written. Installability is checked through Chromium's own installability report over CDP
+  (`Page.getInstallabilityErrors`, T3). Performance gets a bundle-size budget in CI and a single recorded Lighthouse
+  run (T7). Lighthouse scores vary too much from one CI run to the next to gate on.
+- **Read-only offline, as the roadmap says.** No offline mutation queue, no background sync, no push notifications.
+- **Installing and running it on the user's iPhone is a requirement**, and the one manual check in this phase. No
+  task's PR waits on it: each task is gated by its machine checks, as in Phase 2. But Phase 3 isn't done until the
+  iPhone check in T8 passes. Until then its status is "code complete, waiting on the iPhone check". It can be run
+  any time after T5 merges. Anything it turns up is fixed in a follow-up task (T9, T10…) added to this doc. The
+  Android and desktop checks are nice to have and don't block.
+- **The app's name is "Chexter"** (decided 2026-11-18), as both `name` and `short_name`: seven characters fit under
+  a home-screen icon. T2 renames it everywhere a user sees it: the manifest, `index.html`'s `<title>`, every page
+  title, and the "Todo Planner" label on the sign-in, signup and already-signed-in pages.
+- **Every task ships to production when it merges** (task PRs go straight to `main`; Railway deploys after CI). A
+  broken service worker stays in users' browsers until a fixed one replaces it, so T3 ships the kill switch and
+  documents it before any API caching exists.
+
+**Rule for every task:** never read, print, or commit `.env` values. See `apps/backend/.env.example` for variable
+names only. The hostname in any doc or test is `app.example.com`, never the real one.
+
+## What exists today (read before starting)
+
+- **Frontend:** React 19 + Vite 7, one page, no router ([App.tsx](../../apps/frontend/src/App.tsx) switches views
+  by state and renders `/signup` by pathname). [vite.config.ts](../../apps/frontend/vite.config.ts) has only the
+  React plugin and the dev proxy for `/api`. [index.html](../../apps/frontend/index.html) has no icon, manifest,
+  theme color or `apple-touch-icon`, and there is no `public/` directory. The build is one JS chunk (360 KB, 108 KB
+  gzipped) and one CSS file (23 KB, 5 KB gzipped), measured 2026-11-18. `styles.css` line 1 `@import`s Google Fonts
+  (Bricolage Grotesque 400/600/700/800, DM Sans 400/500/700).
+- **Session:** [useAuth.ts](../../apps/frontend/src/hooks/useAuth.ts) calls `GET /api/auth/session` on mount.
+  `meResponseSchema` is `{ authenticated: false, user: null, expiresAt: null }` or `{ authenticated: true, user,
+  expiresAt }`, and `user.id` is the id the cache is named for. The response is the same shape after login, signup
+  and logout. A failed session check today leaves the user signed out and shows "Unable to check your session" on
+  the sign-in page. The session cookie is httpOnly, so a service worker can't read it.
+- **API client:** [api.ts](../../apps/frontend/src/lib/api.ts) `fetch`es `/api/...` on the page's origin.
+  [errors.ts](../../apps/frontend/src/lib/errors.ts) `toErrorMessage` returns `error.message`, so a network failure
+  shows the browser's own text ("Failed to fetch" in Chromium, "Load failed" in Safari).
+- **Data hooks:** `useTodos` exposes `refresh()`. `useMealPlanning` has no refresh; it loads on sign-in and when the
+  week changes. Both drop a response that lands after sign-out (a session token).
+- **Backend serving** ([app.ts](../../apps/backend/src/app.ts)): `@fastify/static` serves `apps/frontend/dist`, with
+  `assets/*` cached for a year (`immutable`) and every other file `no-cache`. Any path without an extension gets
+  `index.html`. A path with an extension that matches no built file (`/sw.js`, `/manifest.webmanifest` today) is a
+  404, and [frontend-serving.test.ts](../../apps/backend/test/frontend-serving.test.ts) asserts that for both. Once
+  the build contains them they are served like any root file. **API responses carry no `Cache-Control` and no
+  `Vary`.** Helmet sets a CSP with `useDefaults: false`: `default-src 'self'`, Google Fonts in `style-src` and
+  `font-src`, `connect-src 'self'`. It has no `worker-src` or `manifest-src`, so both fall back to `default-src`.
+  Non-GET requests must carry `Origin` equal to `FRONTEND_ORIGIN`.
+- **e2e** ([playwright.config.ts](../../playwright.config.ts)): `desktop-chromium` and `mobile-webkit`, one worker,
+  server on `http://localhost:3101` with `NODE_ENV=test`. Service workers are allowed on `localhost` over http, so no
+  HTTPS is needed. `serviceWorkers` is unset (allowed). Two specs mock API routes with `page.route`
+  (`a11y/reorder.spec.ts` and `a11y/views.spec.ts`). In Chromium `page.route` doesn't see requests a service worker
+  handles, so those specs must block service workers (T3). Fixtures: `adminPage`, `api`, `freshMember`, the keyboard
+  helpers, `sendPastRateLimit` (rate limits are 10/min per IP for login, signup and invites).
+  [csp.spec.ts](../../e2e/csp.spec.ts) fails on any CSP violation during a page load.
+- **Accessibility rules** (README "Accessibility"): every new control is named, every dialog is `Dialog`, every
+  async result is announced through `useAnnouncer()` with failures in `ErrorBanner`, every new color goes into
+  `e2e/a11y/contrast.test.ts`, and `e2e/a11y/views.spec.ts` scans every view and modal state with no allowlist. A
+  new banner or dialog in this phase is a new state for that scan.
+- **CI** (`.github/workflows/ci.yml`): typecheck, lint, unit (backend, frontend, shared, root), build (uploads the
+  three `dist` folders), e2e. Package versions checked 2026-11-18: `vite-plugin-pwa` 2.0.0 (peer `vite ^7`, and
+  `workbox-build`/`workbox-window` ^7.4.1), `@vite-pwa/assets-generator`, `@fontsource/dm-sans` and
+  `@fontsource/bricolage-grotesque` 5.x. Any new package with a postinstall goes into `pnpm-workspace.yaml`'s
+  `allowBuilds`.
+
+## How the work is batched
+
+Eight tasks in five batches. **Every task is its own branch and its own PR**, and tasks in a batch touch different
+files, so they can run at the same time. A batch starts once every PR in the previous one has merged. Whichever PR
+in a batch merges second rebases onto `main` and resolves any conflict.
+
+| Batch | Tasks (one PR each) | Needs |
+|---|---|---|
+| 1 — Groundwork | **T1** API cache headers, CSP, self-hosted fonts ∥ **T2** Manifest, icons, head tags | Phase 2 |
+| 2 — Shell | **T3** Service worker: precache, navigation, updates, kill switch ∥ **T7** Performance pass | Batch 1 |
+| 3 — Data and install | **T4** Per-user API cache ∥ **T5** Install affordances and standalone layout | T3 |
+| 4 — Offline mode | **T6** Offline read-only mode | T4 |
+| 5 — Close-out | **T8** Docs, roadmap, iPhone check | All (the iPhone check: T5 on) |
+
+Known overlaps: T1 and T2 both touch `apps/frontend/package.json` (fonts vs. the icon generator). T3 and T7 both touch
+`vite.config.ts` and `App.tsx` (the update bar vs. a lazy import). T4 and T5 both touch `src/lib/serviceWorker.ts`
+only if T5 needs the registration (it shouldn't). T4 changes `useAuth.ts` and `api.ts`, and T6 changes both again
+after it.
+
+**Rules for every PR.** `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm e2e` are green, and CI is green. New UI
+passes the axe scan, which gets the new state added in the same PR. Keep the PR to its task. Anything found for a
+later task goes under Findings with that task's number. Anything built differently from this doc is written into the
+doc in the same PR.
+
+## Batch 1 — Groundwork
+
+### T1 — API cache headers, CSP, self-hosted fonts
+Backend headers and the shell's origins, so everything the service worker will depend on is in place first. No
+service worker yet. Safe to deploy alone.
+- **API cache headers.** An `onSend` hook in the `/api` plugin scope (so `/health` and static files are untouched):
+  - Every `/api` response gets `Cache-Control: private, no-cache` and `Vary: Cookie`. Append to `Vary` rather than
+    replace it: compress adds `Accept-Encoding`.
+  - `/api/auth/*` except `GET /api/auth/session`, and every `/api/invites` route, get `Cache-Control: no-store`.
+    Login, signup and logout answer with the session, and invite responses carry invite links.
+  - No route sets its own `Cache-Control` today. If one ever does, the hook leaves it alone.
+- **CSP:** `styleSrc` and `fontSrc` become `'self'` only. Add explicit `workerSrc: ["'self'"]` and
+  `manifestSrc: ["'self'"]` (both already fall back to `default-src`; written out so a later change to
+  `default-src` can't silently break the service worker or the manifest).
+- **Fonts:** add `@fontsource/dm-sans` and `@fontsource/bricolage-grotesque`, importing only the weights listed
+  above and only the Latin subset (e.g. `@fontsource/dm-sans/latin-400.css`), from `main.tsx`. Delete the
+  `@import` from `styles.css`. Keep `font-display: swap` (fontsource's default). Vite emits the `.woff2` files into
+  `assets/` with hashed names, so they get the one-year cache and T3's precache picks them up.
+- **Tests:**
+  - Backend: a test over every route group that the headers are as above. That includes a 401, a 404 under `/api`,
+    and a compressed response whose `Vary` still names `Accept-Encoding`. `/health` and `index.html` keep their
+    current headers.
+  - Update the existing CSP unit test for the new directives.
+  - `csp.spec.ts`: change its comment (no Google Fonts), and add a check that every request the page makes during
+    the load stays on `BASE_URL` (`page.on("request")`).
+  - `contrast.test.ts` is unaffected; the screenshots from `views.spec.ts` are how a reviewer sees that the fonts
+    still render the same.
+
+**Done when:** the header tests pass; `pnpm e2e` is green with no request leaving the origin; the built CSS has no
+`fonts.googleapis.com`; the CSP comments in `app.ts` and `csp.spec.ts` no longer mention Google Fonts.
+
+### T2 — Web app manifest, icons, head tags
+Runs alongside T1. Static files only, no service worker. Chromium can read the manifest from this PR on.
+- **Icon source:** `apps/frontend/pwa/icon.svg`, a heavy check mark in `--ink` on `--accent` (#ffc23d) in a rounded
+  square with the app's 2.5px-border look, plus `icon-maskable.svg` with the mark inside the maskable safe zone (the
+  central 80% circle) on a full-bleed accent background.
+- **Generated icons:** `@vite-pwa/assets-generator` (devDependency) with `pwa-assets.config.ts` on the
+  `minimal-2023` preset, run as `pnpm --filter @todo-app/frontend icons`. It writes `public/favicon.ico`,
+  `pwa-64x64.png`, `pwa-192x192.png`, `pwa-512x512.png`, `maskable-icon-512x512.png` and
+  `apple-touch-icon-180x180.png` (opaque, as iOS requires). Commit the outputs, so the build doesn't depend on the
+  generator. Copy `icon.svg` to `public/favicon.svg`.
+- **Rename to Chexter:** `APP_NAME` in `hooks/usePageTitle.ts` (so titles read "Priorities · Chexter"), `<title>` in
+  `index.html`, and the `eyebrow` "Todo Planner" in `AuthGate.tsx`, `SignupPage.tsx` and the already-signed-in page
+  in `App.tsx`. Update `test/App.structure.test.tsx`'s expected titles, and the README's title and opening line.
+  The package names (`@todo-app/*`), the repo and the database names stay as they are.
+- **`public/manifest.webmanifest`**, hand-written and reviewed: `id: "/"`, `name: "Chexter"`, `short_name:
+  "Chexter"`, `description`, `lang: "en"`, `start_url: "/"`, `scope: "/"`, `display: "standalone"`,
+  `background_color` and `theme_color` `#efe9df` (`--page`), and `icons` for 192 and 512 (`purpose: "any"`) and the
+  maskable 512 (`purpose: "maskable"`). No `shortcuts`, `screenshots` or `share_target` yet. T3 tells
+  vite-plugin-pwa `manifest: false`, so this file stays the one source.
+- **`index.html` head:** `<link rel="manifest" href="/manifest.webmanifest">`, `<meta name="theme-color"
+  content="#efe9df">`, `<link rel="icon" href="/favicon.ico" sizes="32x32">`, `<link rel="icon"
+  href="/favicon.svg" type="image/svg+xml">`, `<link rel="apple-touch-icon"
+  href="/apple-touch-icon-180x180.png">`, `<meta name="apple-mobile-web-app-title" content="Chexter">`. Don't add the
+  deprecated `apple-mobile-web-app-capable`: iOS 16.4+ reads `display` from the manifest.
+- **Serving:** `frontend-serving.test.ts` stops listing `/favicon.ico` and `/manifest.webmanifest` as 404s (keep
+  `/sw.js` until T3). Add a test that `manifest.webmanifest` is served as `application/manifest+json` with
+  `no-cache`, and the PNGs as `image/png`. If `@fastify/static` gets the manifest's type wrong, set it in
+  `setHeaders`.
+- **e2e** `e2e/pwa/manifest.spec.ts`:
+  - desktop-chromium: `Page.getAppManifest` over CDP reports no errors and the fields above, and every icon in it
+    fetches 200 as `image/png` at its stated size.
+  - Both projects: the `apple-touch-icon` and `favicon.svg` links resolve, and `theme-color` is set.
+
+**Done when:** the manifest spec and serving tests pass; the icons are committed with the script that regenerates
+them; a grep for "Todo App" and "Todo Planner" finds nothing in `apps/`, `e2e/` or the README; the only visible
+change is the name (the axe scan passes, and the screenshots differ only there).
+
+## Batch 2 — Shell
+
+### T3 — Service worker: app-shell precache, navigation fallback, updates, kill switch
+The riskiest task, because it is the first that leaves code running in users' browsers between visits. It caches no
+API responses; T4 adds them.
+- **Plugin:** `vite-plugin-pwa` plus `workbox-precaching`, `workbox-routing`, `workbox-core` and `workbox-window`
+  (devDependencies; they are bundled at build). Settings: `strategies: "injectManifest"`, `srcDir: "src"`,
+  `filename: "sw.ts"`, `manifest: false`, `injectRegister: false`, `registerType: "prompt"`, `injectManifest:
+  { globPatterns: ["**/*.{js,css,html,woff2,svg,png,ico,webmanifest}"] }`, `devOptions: { enabled: false }`. No
+  service worker under `pnpm dev`, where it would cache the dev server's modules.
+- **`src/sw.ts`:**
+  - `precacheAndRoute(self.__WB_MANIFEST)` and `cleanupOutdatedCaches()`.
+  - A `NavigationRoute` answering with the precached `/index.html`, with a denylist of `^/api(/|$)`, `^/health$` and
+    any path whose last segment has an extension. That is the server's split: unknown file paths stay 404s, and
+    `/signup#invite=…` gets the shell.
+  - `clientsClaim()`, which only matters on the first install, since updates wait (below).
+  - A `message` listener for `{ type: "SKIP_WAITING" }`.
+  - No other `fetch` handling: cross-origin requests and non-GETs aren't touched.
+- **Typing and lint:** `tsconfig.sw.json` with `lib: ["ES2023", "WebWorker"]`, covering only `src/sw.ts` (and T4's
+  `src/sw/`), and excluded from the app's tsconfig so DOM and worker types don't collide. It joins the package's
+  `typecheck` script. `eslint.config.mjs` gives those files `globals.serviceworker`.
+- **Registration** (`src/lib/serviceWorker.ts`): only when `import.meta.env.PROD` and `"serviceWorker" in
+  navigator`. Use `registerSW` from `virtual:pwa-register` with `immediate: true`, and pass
+  `updateViaCache: "none"` if the helper allows it (otherwise register `/sw.js` through `workbox-window`
+  directly). Check for updates hourly and on `visibilitychange` to visible, because an installed app can stay open
+  for days. Expose `needRefresh` to React through a small subscribable store, and add a jsdom stub for
+  `virtual:pwa-register` in `test/setup.ts`.
+- **Update bar** (`components/UpdateBanner.tsx`): "A new version of Chexter is ready." and a **Reload** button that
+  calls `updateSW(true)` (skip waiting, then reload). Render it at the top of `main`, and on the signed-out pages
+  too. Announce it once through `useAnnouncer` ("Update available"). It isn't a live region of its own, and it can't
+  be dismissed: it stays until the user reloads.
+- **Kill switch:** document in the README how to ship one. Set `selfDestroying: true` in the plugin config and
+  deploy: the build then emits a `sw.js` that unregisters itself and deletes every cache, so the next page load is
+  back to plain network. Check in this PR, on a scratch branch, that the option builds and that the e2e test below
+  passes with it (the app still loads), then drop the branch.
+- **Backend:** `frontend-serving.test.ts` drops `/sw.js` from the 404 list and asserts it is served `no-cache` as
+  JavaScript. Nothing else changes: `index.html` is already `no-cache`, so the precache revision changes with every
+  build.
+- **Existing specs:** `a11y/reorder.spec.ts` and `a11y/views.spec.ts` (the invite-status mock) add
+  `test.use({ serviceWorkers: "block" })` to the describe blocks that call `page.route`. Every other spec keeps the
+  service worker, so the whole suite runs as production does.
+- **e2e** `e2e/pwa/shell.spec.ts`, on both projects unless noted:
+  - After the first load, `navigator.serviceWorker.ready` resolves and the page is controlled.
+  - Offline (`context.setOffline(true)`), a reload of `/` renders the sign-in page (offline data is T4/T6), and
+    `/signup#invite=x` renders the signup shell. `/api/nope` doesn't get the shell.
+  - desktop-chromium: `Page.getInstallabilityErrors` over CDP returns none.
+  - Update flow, if Playwright can intercept the worker script: serve `/sw.js` with one extra comment through
+    `context.route`, call `registration.update()`, see the bar, press Reload, and the page is controlled by the new
+    worker. If the browser doesn't route service-worker script fetches, unit-test the bar against the stubbed store
+    instead and record that under Findings.
+  - If `setOffline` doesn't take service-worker fetches offline in one browser, use `context.route("**/*", (r) =>
+    r.abort("internetdisconnected"))` there, and record which browser needed it.
+- `views.spec.ts` gets the update bar as a new state, reached through the routed worker above. Don't add a test-only
+  switch to the production bundle. If the worker can't be routed, the bar is covered by its unit tests only. Record
+  that under Findings.
+
+**Done when:** the shell spec passes on both projects (or each skipped step names its browser and reason under
+Findings); the kill-switch build was tried; the README has a "Service worker" section (what is cached, how updates
+reach users, the kill switch); the axe scan covers the update bar.
+
+### T7 — Performance pass
+Runs alongside T3.
+- **Measure** after T1 (fonts) and T2 have merged: run Lighthouse once (mobile preset) against the production build
+  on the sign-in page and, signed in, on Priorities and Meal planning. Record performance, LCP, TBT, CLS and
+  transfer size under Findings. Record what is in the entry chunk (`rollup-plugin-visualizer` run once, not
+  committed).
+- **Split only if it pays:** if the meal-planning code (`MealPlanningView`, `MealPlanBoard`, `RecipeLibrary`,
+  `ShoppingListPanel`, `useMealPlanning` if it can move) is at least 15% of the entry chunk gzipped, load
+  `MealPlanningView` with `React.lazy` behind a `Suspense` fallback. The fallback is a plain "Loading meal
+  planning…" with `aria-busy` on the board, and the view's focus move to its title still works once loaded.
+  Otherwise record the numbers and don't split: a lazy chunk adds a request and a loading state to gain a few KB. The
+  precache includes every chunk either way, so offline is unaffected.
+- **Budget in CI:** `scripts/check-bundle-size.mjs` at the root gzips the entry JS and CSS in
+  `apps/frontend/dist/assets` and fails above a budget set at today's size plus 10%, written in the script with the
+  date measured. Run it from the `build` job after `pnpm build` and as a root `pnpm size` script. Raising the budget
+  is a one-line change in a PR that explains why.
+
+**Done when:** the Lighthouse numbers are under Findings; the split is done or skipped with the numbers that decided
+it; the size check runs in CI, and a deliberate 50 KB import on a scratch branch turns the `build` job red (then
+delete the branch).
+
+## Batch 3 — Data and install
+
+### T4 — Per-user API cache, wiped on every change of user
+The roadmap's isolation rules, built so no ordering of requests and messages can cache one user's data where
+another can read it.
+- **Server side** is done (T1): `private, no-cache`, `Vary: Cookie`, and `no-store` on the auth and invite routes.
+- **The service worker's current user** lives in a small meta cache (`sw-meta`, one entry), not in worker memory,
+  because browsers stop idle workers. It is a user id or none.
+- **Messages from the page** (`src/lib/serviceWorker.ts`, `setServiceWorkerSession(session: MeResponse)`): posts
+  `{ type: "SESSION", session }` to the active worker over a `MessageChannel` and resolves on its reply, or after
+  1 second, so a broken worker can't hold up sign-in. With no controller it resolves at once. The worker:
+  - `authenticated: false`: deletes every `api-*` cache and clears the current user.
+  - `authenticated: true` with a different user (or none before): deletes every `api-*` cache, sets the current
+    user, then stores the session as the cached `GET /api/auth/session` entry in `api-<userId>`, so a later offline
+    start knows who is signed in even if the last session check was before a sign-in.
+  - The same user: refreshes the stored session entry.
+- **`useAuth`** awaits `setServiceWorkerSession` before setting state, after the session check, sign-in and
+  signup. On sign-out it calls it with the signed-out response in the `finally`, whether or not the logout request
+  succeeded, because the UI then shows signed out. The data hooks fetch only once state is `authenticated`, so no
+  data request can go out before the worker knows the user.
+- **Fetch handling for `GET /api/*`** (`src/sw/apiCache.ts`, plain functions taking `caches` and `fetch` as
+  arguments so vitest can drive them):
+  - Not handled at all (straight to the network, never stored): every non-GET; `/api/auth/*` except
+    `/api/auth/session`; `/api/invites*`; any request while there is no current user.
+  - Network first, with a 5-second timeout. A 200 is stored in `api-<currentUserId>` with an added
+    `x-sw-stored-at` header. Anything else is passed through and not stored. Read the current user when the
+    response arrives, not when the request started: if it changed in between, don't store.
+  - On a network failure or timeout, answer from `api-<currentUserId>` if the entry is under 24 hours old, as a copy
+    with `x-sw-cached-at: <stored-at>` added. Otherwise let the failure through. Match with `ignoreVary: true`,
+    since the cache is already one user's.
+  - A network 401 on any `/api` GET deletes every `api-*` cache and clears the current user: the session is gone.
+  - A network `GET /api/auth/session` that comes back authenticated as someone other than the current user wipes
+    and switches, as the message does. Signed out, it wipes. This is a backstop for a lost message.
+  - Entries over 24 hours old are deleted when read, and on `activate`. Per-user caches hold a few dozen
+    entries, so there's no `maxEntries`.
+- **Unit tests** (`apps/frontend/test/sw/apiCache.test.ts`, an in-memory `CacheStorage` fake):
+  - Nothing is stored with no current user.
+  - Stored under the right name; not stored for the skipped routes or non-GETs.
+  - Served from cache on failure, with the header.
+  - Not served after 24 hours.
+  - A user change, a signed-out message, a signed-out session response and a 401 each leave no `api-*` cache.
+  - A response that lands after the user changed isn't stored.
+  - The page side: `useAuth` awaits the message before `authenticated`, and sign-out sends it even when the logout
+    request fails.
+- **e2e** `e2e/pwa/isolation.spec.ts` (the roadmap's test, both projects, two `freshMember`s in one browser context
+  so they share the worker and Cache Storage):
+  - Member A opens Priorities, a bucket and Meal planning, then signs out.
+  - Member B signs in through the sign-in form and opens Priorities.
+  - Go offline and reload: B's name and B's task are on the page. None of A's bucket, task or recipe names are in
+    `document.body.innerText`, and `caches.keys()` has exactly one `api-*`, B's.
+  - A second test: A signs out, go offline, reload. The page is the sign-in page and there is no `api-*` cache.
+
+**Done when:** the unit and e2e tests pass; the README's "Service worker" section lists what is and isn't cached
+and why; the roadmap's five isolation rules are each covered by a named test.
+
+### T5 — Install affordances and standalone layout
+Runs alongside T4.
+- **`useInstallPrompt`:** listens for `beforeinstallprompt` (stores it, `preventDefault()`) and `appinstalled`.
+  Reports `"prompt"` (Chromium and Android, event captured), `"ios"` (iOS/iPadOS Safari: `"standalone" in
+  navigator` and not running standalone), `"installed"` (`matchMedia("(display-mode: standalone)")` or
+  `navigator.standalone`) or `"unavailable"` (Firefox desktop and anything else).
+- **"Install app" button** in the sidebar footer above Log out, shown for `"prompt"` and `"ios"` only. On
+  `"prompt"` it calls `prompt()` and announces "App installed" on `appinstalled`; a dismissal says nothing. On
+  `"ios"` it opens a `Dialog` titled "Install Chexter" with the steps (Share, then Add to Home Screen), plus a
+  note that the installed app has its own sign-in, separate from Safari's. No nag banner and nothing in
+  `localStorage`: the button is the whole affordance.
+- **Standalone layout:** `viewport-fit=cover` in the viewport meta, with `env(safe-area-inset-*)` padding on the app
+  shell and the auth pages so nothing sits under the notch or the home indicator, and no rubber-band gap at the top
+  in standalone mode. These are CSS-only; check them in the mobile-webkit screenshots.
+- **Tests:**
+  - Unit tests for each `useInstallPrompt` state (mocked `matchMedia`, a dispatched `beforeinstallprompt`), the
+    button only in the two states, and the iOS dialog's name and focus return.
+  - `views.spec.ts` gets the iOS dialog as a state on mobile-webkit. Playwright's WebKit is a desktop build with an
+    iPhone user agent and may not have `navigator.standalone`, so the spec defines it as `false` with an init
+    script.
+  - desktop-chromium: dispatch a synthetic `beforeinstallprompt` with a stubbed `prompt()` and check the button
+    calls it.
+
+**Done when:** the tests pass; the dialog and button pass the axe scan and the 24×24 check on both projects.
+
+## Batch 4 — Offline mode
+
+### T6 — Offline read-only mode
+Needs T4, so there is cached data to show.
+- **Connectivity** (`ConnectivityProvider` + `useConnectivity()`, wrapping `App` inside `LiveAnnouncer`):
+  - Offline when `navigator.onLine` is false, or when the last API response the page got carried `x-sw-cached-at`
+    (the worker answered from cache, which covers a connection that is up but not working). Online again on the
+    `online` event or the next response that came from the network.
+  - Exposes `{ online, cachedAt }`, where `cachedAt` is the oldest `x-sw-cached-at` seen while offline. `api.ts`
+    reports each response's source to it through a module-level listener, not a React import.
+- **Banner** (`components/OfflineBanner.tsx`, top of `main`, beside the update bar): "You're offline. Showing your
+  lists as of 3:04 PM. Changes are off until you reconnect." Without a `cachedAt` it ends at "You're offline.
+  Changes are off until you reconnect." The transition is announced once through `useAnnouncer` ("You're offline" /
+  "Back online"). The banner isn't a live region, so nothing is read twice. Its colors go into
+  `contrast.test.ts`.
+- **Writes are off while offline:**
+  - `api.ts` refuses every non-GET with an `OfflineError` ("You're offline. Changes can't be saved until you
+    reconnect.") before calling `fetch`.
+  - `toErrorMessage` maps a `fetch` `TypeError` to the same text, so a request that fails mid-flight never shows
+    "Failed to fetch" or "Load failed".
+  - Every control that starts a write is `disabled` while offline: New task, + New bucket, the complete checkboxes,
+    Prioritize/Unprioritize, the Move buttons and drag, Delete task, Delete bucket, Add a meal, the servings
+    steppers, Remove meal, New recipe, Edit, Delete recipe, Generate shopping list, and the submit buttons inside
+    any open dialog. The dialogs keep their drafts.
+  - Navigation keeps working (the view buttons, buckets, tabs, the week picker over weeks already fetched), as do the
+    shopping list's include/exclude checkboxes, which are local until Generate.
+- **Invites view offline:** "Invites need a connection." instead of the panel; its requests are never cached (T4).
+- **Sign-in page offline:**
+  - A failed session check with no cached session shows "You're offline. Connect to the internet to sign in.", not
+    "Unable to check your session".
+  - A sign-in attempt offline shows the same text in the form's error.
+- **Reconnect:** on the switch back to online, `useTodos.refresh()` and a new `useMealPlanning` refresh (add one:
+  it reloads recipes and the current week) replace the cached data, and the banner goes.
+- **Tests:**
+  - Unit: the connectivity state from each input, the banner's text with and without `cachedAt`, the `OfflineError`
+    guard, the `TypeError` mapping, and a `getAllByRole("button")` check over each board that every write control
+    is disabled offline.
+  - e2e `e2e/pwa/offline.spec.ts` on both projects, as a fresh member:
+    - Browse Priorities and Meal planning, go offline, reload. The banner shows a time; the member's tasks and the
+      planned week render; "New task" is disabled.
+    - Switching views works. A composer opened before going offline keeps its draft, and its submit button is
+      disabled until the connection is back.
+    - Go online: "Back online" is announced, the banner is gone, and a task can be created.
+  - `views.spec.ts` gets "offline with cached data" and "signed out, offline" as states.
+
+**Done when:** the specs pass on both projects; no write control is enabled offline (unit-checked per board); the
+axe scan covers both offline states.
+
+## Batch 5 — Close-out
+
+### T8 — Docs, roadmap, iPhone check
+- **README:**
+  - "Service worker" (T3/T4) gains an "Offline" part: what works offline, the 24-hour limit, what is never cached.
+  - "Current scope" names the installable app.
+  - The Accessibility rules add: the update and offline banners announce through `useAnnouncer`, and a write control
+    is disabled offline.
+- **This doc:** status line, and each Findings item closed with the task that handled it.
+- **`v2-roadmap.md`:** Phase 3 status line (done date, what landed, the deviations listed under "Decisions" above),
+  and the library table's PWA row reads `injectManifest`.
+- **iPhone check (required).** Run against production on the user's iPhone, whenever they can, any time after T5
+  merges. Record the date, the iPhone model and the iOS version, and each line's result, here. Every line must pass:
+  1. In Safari, Chexter's Install app button opens the instructions; Share › Add to Home Screen adds it with the
+     Chexter icon and name.
+  2. Opened from the home screen it runs standalone: no Safari address bar, nothing under the notch or the home
+     indicator.
+  3. Sign in inside the installed app (it has its own sign-in, separate from Safari's). Swipe it away, reopen it:
+     still signed in.
+  4. Use it: create a task, flag it, reorder, plan a meal, generate the shopping list.
+  5. Airplane mode, reopen: the offline banner shows, the lists from step 4 are there, and writes are off. Airplane
+     mode off: "Back online", and a write works.
+  6. After a deploy, the open app shows the update bar within an hour or on the next return to it, and Reload loads
+     the new version.
+
+  A failing line becomes a follow-up task in this doc (T9, T10…), and the check is run again once it merges.
+- **Other devices (nice to have, not required):** Android Chrome and desktop Chrome or Edge (the Install app button
+  installs it; lines 2–6), macOS Safari (File › Add to Dock; opens and signs in). Record whichever were run.
+
+**Done when:** the docs say what the phase built; CI is green. T8 can merge before the iPhone check is run. The phase
+is then "code complete, waiting on the iPhone check", and it's done when every line of that check passes.
+
+### Deferred (don't build now)
+Offline mutation queue and background sync (roadmap "Other useful features"); push notifications; manifest
+`shortcuts`, `screenshots` and `share_target`; a richer install UI than one button; caching the Invites view;
+Lighthouse in CI.
+
+## Findings
+
+Empty until T1 starts. Each task adds a "From the … work (Tn, date)" list here, as Phase 2 did: what it found for
+later tasks (with their numbers), and where the build differs from this doc.
+
+## Why this order
+
+T1 and T2 change nothing a user sees beyond the name, and each is safe to deploy alone, so they go first. They also make the shell
+fully same-origin (fonts) and describe it (manifest) before any worker caches it. T3 is alone in its batch on the
+service worker because it is the first code that persists in users' browsers. It ships the kill switch and the
+update flow before any API caching exists, so a mistake in T4 can be pulled back. The performance pass runs beside it
+because it changes the build's chunks, not the worker. T4 is the security-sensitive piece and comes before any
+offline UI, so the offline mode is built on caches that are already isolated. Install comes in batch 3 because it
+needs only the manifest and a worker. Offline mode comes last because it needs real cached data to test against.
+
+## Phase 3 definition of done
+
+- [ ] Chromium reports the app installable (`Page.getInstallabilityErrors` empty), and the manifest spec passes.
+- [ ] The service worker precaches the shell; an offline reload renders the app on both projects.
+- [ ] Each of the roadmap's isolation rules has a test: per-user cache names, wipe on sign-out and on any change of
+      user, nothing cached from `/auth/*` (except the session, in its own user's cache), `/invites` or any non-GET,
+      `private` + `Vary: Cookie` on API responses, a 24-hour cap. The A-then-B offline spec passes on both projects.
+- [ ] Offline, the last-fetched lists render read-only behind the offline banner, every write control is disabled,
+      and reconnecting reloads the data.
+- [ ] Updates wait for the user's Reload; the kill switch is documented and was built once.
+- [ ] Every new state (update bar, iOS install dialog, both offline states) passes the strict axe scan and the
+      target-size check; new colors are in the contrast test.
+- [ ] The bundle-size budget runs in CI; the Lighthouse run and the split decision are recorded.
+- [ ] No request leaves the origin on a page load (fonts self-hosted).
+- [ ] The app is named Chexter everywhere a user sees it.
+- [ ] **On the user's iPhone:** installed from Safari, runs standalone, stays signed in, works offline read-only, and
+      takes updates (every line of T8's iPhone check passes, recorded with the date and device). The one manual
+      item.
+- [ ] README and roadmap carry the done status.
+- [ ] No `.env` values in git; no secrets in the workflow.
