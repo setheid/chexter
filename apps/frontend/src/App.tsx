@@ -162,7 +162,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     return (
       <main className="auth-shell">
         <div className="auth-card">
-          <p className="eyebrow">Todo Planner</p>
+          <p className="eyebrow">Chexter</p>
           <h1>You&apos;re already signed in</h1>
           <p>
             You&apos;re signed in as {session.user.displayName}. To create a new account with this invite, log out

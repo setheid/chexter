@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"]
   },
-  "include": ["src/**/*", "test/**/*", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src/**/*", "test/**/*", "pwa/**/*.ts", "vite.config.ts", "vitest.config.ts"]
 }

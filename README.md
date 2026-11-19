@@ -1,6 +1,7 @@
-# Todo App Monorepo
+# Chexter
 
-This repository now contains a pnpm workspace with:
+Chexter is a to-do and meal-planning app: todos with buckets, priorities and due dates, recipes, and weekly meal plans
+that turn into a shopping list. This repository is a pnpm workspace with:
 
 - `apps/frontend` - React + Vite client
 - `apps/backend` - Fastify + TypeScript API
@@ -148,7 +149,7 @@ The hostname below is a placeholder: `app.example.com` is the deployed app. The 
 
 - **Railway service:** deploys from the repo root, so the whole workspace installs. Build, start, health check and watch paths are in `railway.json`:
   - Build: `pnpm install --frozen-lockfile --prod=false && pnpm build`. That builds `packages/shared`, the backend and the frontend. `--prod=false` keeps the build tools (TypeScript, Vite) installed even though `NODE_ENV=production` is set.
-  - Start: `node apps/backend/dist/index.js --serve-frontend`. It runs node directly so Railway's SIGTERM reaches the graceful shutdown in `src/index.ts`. `--serve-frontend` makes the server serve the frontend from `apps/frontend/dist` (it refuses to start if that build is missing): `index.html` for every non-API path without a file extension (so `/signup` invite links work), revalidated on each load, and the hashed files in `assets/` cached for a year. A path with an extension that matches no built file (`/favicon.ico`, an old bundle) is a 404. Responses are compressed (brotli or gzip) by the server.
+  - Start: `node apps/backend/dist/index.js --serve-frontend`. It runs node directly so Railway's SIGTERM reaches the graceful shutdown in `src/index.ts`. `--serve-frontend` makes the server serve the frontend from `apps/frontend/dist` (it refuses to start if that build is missing): `index.html` for every non-API path without a file extension (so `/signup` invite links work), revalidated on each load, and the hashed files in `assets/` cached for a year. A path with an extension that matches no built file (`/robots.txt`, an old bundle) is a 404. Responses are compressed (brotli or gzip) by the server.
   - Variables: `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, `FRONTEND_ORIGIN=https://app.example.com`, `MONGODB_URI`, `MONGODB_DB_NAME`, `COOKIE_SECRET`. Leave `SIGNUP_ENABLED` unset for now. `FRONTEND_ORIGIN` must be exactly the address people open: if it is wrong, pages load but every login and write is refused with 403.
   - Database: Railway's MongoDB service, added to the same project. Set `MONGODB_URI` to a reference to that service's **private** connection URL (e.g. `${{MongoDB.MONGO_URL}}`; copy the exact name from the Mongo service's Variables tab), so traffic stays on Railway's private network and the password is never copied by hand. To run the [admin commands](#admin-commands) from a laptop, use the Mongo service's **public** URL instead; the private hostname only resolves inside Railway.
   - Deploys: every push to `main`, with **Wait for CI** on (service settings), so Railway deploys a commit only after its [CI](#ci) checks pass. Nothing else gates `main` (no branch protection on this plan), so this is the gate. Phase work merges to `main` one task PR at a time; there is no integration branch.

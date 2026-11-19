@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Chexter: a heavy check in ink (#1a1410) on an accent (#ffc23d) card, with the app's thick border and hard offset shadow. -->
+  <rect x="64" y="64" width="424" height="424" rx="96" fill="#1a1410"/>
+  <rect x="36" y="36" width="424" height="424" rx="96" fill="#ffc23d" stroke="#1a1410" stroke-width="24"/>
+  <path d="M138 258 L214 334 L366 170" fill="none" stroke="#1a1410" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

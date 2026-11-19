@@ -69,7 +69,7 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
   return (
     <main className="auth-shell">
       <div className="auth-card">
-        <p className="eyebrow">Todo Planner</p>
+        <p className="eyebrow">Chexter</p>
         <h1>Sign in</h1>
         <form
           onSubmit={(event) => void handleSubmit(event)}

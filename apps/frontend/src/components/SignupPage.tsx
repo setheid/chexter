@@ -211,7 +211,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
   return (
     <main className="auth-shell">
       <div className="auth-card">
-        <p className="eyebrow">Todo Planner</p>
+        <p className="eyebrow">Chexter</p>
         {renderScreen()}
       </div>
     </main>

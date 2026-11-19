@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-const APP_NAME = "Todo App";
+const APP_NAME = "Chexter";
 
 /**
  * SC 2.4.2: the tab names the page. A null name leaves the title alone, for a

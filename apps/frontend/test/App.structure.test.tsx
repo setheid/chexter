@@ -68,7 +68,7 @@ function makeTodo(overrides: Partial<Todo>): Todo {
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/");
-  document.title = "Todo App";
+  document.title = "Chexter";
   mocked.listBuckets.mockResolvedValue({
     buckets: [makeBucket({ id: "b1", name: "Errands" }), makeBucket({ id: "b2", name: "Garden", sortOrder: 1 })],
   });
@@ -110,7 +110,7 @@ describe("page title", () => {
     render(<App />);
 
     // The title is set in an effect, which can land after the heading renders.
-    await waitFor(() => expect(document.title).toBe("Sign in · Todo App"));
+    await waitFor(() => expect(document.title).toBe("Sign in · Chexter"));
   });
 
   it("names the signup page", async () => {
@@ -119,7 +119,7 @@ describe("page title", () => {
     mocked.getInviteStatus.mockResolvedValue({ valid: true });
     render(<App inviteToken="tok" />);
 
-    await waitFor(() => expect(document.title).toBe("Create your account · Todo App"));
+    await waitFor(() => expect(document.title).toBe("Create your account · Chexter"));
   });
 
   it("names the signup page's invalid-invite screen after its heading", async () => {
@@ -128,7 +128,7 @@ describe("page title", () => {
     mocked.getInviteStatus.mockResolvedValue({ valid: false, reason: "expired" });
     render(<App inviteToken="tok" />);
 
-    await waitFor(() => expect(document.title).toBe("This invite has expired · Todo App"));
+    await waitFor(() => expect(document.title).toBe("This invite has expired · Chexter"));
   });
 
   it("names the already-signed-in page", async () => {
@@ -136,24 +136,24 @@ describe("page title", () => {
     mocked.getSession.mockResolvedValue(signedInAs("admin"));
     render(<App inviteToken="tok" />);
 
-    await waitFor(() => expect(document.title).toBe("You're already signed in · Todo App"));
+    await waitFor(() => expect(document.title).toBe("You're already signed in · Chexter"));
   });
 
   it("follows the view and the selected bucket", async () => {
     const user = await renderApp("admin");
-    expect(document.title).toBe("Priorities · Todo App");
+    expect(document.title).toBe("Priorities · Chexter");
 
     await user.click(viewButton("Due date"));
-    expect(document.title).toBe("Due date · Todo App");
+    expect(document.title).toBe("Due date · Chexter");
 
     await user.click(viewButton("Meal planning"));
-    expect(document.title).toBe("Meal planning · Todo App");
+    expect(document.title).toBe("Meal planning · Chexter");
 
     await user.click(viewButton("Invites"));
-    expect(document.title).toBe("Invites · Todo App");
+    expect(document.title).toBe("Invites · Chexter");
 
     await user.click(bucketButton(/^Garden/));
-    expect(document.title).toBe("Garden · Todo App");
+    expect(document.title).toBe("Garden · Chexter");
   });
 });
 

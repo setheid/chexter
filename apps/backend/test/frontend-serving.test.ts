@@ -11,6 +11,9 @@ import { originHeaders } from "./helpers/server";
 const INDEX_HTML = "<!doctype html><title>app shell</title>";
 // Long enough to be worth compressing.
 const BUNDLE_JS = "console.log('bundle');\n".repeat(200);
+const MANIFEST = JSON.stringify({ name: "Chexter" });
+// The 8-byte PNG signature is enough for a content-type check.
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 describe("serving the built frontend", () => {
   let dist: string;
@@ -21,6 +24,13 @@ describe("serving the built frontend", () => {
     mkdirSync(path.join(dist, "assets"));
     writeFileSync(path.join(dist, "index.html"), INDEX_HTML);
     writeFileSync(path.join(dist, "assets", "index-abc123.js"), BUNDLE_JS);
+    // Vite copies public/ to the root of dist.
+    writeFileSync(path.join(dist, "manifest.webmanifest"), MANIFEST);
+    writeFileSync(path.join(dist, "favicon.ico"), PNG);
+    writeFileSync(path.join(dist, "favicon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    for (const name of ["pwa-192x192.png", "maskable-icon-512x512.png", "apple-touch-icon-180x180.png"]) {
+      writeFileSync(path.join(dist, name), PNG);
+    }
     app = buildApp({ frontendDist: dist });
     await app.ready();
   });
@@ -99,7 +109,35 @@ describe("serving the built frontend", () => {
     expect(response.rawPayload.length).toBeLessThan(BUNDLE_JS.length);
   });
 
-  it.each(["/assets/index-replaced.js", "/favicon.ico", "/sw.js", "/manifest.webmanifest", "/robots.txt?x=1"])(
+  it("serves the web app manifest as a manifest, revalidated on every load", async () => {
+    const response = await get("/manifest.webmanifest");
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toBe("application/manifest+json");
+    expect(response.headers["cache-control"]).toBe("no-cache");
+    expect(response.body).toBe(MANIFEST);
+  });
+
+  it.each(["/pwa-192x192.png", "/maskable-icon-512x512.png", "/apple-touch-icon-180x180.png"])(
+    "serves the icon %s as a PNG, revalidated on every load",
+    async (url) => {
+      const response = await get(url);
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["content-type"]).toBe("image/png");
+      expect(response.headers["cache-control"]).toBe("no-cache");
+    },
+  );
+
+  it.each([
+    // The registered type; browsers take it as readily as image/x-icon.
+    ["/favicon.ico", "image/vnd.microsoft.icon"],
+    ["/favicon.svg", "image/svg+xml"],
+  ])("serves %s as %s", async (url, type) => {
+    const response = await get(url);
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toContain(type);
+  });
+
+  it.each(["/assets/index-replaced.js", "/sw.js", "/robots.txt?x=1", "/pwa-1024x1024.png"])(
     "keeps the missing file %s a 404 instead of returning HTML",
     async (url) => {
       const response = await get(url);

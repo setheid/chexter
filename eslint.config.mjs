@@ -58,9 +58,16 @@ export default tseslint.config(
     rules: { "@typescript-eslint/require-await": "off" },
   },
 
-  // Node: backend, shared, e2e, and the tool configs.
+  // Node: backend, shared, e2e, the tool configs, and the icon script.
   {
-    files: ["apps/backend/**", "packages/**", "e2e/**", "*.{js,mjs,ts}", "apps/frontend/*.config.ts"],
+    files: [
+      "apps/backend/**",
+      "packages/**",
+      "e2e/**",
+      "*.{js,mjs,ts}",
+      "apps/frontend/*.config.ts",
+      "apps/frontend/pwa/**",
+    ],
     languageOptions: { globals: globals.node },
   },
 

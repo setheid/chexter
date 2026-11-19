@@ -216,7 +216,7 @@ export function buildApp(options: BuildAppOptions = {}) {
   app.setNotFoundHandler((request, reply) => {
     // Client-side routes such as /signup have no file behind them: answer with
     // the app shell and let it route. A path that names a file (anything with
-    // an extension: a replaced bundle, /favicon.ico, /sw.js) stays a 404, so
+    // an extension: a replaced bundle, /robots.txt, /sw.js) stays a 404, so
     // the browser never gets HTML back as a script, icon or manifest.
     const pathname = request.url.split("?", 1)[0] ?? "";
     const isPage =

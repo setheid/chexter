@@ -465,6 +465,41 @@ numbers), and where the build differs from this doc.
   2026-11-18; T1 doesn't change the JS. The CSS grew from 22.8 KB to 29.5 KB (5.15 → 5.9 KB gzipped) with the
   `@font-face` rules. Set the budget from a fresh measurement.
 
+### From the manifest and icons work (T2, 2026-11-19)
+
+- **Changed: the generator runs through its API, not its CLI.** The CLI makes every icon from one source image and
+  writes the outputs next to it, so it can't use `icon-maskable.svg` for some icons or write into `public/`.
+  `apps/frontend/pwa/generate-icons.ts` (run by `pnpm --filter @todo-app/frontend icons`, as `node` with Node 24's
+  type stripping) calls `instructions` and `generateAssets` twice, with the `minimal-2023` preset's sizes and names:
+  `icon.svg` makes `pwa-192x192`, `pwa-512x512` and `favicon.ico` (the preset's `pwa-64x64` is dropped: nothing
+  links it, and T3 would precache it); `icon-maskable.svg` makes `maskable-icon-512x512` and
+  `apple-touch-icon-180x180` with no padding and `fit: "contain"` on the accent background (the script's
+  `resizeOptions` replaces the preset's whole default, so leaving `fit` out would make sharp crop a non-square
+  source). There is no `pwa-assets.config.ts`. The script is in the frontend's `tsconfig.test.json` and has Node
+  globals in `eslint.config.mjs`.
+- **Kept as planned: the generator is a devDependency**, though it pulls in sharp and a platform libvips (about
+  19 MB) that every CI job and Railway build installs and never runs. Running it on demand with `pnpm dlx` doesn't
+  work, because dlx only puts binaries on `PATH` and the script imports the package. Installing it outside the
+  lockfile would also skip the lockfile's supply-chain check.
+- **Changed: the apple-touch-icon comes from the maskable source**, full-bleed accent with the check, because iOS
+  rounds the corners itself and needs it opaque. The `any` icons are the bordered card with its offset shadow, on
+  transparent.
+- **Changed: `favicon.ico` is 48×48**, the preset's size, so the link says `sizes="48x48"`, not `32x32`. The SVG
+  link says `sizes="any"`, as the generator's `2023` favicon preset does, so Chromium picks it over the 48px ICO.
+  `@fastify/static` serves it as `image/vnd.microsoft.icon` (the registered type; browsers accept it) and the
+  manifest as `application/manifest+json`, so `setHeaders` didn't need a type. The icons and the manifest are root
+  files, so they're served `no-cache` like `index.html`.
+- **Added:** the serving tests also cover `favicon.ico` and `favicon.svg`, and keep `/pwa-1024x1024.png` (a missing
+  file) a 404. The head-tags spec also fetches the manifest link and the `.ico`, and checks
+  `apple-mobile-web-app-title`. `e2e/pwa/theme-color.test.ts` (root `pnpm test`) checks that the manifest's
+  `background_color` and `theme_color` and the `theme-color` meta all equal the `--page` token in `styles.css`,
+  since none of them can read the token.
+- **For T3:** `public/` lands at the root of `dist`, so the precache's `globPatterns` already pick up the icons,
+  `favicon.*` and `manifest.webmanifest`. `pwa/` isn't copied.
+- **For T5:** `index.html` has no `apple-mobile-web-app-status-bar-style`, so iOS standalone shows its default
+  status bar above the page. If T5's safe-area layout wants the page under the status bar, it needs
+  `black-translucent` there along with `viewport-fit=cover`.
+
 ## Why this order
 
 T1 and T2 change nothing a user sees beyond the name, and each is safe to deploy alone, so they go first. They also make the shell
