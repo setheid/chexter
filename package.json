@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "pnpm -r --parallel --filter @todo-app/frontend --filter @todo-app/backend dev",
     "build": "pnpm -r build",
+    "size": "node scripts/check-bundle-size.mts",
     "typecheck": "pnpm -r typecheck && tsc -p e2e/tsconfig.json",
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "format": "prettier --write .",

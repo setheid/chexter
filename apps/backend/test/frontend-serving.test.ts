@@ -24,6 +24,9 @@ describe("serving the built frontend", () => {
     mkdirSync(path.join(dist, "assets"));
     writeFileSync(path.join(dist, "index.html"), INDEX_HTML);
     writeFileSync(path.join(dist, "assets", "index-abc123.js"), BUNDLE_JS);
+    // Vite's build manifest, read by the bundle-size check (Phase 3 T7).
+    mkdirSync(path.join(dist, ".vite"));
+    writeFileSync(path.join(dist, ".vite", "manifest.json"), "{}");
     // Vite copies public/ to the root of dist.
     writeFileSync(path.join(dist, "manifest.webmanifest"), MANIFEST);
     writeFileSync(path.join(dist, "favicon.ico"), PNG);
@@ -160,6 +163,11 @@ describe("serving the built frontend", () => {
 
   it("does not serve files outside the build directory", async () => {
     const response = await get("/assets/..%2F..%2Fpackage.json");
+    expect(response.statusCode).toBe(404);
+  });
+
+  it("does not serve the build manifest", async () => {
+    const response = await get("/.vite/manifest.json");
     expect(response.statusCode).toBe(404);
   });
 

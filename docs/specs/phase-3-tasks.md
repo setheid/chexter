@@ -1,7 +1,7 @@
 # Phase 3 Task Breakdown — Installable PWA
 
-**Status:** in progress. Written 2026-11-18; batch 1 (T1, T2) started 2026-11-19. Eight tasks in five batches, one PR
-per task.
+**Status:** in progress. Written 2026-11-18; batch 1 (T1, T2) done and batch 2 (T3, T7) started 2026-11-19. Eight
+tasks in five batches, one PR per task.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 3). Phases 1 and 2 are done; Phase 1 is deployed and in use. Written so
 it can be picked up with no prior conversation context.
 
@@ -499,6 +499,54 @@ numbers), and where the build differs from this doc.
 - **For T5:** `index.html` has no `apple-mobile-web-app-status-bar-style`, so iOS standalone shows its default
   status bar above the page. If T5's safe-area layout wants the page under the status bar, it needs
   `black-translucent` there along with `viewport-fit=cover`.
+
+### From the performance pass (T7, 2026-11-19)
+
+- **Lighthouse, one run.** Lighthouse 13.6.0, mobile preset (simulated slow 4G and 4× CPU), Playwright's Chromium,
+  against `pnpm build` served by the backend locally on the e2e settings. The account had 4 buckets, 24 tasks (6 on
+  Priorities), 6 recipes and 14 meals planned this week. After T1 and T2, before T3.
+
+  | Step | Mode | Perf | FCP | LCP | TBT | CLS | Transfer |
+  |---|---|---|---|---|---|---|---|
+  | Sign-in page, cold | navigation | 99 | 0.75 s | 2.01 s | 92 ms | 0.006 | 163.5 KiB |
+  | Priorities, signed in, cold cache | navigation | 91 | 0.76 s | 2.36 s | 38 ms | 0.168 | 195.3 KiB |
+  | Switch to Meal planning | timespan | — | — | — | 0 ms | 0.000 | 22.2 KiB |
+
+- **Changed: Meal planning is measured as a timespan, not a page load.** Views aren't URLs, so Meal planning has no
+  load of its own. A Lighthouse user flow signs in, loads Priorities, then records the click to Meal planning until
+  its recipes render. A timespan has no LCP and no full score, so only TBT, CLS and transfer size are recorded. The
+  22.2 KiB is the recipes and meal-plan requests.
+- **Not split.** Measured directly rather than estimated: building with `MealPlanningView` behind `React.lazy` takes
+  the entry chunk from 116.09 to 111.38 kB gzipped (4.1%, with a 5.85 kB lazy chunk), well under the 15% bar.
+  `useMealPlanning` can't move, since `App` calls it. In the entry chunk's module code, react-dom is about half, zod
+  about a quarter, react and the scheduler about 4%, and the app's own code the rest. The meal-planning components
+  and their shared schemas are 5–6% of that. The `rollup-plugin-visualizer` run was replaced by a throwaway Vite
+  config that printed each module's share of the chunk; neither was committed.
+- **Found, no task yet: the cold-cache CLS on Priorities is the font swap.** 0.155 of the 0.168 is `main` reflowing
+  when DM Sans 700 and Bricolage Grotesque 700 arrive after the first paint (`font-display: swap`). Only a first
+  visit with an empty HTTP cache sees it. Once T3 is in, later visits load the fonts from the precache. A fix, if
+  wanted: preload those two `.woff2` files (needs a small Vite plugin, since their names are hashed) or add
+  metric-matched fallback `@font-face` rules with `size-adjust`.
+- **Found, no task: zod is the biggest piece of the bundle the app chooses.** About a quarter of the entry chunk.
+  `zod/mini` could shrink it, but the schemas are shared with the backend. Noted only.
+- **Budget, wider than planned, and not where planned:** `scripts/check-bundle-size.mts` (TypeScript run by Node's
+  type stripping, like the icon script, rather than `.mjs`) counts everything a first load fetches before the app
+  starts, not just the file named `index-*.js`. The entry chunk, every chunk it imports statically and their CSS come
+  from Vite's build manifest (`build.manifest: true`, written to `dist/.vite/manifest.json`, which `@fastify/static`
+  doesn't serve since it skips dot-folders). Any other script, stylesheet or script/style preload `index.html` links,
+  such as a script in `public/` or vite-plugin-pwa's `registerSW.js`, is counted too, and one on another origin fails
+  the check. So moving code into a preloaded chunk or out of the bundle can't dodge it. The file-finding half is in
+  `scripts/bundle-size.mts`, tested by `e2e/bundle-size.test.ts` in the root suite.
+- **Changed: the CSS budget has a 2 kB floor.** The JS budget is 127,700 bytes gzipped (116,089 measured, plus 10%).
+  10% of the CSS (5,885 bytes) is under 600 bytes, which T5's layout CSS alone could use up, so the CSS budget is
+  measured plus 2 kB: 7,885 bytes.
+- **Changed: CI runs `pnpm size` after the `build` artifact is uploaded**, not straight after `pnpm build`, so a build
+  over budget still gets its `e2e` run.
+- **Checked:** a 50 KB import in `main.tsx` on a scratch branch took the entry to 154.44 kB gzipped and failed the
+  check, locally and in CI's `build` job.
+- **For T3:** the registration code (`workbox-window`) goes into the entry chunk. Checked on T3's branch with
+  `build.manifest` on: 118.67 kB of JS and 5.95 kB of CSS, both under budget, and the service worker's own build
+  leaves the app's manifest alone and doesn't precache it.
 
 ## Why this order
 

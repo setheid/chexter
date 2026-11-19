@@ -73,6 +73,9 @@ jobs:
             packages/shared/dist
           if-no-files-found: error
           retention-days: 7
+      # The gzipped JS and CSS the first page load needs, against the budget in the script (Phase 3 T7).
+      # After the upload, so a build over budget still runs e2e.
+      - run: pnpm size
 
   # Also the accessibility gate: e2e/a11y/views.spec.ts runs axe on every view
   # and modal state (Phase 2 T3).

@@ -29,7 +29,7 @@ export default tseslint.config(
   // per package (source + tests + scripts + tool configs), so each file is
   // checked against the same program `pnpm typecheck` builds.
   {
-    files: ["**/*.{ts,tsx}"],
+    files: ["**/*.{ts,tsx,mts}"],
     extends: [tseslint.configs.recommendedTypeChecked],
     rules: {
       // `const { omitted, ...rest } = value` is how to drop a key without mutating.
@@ -58,13 +58,14 @@ export default tseslint.config(
     rules: { "@typescript-eslint/require-await": "off" },
   },
 
-  // Node: backend, shared, e2e, the tool configs, and the icon script.
+  // Node: backend, shared, e2e, the tool configs, the root scripts, and the icon script.
   {
     files: [
       "apps/backend/**",
       "packages/**",
       "e2e/**",
       "*.{js,mjs,ts}",
+      "scripts/**",
       "apps/frontend/*.config.ts",
       "apps/frontend/pwa/**",
     ],
