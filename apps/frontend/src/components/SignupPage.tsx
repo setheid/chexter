@@ -14,6 +14,7 @@ import { usePageTitle } from "../hooks/usePageTitle";
 import { ApiError, getInviteStatus, signup } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 import { FormField } from "./FormField";
+import { UpdateBanner } from "./UpdateBanner";
 
 type SignupPageProps = {
   /** From the link's #invite= fragment, already stripped from the address bar. */
@@ -211,6 +212,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
   return (
     <main className="auth-shell">
       <div className="auth-card">
+        <UpdateBanner />
         <p className="eyebrow">Chexter</p>
         {renderScreen()}
       </div>

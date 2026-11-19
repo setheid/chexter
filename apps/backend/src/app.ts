@@ -7,6 +7,7 @@ import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import helmet from "@fastify/helmet";
 import fastifyStatic from "@fastify/static";
+import { isAppShellPath } from "@todo-app/shared/app-paths";
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
 import { env, isProduction } from "./config/env";
@@ -216,13 +217,12 @@ export function buildApp(options: BuildAppOptions = {}) {
   app.setNotFoundHandler((request, reply) => {
     // Client-side routes such as /signup have no file behind them: answer with
     // the app shell and let it route. A path that names a file (anything with
-    // an extension: a replaced bundle, /robots.txt, /sw.js) stays a 404, so
-    // the browser never gets HTML back as a script, icon or manifest.
+    // an extension: a replaced bundle, /robots.txt) stays a 404, so the
+    // browser never gets HTML back as a script, icon or manifest. The service
+    // worker answers offline navigations by the same rule.
     const pathname = request.url.split("?", 1)[0] ?? "";
     const isPage =
-      frontendDist !== undefined &&
-      (request.method === "GET" || request.method === "HEAD") &&
-      path.posix.extname(pathname) === "";
+      frontendDist !== undefined && (request.method === "GET" || request.method === "HEAD") && isAppShellPath(pathname);
     if (isPage) {
       return reply.code(200).sendFile("index.html");
     }

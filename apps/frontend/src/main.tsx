@@ -6,6 +6,7 @@ import ReactDOM from "react-dom/client";
 
 import App from "./App";
 import { takeInviteTokenFromLocation } from "./lib/inviteToken";
+import { registerServiceWorker } from "./lib/serviceWorker";
 // Self-hosted, so the page loads nothing from another origin (the CSP allows
 // only 'self'). Every subset (Latin, Latin Extended, and Vietnamese for
 // Bricolage), each behind a unicode-range, so a name with "ł" or "ă" stays in
@@ -20,6 +21,9 @@ import "./styles.css";
 
 // Before the first render: see takeInviteTokenFromLocation.
 const inviteToken = takeInviteTokenFromLocation();
+
+// Production builds only: see serviceWorker.ts.
+registerServiceWorker();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

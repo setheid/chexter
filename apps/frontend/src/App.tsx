@@ -14,6 +14,7 @@ import { PrioritiesBoard } from "./components/PrioritiesBoard";
 import { Sidebar } from "./components/Sidebar";
 import { SignupPage } from "./components/SignupPage";
 import { TodoComposer } from "./components/TodoComposer";
+import { UpdateBanner, useAnnounceUpdate } from "./components/UpdateBanner";
 import { useAuth } from "./hooks/useAuth";
 import { useFocusOnChange } from "./hooks/useFocusOnChange";
 import { useMealPlanning } from "./hooks/useMealPlanning";
@@ -46,6 +47,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [error, reportError] = useErrorReport();
 
+  useAnnounceUpdate();
   const auth = useAuth(reportError);
   const { session } = auth;
   const isAuthenticated = session.state === "authenticated";
@@ -162,6 +164,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     return (
       <main className="auth-shell">
         <div className="auth-card">
+          <UpdateBanner />
           <p className="eyebrow">Chexter</p>
           <h1>You&apos;re already signed in</h1>
           <p>
@@ -219,6 +222,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
       />
 
       <main ref={mainRef} id="main" className="content-shell" tabIndex={-1}>
+        <UpdateBanner />
         <DeskHeader
           title={headerTitle}
           titleRef={pageTitleRef}

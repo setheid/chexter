@@ -548,6 +548,101 @@ numbers), and where the build differs from this doc.
   `build.manifest` on: 118.67 kB of JS and 5.95 kB of CSS, both under budget, and the service worker's own build
   leaves the app's manifest alone and doesn't precache it.
 
+### From the service worker work (T3, 2026-11-19)
+
+- **Changed: registered with `navigator.serviceWorker.register`, not `registerSW` or `workbox-window`.**
+  `virtual:pwa-register`'s `registerSW` builds its `Workbox` with only `scope` and `type`, so it can't pass
+  `updateViaCache: "none"`. A first version used `workbox-window` directly and relied on its `waiting` event, but
+  review found that event can be missed for good in a long-lived tab: after the first update that counts as
+  "external" (over 60 s after registering), workbox-window stops listening for `updatefound`, and a worker already
+  installing at registration never produces `waiting`. So `src/lib/serviceWorker.ts` registers `/sw.js` itself
+  (`scope: "/"`, `updateViaCache: "none"`) and `watchForUpdates` reads `registration.waiting` directly: at start,
+  on every installing worker's `statechange`, after each `update()`, and when the page becomes visible. It counts a
+  waiting worker only when there's an active one (on a first install the new worker passes through "waiting" on its
+  way to activating). `workbox-window` is no longer a dependency. With no virtual module, `test/setup.ts` needs no
+  stub. `workbox-build` is a devDependency, as `vite-plugin-pwa`'s peer. `registerType` isn't set: it does nothing
+  with `injectManifest` and `injectRegister: false`.
+- **Added: registration waits for `load`**, so a first visit's precache download doesn't compete with the bundle,
+  fonts and `/api/auth/me`. The page checks for a new worker hourly, and on becoming visible only if the last check
+  was 5 minutes ago or more: each check downloads all of `sw.js` past the HTTP cache. (Open tabs share that clock;
+  see below.)
+- **Added: Reload (`applyUpdate`) can't get stuck or run twice.** It posts `SKIP_WAITING` to `registration.waiting`
+  and reloads on `controllerchange`, or after 3 seconds if the worker never takes control (a newer one replaced it).
+  It reloads straight away if nothing is waiting (another tab's Reload already activated it) or the registration
+  can't be read, and never rejects. Presses while one is under way do nothing, but once it has called `reload` a
+  later press tries again (a second review found that a latch set for the page's life would leave the button dead if
+  the reload were cancelled, e.g. by a future `beforeunload` prompt).
+- **Changed (second review): the bar follows the registration, and also shows on a page another tab updated.**
+  `isUpdateWaiting` is true while a worker waits behind the active one, and goes false again when it stops waiting:
+  the kill switch's worker skips waiting by itself, and the first version left a permanent bar on a page it didn't
+  control. `watchForUpdates` follows the waiting worker's `statechange` as well as the installing one's. It also
+  listens for `controllerchange` on a page that was already controlled: another tab's Reload activated a new worker,
+  whose activate step deletes the old build's precache entries while this page may still ask for them (an old lazy
+  chunk, a font subset whose hash changed). Precaching every font subset wouldn't help, since those entries are
+  deleted too, so such a page shows the bar until it reloads. The first install taking over an uncontrolled page
+  doesn't count.
+- **Changed (second review): open tabs share one update-check clock.** Each tab's hourly and visible checks called
+  `registration.update()` on its own, so checks grew with the number of tabs. The last check time is kept in
+  `localStorage` (`chexter:sw-last-update-check`): a tab's hourly timer skips its check if any tab checked in the last
+  half hour, and a visible check needs 5 minutes since any tab's check, so sw.js is fetched about once an hour (at
+  most twice) however many tabs are open. If storage can't be used, a tab spaces its own checks as before.
+- **Changed (second review): the checks stop once the registration is gone.** After a failed `update()`, the page
+  asks `getRegistration()`; if there is none (the kill switch unregistered it), `watchForUpdates` stops its timer and
+  listeners, including the `statechange` listeners on the workers it watched. Before, its stop function was used only
+  by the tests.
+- **Changed (second review): `pnpm build` type-checks the worker.** The package's `build` runs
+  `tsc -p tsconfig.sw.json` as well, since `vite-plugin-pwa` doesn't type-check `src/sw.ts` and the app's tsconfig
+  excludes it.
+- **Changed: the navigation route is a match function, not a `NavigationRoute` denylist**, and it shares the
+  server's rule rather than copying it. `isAppShellPath` lives in `@todo-app/shared/app-paths` (its own entry point,
+  so the worker doesn't pull in zod), and both the worker's route and the backend's not-found handler call it. Its
+  extension check is Node's `path.posix.extname` rewritten for the browser; `apps/backend/test/frontend-serving.test.ts`
+  pins the two together. That test caught that the first, copied version ignored `extname`'s trailing-slash handling
+  (`/a.b/` was a page offline but a 404 online). A regex denylist is matched against the path plus the query string,
+  so `/?next=a.b` would have counted as a file.
+- **Changed: "Update available" is announced from `AppContent`** (`useAnnounceUpdate`), not by the bar itself. The bar
+  appears at the top of `main`, or at the top of the card on the sign-in, signup and already-signed-in pages, so it
+  remounts on sign-in, and an announcement made by the bar would repeat each time. It doesn't show on the brief
+  "Checking session…" screen. Under 1100px, where the sidebar stacks above `main`, the bar in `main` is pinned to the
+  bottom of the screen instead (`position: fixed`, with room left at the end of `main`), or a phone would show it only
+  after scrolling past the whole sidebar.
+- **The update flow is tested end to end, on both projects, through the routed worker.** In both Chromium and WebKit,
+  `context.route` sees a worker script's first fetch but not the fetches of `registration.update()`. So
+  `e2e/pwa/update.ts` serves the first install `sw.js` plus one comment, drops the route, and calls `update()`. The
+  real `sw.js` differs by that comment, so it installs as a new version and waits. `shell.spec.ts` then checks the bar,
+  the single announcement, that the worker is still waiting a second later, and that Reload leaves the page
+  controlled with nothing waiting. `views.spec.ts` scans the bar on the sign-in page and on Priorities. No
+  fallback to unit tests was needed.
+- **WebKit quirk:** after Reload, the reloaded page sometimes reads `controller.state` (and its registration's
+  `active.state`) as `"activating"` indefinitely, though the worker has activated: a new tab reads `"activated"`, and
+  an offline reload is served. The specs count a page as controlled when `serviceWorker.ready` resolves and
+  `controller` is set, as this doc words it, not by `state`. The shell spec passed 10 repeats on each project after
+  that change, and the two bar states in `views.spec.ts` passed 10 each.
+- **`context.setOffline` took the worker's fetches offline in both browsers**, so no `route.abort` fallback was needed.
+  The offline steps also check that `/api/nope` and `/robots.txt` fail rather than getting the shell.
+- **Added: the `newContext` fixture passes `serviceWorkers` on**, so `test.use({ serviceWorkers: "block" })` reaches
+  the contexts it makes (`freshMember` and most specs use it). `reorder.spec.ts` blocks for the whole file, and
+  `views.spec.ts` only around the signup screens.
+- **Kill switch tried.** On a local scratch branch (deleted) with `selfDestroying: true`, a scripted run in Chromium
+  and WebKit installed the normal build in a browser profile, restarted the server on the kill-switch build, and
+  reloaded. The page loaded twice: the reload, then the reload the self-destroying worker forces on pages it controls.
+  After that it had no registration and no caches, and still showed the sign-in page. The next visit was a single
+  load with no worker left, so there's no reload loop: the worker only reloads pages it controls, and it never
+  controls a page loaded under the kill-switch build. `smoke.spec.ts` and `csp.spec.ts` pass on that build. One
+  weakness, not fixed: the plugin's worker deletes caches outside `event.waitUntil`, so a browser could stop it
+  before it finishes. It finished in both runs here.
+- **Size:** the entry chunk is 116.68 kB gzipped (from 116.09; T7's note above measured 118.67 with `workbox-window`,
+  since dropped), within T7's 127.7 kB budget. **Changed: only the 6 Latin `.woff2` subsets are precached**
+  (`**/*-latin-[0-9]*.woff2`), not all 16: the CSS's `unicode-range` means a browser fetches Latin Extended or
+  Vietnamese only for text that needs them, and offline that text falls back to a system font. The precache is 16
+  files, 532 KiB (from 26 files, 613 KiB).
+- **For T4:** when another tab's Reload activates a new worker, this tab is controlled by it while still running the
+  old page code (a new worker in the same registration takes over that registration's pages, with or without
+  `clientsClaim`) until the user presses the bar's Reload. So the `SESSION` message and its reply should tolerate a page and a worker from different builds,
+  e.g. ignore unknown message types and fields, and keep the 1-second fallback. `tsconfig.sw.json` and
+  `eslint.config.mjs` already cover `src/sw/**` (empty for now) with worker types and globals; worker tests go in
+  `test/sw/`.
+
 ## Why this order
 
 T1 and T2 change nothing a user sees beyond the name, and each is safe to deploy alone, so they go first. They also make the shell

@@ -10,6 +10,10 @@ import { expect, tabTo, test } from "../fixtures";
  * A fresh member, so the Priorities list holds only this spec's tasks.
  */
 
+// One step mocks a failed save with page.route, which in Chromium doesn't see
+// requests a service worker handles.
+test.use({ serviceWorkers: "block" });
+
 test("reorder Priorities with Tab and Enter only; the order survives a reload", async ({ freshMember, unique }) => {
   const { page, api } = freshMember;
   const [first, second, third] = [unique("First"), unique("Second"), unique("Third")];

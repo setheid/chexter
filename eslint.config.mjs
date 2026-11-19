@@ -40,6 +40,7 @@ export default tseslint.config(
         project: [
           "apps/backend/tsconfig.test.json",
           "apps/frontend/tsconfig.test.json",
+          "apps/frontend/tsconfig.sw.json",
           "packages/shared/tsconfig.typecheck.json",
           "e2e/tsconfig.json",
         ],
@@ -104,6 +105,12 @@ export default tseslint.config(
         },
       ],
     },
+  },
+
+  // The service worker: worker globals (self, caches, clients), not a page's.
+  {
+    files: ["apps/frontend/src/sw.ts", "apps/frontend/src/sw/**"],
+    languageOptions: { globals: globals.serviceworker },
   },
 
   // Last: turn off every stylistic rule Prettier owns.

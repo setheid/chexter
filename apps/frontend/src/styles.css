@@ -244,6 +244,57 @@ textarea {
   box-shadow: 2px 2px 0 var(--line);
 }
 
+/* "A new version of Chexter is ready." (UpdateBanner): a strip across the top
+   of main, or a box at the top of the sign-in and signup cards. */
+.update-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 24px;
+  background: var(--accent);
+  border-bottom: 2.5px solid var(--line);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.update-banner p {
+  margin: 0;
+}
+
+.update-banner .primary-button {
+  background: #fff;
+  padding: 6px 14px;
+}
+
+.auth-card .update-banner {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 2.5px solid var(--line);
+  border-radius: 14px;
+}
+
+/* Where the sidebar stacks above main, the top of main is a scroll away, so
+   the bar is pinned to the bottom of the screen instead. Main gets room at
+   its end so the bar never covers the last of the page. */
+@media (max-width: 1100px) {
+  .content-shell > .update-banner {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    border-top: 2.5px solid var(--line);
+    border-bottom: 0;
+  }
+
+  .content-shell:has(> .update-banner) {
+    padding-bottom: calc(110px + env(safe-area-inset-bottom));
+  }
+}
+
 .desk-header {
   padding: 20px 24px 16px;
   border-bottom: 2.5px solid var(--line);

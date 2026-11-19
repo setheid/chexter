@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { FastifyInstance } from "fastify";
+import { isAppShellPath } from "@todo-app/shared/app-paths";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { buildApp, contentSecurityPolicy } from "../src/app";
@@ -12,6 +13,7 @@ const INDEX_HTML = "<!doctype html><title>app shell</title>";
 // Long enough to be worth compressing.
 const BUNDLE_JS = "console.log('bundle');\n".repeat(200);
 const MANIFEST = JSON.stringify({ name: "Chexter" });
+const SERVICE_WORKER = "self.addEventListener('install', () => {});\n";
 // The 8-byte PNG signature is enough for a content-type check.
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -29,6 +31,8 @@ describe("serving the built frontend", () => {
     writeFileSync(path.join(dist, ".vite", "manifest.json"), "{}");
     // Vite copies public/ to the root of dist.
     writeFileSync(path.join(dist, "manifest.webmanifest"), MANIFEST);
+    // vite-plugin-pwa writes the service worker to the root of dist.
+    writeFileSync(path.join(dist, "sw.js"), SERVICE_WORKER);
     writeFileSync(path.join(dist, "favicon.ico"), PNG);
     writeFileSync(path.join(dist, "favicon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
     for (const name of ["pwa-192x192.png", "maskable-icon-512x512.png", "apple-touch-icon-180x180.png"]) {
@@ -120,6 +124,15 @@ describe("serving the built frontend", () => {
     expect(response.body).toBe(MANIFEST);
   });
 
+  it("serves the service worker as JavaScript, revalidated on every load", async () => {
+    // no-cache, or a browser could keep checking an old sw.js and never see a deploy.
+    const response = await get("/sw.js");
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toContain("javascript");
+    expect(response.headers["cache-control"]).toBe("no-cache");
+    expect(response.body).toBe(SERVICE_WORKER);
+  });
+
   it.each(["/pwa-192x192.png", "/maskable-icon-512x512.png", "/apple-touch-icon-180x180.png"])(
     "serves the icon %s as a PNG, revalidated on every load",
     async (url) => {
@@ -140,7 +153,7 @@ describe("serving the built frontend", () => {
     expect(response.headers["content-type"]).toContain(type);
   });
 
-  it.each(["/assets/index-replaced.js", "/sw.js", "/robots.txt?x=1", "/pwa-1024x1024.png"])(
+  it.each(["/assets/index-replaced.js", "/workbox-abc123.js", "/robots.txt?x=1", "/pwa-1024x1024.png"])(
     "keeps the missing file %s a 404 instead of returning HTML",
     async (url) => {
       const response = await get(url);
@@ -201,4 +214,15 @@ describe("without a frontend build", () => {
       rmSync(empty, { recursive: true, force: true });
     }
   });
+});
+
+// The shared rule copies path.posix.extname, which the service worker has no
+// Node to call. Pinned here, where Node's is at hand.
+describe("isAppShellPath", () => {
+  it.each(["/", "/a", "/a.b", "/a.", "/.a", "/..", "/...", "/a/.", "/x/..b", "/v1.2/page", "/a.b/", "/a.b.c"])(
+    "finds an extension in %s exactly when path.posix.extname does",
+    (pathname) => {
+      expect(isAppShellPath(pathname)).toBe(path.posix.extname(pathname) === "");
+    },
+  );
 });

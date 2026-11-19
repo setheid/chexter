@@ -192,7 +192,18 @@ type Fixtures = {
 
 export const test = base.extend<Fixtures>({
   newContext: async (
-    { browser, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, baseURL, locale, timezoneId },
+    {
+      browser,
+      viewport,
+      userAgent,
+      deviceScaleFactor,
+      isMobile,
+      hasTouch,
+      baseURL,
+      locale,
+      timezoneId,
+      serviceWorkers,
+    },
     use,
   ) => {
     const contexts: BrowserContext[] = [];
@@ -206,6 +217,8 @@ export const test = base.extend<Fixtures>({
         baseURL,
         locale,
         timezoneId,
+        // So `test.use({ serviceWorkers: "block" })` reaches these contexts too.
+        serviceWorkers,
         ...options,
       });
       contexts.push(context);

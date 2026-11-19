@@ -5,6 +5,7 @@ import type { LoginRequest } from "@todo-app/shared";
 import { useFormErrors } from "../hooks/useFormErrors";
 import { toErrorMessage } from "../lib/errors";
 import { FormField } from "./FormField";
+import { UpdateBanner } from "./UpdateBanner";
 
 type AuthGateProps = {
   authState: "loading" | "unauthenticated";
@@ -69,6 +70,7 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
   return (
     <main className="auth-shell">
       <div className="auth-card">
+        <UpdateBanner />
         <p className="eyebrow">Chexter</p>
         <h1>Sign in</h1>
         <form

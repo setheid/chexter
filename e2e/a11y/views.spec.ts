@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 
 import { expect, SEEDED_RECIPE, test } from "../fixtures";
+import { openWithUpdateWaiting } from "../pwa/update";
 import { expectNoA11yViolations, expectTargetSizes } from "./scan";
 
 /**
@@ -70,20 +71,39 @@ const SIGNUP_SCREENS: Array<{ state: string; status: InviteStatus; heading: stri
   },
 ];
 
-test("signed out: signup screens", async ({ newContext }) => {
+test.describe(() => {
+  // In Chromium, page.route doesn't see requests a service worker handles.
+  test.use({ serviceWorkers: "block" });
+
+  test("signed out: signup screens", async ({ newContext }) => {
+    const page = await (await newContext()).newPage();
+
+    for (const { state, status, heading } of SIGNUP_SCREENS) {
+      await page.route("**/api/auth/invite-status", (route) => route.fulfill({ json: status }));
+      await page.goto(`/signup#invite=${slug(state)}-token`);
+      await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+      await checkState(page, state);
+      await page.unroute("**/api/auth/invite-status");
+    }
+
+    await page.goto("/signup");
+    await expect(page.getByRole("heading", { name: "You need an invite to sign up" })).toBeVisible();
+    await checkState(page, "signup: missing invite");
+  });
+});
+
+// The update bar, reached the way a deploy reaches an open tab (see update.ts).
+test("signed out: update available", async ({ newContext }) => {
   const page = await (await newContext()).newPage();
+  await openWithUpdateWaiting(page, "/");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await checkState(page, "sign in: update available");
+});
 
-  for (const { state, status, heading } of SIGNUP_SCREENS) {
-    await page.route("**/api/auth/invite-status", (route) => route.fulfill({ json: status }));
-    await page.goto(`/signup#invite=${slug(state)}-token`);
-    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
-    await checkState(page, state);
-    await page.unroute("**/api/auth/invite-status");
-  }
-
-  await page.goto("/signup");
-  await expect(page.getByRole("heading", { name: "You need an invite to sign up" })).toBeVisible();
-  await checkState(page, "signup: missing invite");
+test("admin: update available", async ({ adminPage: page }) => {
+  await openWithUpdateWaiting(page, "/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await checkState(page, "priorities: update available");
 });
 
 test("admin: views, sidebar form and composer", async ({ adminPage: page, api, unique }) => {
