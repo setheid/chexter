@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover: the page fills the screen edge to edge on iPhones,
+         and styles.css pads it clear of the notch and the home indicator with
+         env(safe-area-inset-*). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <!-- Defense in depth for invite links: never send this page's URL as a Referer
          to another site. Not "no-referrer": the API is on this origin, and that
          policy makes browsers send "Origin: null" on some same-origin writes

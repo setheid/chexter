@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 
 import { expect, SEEDED_RECIPE, test } from "../fixtures";
+import { pretendIosSafari } from "../pwa/install";
 import { openWithUpdateWaiting } from "../pwa/update";
 import { expectNoA11yViolations, expectTargetSizes } from "./scan";
 
@@ -104,6 +105,19 @@ test("admin: update available", async ({ adminPage: page }) => {
   await openWithUpdateWaiting(page, "/");
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
   await checkState(page, "priorities: update available");
+});
+
+// The Install app button and its iOS steps (Phase 3 T5), on both projects.
+test("admin: install app", async ({ adminPage: page }) => {
+  await pretendIosSafari(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Install app" })).toBeVisible();
+  await checkState(page, "sidebar: install app");
+
+  await page.getByRole("button", { name: "Install app" }).click();
+  await expect(page.getByRole("dialog", { name: "Install Chexter" })).toBeVisible();
+  await checkState(page, "install app: iOS steps");
 });
 
 test("admin: views, sidebar form and composer", async ({ adminPage: page, api, unique }) => {

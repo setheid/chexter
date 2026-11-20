@@ -175,6 +175,27 @@ export function inviteTokenFrom(url: string): string {
 
 export type Member = { page: Page; api: Api; email: string; displayName: string };
 
+/**
+ * An init script for every context: stops Chromium's own `beforeinstallprompt`
+ * before the app hears it. The production build is installable, so headless
+ * Chromium can make a real offer at any point, and the sidebar's Install app
+ * button would appear mid-test (changing Tab order and what the scans see) or
+ * replace a spec's synthetic offer. Only trusted events are stopped, so a
+ * spec's own `dispatchEvent` still reaches the app.
+ */
+function ignoreRealInstallOffers(): void {
+  window.addEventListener(
+    "beforeinstallprompt",
+    (event) => {
+      if (event.isTrusted) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    },
+    { capture: true },
+  );
+}
+
 type Fixtures = {
   /** Opens a browser context with the project's device settings; closed after the test. */
   newContext: (options?: BrowserContextOptions) => Promise<BrowserContext>;
@@ -196,6 +217,11 @@ type Fixtures = {
 };
 
 export const test = base.extend<Fixtures>({
+  context: async ({ context }, use) => {
+    await context.addInitScript(ignoreRealInstallOffers);
+    await use(context);
+  },
+
   newContext: async (
     {
       browser,
@@ -226,6 +252,7 @@ export const test = base.extend<Fixtures>({
         serviceWorkers,
         ...options,
       });
+      await context.addInitScript(ignoreRealInstallOffers);
       contexts.push(context);
       return context;
     });

@@ -5,6 +5,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 
 import App from "./App";
+import { listenForInstallPrompt } from "./lib/installPrompt";
 import { takeInviteTokenFromLocation } from "./lib/inviteToken";
 import { registerServiceWorker } from "./lib/serviceWorker";
 // Self-hosted, so the page loads nothing from another origin (the CSP allows
@@ -24,6 +25,10 @@ const inviteToken = takeInviteTokenFromLocation();
 
 // Production builds only: see serviceWorker.ts.
 registerServiceWorker();
+
+// Before the first render: Chromium can offer to install before anyone signs
+// in, while the sidebar's Install app button isn't on the page.
+listenForInstallPrompt();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -10,6 +10,8 @@
 
 import type { MeResponse } from "@todo-app/shared";
 
+import { createListeners } from "./listeners";
+
 /**
  * How often an open page asks the server for a new worker; an installed app
  * can stay open for days. Open tabs share one record of the last check
@@ -36,7 +38,7 @@ export const APPLY_UPDATE_TIMEOUT_MS = 3000;
 let workerWaiting = false;
 /** This page's worker was replaced under it (another tab's Reload), so the page runs an older build. Stays true. */
 let pageOutdated = false;
-const listeners = new Set<() => void>();
+const updateListeners = createListeners();
 
 /**
  * For `useSyncExternalStore`: whether this page should reload into a newer
@@ -46,18 +48,13 @@ export function isUpdateWaiting(): boolean {
   return workerWaiting || pageOutdated;
 }
 
-export function subscribeToUpdate(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+export const subscribeToUpdate = updateListeners.subscribe;
 
 function setUpdateState(change: () => void): void {
   const before = isUpdateWaiting();
   change();
   if (isUpdateWaiting() !== before) {
-    for (const listener of listeners) {
-      listener();
-    }
+    updateListeners.notify();
   }
 }
 

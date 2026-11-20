@@ -705,6 +705,62 @@ numbers), and where the build differs from this doc.
   without a user), which is the case the sign-in page's offline text is for. After an offline start, `useAuth` sends
   the cached session to the worker, which changes nothing.
 
+### From the install work (T5, 2026-11-19)
+
+- **Built as planned:** the "Install app" button (`components/InstallAppButton.tsx`) in the sidebar footer above Log
+  out, shown for `"prompt"` and `"ios"` only; Chromium's prompt on `"prompt"`, "App installed" announced on
+  `appinstalled`, nothing on a dismissal; on `"ios"` a `Dialog` titled "Install Chexter" with the Share › Add to Home
+  Screen steps and the note about the separate sign-in. No banner and nothing in `localStorage`.
+- **Changed: the state lives in a module store, not only a hook.** `src/lib/installPrompt.ts` listens for
+  `beforeinstallprompt` and `appinstalled` from `main.tsx` at startup (`listenForInstallPrompt`), and
+  `hooks/useInstallPrompt.ts` reads it with `useSyncExternalStore`. Chromium can make its offer while the sign-in page
+  is showing, before the sidebar (and a hook inside it) exists, and the event isn't sent again on that page.
+- **Changed: `"ios"` is Safari itself on iPhone and iPad, not anything with `"standalone" in navigator`.** Safari on
+  a Mac has it too (its Add to Dock is File › Add to Dock, which the steps don't describe), and so do Chrome, Firefox
+  and Edge on iOS and the in-app web views (Gmail, Instagram), whose Share menus differ or can't add to the Home
+  Screen at all. `installPrompt.ts` also checks the user agent: an iPhone or iPad (iPadOS Safari says Macintosh, but
+  has touch points), with Safari's own `Version/… Safari/` and none of the other browsers' tokens. The rest are
+  `"unavailable"`: no button, rather than steps that lead nowhere. A new `beforeinstallprompt` (the app uninstalled
+  while the tab stayed open) brings the button back after an install from this page. The answer is worked out once, since the user
+  agent can't change.
+- **Found: two cases can't be told from Safari, and get `"ios"` anyway.** The SFSafariViewController that apps
+  (Slack, Reddit, X) open links in sends Safari's user agent exactly, with `navigator.standalone` false, and so do
+  other browsers on iPad asking for desktop sites. Their Share menus have no Add to Home Screen. Rather than steps that
+  lead nowhere, the iOS dialog says to open the page in Safari first (the compass button, in an app).
+- **Added: when the button leaves the page with focus on it, focus moves to Log out.** A prompt can be used once, so
+  the button goes as it is shown (so a double click can't call `prompt()` twice), and also on an install from
+  Chromium's own menu or a withdrawn offer;
+  focus would otherwise drop to the page. The button watches for this itself (its ref's cleanup runs before React
+  removes it) and calls the sidebar's `onFocusLost`. The iOS dialog also has a "Got it" button beside its Close
+  button.
+- **Added: `src/lib/listeners.ts`,** the subscribe and notify halves that `installPrompt.ts` and `serviceWorker.ts`
+  both use for their `useSyncExternalStore` stores.
+- **Decided: no `apple-mobile-web-app-status-bar-style`** (T2's note). `black-translucent` would put the page under
+  the status bar, but it makes the status bar's text white, which wouldn't read over the light `--page` background.
+  With the default, iOS shows its own status bar above the page in standalone, so the top inset is 0 there.
+  `viewport-fit=cover` is set, and `styles.css` pads for the insets that do apply (the home indicator, and the notch
+  and corners with the phone on its side) through `--safe-*` variables: the app shell's width and margins, the auth
+  and loading pages' padding, the dialog's margins, the pinned update bar's sides, and the skip link's position.
+- **Rubber band:** `:root` already paints the overscroll area `--page`, so a bounce shows no gap of another color.
+  `overscroll-behavior-y: none` under `(display-mode: standalone)` stops the installed app bouncing at all. Playwright
+  can't set safe-area insets, so the screenshots look as before; the iPhone check (T8, line 2) is where this is seen.
+- **Tests, moved and added:** the iOS dialog's focus return is the browser's (jsdom's `<dialog>` stub doesn't do it,
+  see `test/setup.ts`), so it is checked in `e2e/pwa/install.spec.ts` on both projects (Esc and Got it, opened from
+  the keyboard since Safari doesn't focus a clicked button), not in the unit tests. That spec also does the
+  desktop-chromium synthetic `beforeinstallprompt`, and checks focus lands on Log out. `views.spec.ts` scans the
+  button and the dialog on **both** projects ("admin: install app"). `test/installPrompt.test.tsx` covers each state,
+  the button in each, the prompt used once, and the announcement. `Sidebar.test.tsx` and `buttonNames.test.tsx` now
+  render the sidebar inside `LiveAnnouncer`, as the app does.
+- **Found: Playwright's WebKit already has `navigator.standalone` (`false`)** with the iPhone profile, at least in
+  the macOS build. So on mobile-webkit the app sees iOS Safari, and the button is in every signed-in state's
+  screenshot. The specs still set it with an init script (`e2e/pwa/install.ts`), since another platform's build may
+  not have it; the script also gives the page iPhone Safari's user agent, so desktop-chromium gets the `"ios"` state
+  too.
+- **Added: every e2e context stops Chromium's real `beforeinstallprompt`** (`e2e/fixtures.ts`). The production build
+  is installable, so headless Chromium can offer at any point, and the button would appear mid-test (changing Tab
+  order and what the scans see) or replace a spec's synthetic offer. Only trusted events are stopped, so a spec's own
+  `dispatchEvent` still reaches the app.
+
 ## Why this order
 
 T1 and T2 change nothing a user sees beyond the name, and each is safe to deploy alone, so they go first. They also make the shell

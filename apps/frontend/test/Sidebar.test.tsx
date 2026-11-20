@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Bucket } from "@todo-app/shared";
 
+import { LiveAnnouncer } from "../src/components/LiveAnnouncer";
 import { Sidebar } from "../src/components/Sidebar";
 import { expectEveryFieldNamed } from "./fields";
 
@@ -25,17 +26,19 @@ function renderSidebar() {
   const onCreateBucket = vi.fn().mockResolvedValue(created);
   const onSelectBucket = vi.fn();
   render(
-    <Sidebar
-      view="priorities"
-      selectedBucketId={null}
-      groupedByBucket={[]}
-      onViewChange={vi.fn()}
-      onSelectBucket={onSelectBucket}
-      onCreateBucket={onCreateBucket}
-      onLogout={vi.fn().mockResolvedValue(undefined)}
-      userName="Ada"
-      isAdmin={false}
-    />,
+    <LiveAnnouncer>
+      <Sidebar
+        view="priorities"
+        selectedBucketId={null}
+        groupedByBucket={[]}
+        onViewChange={vi.fn()}
+        onSelectBucket={onSelectBucket}
+        onCreateBucket={onCreateBucket}
+        onLogout={vi.fn().mockResolvedValue(undefined)}
+        userName="Ada"
+        isAdmin={false}
+      />
+    </LiveAnnouncer>,
   );
   return { user: userEvent.setup(), onCreateBucket, onSelectBucket };
 }

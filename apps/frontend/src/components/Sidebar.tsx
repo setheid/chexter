@@ -6,6 +6,7 @@ import { useNewBucket } from "../hooks/useNewBucket";
 import { VIEW_LABELS, type View } from "../lib/views";
 import { BucketColorField } from "./BucketColorField";
 import { FormField } from "./FormField";
+import { InstallAppButton } from "./InstallAppButton";
 import { TaskCount } from "./TaskCount";
 
 const VIEW_ICONS: Array<[Exclude<View, "bucket">, string]> = [
@@ -51,6 +52,7 @@ export function Sidebar({
     reset: resetNewBucket,
   } = useNewBucket(onCreateBucket);
   const newBucketButtonRef = useRef<HTMLButtonElement>(null);
+  const logoutButtonRef = useRef<HTMLButtonElement>(null);
   const refocusNewBucketButton = useRef(false);
 
   // The form and the "+ New bucket" button replace each other, so focus
@@ -177,7 +179,8 @@ export function Sidebar({
 
       <div className="sidebar-account">
         <p className="muted signed-in-as">Signed in as {userName}</p>
-        <button type="button" className="ghost-button" onClick={() => void onLogout()}>
+        <InstallAppButton onFocusLost={() => logoutButtonRef.current?.focus()} />
+        <button ref={logoutButtonRef} type="button" className="ghost-button" onClick={() => void onLogout()}>
           Log out
         </button>
       </div>

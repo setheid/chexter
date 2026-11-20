@@ -6,6 +6,7 @@ import type { Bucket, MealPlanEntry, Recipe, Todo } from "@todo-app/shared";
 
 import { MealPlanBoard } from "../src/components/MealPlanBoard";
 import { RecipeLibrary } from "../src/components/RecipeLibrary";
+import { LiveAnnouncer } from "../src/components/LiveAnnouncer";
 import { Sidebar } from "../src/components/Sidebar";
 
 /**
@@ -73,17 +74,19 @@ describe("Sidebar", () => {
 
   function renderSidebar() {
     render(
-      <Sidebar
-        view="priorities"
-        selectedBucketId={null}
-        groupedByBucket={[{ bucket, todos: [todo] }]}
-        onViewChange={vi.fn()}
-        onSelectBucket={vi.fn()}
-        onCreateBucket={vi.fn().mockResolvedValue(null)}
-        onLogout={vi.fn().mockResolvedValue(undefined)}
-        userName="Ada"
-        isAdmin
-      />,
+      <LiveAnnouncer>
+        <Sidebar
+          view="priorities"
+          selectedBucketId={null}
+          groupedByBucket={[{ bucket, todos: [todo] }]}
+          onViewChange={vi.fn()}
+          onSelectBucket={vi.fn()}
+          onCreateBucket={vi.fn().mockResolvedValue(null)}
+          onLogout={vi.fn().mockResolvedValue(undefined)}
+          userName="Ada"
+          isAdmin
+        />
+      </LiveAnnouncer>,
     );
   }
 
