@@ -258,3 +258,64 @@ describe("useMealPlanning announcements", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 });
+
+describe("useMealPlanning refresh", () => {
+  it("reloads recipes and the plan, e.g. back online after showing cached data", async () => {
+    const { result } = await renderMealPlanning();
+    const tuesdayLunch: MealPlanEntry = { ...mondayDinner, id: "e2", dayOfWeek: "tuesday", slot: "lunch" };
+    mocked.listRecipes.mockResolvedValue({ recipes: [bake, { ...bake, id: "r2", name: "Lentil soup" }] });
+    mocked.listMealPlanEntries.mockResolvedValue({ entries: [mondayDinner, tuesdayLunch] });
+
+    await act(() => result.current.refresh());
+
+    expect(result.current.recipes.map((recipe) => recipe.name)).toEqual(["Chicken bake", "Lentil soup"]);
+    expect(result.current.entries).toHaveLength(2);
+  });
+
+  it("does nothing while signed out", async () => {
+    const { result, rerender } = await renderMealPlanning();
+    rerender({ enabled: false });
+    mocked.listRecipes.mockClear();
+
+    await act(() => result.current.refresh());
+
+    expect(mocked.listRecipes).not.toHaveBeenCalled();
+    expect(result.current.recipes).toEqual([]);
+  });
+
+  it("keeps the newer plan when an older reload lands last", async () => {
+    const { result } = await renderMealPlanning();
+    const older = deferred<{ recipes: Recipe[] }>();
+    const soup = { ...bake, id: "r2", name: "Lentil soup" };
+    mocked.listRecipes.mockReturnValueOnce(older.promise).mockResolvedValueOnce({ recipes: [bake, soup] });
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = result.current.refresh();
+      second = result.current.refresh();
+    });
+    await act(() => second);
+    await act(async () => {
+      older.resolve({ recipes: [bake] });
+      await first;
+    });
+
+    expect(result.current.recipes.map((recipe) => recipe.name)).toEqual(["Chicken bake", "Lentil soup"]);
+  });
+
+  it("drops a reload that lands after sign-out", async () => {
+    const { result, rerender } = await renderMealPlanning();
+    const pending = deferred<{ recipes: Recipe[] }>();
+    mocked.listRecipes.mockReturnValue(pending.promise);
+
+    const refreshing = result.current.refresh();
+    rerender({ enabled: false });
+    await act(async () => {
+      pending.resolve({ recipes: [bake] });
+      await refreshing;
+    });
+
+    expect(result.current.recipes).toEqual([]);
+  });
+});

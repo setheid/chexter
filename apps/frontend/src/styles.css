@@ -16,6 +16,7 @@
   --accent: #ffc23d;
   --accent-focus: #2563eb;
   --danger: #c62434;
+  --offline: #e2e9f3;
   color: var(--ink);
   font-family: "DM Sans", sans-serif;
   background: var(--page);
@@ -295,6 +296,37 @@ textarea {
   padding: 10px 14px;
   border: 2.5px solid var(--line);
   border-radius: 14px;
+}
+
+/* "You're offline. …" (OfflineBanner, Phase 3 T6): a strip across the top of
+   the whole app shell, above the sidebar and main, so a phone, where the
+   sidebar stacks above main, shows it without scrolling. */
+.offline-banner {
+  grid-column: 1 / -1;
+  padding: 10px 24px;
+  background: var(--offline);
+  border-bottom: 2.5px solid var(--line);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.offline-banner p {
+  margin: 0;
+}
+
+/* The banner takes only its own height; the sidebar and main get the rest. */
+.app-shell:has(> .offline-banner) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* Offline every control that would write is disabled; dimmed, so that shows
+   at a glance. (0,1,1): above `button` and a class's own base rule, below a
+   class's `:disabled` rule (`.primary-button:disabled` and the rest), which
+   override it. */
+button:disabled,
+input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Where the sidebar stacks above main, the top of main is a scroll away, so
@@ -683,6 +715,11 @@ html:has(.dialog[open]) {
   letter-spacing: 0.08em;
 }
 
+/* Offline the cards can't be dragged: no grip, but its space kept. */
+.drag-handle.off {
+  visibility: hidden;
+}
+
 /* Rank, title and meta, the Move buttons, the grip. Outranks the phone rule that stacks other cards. */
 .single-column .todo-card.priority-card {
   grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -710,6 +747,7 @@ html:has(.dialog[open]) {
 
 /* At the top or bottom of the list. Disabled controls are exempt from contrast; these stay readable anyway. */
 .move-button:disabled {
+  opacity: 1;
   background: var(--cream);
   color: var(--muted);
   border-color: var(--muted);

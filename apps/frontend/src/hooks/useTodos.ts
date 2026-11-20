@@ -120,6 +120,11 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   // is still current, so a response landing after sign-out (or after another
   // user signs in) can't bring the previous user's data back.
   const sessionToken = useRef<object | null>(null);
+  // Loads started so far. Only the latest one applies, so when two overlap
+  // (reconnects in quick succession), an older answer that lands last, such
+  // as one the worker gave from its cache after its timeout, can't put older
+  // lists back over newer ones.
+  const loadCount = useRef(0);
 
   // State is set only in the promise callbacks, never synchronously, so the
   // sign-in effect below can call this (react-hooks/set-state-in-effect
@@ -127,15 +132,17 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   const load = useCallback(
     (token: object): Promise<void> => {
       const since = saveCount.current;
+      const thisLoad = ++loadCount.current;
+      const isLatest = () => sessionToken.current === token && loadCount.current === thisLoad;
       return loadAppData().then(
         ([bucketResponse, todoResponse]) => {
-          if (sessionToken.current === token) {
+          if (isLatest()) {
             setBuckets(bucketResponse.buckets);
             setTodos(todoResponse.todos.map((todo) => withLaterSaves(todo, savedOrders.current, since)));
           }
         },
         (error: unknown) => {
-          if (sessionToken.current === token) {
+          if (isLatest()) {
             onError(toErrorMessage(error, "Unable to load app data"));
           }
         },

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import type { Bucket, Todo } from "@todo-app/shared";
 
+import { useCanWrite } from "../hooks/useConnectivity";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
 
@@ -34,6 +35,7 @@ export function PrioritiesBoard({
   // focus to <body>. The effect below puts it back on this button, so pressing
   // Enter again keeps moving the same task.
   const pressed = useRef<HTMLButtonElement | null>(null);
+  const canWrite = useCanWrite();
 
   useEffect(() => {
     const button = pressed.current;
@@ -86,7 +88,7 @@ export function PrioritiesBoard({
             type="button"
             className="move-button"
             aria-label={`Move "${todo.title}" ${label}`}
-            disabled={disabled}
+            disabled={disabled || !canWrite}
             onClick={(event) => move(event.currentTarget, todo.id, direction)}
           >
             <span aria-hidden="true">{glyph}</span>
@@ -97,10 +99,12 @@ export function PrioritiesBoard({
             key={todo.id}
             aria-label={`${index + 1} of ${flaggedTodos.length}: ${todo.title}`}
             className={todo.status === "completed" ? "todo-card priority-card completed" : "todo-card priority-card"}
-            draggable
-            onDragStart={() => onDragStart(todo.id)}
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={() => onDrop(todo.id)}
+            // Offline nothing drags or takes a drop, so a drag begun online
+            // and dropped after the connection went sends nothing.
+            draggable={canWrite}
+            onDragStart={canWrite ? () => onDragStart(todo.id) : undefined}
+            onDragOver={canWrite ? (event) => event.preventDefault() : undefined}
+            onDrop={canWrite ? () => onDrop(todo.id) : undefined}
           >
             <span className="todo-rank" aria-hidden="true">
               {index + 1}
@@ -110,6 +114,7 @@ export function PrioritiesBoard({
                 <input
                   type="checkbox"
                   checked={todo.status === "completed"}
+                  disabled={!canWrite}
                   onChange={() => void onToggleComplete(todo)}
                 />
                 <span>{todo.title}</span>
@@ -127,7 +132,8 @@ export function PrioritiesBoard({
               {moveButton(-1, "up", "↑", index === 0)}
               {moveButton(1, "down", "↓", index === flaggedTodos.length - 1)}
             </div>
-            <div className="drag-handle" aria-hidden="true">
+            {/* Hidden offline, not removed, so the cards keep their layout. */}
+            <div className={canWrite ? "drag-handle" : "drag-handle off"} aria-hidden="true">
               ⋮⋮
             </div>
           </article>

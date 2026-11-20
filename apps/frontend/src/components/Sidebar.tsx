@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Bucket, Todo } from "@todo-app/shared";
 
+import { useCanWrite } from "../hooks/useConnectivity";
 import { useNewBucket } from "../hooks/useNewBucket";
+import { focusNearest } from "../lib/focus";
 import { VIEW_LABELS, type View } from "../lib/views";
 import { BucketColorField } from "./BucketColorField";
 import { FormField } from "./FormField";
@@ -54,6 +56,9 @@ export function Sidebar({
   const newBucketButtonRef = useRef<HTMLButtonElement>(null);
   const logoutButtonRef = useRef<HTMLButtonElement>(null);
   const refocusNewBucketButton = useRef(false);
+  // Read-only offline (Phase 3 T6). Log out too: it couldn't end the
+  // session on the server, so the app would be signed in again on reconnect.
+  const canWrite = useCanWrite();
 
   // The form and the "+ New bucket" button replace each other, so focus
   // follows: into the name field on open, and back to the button on Cancel or
@@ -161,7 +166,7 @@ export function Sidebar({
             <button type="button" className="ghost-button" onClick={cancelBucketForm}>
               Cancel
             </button>
-            <button type="submit" className="primary-button" disabled={isSavingBucket}>
+            <button type="submit" className="primary-button" disabled={isSavingBucket || !canWrite}>
               {isSavingBucket ? "Saving…" : "Save"}
             </button>
           </div>
@@ -171,6 +176,7 @@ export function Sidebar({
           ref={newBucketButtonRef}
           type="button"
           className="dashed-add-line sidebar-new-bucket-button"
+          disabled={!canWrite}
           onClick={() => setIsCreatingBucket(true)}
         >
           + New bucket
@@ -179,8 +185,21 @@ export function Sidebar({
 
       <div className="sidebar-account">
         <p className="muted signed-in-as">Signed in as {userName}</p>
-        <InstallAppButton onFocusLost={() => logoutButtonRef.current?.focus()} />
-        <button ref={logoutButtonRef} type="button" className="ghost-button" onClick={() => void onLogout()}>
+        {/* To Log out, or offline, where it's disabled, the nearest control that isn't. */}
+        <InstallAppButton
+          onFocusLost={(installButton) => {
+            if (logoutButtonRef.current) {
+              focusNearest(logoutButtonRef.current, installButton);
+            }
+          }}
+        />
+        <button
+          ref={logoutButtonRef}
+          type="button"
+          className="ghost-button"
+          disabled={!canWrite}
+          onClick={() => void onLogout()}
+        >
           Log out
         </button>
       </div>

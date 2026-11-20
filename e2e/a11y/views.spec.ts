@@ -5,7 +5,7 @@ import type { Page } from "@playwright/test";
 
 import { expect, SEEDED_RECIPE, test } from "../fixtures";
 import { pretendIosSafari } from "../pwa/install";
-import { openWithUpdateWaiting } from "../pwa/update";
+import { expectControlled, openWithUpdateWaiting } from "../pwa/update";
 import { expectNoA11yViolations, expectTargetSizes } from "./scan";
 
 /**
@@ -118,6 +118,36 @@ test("admin: install app", async ({ adminPage: page }) => {
   await page.getByRole("button", { name: "Install app" }).click();
   await expect(page.getByRole("dialog", { name: "Install Chexter" })).toBeVisible();
   await checkState(page, "install app: iOS steps");
+});
+
+// The offline mode (Phase 3 T6): the app read from the cache, and the
+// sign-in page with no session to read.
+test("admin: offline with cached data", async ({ adminPage: page }) => {
+  await page.goto("/");
+  await expectControlled(page);
+  // The first load installed the worker; this one is cached through it.
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+  await page.context().setOffline(true);
+  await page.reload();
+  await expect(page.getByText(/^You're offline\. Showing your lists as of /)).toBeVisible();
+  await checkState(page, "priorities: offline with cached data");
+
+  await page.getByRole("button", { name: "Invites" }).click();
+  await expect(page.getByText("Invites need a connection.")).toBeVisible();
+  await checkState(page, "invites: offline");
+});
+
+test("signed out: offline", async ({ newContext }) => {
+  const context = await newContext();
+  const page = await context.newPage();
+  await page.goto("/");
+  await expectControlled(page);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("You're offline. Connect to the internet to sign in.")).toBeVisible();
+  await checkState(page, "sign in: offline");
 });
 
 test("admin: views, sidebar form and composer", async ({ adminPage: page, api, unique }) => {

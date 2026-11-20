@@ -1,5 +1,6 @@
 import type { Bucket, Todo } from "@todo-app/shared";
 
+import { useCanWrite } from "../hooks/useConnectivity";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
 
@@ -10,6 +11,7 @@ type DueDateBoardProps = {
 };
 
 export function DueDateBoard({ sections, bucketMap, onToggleComplete }: DueDateBoardProps) {
+  const canWrite = useCanWrite();
   return (
     <section className="board multi-column">
       {sections.map(({ label, todos: dueTodos }) => (
@@ -30,6 +32,7 @@ export function DueDateBoard({ sections, bucketMap, onToggleComplete }: DueDateB
                     <input
                       type="checkbox"
                       checked={todo.status === "completed"}
+                      disabled={!canWrite}
                       onChange={() => void onToggleComplete(todo)}
                     />
                     <span>{todo.title}</span>

@@ -1,7 +1,7 @@
 # Phase 3 Task Breakdown — Installable PWA
 
-**Status:** in progress. Written 2026-11-18; batches 1 (T1, T2) and 2 (T3, T7) done 2026-11-19, and batch 3 (T4, T5)
-started the same day. Eight tasks in five batches, one PR per task.
+**Status:** in progress. Written 2026-11-18; batches 1 (T1, T2), 2 (T3, T7) and 3 (T4, T5) done 2026-11-19, and
+batch 4 (T6) started 2026-11-20. Eight tasks in five batches, one PR per task.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 3). Phases 1 and 2 are done; Phase 1 is deployed and in use. Written so
 it can be picked up with no prior conversation context.
 
@@ -760,6 +760,77 @@ numbers), and where the build differs from this doc.
   is installable, so headless Chromium can offer at any point, and the button would appear mid-test (changing Tab
   order and what the scans see) or replace a spec's synthetic offer. Only trusted events are stopped, so a spec's own
   `dispatchEvent` still reaches the app.
+
+### From the offline mode work (T6, 2026-11-20)
+
+- **Built as planned:** `src/lib/connectivity.ts` (offline when `navigator.onLine` is false or the last API response
+  carried `x-sw-cached-at`; online again on the `online` event or the next network response; `cachedAt` the oldest
+  cached time seen while offline), `ConnectivityProvider` inside `LiveAnnouncer`, `useConnectivity()`,
+  `components/OfflineBanner.tsx`, `OfflineError` in `api.ts` for every write while offline, "Invites need a
+  connection.", the sign-in page's "You're offline. Connect to the internet to sign in." (session check and sign-in
+  form), and `useMealPlanning.refresh()`, which with `useTodos.refresh()` runs on every switch back to online. Unit
+  tests: `test/connectivity.test.tsx`, `test/api.offline.test.ts`, `test/offlineControls.test.tsx` (every button and
+  checkbox on each board, with the composer, the bucket form, the picker, the recipe viewer and the editor opened
+  before going offline), `test/App.offline.test.tsx`, `test/focus.test.tsx`, and refresh tests in
+  `test/useMealPlanning.test.tsx` and `test/useTodos.test.tsx`.
+  `e2e/pwa/offline.spec.ts` and `views.spec.ts`'s three new states passed 5 repeats on each project.
+- **Changed: a fetch failure becomes an `OfflineError` in `api.ts`,** rather than `toErrorMessage` mapping any
+  `TypeError`. Only `fetch` rejecting (no response at all) gets the offline text, so a `TypeError` from a bug isn't
+  reported as "You're offline". `toErrorMessage` is unchanged; the `OfflineError`'s message is already the text.
+- **Changed: `useConnectivity` reads the module store** with `useSyncExternalStore`, so components work without the
+  provider above them (the unit tests render boards alone). The provider is what listens for `online` and
+  `offline`, and announces each change once ("You're offline" / "Back online"), not the state the page opened in.
+  The store reads `navigator.onLine` whenever it's read, so a page opened offline renders offline from its first
+  render, with nothing announced. Write controls take `disabled={!canWrite}` from one hook, `useCanWrite()`, rather
+  than a `<fieldset disabled>`: read-only and draft controls sit between the write controls on every board.
+- **Added: a check while a working-looking connection answers from the cache.** If the browser says it's online but
+  responses come from the cache (a connection with no internet, or slower than the worker's 5-second timeout), no
+  `online` event will ever end the offline spell, and the read-only app makes no requests of its own. So while that
+  lasts, the provider sends `GET /api/auth/session` 5, 15 and 35 seconds in and every 30 seconds after, and when the
+  page becomes visible; a network answer reports itself and brings the app back online. The first checks come
+  sooner so that one slow answer (a backend cold start) doesn't keep the app read-only for half a minute. No checks
+  while the browser says it's offline.
+- **Added: "back online" is an event, `onReconnect`, not a state React has to render.** The last response decides
+  the state, so a cached answer overtaken by a network one could switch the app off and on within one React batch,
+  and an effect watching `online` never saw it, leaving the cached lists on screen with no banner. Every switch back
+  now reloads. Overlapping reloads (a flapping connection) apply only the latest one in `useTodos` and
+  `useMealPlanning`, so a cached answer that lands last can't put older lists back.
+- **Added: the session is checked again on every reconnect,** before the lists reload. A session shown from the
+  worker's cache may have ended on the server (the app signs out), and a check that failed offline left the sign-in
+  page up with "Connect to the internet to sign in" though the cookie may still be good (the app signs in). The
+  newest check's answer wins, and a sign-in, signup or sign-out made meanwhile beats any check still out.
+- **Added: focus moves off a control that going offline disables,** to the first enabled control in its nearest
+  container (the card, form or dialog, then the sidebar or page, ending at the page title), so a keyboard user isn't
+  dropped on `<body>`. The provider notes what had focus before React renders the change. Install app's focus
+  handoff goes to Log out, or offline, where Log out is disabled, the same way.
+- **Changed: offline, the Priorities cards take no drag or drop** (a drag begun online and dropped offline sends
+  nothing), and the ⋮⋮ grip is hidden, its space kept.
+- **Changed: the banner spans the top of the whole app shell, not the top of `main`.** Under 1100px the sidebar
+  stacks above `main`, so on a phone (the iPhone check, T8 line 5) a banner at the top of `main` was a scroll away.
+  It is a `<section aria-label="Offline">`, so axe's `region` rule counts it as a landmark, and it isn't a live
+  region. It shows only in the signed-in app; the sign-in page's form error says it there.
+- **Changed: the banner names the day for lists from an earlier day** ("as of Thursday 9:15 PM"), since cached
+  responses can be up to 24 hours old and "as of 9:15 PM" alone would read as today.
+- **Changed: the Shopping List's plan-selection checkboxes are disabled offline.** This doc counted them as local
+  until Generate, but each one saves the meal's `include` at once (`PATCH /api/meal-plans/:id`). The Pending list's
+  checkboxes and amount fields are the local ones, and stay enabled.
+- **Added to the disabled list:** Log out (and the already-signed-in page's Log out): offline it would sign out only
+  this browser, and the server's session would sign the app back in on reconnect. Also the sidebar bucket form's
+  Save, the composer's Save bucket, and the meal picker's recipe rows. Everything in an open dialog that only edits
+  its draft stays enabled (the recipe editor's rows and steppers, the color swatches, Cancel, Close).
+- **Added:** on reconnect, an error that only said the app was offline (any of the three texts, `isOfflineMessage`)
+  is cleared. A disabled button or input is dimmed (`opacity: 0.5`, `cursor: not-allowed`) by `button:disabled,
+  input:disabled`, whose (0,1,1) a class's own `:disabled` rule (`.primary-button:disabled`'s 0.6) overrides. The
+  banner's background is a new `--offline` token (`#e2e9f3`), in `contrast.test.ts`'s surfaces.
+- **Changed: a read that can't reach the server says so,** "You're offline. Connect to the internet to load this.",
+  rather than the write text ("Changes can't be saved…"), which is kept for writes. The invite check is a POST only to
+  keep the token out of the URL, so it counts as a read: sent offline, and its failure reads as a load.
+- **Not done:** the rest of the signup page offline. Its invite check shows "We couldn't check your invite" with the
+  read text; a submit offline shows the write text. Signing up needs a connection anyway.
+- **Size:** the entry chunk is 119.92 kB gzipped and the CSS 6.28 kB, within T7's 127.7 kB and 7.885 kB budgets.
+- **For T8:** the README's "Offline" part should say Log out is off offline (and why), mention the checks (5, 15,
+  35 seconds, then every 30), the session check on reconnect, and that the banner's time is the oldest cached
+  response on screen.
 
 ## Why this order
 

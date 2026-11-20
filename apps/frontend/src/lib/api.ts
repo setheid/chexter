@@ -53,6 +53,10 @@ import {
   type UpdateTodoRequest,
 } from "@todo-app/shared";
 
+import { CACHED_AT_HEADER } from "../sw/apiCache";
+import { isOffline, reportResponseSource } from "./connectivity";
+import { OFFLINE_SIGN_IN_MESSAGE } from "./errors";
+
 // Same origin as the page: the backend serves the app in production, and the
 // Vite dev server proxies this prefix to it in development (vite.config.ts).
 const apiBaseUrl = "/api";
@@ -77,14 +81,67 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson(path: string, init: RequestInit): Promise<unknown> {
-  const response = await fetch(`${apiBaseUrl}${path}`, {
-    ...init,
-    headers: {
-      ...(init.body != null ? { "Content-Type": "application/json" } : {}),
-      ...(init.headers ?? {}),
-    },
-  });
+/** What a write refused offline, or one that couldn't reach the server, shows. */
+export const OFFLINE_MESSAGE = "You're offline. Changes can't be saved until you reconnect.";
+
+/** What a read that couldn't reach the server (and had nothing cached to answer it) shows. */
+export const OFFLINE_READ_MESSAGE = "You're offline. Connect to the internet to load this.";
+
+/** Whether an error banner's text only said the app was offline: back online, it no longer applies. */
+export function isOfflineMessage(message: string): boolean {
+  return message === OFFLINE_MESSAGE || message === OFFLINE_READ_MESSAGE || message === OFFLINE_SIGN_IN_MESSAGE;
+}
+
+/**
+ * The request never reached the server: a write refused while offline
+ * (src/lib/connectivity.ts) before it was sent, or a request whose `fetch`
+ * failed (no connection, and nothing cached to answer it). Its message is the
+ * one the error banner shows, never the browser's own "Failed to fetch" or
+ * "Load failed": `OFFLINE_MESSAGE` for a write, `OFFLINE_READ_MESSAGE` for a
+ * read.
+ */
+export class OfflineError extends Error {
+  constructor(message: string = OFFLINE_MESSAGE, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "OfflineError";
+  }
+}
+
+type RequestOptions = {
+  /**
+   * Only reads, so it's sent offline (the worker may answer a GET from its
+   * cache) and a failure says it couldn't load, not that changes can't be
+   * saved. Every GET; a POST that only asks something says so.
+   */
+  read?: boolean;
+};
+
+async function requestJson(
+  path: string,
+  init: RequestInit,
+  { read = init.method === "GET" }: RequestOptions = {},
+): Promise<unknown> {
+  // Read-only offline: nothing is queued to send later (Phase 3).
+  if (!read && isOffline()) {
+    throw new OfflineError(OFFLINE_MESSAGE);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, {
+      ...init,
+      headers: {
+        ...(init.body != null ? { "Content-Type": "application/json" } : {}),
+        ...(init.headers ?? {}),
+      },
+    });
+  } catch (error) {
+    // fetch rejects (a TypeError) only when no response came at all.
+    throw new OfflineError(read ? OFFLINE_READ_MESSAGE : OFFLINE_MESSAGE, { cause: error });
+  }
+
+  // The service worker marks a response it answered from its cache.
+  reportResponseSource(response.headers.get(CACHED_AT_HEADER));
 
   const hasJson = response.headers.get("content-type")?.includes("application/json");
   const payload: unknown = hasJson ? await response.json() : null;
@@ -100,8 +157,13 @@ async function requestJson(path: string, init: RequestInit): Promise<unknown> {
   return payload;
 }
 
-async function request<T>(path: string, init: RequestInit, schema: { parse: (input: unknown) => T }): Promise<T> {
-  return schema.parse(await requestJson(path, init));
+async function request<T>(
+  path: string,
+  init: RequestInit,
+  schema: { parse: (input: unknown) => T },
+  options?: RequestOptions,
+): Promise<T> {
+  return schema.parse(await requestJson(path, init, options));
 }
 
 export async function getSession(): Promise<MeResponse> {
@@ -134,7 +196,10 @@ export async function logout(): Promise<void> {
 
 export async function getInviteStatus(token: string): Promise<InviteStatusResponse> {
   const body = inviteStatusRequestSchema.parse({ token });
-  return request("/auth/invite-status", { method: "POST", body: JSON.stringify(body) }, inviteStatusResponseSchema);
+  // A POST only to keep the token out of the URL; it only asks.
+  return request("/auth/invite-status", { method: "POST", body: JSON.stringify(body) }, inviteStatusResponseSchema, {
+    read: true,
+  });
 }
 
 export async function createInvite(): Promise<CreateInviteResponse> {

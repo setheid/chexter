@@ -386,6 +386,44 @@ describe("useTodos and responses racing a reorder", () => {
   });
 });
 
+describe("useTodos refresh", () => {
+  it("keeps the newer lists when an older reload lands last (a cached answer after the worker's timeout)", async () => {
+    const { result, onError } = await renderTodos();
+    const older = deferred<{ todos: Todo[] }>();
+    const newer = makeTodo("d", 4);
+    mocked.listTodos.mockReturnValueOnce(older.promise).mockResolvedValueOnce({ todos: [...initialTodos, newer] });
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = result.current.refresh();
+      second = result.current.refresh();
+    });
+    await act(() => second);
+    expect(result.current.todos.map((todo) => todo.id)).toContain("d");
+
+    await act(async () => {
+      older.resolve({ todos: initialTodos });
+      await first;
+    });
+    expect(result.current.todos.map((todo) => todo.id)).toContain("d");
+
+    // Nor does an older one's failure show.
+    const failing = deferred<{ todos: Todo[] }>();
+    mocked.listTodos.mockReturnValueOnce(failing.promise).mockResolvedValueOnce({ todos: initialTodos });
+    act(() => {
+      first = result.current.refresh();
+      second = result.current.refresh();
+    });
+    await act(async () => {
+      await second;
+      failing.reject(new Error("Offline"));
+      await first;
+    });
+    expect(onError).not.toHaveBeenCalledWith("Offline");
+  });
+});
+
 describe("useTodos across sessions", () => {
   it("sends a new session's moves without waiting for a reorder left over from the last one", async () => {
     const calls = holdReorders();

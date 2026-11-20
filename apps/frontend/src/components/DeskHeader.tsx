@@ -1,5 +1,6 @@
 import { useMemo, type Ref } from "react";
 
+import { useCanWrite } from "../hooks/useConnectivity";
 import { formatHeaderDate } from "../lib/format";
 
 type DeskHeaderProps = {
@@ -13,6 +14,7 @@ type DeskHeaderProps = {
 
 export function DeskHeader({ title, titleRef, remainingCount, showActions, onCreateNewTodo }: DeskHeaderProps) {
   const headerDate = useMemo(() => formatHeaderDate(), []);
+  const canWrite = useCanWrite();
 
   return (
     <header className="desk-header">
@@ -25,7 +27,7 @@ export function DeskHeader({ title, titleRef, remainingCount, showActions, onCre
       {showActions ? (
         <div className="header-actions">
           {remainingCount !== null ? <span className="remaining-pill">{remainingCount} left</span> : null}
-          <button type="button" className="new-todo-button" onClick={onCreateNewTodo}>
+          <button type="button" className="new-todo-button" disabled={!canWrite} onClick={onCreateNewTodo}>
             + New to-do
           </button>
         </div>

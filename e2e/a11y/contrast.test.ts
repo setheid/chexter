@@ -88,6 +88,7 @@ const SURFACES: Record<string, Rgba> = {
   "servings stepper (#fffdf8)": parseColor("#fffdf8"),
   "form error (#fff1f2)": parseColor("#fff1f2"),
   "used invite (#d9f99d)": parseColor("#d9f99d"),
+  "offline banner (--offline)": token("--offline"),
 };
 
 // Surfaces only --ink text sits on: bucket pills in the preset colors (any

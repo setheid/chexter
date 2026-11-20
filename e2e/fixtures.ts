@@ -42,7 +42,7 @@ export type CreatedInvite = { id: string; url: string; expiresAt: string };
  * Sends a request; on a 429 waits out the window the server reports
  * (Retry-After, in seconds) and sends it once more, adding the wait to the
  * test's timeout. Invite creation and signup are limited to 10 a minute per
- * IP, in a fixed window from the first request. Each project makes about seven
+ * IP, in a fixed window from the first request. Each project makes about ten
  * of each and both projects share one server, so a fast run can put the
  * eleventh inside one window.
  */
@@ -55,6 +55,28 @@ export async function sendPastRateLimit(testInfo: TestInfo, send: () => Promise<
   testInfo.setTimeout(testInfo.timeout + waitMs);
   await new Promise((resolve) => setTimeout(resolve, waitMs));
   return send();
+}
+
+/**
+ * The UI's half of `sendPastRateLimit`: clicks `button`, and if the page
+ * reports a 429 ("Rate limit exceeded, retry in 7 seconds", in the error
+ * banner or a form's error) rather than `done` showing, waits out that window
+ * and clicks once more, adding the wait to the test's timeout. For a
+ * rate-limited action a spec takes through the page (the smoke's Create
+ * invite and signup).
+ */
+export async function clickPastRateLimit(testInfo: TestInfo, button: Locator, done: Locator): Promise<void> {
+  await button.click();
+  const limited = button.page().getByText(/Rate limit exceeded, retry in \d+ seconds?/);
+  await expect(done.or(limited).first()).toBeVisible();
+  if (!(await limited.isVisible())) {
+    return;
+  }
+  const seconds = Number(/retry in (\d+)/.exec(await limited.innerText())?.[1] ?? 60);
+  const waitMs = (seconds + 1) * 1000;
+  testInfo.setTimeout(testInfo.timeout + waitMs);
+  await button.page().waitForTimeout(waitMs);
+  await button.click();
 }
 
 /**

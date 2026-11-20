@@ -3,8 +3,12 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach } from "vitest";
 import { cleanup } from "@testing-library/react";
 
+import { setBrowserOnline } from "./offline";
+
 afterEach(() => {
   cleanup();
+  // Back online, with no cached response showing, once nothing is mounted to hear it.
+  setBrowserOnline(true);
 });
 
 /*

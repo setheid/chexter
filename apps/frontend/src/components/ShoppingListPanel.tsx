@@ -11,6 +11,7 @@ import {
   type ShoppingSource,
 } from "@todo-app/shared";
 
+import { useCanWrite } from "../hooks/useConnectivity";
 import { dayShort, slotLabel } from "../lib/mealPlanLabels";
 
 type ShoppingListPanelProps = {
@@ -38,6 +39,10 @@ export function ShoppingListPanel({
     [entries, weekOf],
   );
   const groceriesBucket = useMemo(() => buckets.find(isGroceriesBucket) ?? null, [buckets]);
+  // Read-only offline (Phase 3 T6). A meal's include box saves to the server
+  // at once, so it's disabled with Generate; the pending list's boxes and
+  // amounts are local until Generate, so they stay.
+  const canWrite = useCanWrite();
 
   // Ignore/override state lives here — it only shapes what Generate sends,
   // nothing is persisted until that button is pressed.
@@ -109,6 +114,7 @@ export function ShoppingListPanel({
                   type="checkbox"
                   className="check-box"
                   checked={entry.include}
+                  disabled={!canWrite}
                   onChange={(event) => void onToggleInclude(entry.id, event.target.checked)}
                 />
                 <span
@@ -172,7 +178,7 @@ export function ShoppingListPanel({
           <button
             type="button"
             className="generate-button"
-            disabled={pending.length === 0}
+            disabled={pending.length === 0 || !canWrite}
             onClick={() => void handleGenerateClick()}
           >
             Generate shopping list →

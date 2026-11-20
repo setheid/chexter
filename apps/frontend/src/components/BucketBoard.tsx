@@ -1,5 +1,6 @@
 import type { Bucket, Todo } from "@todo-app/shared";
 
+import { useCanWrite } from "../hooks/useConnectivity";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
 import { TaskCount } from "./TaskCount";
@@ -21,6 +22,7 @@ export function BucketBoard({
   onDeleteTodo,
   onDeleteBucket,
 }: BucketBoardProps) {
+  const canWrite = useCanWrite();
   return (
     <section className="board single-column">
       <div className="column-header">
@@ -33,7 +35,12 @@ export function BucketBoard({
           </strong>
         </div>
         <div className="bucket-action-row">
-          <button type="button" className="ghost-button bucket-action-button" onClick={() => onDeleteBucket(bucket)}>
+          <button
+            type="button"
+            className="ghost-button bucket-action-button"
+            disabled={!canWrite}
+            onClick={() => onDeleteBucket(bucket)}
+          >
             Delete bucket
           </button>
         </div>
@@ -48,6 +55,7 @@ export function BucketBoard({
               <input
                 type="checkbox"
                 checked={todo.status === "completed"}
+                disabled={!canWrite}
                 onChange={() => void onToggleComplete(todo)}
               />
               <span>{todo.title}</span>
@@ -62,6 +70,7 @@ export function BucketBoard({
                 <button
                   type="button"
                   className={todo.isFlagged ? "flag-button active" : "flag-button"}
+                  disabled={!canWrite}
                   onClick={() => void onToggleFlag(todo)}
                 >
                   {todo.isFlagged ? "Unprioritize" : "Prioritize"}
@@ -69,6 +78,7 @@ export function BucketBoard({
                 <button
                   type="button"
                   className="ghost-button todo-delete-button"
+                  disabled={!canWrite}
                   onClick={() => void onDeleteTodo(todo)}
                 >
                   Delete

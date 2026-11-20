@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type {
   CreateRecipeRequest,
@@ -42,6 +42,8 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
   // notes the one it started under and applies its result only if that
   // session is still current.
   const sessionToken = useRef<object | null>(null);
+  // Loads started so far; see `load`.
+  const loadCount = useRef(0);
   // The latest recipes and entries, for naming a meal in an announcement made
   // after a request returns: the render that sent it may be out of date.
   const latest = useRef({ recipes, entries });
@@ -60,9 +62,35 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
     }
   }
 
-  // An Effect Event, so the load below runs once per sign-in whatever `onError`'s identity.
-  const reportLoadError = useEffectEvent((error: unknown) => {
-    onError(toErrorMessage(error, "Unable to load meal planning data"));
+  // Recipes and every planned meal (the plan isn't fetched week by week).
+  // State is set only in the promise callbacks, never synchronously, so the
+  // sign-in effect below can call this.
+  // Only the latest load applies, as in useTodos: an older one landing last
+  // can't put an older plan back.
+  const load = useCallback(
+    (token: object): Promise<void> => {
+      const thisLoad = ++loadCount.current;
+      const isLatest = () => sessionToken.current === token && loadCount.current === thisLoad;
+      return Promise.all([api.listRecipes(), api.listMealPlanEntries()]).then(
+        ([recipeResponse, entriesResponse]) => {
+          if (isLatest()) {
+            setRecipes(recipeResponse.recipes);
+            setEntries(entriesResponse.entries);
+          }
+        },
+        (error: unknown) => {
+          if (isLatest()) {
+            onError(toErrorMessage(error, "Unable to load meal planning data"));
+          }
+        },
+      );
+    },
+    [onError],
+  );
+
+  // An Effect Event, so the load runs once per sign-in whatever `onError`'s identity.
+  const loadForNewSession = useEffectEvent((token: object) => {
+    void load(token);
   });
 
   // The first load after sign-in.
@@ -72,20 +100,7 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
     }
     const token = {};
     sessionToken.current = token;
-    const isCurrent = () => sessionToken.current === token;
-    Promise.all([api.listRecipes(), api.listMealPlanEntries()]).then(
-      ([recipeResponse, entriesResponse]) => {
-        if (isCurrent()) {
-          setRecipes(recipeResponse.recipes);
-          setEntries(entriesResponse.entries);
-        }
-      },
-      (error: unknown) => {
-        if (isCurrent()) {
-          reportLoadError(error);
-        }
-      },
-    );
+    loadForNewSession(token);
     return () => {
       sessionToken.current = null;
       // The last announcement may name one of this user's recipes. This
@@ -93,6 +108,17 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
       clearAnnouncement();
     };
   }, [enabled, clearAnnouncement]);
+
+  /**
+   * Reloads recipes and the plan for the current session, e.g. back online
+   * after showing cached data; a no-op while signed out.
+   */
+  const refresh = useCallback(async (): Promise<void> => {
+    const token = sessionToken.current;
+    if (token) {
+      await load(token);
+    }
+  }, [load]);
 
   /** The recipe's name as it is now, not as it was when a request was sent. */
   function recipeName(recipeId: string): string | undefined {
@@ -249,6 +275,7 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
     entries,
     weekOf,
     setWeekOf,
+    refresh,
     createRecipe,
     updateRecipe,
     deleteRecipe,

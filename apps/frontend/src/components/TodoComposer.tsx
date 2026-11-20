@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Bucket, CreateTodoRequest, Todo } from "@todo-app/shared";
 
+import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
 import { useNewBucket } from "../hooks/useNewBucket";
 import { BucketColorField } from "./BucketColorField";
@@ -42,6 +43,8 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
   const bucketSelectRef = useRef<HTMLSelectElement>(null);
   const focusBucketSelect = useRef(false);
   const taskErrors = useFormErrors(TASK_FOCUS_ORDER, { title: titleRef });
+  // Offline (Phase 3 T6) the saves are off, but the dialog stays open with its draft.
+  const canWrite = useCanWrite();
   // Bumped on every open and close, so a create still running from an earlier
   // opening can tell that it no longer owns the dialog.
   const session = useRef(0);
@@ -127,6 +130,10 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
   }
 
   async function handleCreateBucket() {
+    // Enter in the name field calls this too, past the disabled Save bucket.
+    if (!canWrite) {
+      return;
+    }
     const created = await createBucket();
     if (!created) {
       return;
@@ -235,7 +242,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
                 type="button"
                 className="primary-button"
                 onClick={() => void handleCreateBucket()}
-                disabled={isSavingBucket}
+                disabled={isSavingBucket || !canWrite}
               >
                 {isSavingBucket ? "Creating bucket…" : "Save bucket"}
               </button>
@@ -247,7 +254,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
           <button type="button" className="ghost-button inline-action-button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary-button" disabled={isSubmitting}>
+          <button type="submit" className="primary-button" disabled={isSubmitting || !canWrite}>
             {isSubmitting ? "Adding task…" : "Add task"}
           </button>
         </div>

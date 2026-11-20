@@ -3,7 +3,8 @@ import { useRef, useState } from "react";
 import type { LoginRequest } from "@todo-app/shared";
 
 import { useFormErrors } from "../hooks/useFormErrors";
-import { toErrorMessage } from "../lib/errors";
+import { OfflineError } from "../lib/api";
+import { OFFLINE_SIGN_IN_MESSAGE, toErrorMessage } from "../lib/errors";
 import { FormField } from "./FormField";
 import { UpdateBanner } from "./UpdateBanner";
 
@@ -59,7 +60,9 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
       await onSignIn({ email, password });
     } catch (error) {
       setPassword("");
-      showErrors({ form: toErrorMessage(error, "Unable to sign in") });
+      showErrors({
+        form: error instanceof OfflineError ? OFFLINE_SIGN_IN_MESSAGE : toErrorMessage(error, "Unable to sign in"),
+      });
     } finally {
       setIsSubmitting(false);
     }

@@ -10,9 +10,10 @@ type InstallAppButtonProps = {
    * Called when the button leaves the page while it has focus, so the sidebar
    * can put focus on the next control rather than leave it nowhere. It goes
    * as Chromium's prompt is shown (a prompt can be shown once), on an install
-   * from Chromium's own menu, and if the offer is withdrawn.
+   * from Chromium's own menu, and if the offer is withdrawn. Gets the button,
+   * still in the page, so it can be passed over.
    */
-  onFocusLost: () => void;
+  onFocusLost: (button: HTMLButtonElement) => void;
 };
 
 /**
@@ -50,7 +51,7 @@ export function InstallAppButton({ onFocusLost }: InstallAppButtonProps) {
     }
     return () => {
       if (document.activeElement === button) {
-        onFocusLostRef.current();
+        onFocusLostRef.current(button);
       }
     };
   }, []);

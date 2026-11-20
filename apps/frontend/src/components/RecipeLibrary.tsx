@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import type { CreateRecipeRequest, MealSlot, Recipe, UpdateRecipeRequest } from "@todo-app/shared";
 
+import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
 import { SLOTS, slotLabel } from "../lib/mealPlanLabels";
 import { Dialog } from "./Dialog";
@@ -77,6 +78,9 @@ function formFromRecipe(recipe: Recipe): RecipeForm {
 
 export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDeleteRecipe }: RecipeLibraryProps) {
   const fieldId = useId();
+  // Read-only offline (Phase 3 T6): New, Edit, Delete and Save are disabled.
+  // An editor already open keeps its draft; the recipes can still be read.
+  const canWrite = useCanWrite();
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -251,7 +255,13 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     <div className="meal-tab-panel">
       <div className="meal-panel-header">
         <h3>Recipes</h3>
-        <button ref={newRecipeButtonRef} type="button" className="primary-button" onClick={openCreate}>
+        <button
+          ref={newRecipeButtonRef}
+          type="button"
+          className="primary-button"
+          disabled={!canWrite}
+          onClick={openCreate}
+        >
           + New recipe
         </button>
       </div>
@@ -325,11 +335,21 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
             ))}
 
             <div className="detail-actions">
-              <button type="button" className="danger-button" onClick={() => void handleDelete(viewingRecipe.id)}>
+              <button
+                type="button"
+                className="danger-button"
+                disabled={!canWrite}
+                onClick={() => void handleDelete(viewingRecipe.id)}
+              >
                 Delete
               </button>
               <div style={{ flex: 1 }} />
-              <button type="button" className="primary-button" onClick={() => openEdit(viewingRecipe)}>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={!canWrite}
+                onClick={() => openEdit(viewingRecipe)}
+              >
                 Edit recipe
               </button>
             </div>
@@ -518,7 +538,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
             <button type="button" className="ghost-button" onClick={() => setEditorOpen(false)}>
               Cancel
             </button>
-            <button type="submit" className="primary-button" disabled={isSaving}>
+            <button type="submit" className="primary-button" disabled={isSaving || !canWrite}>
               {isSaving ? "Saving…" : editingId ? "Save changes" : "Create recipe"}
             </button>
           </div>

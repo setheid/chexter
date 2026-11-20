@@ -1,25 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { Bucket, MeResponse } from "@todo-app/shared";
 
 import { AuthGate } from "./components/AuthGate";
 import { BucketBoard } from "./components/BucketBoard";
+import { ConnectivityProvider } from "./components/ConnectivityProvider";
 import { DeskHeader } from "./components/DeskHeader";
 import { DueDateBoard } from "./components/DueDateBoard";
 import { ErrorBanner, useErrorReport } from "./components/ErrorBanner";
 import { InvitesPanel } from "./components/InvitesPanel";
 import { LiveAnnouncer } from "./components/LiveAnnouncer";
 import { MealPlanningView } from "./components/MealPlanningView";
+import { OfflineBanner } from "./components/OfflineBanner";
 import { PrioritiesBoard } from "./components/PrioritiesBoard";
 import { Sidebar } from "./components/Sidebar";
 import { SignupPage } from "./components/SignupPage";
 import { TodoComposer } from "./components/TodoComposer";
 import { UpdateBanner, useAnnounceUpdate } from "./components/UpdateBanner";
 import { useAuth } from "./hooks/useAuth";
+import { useCanWrite, useConnectivity } from "./hooks/useConnectivity";
 import { useFocusOnChange } from "./hooks/useFocusOnChange";
 import { useMealPlanning } from "./hooks/useMealPlanning";
 import { usePageTitle } from "./hooks/usePageTitle";
 import { useTodos } from "./hooks/useTodos";
+import { isOfflineMessage } from "./lib/api";
+import { onReconnect } from "./lib/connectivity";
 import { isSignupPath, locationHasInvite, takeInviteTokenFromLocation } from "./lib/inviteToken";
 import { VIEW_LABELS, type View } from "./lib/views";
 
@@ -29,11 +34,14 @@ type AppProps = {
 };
 
 // The one live region every hook and component announces through (useAnnouncer)
-// wraps everything, the signed-out pages included.
+// wraps everything, the signed-out pages included, and so does the offline
+// mode's listener, which announces through it.
 export default function App(props: AppProps) {
   return (
     <LiveAnnouncer>
-      <AppContent {...props} />
+      <ConnectivityProvider>
+        <AppContent {...props} />
+      </ConnectivityProvider>
     </LiveAnnouncer>
   );
 }
@@ -54,6 +62,27 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const todoStore = useTodos(isAuthenticated, reportError);
   const mealPlanning = useMealPlanning(isAuthenticated, reportError, todoStore.refresh);
   const isAdmin = session.state === "authenticated" && session.user.role === "admin";
+  const { online } = useConnectivity();
+  const canWrite = useCanWrite();
+
+  // Back online. An error that only said the app was offline no longer
+  // applies. The session is checked again: one shown from the worker's cache
+  // may have ended on the server, and one that couldn't be checked left the
+  // sign-in page up. Then, still signed in, the lists on screen (up to a day
+  // old) load again. A sign-in it finds loads them itself. Every switch back
+  // is heard (onReconnect), not only the ones React renders.
+  const reloadAfterReconnect = useEffectEvent(async () => {
+    if (error && isOfflineMessage(error.message)) {
+      reportError(null);
+    }
+    const wasSignedIn = session.state === "authenticated";
+    const checked = await auth.recheckSession();
+    if (wasSignedIn && checked?.authenticated !== false) {
+      void todoStore.refresh();
+      void mealPlanning.refresh();
+    }
+  });
+  useEffect(() => onReconnect(() => void reloadAfterReconnect()), []);
 
   useEffect(() => {
     const syncPathname = () => setPathname(window.location.pathname);
@@ -172,7 +201,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             first.
           </p>
           <div className="auth-actions">
-            <button type="button" className="primary-button" onClick={() => void handleSignOut()}>
+            <button type="button" className="primary-button" disabled={!canWrite} onClick={() => void handleSignOut()}>
               Log out
             </button>
             <button type="button" className="ghost-button" onClick={goHome}>
@@ -209,6 +238,8 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
       >
         Skip to content
       </a>
+      {/* Across the top of the whole shell, so a phone, where the sidebar stacks above main, shows it on load. */}
+      <OfflineBanner />
       <Sidebar
         view={activeView}
         selectedBucketId={selectedBucketId}
@@ -297,7 +328,14 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
           </section>
         ) : null}
 
-        {activeView === "invites" ? <InvitesPanel onError={reportError} /> : null}
+        {/* Invite requests are never cached (Phase 3 T4), so offline there is nothing to show. */}
+        {activeView === "invites" ? (
+          online ? (
+            <InvitesPanel onError={reportError} />
+          ) : (
+            <p className="empty-note">Invites need a connection.</p>
+          )
+        ) : null}
       </main>
     </div>
   );

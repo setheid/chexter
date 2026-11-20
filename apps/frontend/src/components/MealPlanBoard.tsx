@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 
 import type { MealPlanDay, MealPlanEntry, MealSlot, Recipe } from "@todo-app/shared";
 
+import { useCanWrite } from "../hooks/useConnectivity";
 import { DAYS, SLOTS, dayShort, slotLabel } from "../lib/mealPlanLabels";
 import { Dialog } from "./Dialog";
 
@@ -30,6 +31,9 @@ export function MealPlanBoard({
   onDeleteEntry,
 }: MealPlanBoardProps) {
   const [picker, setPicker] = useState<{ day: MealPlanDay; slot: MealSlot } | null>(null);
+  // Read-only offline (Phase 3 T6): every control that would write is
+  // disabled. The week picker still moves between weeks already loaded.
+  const canWrite = useCanWrite();
 
   const recipeById = useMemo(() => new Map(recipes.map((recipe) => [recipe.id, recipe])), [recipes]);
 
@@ -96,6 +100,7 @@ export function MealPlanBoard({
                           <button
                             type="button"
                             className="stepper-btn"
+                            disabled={!canWrite}
                             aria-label={`Fewer servings of ${recipeName} on ${where}`}
                             onClick={() =>
                               void onUpdateEntry(entry.id, { servingsPlanned: Math.max(1, entry.servingsPlanned - 1) })
@@ -108,6 +113,7 @@ export function MealPlanBoard({
                           <button
                             type="button"
                             className="stepper-btn"
+                            disabled={!canWrite}
                             aria-label={`More servings of ${recipeName} on ${where}`}
                             onClick={() => void onUpdateEntry(entry.id, { servingsPlanned: entry.servingsPlanned + 1 })}
                           >
@@ -118,6 +124,7 @@ export function MealPlanBoard({
                       <button
                         type="button"
                         className="remove-row-button"
+                        disabled={!canWrite}
                         aria-label={`Remove ${recipeName} from ${where}`}
                         onClick={() => void onDeleteEntry(entry.id)}
                       >
@@ -129,6 +136,7 @@ export function MealPlanBoard({
                 <button
                   type="button"
                   className="add-slot-button"
+                  disabled={!canWrite}
                   aria-label={`Add a meal to ${dayLabel} ${label}`}
                   onClick={() => setPicker({ day, slot })}
                 >
@@ -149,7 +157,13 @@ export function MealPlanBoard({
       >
         <div className="picker-list">
           {recipes.map((recipe) => (
-            <button key={recipe.id} type="button" className="picker-row" onClick={() => void handlePick(recipe)}>
+            <button
+              key={recipe.id}
+              type="button"
+              className="picker-row"
+              disabled={!canWrite}
+              onClick={() => void handlePick(recipe)}
+            >
               <span className="swatch-dot" style={{ background: recipe.color }} aria-hidden="true" />
               <span style={{ flex: 1, minWidth: 0, fontWeight: 700, textAlign: "left" }}>{recipe.name}</span>
               <span className="servings-pill">{recipe.servings} serv</span>

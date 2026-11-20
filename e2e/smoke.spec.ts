@@ -1,4 +1,4 @@
-import { expect, MEMBER_PASSWORD, SEEDED_INGREDIENT, SEEDED_RECIPE, test } from "./fixtures";
+import { clickPastRateLimit, expect, MEMBER_PASSWORD, SEEDED_INGREDIENT, SEEDED_RECIPE, test } from "./fixtures";
 
 /**
  * The enhancement plan's end-to-end smoke: an admin invites someone, they sign
@@ -18,8 +18,10 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   await test.step("admin creates and copies an invite link", async () => {
     await adminPage.goto("/");
     await adminPage.getByRole("button", { name: "Invites" }).click();
-    await adminPage.getByRole("button", { name: "Create invite" }).click();
-    await expect(adminPage.getByLabel("Invite link")).toHaveValue(/\/signup#invite=/);
+    // The specs before this one make about ten invites, so this one can land past the 10-a-minute limit.
+    const inviteLink = adminPage.getByLabel("Invite link");
+    await clickPastRateLimit(test.info(), adminPage.getByRole("button", { name: "Create invite" }), inviteLink);
+    await expect(inviteLink).toHaveValue(/\/signup#invite=/);
     await adminPage.getByRole("button", { name: "Copy link" }).click();
     // Either outcome leaves the link ready to copy; which one depends on the browser's clipboard permission.
     // The panel's own status, not the app-wide announcer outside <main>.
@@ -35,8 +37,10 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Display name").fill(displayName);
     await page.getByLabel("Password").fill(MEMBER_PASSWORD);
-    await page.getByRole("button", { name: "Create account" }).click();
-    await expect(page.getByRole("heading", { name: "My to-dos" })).toBeVisible();
+    const signedIn = page.getByRole("heading", { name: "My to-dos" });
+    // Signup has the same 10-a-minute limit.
+    await clickPastRateLimit(test.info(), page.getByRole("button", { name: "Create account" }), signedIn);
+    await expect(signedIn).toBeVisible();
     await expect(page.getByText(`Signed in as ${displayName}`)).toBeVisible();
   });
 
