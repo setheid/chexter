@@ -6,3 +6,4 @@ export * from "./recipes";
 export * from "./shopping-list";
 export * from "./todos";
 export * from "./users";
+export * from "./session-header";

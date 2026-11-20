@@ -16,6 +16,12 @@
       "import": "./src/app-paths.ts",
       "require": "./dist/app-paths.js",
       "default": "./dist/app-paths.js"
+    },
+    "./session-header": {
+      "types": "./src/session-header.ts",
+      "import": "./src/session-header.ts",
+      "require": "./dist/session-header.js",
+      "default": "./dist/session-header.js"
     }
   },
   "scripts": {

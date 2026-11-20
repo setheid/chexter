@@ -6,6 +6,7 @@ import {
   loginRequestSchema,
   meResponseSchema,
   signupRequestSchema,
+  SESSION_USER_HEADER,
   type MeResponse,
 } from "@todo-app/shared";
 
@@ -60,6 +61,9 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
   app.get("/session", async (request, reply) => {
     reply.header("cache-control", PRIVATE_CACHE_CONTROL);
     const identity = await getSessionIdentity(request);
+    if (identity) {
+      reply.header(SESSION_USER_HEADER, identity.user._id.toHexString());
+    }
     return reply.send(identity ? signedIn(identity.user, identity.session.expiresAt) : SIGNED_OUT);
   });
 

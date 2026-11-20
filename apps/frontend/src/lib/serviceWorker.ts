@@ -3,8 +3,12 @@
  * whether a new version is waiting. A new worker never takes over by itself:
  * it waits until the user presses Reload in the update bar (UpdateBanner),
  * because each deploy replaces the hashed bundles an open page might still
- * ask for. See the README's "Service worker".
+ * ask for. It also tells the worker who is signed in, so its API cache is
+ * always the current user's (`setServiceWorkerSession`). See the README's
+ * "Service worker".
  */
+
+import type { MeResponse } from "@todo-app/shared";
 
 /**
  * How often an open page asks the server for a new worker; an installed app
@@ -276,4 +280,49 @@ export async function applyUpdate(
   } catch {
     reloadOnce();
   }
+}
+
+/** How long the page waits for the worker to confirm a session change before going on without it. */
+export const SESSION_REPLY_TIMEOUT_MS = 1000;
+
+/**
+ * Tells the service worker who is signed in now (Phase 3 T4), and resolves
+ * once it has applied that to its API cache: wiped it on a sign-out or a
+ * change of user, and stored the session for an offline start. `useAuth`
+ * awaits this after every session check, sign-in, signup and sign-out before
+ * it changes state, and the data hooks fetch only once signed in, so no data
+ * request can go out while the worker still has the previous user.
+ *
+ * Resolves at once with no controlling worker (none registered yet, `pnpm
+ * dev`, or a browser without them), and after `SESSION_REPLY_TIMEOUT_MS` if
+ * the worker doesn't answer (a broken worker, or one from an older build that
+ * doesn't know the message), so it can never hold up signing in. Never rejects.
+ *
+ * The parameter is for tests; the app passes none.
+ */
+export function setServiceWorkerSession(
+  session: MeResponse,
+  container: Pick<ServiceWorkerContainer, "controller"> | undefined = "serviceWorker" in navigator
+    ? navigator.serviceWorker
+    : undefined,
+): Promise<void> {
+  const controller = container?.controller;
+  if (!controller) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const done = () => {
+      window.clearTimeout(timer);
+      channel.port1.close();
+      resolve();
+    };
+    const timer = window.setTimeout(done, SESSION_REPLY_TIMEOUT_MS);
+    channel.port1.onmessage = done;
+    try {
+      controller.postMessage({ type: "SESSION", session }, [channel.port2]);
+    } catch {
+      done();
+    }
+  });
 }

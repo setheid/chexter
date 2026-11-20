@@ -127,8 +127,8 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     setPathname("/");
   }
 
-  function handleSignedUp(session: MeResponse) {
-    auth.acceptSession(session);
+  async function handleSignedUp(session: MeResponse) {
+    await auth.acceptSession(session);
     // Replace, not push: Back shouldn't return to a spent invite.
     window.history.replaceState(null, "", "/");
     setPathname("/");

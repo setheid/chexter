@@ -1,4 +1,4 @@
-import type { UserRole } from "@todo-app/shared";
+import { SESSION_USER_HEADER, type UserRole } from "@todo-app/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ObjectId } from "mongodb";
 
@@ -25,7 +25,9 @@ export function decorateSessionRequest(app: FastifyInstance): void {
  * preHandler hook: register once per protected module with
  * `app.addHook("preHandler", requireSession)`. Replies 401 and short-circuits
  * the route unless the cookie names a live session whose user still exists
- * and is active. Attaches `request.userId` and `request.userRole`.
+ * and is active. Attaches `request.userId` and `request.userRole`, and names
+ * the user in the reply's SESSION_USER_HEADER (the service worker's API cache
+ * files the response under them).
  */
 export async function requireSession(request: FastifyRequest, reply: FastifyReply) {
   const identity = await getSessionIdentity(request);
@@ -34,6 +36,7 @@ export async function requireSession(request: FastifyRequest, reply: FastifyRepl
   }
   request.userId = identity.user._id;
   request.userRole = identity.user.role;
+  reply.header(SESSION_USER_HEADER, identity.user._id.toHexString());
 }
 
 /**

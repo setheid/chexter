@@ -115,6 +115,11 @@ export class Api {
     return this.send("POST", "/api/todos/reorder", { orderedIds });
   }
 
+  /** A recipe with no ingredients or steps; only its name shows. */
+  createRecipe(name: string): Promise<{ id: string; name: string }> {
+    return this.send("POST", "/api/recipes", { name, servings: 2, instructions: [], ingredients: [] });
+  }
+
   createInvite(): Promise<CreatedInvite> {
     return this.send("POST", "/api/invites");
   }

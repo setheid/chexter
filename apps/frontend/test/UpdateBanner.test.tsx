@@ -29,6 +29,7 @@ vi.mock("../src/lib/serviceWorker", () => ({
   isUpdateWaiting: store.isUpdateWaiting,
   subscribeToUpdate: store.subscribeToUpdate,
   applyUpdate: vi.fn(() => Promise.resolve()),
+  setServiceWorkerSession: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("../src/lib/api", async (importOriginal) => {

@@ -19,7 +19,7 @@ import { UpdateBanner } from "./UpdateBanner";
 type SignupPageProps = {
   /** From the link's #invite= fragment, already stripped from the address bar. */
   inviteToken: string | null;
-  onSignedUp: (session: MeResponse) => void;
+  onSignedUp: (session: MeResponse) => Promise<void>;
 };
 
 type Screen =
@@ -172,9 +172,16 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
     setIsSubmitting(true);
     clearErrors();
     try {
-      onSignedUp(await signup(parsed.data));
-    } catch (error) {
-      await handleSignupError(error);
+      let session: MeResponse;
+      try {
+        session = await signup(parsed.data);
+      } catch (error) {
+        await handleSignupError(error);
+        return;
+      }
+      // Outside the signup's own error handling: the account exists now, so
+      // nothing after this point may show a signup error and invite a retry.
+      await onSignedUp(session);
     } finally {
       setIsSubmitting(false);
     }

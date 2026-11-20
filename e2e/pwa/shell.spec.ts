@@ -16,7 +16,7 @@ test("the first load installs the service worker, which then controls the page",
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expectControlled(page);
-  // The precache is Workbox's; no API cache exists yet (T4).
+  // Signed out, the precache is the only cache: the API cache (T4) holds nothing without a signed-in user.
   expect(await page.evaluate(() => caches.keys())).toEqual([expect.stringMatching(/^workbox-precache-v2-/)]);
 });
 

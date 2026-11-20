@@ -549,3 +549,58 @@ describe("applyUpdate", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("setServiceWorkerSession", () => {
+  const signedIn = {
+    authenticated: true as const,
+    user: { id: "u1", email: "ada@example.com", displayName: "Ada", role: "member" as const },
+    expiresAt: "2026-12-01T00:00:00.000Z",
+  };
+
+  /** A controller that answers a SESSION message on the port it was sent, as src/sw.ts does. */
+  function answeringController() {
+    return {
+      postMessage: vi.fn((_message: unknown, ports: MessagePort[]) => {
+        ports[0]?.postMessage({ type: "SESSION_APPLIED" });
+      }),
+    };
+  }
+
+  it("resolves at once when no worker controls the page", async () => {
+    await expect(sw.setServiceWorkerSession(signedIn, { controller: null })).resolves.toBeUndefined();
+  });
+
+  it("sends the session to the controlling worker and resolves on its reply", async () => {
+    const controller = answeringController();
+    await sw.setServiceWorkerSession(signedIn, { controller } as unknown as ServiceWorkerContainer);
+
+    expect(controller.postMessage).toHaveBeenCalledWith({ type: "SESSION", session: signedIn }, [
+      expect.any(MessagePort),
+    ]);
+  });
+
+  it("goes on without a reply after a second (a broken worker, or one from an older build)", async () => {
+    vi.useFakeTimers();
+    const controller = { postMessage: vi.fn() };
+    let settled = false;
+    void sw
+      .setServiceWorkerSession(signedIn, { controller } as unknown as ServiceWorkerContainer)
+      .then(() => (settled = true));
+
+    await vi.advanceTimersByTimeAsync(sw.SESSION_REPLY_TIMEOUT_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+  });
+
+  it("resolves when posting throws", async () => {
+    const controller = {
+      postMessage: vi.fn(() => {
+        throw new Error("gone");
+      }),
+    };
+    await expect(
+      sw.setServiceWorkerSession(signedIn, { controller } as unknown as ServiceWorkerContainer),
+    ).resolves.toBeUndefined();
+  });
+});

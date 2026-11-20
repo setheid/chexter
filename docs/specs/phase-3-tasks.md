@@ -1,7 +1,7 @@
 # Phase 3 Task Breakdown — Installable PWA
 
-**Status:** in progress. Written 2026-11-18; batch 1 (T1, T2) done and batch 2 (T3, T7) started 2026-11-19. Eight
-tasks in five batches, one PR per task.
+**Status:** in progress. Written 2026-11-18; batches 1 (T1, T2) and 2 (T3, T7) done 2026-11-19, and batch 3 (T4, T5)
+started the same day. Eight tasks in five batches, one PR per task.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 3). Phases 1 and 2 are done; Phase 1 is deployed and in use. Written so
 it can be picked up with no prior conversation context.
 
@@ -300,7 +300,8 @@ another can read it.
     since the cache is already one user's.
   - A network 401 on any `/api` GET deletes every `api-*` cache and clears the current user: the session is gone.
   - A network `GET /api/auth/session` that comes back authenticated as someone other than the current user wipes
-    and switches, as the message does. Signed out, it wipes. This is a backstop for a lost message.
+    and switches, as the message does. Signed out, it wipes. This is a backstop for a lost message. (Built differently: the server names each response's user in `x-session-user`, and every
+    response is filed by it. See "From the per-user API cache work" under Findings.)
   - Entries over 24 hours old are deleted when read, and on `activate`. Per-user caches hold a few dozen
     entries, so there's no `maxEntries`.
 - **Unit tests** (`apps/frontend/test/sw/apiCache.test.ts`, an in-memory `CacheStorage` fake):
@@ -642,6 +643,67 @@ numbers), and where the build differs from this doc.
   e.g. ignore unknown message types and fields, and keep the 1-second fallback. `tsconfig.sw.json` and
   `eslint.config.mjs` already cover `src/sw/**` (empty for now) with worker types and globals; worker tests go in
   `test/sw/`.
+
+### From the per-user API cache work (T4, 2026-11-19)
+
+- **Built as planned:** `src/sw/apiCache.ts` (`createApiCache`, `isCacheableApiRequest`) wired into `src/sw.ts` as a
+  Workbox route, an `activate` prune and the `SESSION` message; `setServiceWorkerSession` in
+  `src/lib/serviceWorker.ts`; `useAuth` awaits it before every change of state. Unit tests in
+  `test/sw/apiCache.test.ts` (with `test/sw/fakeCaches.ts`), `test/useAuth.test.tsx` and `test/serviceWorker.test.ts`;
+  `e2e/pwa/isolation.spec.ts` passed 5 repeats on each project.
+- **Changed: the same user's `SESSION` message leaves the stored session alone** (it stores one only if none is
+  stored), rather than refreshing it. After an offline start the cache answers the session check and the page sends
+  that same session back; refreshing it would reset its age each time, so it would never reach the 24-hour cap. A
+  network session check refreshes the entry anyway, through the fetch handler.
+- **Changed: a timeout with nothing stored keeps waiting for the network**, rather than failing at 5 seconds. Only a
+  stored answer cuts a slow request short; a failure is passed through as before. When the cache answers a timed-out
+  request, the late network answer is still stored.
+- **Changed (after review): the server names each response's user, and the worker files it under them.** The plan
+  had the worker learn the user only from the page's messages, with a session-check backstop. That left gaps: a page
+  still running a pre-T4 build (taken over by the new worker after another tab's Reload) sends no messages, so a
+  sign-in there would be cached under the previous user; so would anything after a lost message. Now every `/api`
+  response that ran with a session carries `x-session-user: <userId>` (set by `requireSession` and the session
+  check; `packages/shared/src/session-header.ts`), and `record` acts on it: a response naming someone other than the
+  current user switches to them (wipe, then set) before it is stored; a 401 or a 200 naming no one (a signed-out
+  session check) wipes; other statuses without it (a proxy's 502) change nothing. This replaces the session-check
+  backstop and its path check. The page's `SESSION` messages stay: they wipe on sign-out at once and store the
+  session for an offline start.
+- **Changed: with no current user, requests are fetched through the worker,** and a response naming a user makes
+  them current (the plan didn't handle them at all). So a sign-in before the new worker took control of the page (a
+  first visit) is cached without waiting for the next load. Nothing is answered from the cache with no current user.
+- **Added: the current user is kept in memory too**, read from `sw-meta` once when the worker starts, so a request
+  doesn't read Cache Storage to learn it. Each change bumps an epoch, and a response, or a cache read after a failed
+  request, does nothing if the epoch changed while it was out: a late answer can't undo a sign-out or a switch, or
+  bring back a user who just signed out. Every change of the current user and the caches runs one at a time
+  (`exclusive`), so a wipe can't land between that check and the write. A response body is read before taking that
+  queue, so a stalled body holds up only its own request.
+- **Added: an entry stored "in the future"** (the clock was ahead, then corrected) counts as expired, so none
+  outlives 24 hours.
+- **Added, as second lines:** the path is compared decoded (`/api/%69nvites` is the invite list on the server, see
+  T1's Findings) and a response with `Cache-Control: no-store` is never stored, so the server's per-route `no-store`
+  covers any auth or invite path the worker's check missed. Wiping deletes `sw-meta` before the `api-*` caches, so if a
+  delete fails there is no current user and nothing more is stored. Reading the current user doesn't create
+  `sw-meta`: signed out, Cache Storage holds only the precache, as `shell.spec.ts` checks.
+- **Added: a failed session check isn't sent to the worker.** Offline isn't signed out, and mustn't wipe the cache.
+  `acceptSession` is now async, and `SignupPage` awaits `onSignedUp`, so the signup form stays submitting until the
+  worker has answered. It awaits it outside the signup's error handling, so nothing after the account exists can
+  show a signup error.
+- **e2e:** member A signs up in the browser context (so A is signed in by cookie, and the worker learns of A from the
+  session check on the reload after it installs), and B signs in through the form, keeping the spec to one UI login
+  per project. Its sign-in helper waits out a 429 and tries once more. A's bucket, task and recipe are created through
+  the API with unique names (every account is seeded with the same recipes). A recipe helper was added to the e2e
+  `Api`.
+- **The roadmap's isolation rules, each with a named test.** (1) Per-user cache names: "stores a 200 in the current
+  user's own cache…" and the A-then-B spec's `caches.keys()` check. (2) Wiped on logout or any change of user: the
+  "wiping on every change of user" block, the "doesn't store a response that lands after…" tests, and the
+  sign-out e2e test. (3) Nothing from `/auth/*` (but the session), `/invites` or any non-GET: "never handles a
+  non-GET" and "never handles /auth/* … or /invites, however the path is written". (4) `private` + `Vary: Cookie`:
+  `apps/backend/test/cache-headers.test.ts` (T1), which also checks `x-session-user`. (5) 24-hour cap: "doesn't answer with a response 24 hours old" and
+  "prunes entries 24 hours old".
+- **For T6:** a response the cache answered carries `x-sw-cached-at` as an ISO 8601 time (and the stored
+  `x-sw-stored-at`). Offline and signed out, `GET /api/auth/session` fails with a `TypeError` (nothing is cached
+  without a user), which is the case the sign-in page's offline text is for. After an offline start, `useAuth` sends
+  the cached session to the worker, which changes nothing.
 
 ## Why this order
 

@@ -6,6 +6,8 @@ import Fastify, { type FastifyInstance, type InjectOptions, type LightMyRequestR
 import { ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { SESSION_USER_HEADER } from "@todo-app/shared";
+
 import { appendVary, registerApiCacheHeaders } from "../src/lib/cache-headers";
 import { createUserSession, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
@@ -22,6 +24,7 @@ const NO_STORE = "no-store";
 let app: FastifyInstance;
 let dist: string;
 let memberCookies: Record<string, string>;
+let memberId: string;
 let adminCookies: Record<string, string>;
 let ipCounter = 0;
 
@@ -45,7 +48,9 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDb();
-  memberCookies = (await createUserSession(app)).cookies;
+  const member = await createUserSession(app);
+  memberCookies = member.cookies;
+  memberId = member.userId.toHexString();
   adminCookies = (await createUserSession(app, { role: "admin" })).cookies;
 });
 
@@ -151,6 +156,34 @@ describe("the session check: cacheable per user", () => {
     const response = await send({ method: "HEAD", url: "/api/auth/session", cookies: memberCookies });
     expect(response.statusCode).toBe(200);
     expectApiHeaders(response, PRIVATE);
+  });
+});
+
+// The service worker files each response under the user this names (Phase 3 T4).
+describe("the session's user, named on every response that had one", () => {
+  it.each(["/api/todos", "/api/buckets", "/api/recipes", "/api/meal-plans", "/api/auth/session"])(
+    "GET %s signed in",
+    async (url) => {
+      const response = await send({ method: "GET", url, cookies: memberCookies });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers[SESSION_USER_HEADER]).toBe(memberId);
+    },
+  );
+
+  it("a 404 behind the session check", async () => {
+    const response = await send({
+      method: "PATCH",
+      url: `/api/recipes/${missingId()}`,
+      payload: { name: "x" },
+      cookies: memberCookies,
+    });
+    expect(response.statusCode).toBe(404);
+    expect(response.headers[SESSION_USER_HEADER]).toBe(memberId);
+  });
+
+  it.each(["/api/todos", "/api/auth/session"])("not on GET %s signed out", async (url) => {
+    const response = await send({ method: "GET", url });
+    expect(response.headers[SESSION_USER_HEADER]).toBeUndefined();
   });
 });
 
