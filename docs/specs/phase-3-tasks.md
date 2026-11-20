@@ -1,7 +1,8 @@
 # Phase 3 Task Breakdown — Installable PWA
 
-**Status:** in progress. Written 2026-11-18; batches 1 (T1, T2), 2 (T3, T7) and 3 (T4, T5) done 2026-11-19, and
-batch 4 (T6) started 2026-11-20. Eight tasks in five batches, one PR per task.
+**Status:** code complete 2026-11-20, waiting on the iPhone check (T8, below). Written 2026-11-18; batches 1 (T1,
+T2), 2 (T3, T7) and 3 (T4, T5) done 2026-11-19, batches 4 (T6) and 5 (T8's docs) done 2026-11-20. Eight tasks in five
+batches, one PR per task. The phase is done when every line of the iPhone check passes.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 3). Phases 1 and 2 are done; Phase 1 is deployed and in use. Written so
 it can be picked up with no prior conversation context.
 
@@ -418,7 +419,8 @@ axe scan covers both offline states.
      still signed in.
   4. Use it: create a task, flag it, reorder, plan a meal, generate the shopping list.
   5. Airplane mode, reopen: the offline banner shows, the lists from step 4 are there, and writes are off. Airplane
-     mode off: "Back online", and a write works.
+     mode off: the banner goes away and a write works. ("Back online" is announced to screen readers only, so it is
+     heard with VoiceOver on, not seen.)
   6. After a deploy, the open app shows the update bar within an hour or on the next return to it, and Reload loads
      the new version.
 
@@ -426,13 +428,73 @@ axe scan covers both offline states.
 - **Other devices (nice to have, not required):** Android Chrome and desktop Chrome or Edge (the Install app button
   installs it; lines 2–6), macOS Safari (File › Add to Dock; opens and signs in). Record whichever were run.
 
+#### iPhone check record
+
+**Not run yet** (as of 2026-11-20, when T8's docs were written). Fill in when it's run, against the numbered list
+above: each row is a short name for that line, and a line passes only when every step of it does.
+
+- Date: —
+- iPhone model: —
+- iOS version: —
+
+| Line | Check | Result |
+|---|---|---|
+| 1 | Install app opens the steps; Add to Home Screen adds Chexter with its icon and name | — |
+| 2 | Runs standalone: no address bar, nothing under the notch or home indicator | — |
+| 3 | Signs in inside the installed app, still signed in after swiping it away | — |
+| 4 | Create, flag, reorder a task; plan a meal; generate the shopping list | — |
+| 5 | Airplane mode, reopen (cold start offline): banner, step 4's lists, writes off; airplane mode off: the banner goes away, and a write works | — |
+| 6 | After a deploy, the open app shows the update bar within an hour or on the next return to it (no manual reload), and Reload loads the new version | — |
+
+Other devices run: none yet.
+
 **Done when:** the docs say what the phase built; CI is green. T8 can merge before the iPhone check is run. The phase
 is then "code complete, waiting on the iPhone check", and it's done when every line of that check passes.
+
+### T9 — Reads tolerate old and malformed stored documents (from the iPhone check, 2026-11-20)
+
+**Found by line 5 of the iPhone check.** Reopened offline, the app showed "You're offline. Connect to the internet
+to load this." The cause was online: `GET /api/recipes` answered 500 in production, so the worker (which stores only
+200s) never had a copy to serve. The pre-Phase 3 cleanup (#31, 2026-11-18) dropped the read fallbacks for older
+stored data and made ingredient `bulk` and recipe `slot` required. The user's account was created before that, and
+its sample recipes were stored without `bulk`. `mapRecipe`'s schema parse threw on them, and one bad recipe failed
+the whole list.
+
+**Decision (the user's, 2026-11-20):** sample recipes are a nice-to-have, not a requirement. No recipes, or any of
+them deleted or malformed, must never make the list fail. This goes against the earlier "no compat code for old
+data" rule: the app is deployed and in use, so stored data can't be assumed fresh.
+
+The same cause reached past recipes, so the fix covers every list read (added after review, 2026-11-20):
+
+- The stored types mark the fields #31 made required as optional: todo `notes`, `isFlagged` and `source`; bucket
+  `type`, `archivedAt` and `system`; recipe `slot`; ingredient `bulk`. Each mapper has one `with*Defaults` helper
+  that fills them in (null, false, `"manual"`, `"general"`, null, null, null, false), then checks the API schema and
+  throws if the document still fails. Updates read the existing document through the same helper.
+- Lists (`GET` todos, buckets, recipes, meal plans) go through `mapStored` (`lib/stored-documents.ts`): a document
+  that fails is left out, and the route logs it at warn with its kind and id. One bad document never fails a list.
+- Shopping-list generation reads entries, recipes and todos through the same mappers, so a recipe or entry the lists
+  leave out is left out of the generated list too (before, a recipe with `servings: 0` produced Infinity quantities,
+  and one without ingredients made Generate 500). The panel's preview already left such a recipe out.
+- An update checks its result against the schema before writing. An update that leaves a malformed document still
+  malformed answers 500 and saves nothing, instead of saving and then answering 500; one that fixes it saves.
+- A recipe left out of the list has no card in the UI, so it can't be deleted from there. Its plan entries show as
+  "Unknown recipe" and each has its Remove button. The recipe itself is deleted with `DELETE /api/recipes/:id`
+  using the id from the warn log. A UI for these is not built: none is known to exist after the defaults.
+- Seeding stays: new accounts still get the sample recipes and week.
+- Tests: no recipes lists `[]`; for todos, buckets and recipes, a document without the defaulted fields lists with
+  the defaults, and a broken one is left out while the rest list; a todo or recipe without the defaulted fields
+  updates; an update that leaves a broken recipe broken saves nothing, and one that fixes it saves; a broken plan
+  entry is left out of the plan; Generate leaves out a broken recipe and a broken entry, and uses a recipe stored
+  without `bulk`. The offline e2e spec now also checks that no read fails after an offline reload.
+
+**Done when:** the tests above pass in CI; after it deploys, `GET /api/recipes` answers 200 for the user's account,
+and line 5 of the iPhone check is run again (online once so recipes are cached, then airplane mode).
 
 ### Deferred (don't build now)
 Offline mutation queue and background sync (roadmap "Other useful features"); push notifications; manifest
 `shortcuts`, `screenshots` and `share_target`; a richer install UI than one button; caching the Invites view;
-Lighthouse in CI.
+Lighthouse in CI. Added at close-out, from the Findings below: the cold-cache font-swap CLS (T7), `zod/mini` (T7),
+the kill-switch worker's cache deletion outside `waitUntil` (T3), and the signup page's offline text (T6).
 
 ## Findings
 
@@ -461,10 +523,12 @@ numbers), and where the build differs from this doc.
 - **For T3:** fontsource's CSS lists a `.woff` fallback after each `.woff2`, so the build emits both into `assets/`
   (16 `.woff2`, about 190 KB, of which the six Latin files are 115 KB, and 16 `.woff`, about 241 KB). Every browser
   with service workers takes the `.woff2`, so T3's `globPatterns` (which has `woff2` and not `woff`) is right: don't
-  precache the `.woff` files. Precaching all 16 `.woff2` keeps the other subsets working offline.
+  precache the `.woff` files. Precaching all 16 `.woff2` keeps the other subsets working offline. **Closed by T3**,
+  which precaches no `.woff` and, going further, only the six Latin `.woff2` (see its Findings).
 - **For T7:** the entry chunk on `main` is 384 KB (116 KB gzipped), not the 360 KB (108 KB) this doc measured on
   2026-11-18; T1 doesn't change the JS. The CSS grew from 22.8 KB to 29.5 KB (5.15 → 5.9 KB gzipped) with the
-  `@font-face` rules. Set the budget from a fresh measurement.
+  `@font-face` rules. Set the budget from a fresh measurement. **Closed by T7**, which measured 116,089 bytes of JS and
+  5,885 of CSS and set the budgets from those.
 
 ### From the manifest and icons work (T2, 2026-11-19)
 
@@ -496,10 +560,11 @@ numbers), and where the build differs from this doc.
   `background_color` and `theme_color` and the `theme-color` meta all equal the `--page` token in `styles.css`,
   since none of them can read the token.
 - **For T3:** `public/` lands at the root of `dist`, so the precache's `globPatterns` already pick up the icons,
-  `favicon.*` and `manifest.webmanifest`. `pwa/` isn't copied.
+  `favicon.*` and `manifest.webmanifest`. `pwa/` isn't copied. **Closed by T3.**
 - **For T5:** `index.html` has no `apple-mobile-web-app-status-bar-style`, so iOS standalone shows its default
   status bar above the page. If T5's safe-area layout wants the page under the status bar, it needs
-  `black-translucent` there along with `viewport-fit=cover`.
+  `black-translucent` there along with `viewport-fit=cover`. **Closed by T5**, which set `viewport-fit=cover` and
+  decided against `black-translucent` (see its Findings).
 
 ### From the performance pass (T7, 2026-11-19)
 
@@ -527,9 +592,11 @@ numbers), and where the build differs from this doc.
   when DM Sans 700 and Bricolage Grotesque 700 arrive after the first paint (`font-display: swap`). Only a first
   visit with an empty HTTP cache sees it. Once T3 is in, later visits load the fonts from the precache. A fix, if
   wanted: preload those two `.woff2` files (needs a small Vite plugin, since their names are hashed) or add
-  metric-matched fallback `@font-face` rules with `size-adjust`.
+  metric-matched fallback `@font-face` rules with `size-adjust`. **Not handled in Phase 3;** moved to Deferred at
+  close-out (T8).
 - **Found, no task: zod is the biggest piece of the bundle the app chooses.** About a quarter of the entry chunk.
-  `zod/mini` could shrink it, but the schemas are shared with the backend. Noted only.
+  `zod/mini` could shrink it, but the schemas are shared with the backend. Noted only. **Not handled in Phase 3;**
+  moved to Deferred at close-out (T8).
 - **Budget, wider than planned, and not where planned:** `scripts/check-bundle-size.mts` (TypeScript run by Node's
   type stripping, like the icon script, rather than `.mjs`) counts everything a first load fetches before the app
   starts, not just the file named `index-*.js`. The entry chunk, every chunk it imports statically and their CSS come
@@ -547,7 +614,8 @@ numbers), and where the build differs from this doc.
   check, locally and in CI's `build` job.
 - **For T3:** the registration code (`workbox-window`) goes into the entry chunk. Checked on T3's branch with
   `build.manifest` on: 118.67 kB of JS and 5.95 kB of CSS, both under budget, and the service worker's own build
-  leaves the app's manifest alone and doesn't precache it.
+  leaves the app's manifest alone and doesn't precache it. **Closed by T3**, which then dropped `workbox-window`
+  (116.68 kB).
 
 ### From the service worker work (T3, 2026-11-19)
 
@@ -631,7 +699,7 @@ numbers), and where the build differs from this doc.
   load with no worker left, so there's no reload loop: the worker only reloads pages it controls, and it never
   controls a page loaded under the kill-switch build. `smoke.spec.ts` and `csp.spec.ts` pass on that build. One
   weakness, not fixed: the plugin's worker deletes caches outside `event.waitUntil`, so a browser could stop it
-  before it finishes. It finished in both runs here.
+  before it finishes. It finished in both runs here. Moved to Deferred at close-out (T8).
 - **Size:** the entry chunk is 116.68 kB gzipped (from 116.09; T7's note above measured 118.67 with `workbox-window`,
   since dropped), within T7's 127.7 kB budget. **Changed: only the 6 Latin `.woff2` subsets are precached**
   (`**/*-latin-[0-9]*.woff2`), not all 16: the CSS's `unicode-range` means a browser fetches Latin Extended or
@@ -642,7 +710,9 @@ numbers), and where the build differs from this doc.
   `clientsClaim`) until the user presses the bar's Reload. So the `SESSION` message and its reply should tolerate a page and a worker from different builds,
   e.g. ignore unknown message types and fields, and keep the 1-second fallback. `tsconfig.sw.json` and
   `eslint.config.mjs` already cover `src/sw/**` (empty for now) with worker types and globals; worker tests go in
-  `test/sw/`.
+  `test/sw/`. **Closed by T4:** the worker ignores message types it doesn't know, the page keeps the 1-second
+  fallback (`SESSION_REPLY_TIMEOUT_MS`), and since every response names its user (`x-session-user`), a page that sends
+  no messages is still cached under the right one.
 
 ### From the per-user API cache work (T4, 2026-11-19)
 
@@ -703,7 +773,8 @@ numbers), and where the build differs from this doc.
 - **For T6:** a response the cache answered carries `x-sw-cached-at` as an ISO 8601 time (and the stored
   `x-sw-stored-at`). Offline and signed out, `GET /api/auth/session` fails with a `TypeError` (nothing is cached
   without a user), which is the case the sign-in page's offline text is for. After an offline start, `useAuth` sends
-  the cached session to the worker, which changes nothing.
+  the cached session to the worker, which changes nothing. **Closed by T6**, which reads `x-sw-cached-at` for the
+  banner's time and shows the sign-in page's offline text on that `TypeError`.
 
 ### From the install work (T5, 2026-11-19)
 
@@ -826,11 +897,25 @@ numbers), and where the build differs from this doc.
   rather than the write text ("Changes can't be saved…"), which is kept for writes. The invite check is a POST only to
   keep the token out of the URL, so it counts as a read: sent offline, and its failure reads as a load.
 - **Not done:** the rest of the signup page offline. Its invite check shows "We couldn't check your invite" with the
-  read text; a submit offline shows the write text. Signing up needs a connection anyway.
+  read text; a submit offline shows the write text. Signing up needs a connection anyway. Moved to Deferred at
+  close-out (T8).
 - **Size:** the entry chunk is 119.92 kB gzipped and the CSS 6.28 kB, within T7's 127.7 kB and 7.885 kB budgets.
 - **For T8:** the README's "Offline" part should say Log out is off offline (and why), mention the checks (5, 15,
   35 seconds, then every 30), the session check on reconnect, and that the banner's time is the oldest cached
-  response on screen.
+  response on screen. **Closed by T8:** all four are in the README's "Service worker" › "Offline".
+
+### From the close-out (T8, 2026-11-20)
+
+- **Built as planned:** the README's "Service worker" gains "Offline (read-only)", its "Testing" paragraph names the
+  offline, install and manifest specs, "Current scope" names the installable app, and the Accessibility rules gain
+  the one-announcement rule for the update and offline banners and the offline-disabled rule for write controls. The
+  "Accessibility scan" list of states names the update bar, install and offline states. The roadmap's Phase 3 status
+  line says what landed and how the plan differed.
+- **Already done:** the roadmap's library table read `injectManifest` from when this plan was written (2026-11-18),
+  so it needed no change.
+- **Added:** an "iPhone check record" under T8, with a line per check to fill in, and the definition of done below
+  ticked for everything but the iPhone item and the status change that follows it. Findings with no task are closed by moving them to Deferred.
+- **The iPhone check hasn't been run.** Phase 3 is "code complete, waiting on the iPhone check" until it is.
 
 ## Why this order
 
@@ -844,21 +929,23 @@ needs only the manifest and a worker. Offline mode comes last because it needs r
 
 ## Phase 3 definition of done
 
-- [ ] Chromium reports the app installable (`Page.getInstallabilityErrors` empty), and the manifest spec passes.
-- [ ] The service worker precaches the shell; an offline reload renders the app on both projects.
-- [ ] Each of the roadmap's isolation rules has a test: per-user cache names, wipe on sign-out and on any change of
+- [x] Chromium reports the app installable (`Page.getInstallabilityErrors` empty), and the manifest spec passes.
+- [x] The service worker precaches the shell; an offline reload renders the app on both projects.
+- [x] Each of the roadmap's isolation rules has a test: per-user cache names, wipe on sign-out and on any change of
       user, nothing cached from `/auth/*` (except the session, in its own user's cache), `/invites` or any non-GET,
       `private` + `Vary: Cookie` on API responses, a 24-hour cap. The A-then-B offline spec passes on both projects.
-- [ ] Offline, the last-fetched lists render read-only behind the offline banner, every write control is disabled,
+- [x] Offline, the last-fetched lists render read-only behind the offline banner, every write control is disabled,
       and reconnecting reloads the data.
-- [ ] Updates wait for the user's Reload; the kill switch is documented and was built once.
-- [ ] Every new state (update bar, iOS install dialog, both offline states) passes the strict axe scan and the
+- [x] Updates wait for the user's Reload; the kill switch is documented and was built once.
+- [x] Every new state (update bar, iOS install dialog, both offline states) passes the strict axe scan and the
       target-size check; new colors are in the contrast test.
-- [ ] The bundle-size budget runs in CI; the Lighthouse run and the split decision are recorded.
-- [ ] No request leaves the origin on a page load (fonts self-hosted).
-- [ ] The app is named Chexter everywhere a user sees it.
+- [x] The bundle-size budget runs in CI; the Lighthouse run and the split decision are recorded.
+- [x] No request leaves the origin on a page load (fonts self-hosted).
+- [x] The app is named Chexter everywhere a user sees it.
 - [ ] **On the user's iPhone:** installed from Safari, runs standalone, stays signed in, works offline read-only, and
       takes updates (every line of T8's iPhone check passes, recorded with the date and device). The one manual
       item.
-- [ ] README and roadmap carry the done status.
-- [ ] No `.env` values in git; no secrets in the workflow.
+- [x] README and roadmap say what the phase built; the roadmap and this doc's status read "code complete, waiting on
+      the iPhone check".
+- [ ] Once the iPhone check passes: the roadmap's Phase 3 status and this doc's status line say done, with the date.
+- [x] No `.env` values in git; no secrets in the workflow.

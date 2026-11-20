@@ -147,15 +147,32 @@ dialogs, toasts and skeleton loaders (Phase 8).
 
 ## Phase 3 — PWA
 
-**Status:** planned 2026-11-18. **Task breakdown:** [phase-3-tasks.md](phase-3-tasks.md) (8 tasks, T1–T8). The plan
-departs from the bullets below in five places, each explained under that doc's "Decisions": Workbox `injectManifest`
-instead of `generateSW` (the per-user cache needs custom logic). The page tells the worker about every session
-change and waits for its reply, not just after `GET /auth/session`. `GET /auth/session` is cached in the user's own
-cache, so an offline start knows who is signed in. The fonts are self-hosted. And Lighthouse 12 removed the PWA
-category, so installability is checked through Chromium's installability report and performance through a CI
-bundle-size budget. Also decided 2026-11-18: the app is renamed **Chexter** (T2). Installing and running it on the
-user's iPhone is required for the phase to be done: one manual check, run whenever the iPhone is at hand, which no
-task's PR waits on.
+**Status:** T1–T8 code complete 2026-11-20 ([phase-3-tasks.md](phase-3-tasks.md)). T9, found by line 5 of the
+iPhone check (a stored recipe failed the whole recipe list in production), is open, and that line is run again after
+it deploys. Installing and running it on the user's iPhone is required for the phase to be done: one manual check,
+run whenever the iPhone is at hand, recorded in the task doc under T8. Phase 3 is done when every line of it passes.
+
+What landed: the app is renamed **Chexter** and installs from a web app manifest with generated icons. A service
+worker precaches the app shell, opens offline, and waits for the user's Reload before an update takes over, with a
+documented kill switch that was tried once. API GETs are cached per user and wiped on every change of user, under
+the five rules below, each with a named test. Offline, the signed-in user's last-fetched lists show read-only under
+an offline banner, with every write control disabled, and reconnecting reloads them. There is an Install app button
+(Chromium's prompt, or the Add to Home Screen steps on iOS Safari), a safe-area layout for standalone, self-hosted
+fonts, and a bundle-size budget in CI. Every new state passes the axe scan.
+
+The plan departed from the bullets below in five places, each explained under the task doc's "Decisions":
+- Workbox `injectManifest` instead of `generateSW`, since the per-user cache needs custom logic.
+- The page tells the worker about every session change and waits for its reply, not just after
+  `GET /auth/session`. The build went further: every API response that ran with a session names its user
+  (`x-session-user`), and the worker files the response under that user (T4).
+- `GET /auth/session` is cached in the user's own cache, so an offline start knows who is signed in.
+- The fonts are self-hosted.
+- Lighthouse 12 removed the PWA category, so installability is checked through Chromium's installability report,
+  and performance through a CI bundle-size budget and one recorded Lighthouse run. Meal planning wasn't split out:
+  splitting it saved only 4% of the entry chunk.
+
+Further departures from the bullets are in the task doc's Findings: Log out is also off offline, and the app checks
+whether the connection really works while the cache is answering.
 
 - `vite-plugin-pwa`: manifest (name, theme colors, maskable 192/512 icons), Workbox service worker — precached app
   shell, navigation fallback, versioned with the build.
@@ -175,6 +192,9 @@ task's PR waits on.
 - e2e: Playwright offline-mode test for shell + banner.
 
 **Done when:** installable on iPhone, Android, desktop; Lighthouse PWA checks pass; offline shows cached data.
+_Superseded by the status above:_ Android and desktop are nice to have and don't block, and Lighthouse 12 has no PWA
+category (Chromium's installability report and the bundle-size budget stand in for it). Phase 3 is done when every
+line of the iPhone check in [phase-3-tasks.md](phase-3-tasks.md) T8 passes.
 
 ---
 

@@ -1,12 +1,15 @@
 import type { FastifyInstance } from "fastify";
+import { ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { ListRecipesResponse, Recipe } from "@todo-app/shared";
 
+import { recipesCollection, type RecipeDocument } from "../src/db/collections";
 import { createUserSession, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 let app: FastifyInstance;
 let cookies: Record<string, string>;
+let userId: ObjectId;
 
 function recipePayload(overrides: Record<string, unknown> = {}) {
   return {
@@ -21,6 +24,46 @@ function recipePayload(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** A recipe document as stored, before any defaults: `fields` override or remove (undefined) what a write sets. */
+async function insertStoredRecipe(fields: Record<string, unknown> = {}): Promise<ObjectId> {
+  const _id = new ObjectId();
+  const now = new Date();
+  const doc: Record<string, unknown> = {
+    _id,
+    userId,
+    name: "Stored recipe",
+    servings: 2,
+    instructions: ["Cook it"],
+    ingredients: [
+      {
+        id: "i-1",
+        recipeId: _id.toHexString(),
+        name: "Rice",
+        quantity: "1 cup",
+        bestStore: null,
+        storeQuantity: "1 bag",
+        bulk: false,
+      },
+    ],
+    slot: null,
+    createdAt: now,
+    updatedAt: now,
+    ...fields,
+  };
+  for (const key of Object.keys(doc)) {
+    if (doc[key] === undefined) {
+      delete doc[key];
+    }
+  }
+  await recipesCollection().insertOne(doc as RecipeDocument);
+  return _id;
+}
+
+async function listRecipes(): Promise<{ statusCode: number; recipes: Recipe[] }> {
+  const response = await app.inject({ method: "GET", url: "/api/recipes", cookies });
+  return { statusCode: response.statusCode, recipes: response.json<ListRecipesResponse>().recipes };
+}
+
 beforeAll(async () => {
   app = await startTestServer();
 });
@@ -31,7 +74,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDb();
-  cookies = (await createUserSession(app)).cookies;
+  ({ cookies, userId } = await createUserSession(app));
 });
 
 describe("recipes routes", () => {
@@ -96,6 +139,67 @@ describe("recipes routes", () => {
       payload: recipePayload({ servings: 0 }),
     });
     expect(response.statusCode).toBe(400);
+  });
+
+  it("lists no recipes as an empty list", async () => {
+    expect(await listRecipes()).toEqual({ statusCode: 200, recipes: [] });
+  });
+
+  it("lists a recipe stored without ingredient bulk or slot, with their defaults", async () => {
+    const id = await insertStoredRecipe({
+      slot: undefined,
+      ingredients: [
+        { id: "i-1", recipeId: "x", name: "Rice", quantity: "1 cup", bestStore: null, storeQuantity: "1 bag" },
+      ],
+    });
+
+    const { statusCode, recipes } = await listRecipes();
+    expect(statusCode).toBe(200);
+    expect(recipes.map((recipe) => recipe.id)).toEqual([id.toHexString()]);
+    expect(recipes[0].slot).toBeNull();
+    expect(recipes[0].ingredients[0].bulk).toBe(false);
+  });
+
+  it("leaves a stored recipe that fails the schema out of the list, and lists the rest", async () => {
+    await insertStoredRecipe({ name: "Broken", servings: 0 });
+    const good = await insertStoredRecipe({ name: "Good" });
+
+    const { statusCode, recipes } = await listRecipes();
+    expect(statusCode).toBe(200);
+    expect(recipes.map((recipe) => recipe.id)).toEqual([good.toHexString()]);
+  });
+
+  it("updates a recipe stored without slot", async () => {
+    const id = await insertStoredRecipe({ slot: undefined });
+    const response = await app.inject({
+      method: "PATCH",
+      headers: originHeaders,
+      url: `/api/recipes/${id.toHexString()}`,
+      cookies,
+      payload: { name: "Renamed" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<Recipe>().slot).toBeNull();
+  });
+
+  it("saves nothing when an update leaves a stored recipe failing the schema", async () => {
+    const id = await insertStoredRecipe({ name: "Broken", servings: 0 });
+    const patch = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        headers: originHeaders,
+        url: `/api/recipes/${id.toHexString()}`,
+        cookies,
+        payload,
+      });
+
+    expect((await patch({ name: "Renamed" })).statusCode).toBe(500);
+    expect((await recipesCollection().findOne({ _id: id }))?.name).toBe("Broken");
+
+    // An update that fixes it saves, and the recipe lists again.
+    const fixed = await patch({ servings: 2 });
+    expect(fixed.statusCode).toBe(200);
+    expect((await listRecipes()).recipes.map((recipe) => recipe.id)).toEqual([id.toHexString()]);
   });
 
   it("lists recipes newest first", async () => {

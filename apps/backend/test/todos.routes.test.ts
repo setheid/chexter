@@ -285,3 +285,46 @@ describe("reorder", () => {
     ]);
   });
 });
+
+describe("old and malformed stored todos", () => {
+  const listTodos = async () => {
+    const response = await app.inject({ method: "GET", url: "/api/todos", cookies });
+    return { statusCode: response.statusCode, todos: response.json<ListTodosResponse>().todos };
+  };
+
+  async function insertOldTodo(title: string) {
+    const id = await insertTodo({ title });
+    await todosCollection().updateOne({ _id: new ObjectId(id) }, { $unset: { notes: "", isFlagged: "", source: "" } });
+    return id;
+  }
+
+  it("lists a todo stored without notes, isFlagged or source, with their defaults", async () => {
+    const id = await insertOldTodo("Old");
+
+    const { statusCode, todos } = await listTodos();
+    expect(statusCode).toBe(200);
+    expect(todos).toMatchObject([{ id, notes: null, isFlagged: false, source: "manual" }]);
+  });
+
+  it("leaves a stored todo that fails the schema out of the list, and lists the rest", async () => {
+    await insertTodo({ title: "Broken", status: "bogus" });
+    const good = await insertTodo({ title: "Good" });
+
+    const { statusCode, todos } = await listTodos();
+    expect(statusCode).toBe(200);
+    expect(todos.map((todo) => todo.id)).toEqual([good]);
+  });
+
+  it("updates a todo stored without isFlagged", async () => {
+    const id = await insertOldTodo("Old");
+    const response = await app.inject({
+      method: "PATCH",
+      url: `/api/todos/${id}`,
+      headers: originHeaders,
+      cookies,
+      payload: { title: "Renamed" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<Todo>()).toMatchObject({ title: "Renamed", isFlagged: false, source: "manual" });
+  });
+});

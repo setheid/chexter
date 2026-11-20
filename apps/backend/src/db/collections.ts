@@ -84,15 +84,18 @@ export type BucketDocument = {
   _id?: ObjectId;
   userId: ObjectId;
   name: string;
-  type: "general" | "shopping" | "packing";
+  // Optional fields here and below may be missing on documents stored before
+  // they were required (#31, 2026-11-18): every write sets them, and every
+  // read goes through the mapper's with*Defaults (see lib/stored-documents).
+  type?: "general" | "shopping" | "packing";
   color: string;
   sortOrder: number;
-  archivedAt: Date | null;
+  archivedAt?: Date | null;
   // Marks a bucket the app manages: "groceries" is where generated shopping
   // lists land. Found by this marker, never by name, so the user may rename,
   // retype or archive it, and a bucket they made themselves is never taken
   // over. At most one per user (userId_system_unique); null for the rest.
-  system: BucketSystemRole | null;
+  system?: BucketSystemRole | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -105,11 +108,11 @@ export type TodoDocument = {
   _id?: ObjectId;
   userId: ObjectId;
   title: string;
-  notes: string | null;
+  notes?: string | null;
   bucketId: ObjectId | null;
   status: "active" | "completed";
-  isFlagged: boolean;
-  source: "manual" | "mealPlan";
+  isFlagged?: boolean;
+  source?: "manual" | "mealPlan";
   dueDate: Date | null;
   priorityOrder: number;
   completedAt: Date | null;
@@ -124,7 +127,7 @@ export type IngredientDocument = {
   quantity: string;
   bestStore: string | null;
   storeQuantity: string;
-  bulk: boolean;
+  bulk?: boolean;
 };
 
 export type RecipeDocument = {
@@ -134,7 +137,7 @@ export type RecipeDocument = {
   servings: number;
   instructions: string[];
   ingredients: IngredientDocument[];
-  slot: "breakfast" | "lunch" | "dinner" | null;
+  slot?: "breakfast" | "lunch" | "dinner" | null;
   createdAt: Date;
   updatedAt: Date;
 };

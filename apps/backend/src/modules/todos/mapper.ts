@@ -2,7 +2,16 @@ import { todoSchema, type Todo } from "@todo-app/shared";
 
 import type { TodoDocument } from "../../db/collections";
 
-export function mapTodo(todo: TodoDocument): Todo {
+/** A stored todo with the defaults for fields it may lack (see TodoDocument). */
+export function withTodoDefaults<T extends TodoDocument>(
+  todo: T,
+): T & Required<Pick<TodoDocument, "notes" | "isFlagged" | "source">> {
+  return { ...todo, notes: todo.notes ?? null, isFlagged: todo.isFlagged ?? false, source: todo.source ?? "manual" };
+}
+
+/** A stored todo as the API sends it. Throws if it fails the schema even with defaults (see lib/stored-documents). */
+export function mapTodo(stored: TodoDocument): Todo {
+  const todo = withTodoDefaults(stored);
   return todoSchema.parse({
     id: todo._id!.toHexString(),
     title: todo.title,

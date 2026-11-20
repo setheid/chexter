@@ -22,20 +22,22 @@ import {
   undoIfParentGone,
   userOwns,
   type MealPlanEntryDocument,
-  type RecipeDocument,
   type TodoDocument,
 } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
+import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { mapRecipe } from "../recipes/mapper";
 import { mapTodo } from "../todos/mapper";
 import { dropTodosIfBucketGone } from "../todos/service";
 import { mapMealPlanEntry } from "./mapper";
 
-export async function listMealPlanEntries(userId: ObjectId): Promise<MealPlanEntry[]> {
+/** The user's plan entries. A stored entry that fails the schema is left out. */
+export async function listMealPlanEntries(userId: ObjectId, onSkipped: OnSkipped): Promise<MealPlanEntry[]> {
   const entries = await mealPlansCollection()
     .find({ userId })
     .sort({ weekOf: 1, dayOfWeek: 1, createdAt: 1 })
     .toArray();
-  return entries.map(mapMealPlanEntry);
+  return mapStored("meal-plan entry", entries, mapMealPlanEntry, onSkipped);
 }
 
 /**
@@ -194,7 +196,7 @@ async function findGroceriesBucket(userId: ObjectId): Promise<GroceriesBucket | 
   if (!bucket) {
     return null;
   }
-  if (bucket.archivedAt !== null) {
+  if (bucket.archivedAt) {
     await bucketsCollection().updateOne(
       { _id: bucket._id, userId },
       { $set: { archivedAt: null, updatedAt: new Date() } },
@@ -206,16 +208,24 @@ async function findGroceriesBucket(userId: ObjectId): Promise<GroceriesBucket | 
 /**
  * Generation is a deliberate action (PRD §5): only entries with `include`
  * still true at the moment Generate is pressed feed the aggregation, and
- * nothing is written to the Groceries bucket until this runs.
+ * nothing is written to the Groceries bucket until this runs. Entries,
+ * recipes and todos are read through their mappers, so a stored document the
+ * lists leave out (see lib/stored-documents) is left out here too.
  */
 export async function generateShoppingListForWeek(
   userId: ObjectId,
+  onSkipped: OnSkipped,
   weekOfIso: string,
   excludedIngredientNames: string[] = [],
   ingredientQuantityOverrides: IngredientQuantityOverride[] = [],
 ): Promise<GenerateShoppingListResponse> {
   const weekOf = new Date(weekOfIso);
-  const entries = await mealPlansCollection().find({ userId, weekOf, include: true }).toArray();
+  const entries = mapStored(
+    "meal-plan entry",
+    await mealPlansCollection().find({ userId, weekOf, include: true }).toArray(),
+    mapMealPlanEntry,
+    onSkipped,
+  );
   if (!entries.length) {
     const groceriesBucket = await ensureGroceriesBucket(userId);
     return {
@@ -225,17 +235,20 @@ export async function generateShoppingListForWeek(
     };
   }
 
-  const recipeIds = Array.from(new Set(entries.map((entry) => entry.recipeId.toHexString()))).map(
-    (id) => new ObjectId(id),
+  const recipeIds = Array.from(new Set(entries.map((entry) => entry.recipeId))).map((id) => new ObjectId(id));
+  const recipes = mapStored(
+    "recipe",
+    await recipesCollection()
+      .find({ _id: { $in: recipeIds }, userId })
+      .toArray(),
+    mapRecipe,
+    onSkipped,
   );
-  const recipes = await recipesCollection()
-    .find({ _id: { $in: recipeIds }, userId })
-    .toArray();
-  const recipeMap = new Map<string, RecipeDocument>(recipes.map((recipe) => [recipe._id.toHexString(), recipe]));
+  const recipeMap = new Map(recipes.map((recipe) => [recipe.id, recipe]));
 
   const sources: ShoppingSource[] = [];
   for (const entry of entries) {
-    const recipe = recipeMap.get(entry.recipeId.toHexString());
+    const recipe = recipeMap.get(entry.recipeId);
     if (!recipe) {
       continue;
     }
@@ -334,6 +347,6 @@ export async function generateShoppingListForWeek(
   return {
     bucketId: bucketId.toHexString(),
     bucketName: groceriesBucket.name,
-    todos: listTodos.map(mapTodo),
+    todos: mapStored("todo", listTodos, mapTodo, onSkipped),
   };
 }

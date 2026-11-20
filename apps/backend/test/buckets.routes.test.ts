@@ -1,12 +1,15 @@
 import type { FastifyInstance } from "fastify";
+import { ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { Bucket, ListBucketsResponse } from "@todo-app/shared";
 
+import { getDb } from "../src/db/mongo";
 import { createUserSession, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
 
 let app: FastifyInstance;
 let cookies: Record<string, string>;
+let userId: ObjectId;
 
 beforeAll(async () => {
   app = await startTestServer();
@@ -18,7 +21,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await resetDb();
-  ({ cookies } = await createUserSession(app));
+  ({ cookies, userId } = await createUserSession(app));
 });
 
 const post = (payload: Record<string, unknown>) =>
@@ -59,5 +62,36 @@ describe("bucket positions", () => {
 
     const third = (await post({ name: "Third", color: "#112233" })).json<Bucket>();
     expect(third.sortOrder).toBeGreaterThan(second.sortOrder);
+  });
+});
+
+describe("old and malformed stored buckets", () => {
+  async function insertBucket(name: string, fields: Record<string, unknown> = {}) {
+    const now = new Date();
+    const result = await getDb()
+      .collection("buckets")
+      .insertOne({
+        userId,
+        name,
+        color: "#112233",
+        sortOrder: 0,
+        createdAt: now,
+        updatedAt: now,
+        ...fields,
+      });
+    return result.insertedId.toHexString();
+  }
+
+  it("lists a bucket stored without type, archivedAt or system, with their defaults", async () => {
+    const id = await insertBucket("Old");
+    expect(await listBuckets()).toMatchObject([{ id, type: "general", archivedAt: null, system: null }]);
+  });
+
+  it("leaves a stored bucket that fails the schema out of the list, and lists the rest", async () => {
+    await insertBucket("Broken", { type: "bogus" });
+    const good = await insertBucket("Good", { sortOrder: 1 });
+    const response = await app.inject({ method: "GET", url: "/api/buckets", cookies });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<ListBucketsResponse>().buckets.map((bucket) => bucket.id)).toEqual([good]);
   });
 });

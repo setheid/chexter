@@ -9,6 +9,7 @@ import {
 } from "@todo-app/shared";
 
 import { type IdParams, parseInput, parseObjectId, sendNotFound } from "../../lib/http";
+import { logSkipped } from "../../lib/stored-documents";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import {
   createMealPlanEntry,
@@ -23,7 +24,9 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
 
   app.get("/", async (request, reply) => {
     return reply.send(
-      listMealPlanEntriesResponseSchema.parse({ entries: await listMealPlanEntries(sessionUserId(request)) }),
+      listMealPlanEntriesResponseSchema.parse({
+        entries: await listMealPlanEntries(sessionUserId(request), logSkipped(request)),
+      }),
     );
   });
 
@@ -80,6 +83,7 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
 
     const response = await generateShoppingListForWeek(
       sessionUserId(request),
+      logSkipped(request),
       body.weekOf,
       body.excludedIngredientNames,
       body.ingredientQuantityOverrides,

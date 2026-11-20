@@ -9,7 +9,8 @@ import type {
   Recipe,
 } from "@todo-app/shared";
 
-import { mealPlansCollection } from "../src/db/collections";
+import { mealPlansCollection, recipesCollection } from "../src/db/collections";
+import { getDb } from "../src/db/mongo";
 import { deleteRecipe } from "../src/modules/recipes/service";
 import { originalCollectionMethod } from "./helpers/collection-methods";
 import { createUserSession, originHeaders, resetDb, startTestServer, stopTestServer } from "./helpers/server";
@@ -567,5 +568,64 @@ describe("generate shopping list", () => {
     expect(second).toHaveLength(1);
     expect(second[0].id).toBe(first[0].id); // same task, updated
     expect(second[0].notes).toBe("8 each");
+  });
+});
+
+describe("old and malformed stored documents", () => {
+  const eggs = { name: "Eggs", quantity: "4 each", bestStore: null, storeQuantity: "4 each" };
+  const flour = { name: "Flour", quantity: "1 cup", bestStore: null, storeQuantity: "1 bag" };
+
+  /** An entry as stored, bypassing the request schema: `fields` override what a write sets. */
+  async function insertStoredEntry(recipeId: string, fields: Record<string, unknown> = {}) {
+    const now = new Date();
+    await getDb()
+      .collection("mealPlans")
+      .insertOne({
+        userId,
+        recipeId: new ObjectId(recipeId),
+        weekOf: new Date(WEEK_OF),
+        dayOfWeek: "monday",
+        slot: "dinner",
+        servingsPlanned: 2,
+        include: true,
+        createdAt: now,
+        updatedAt: now,
+        ...fields,
+      });
+  }
+
+  it("leaves a stored entry that fails the schema out of the plan, and lists the rest", async () => {
+    const recipe = await createRecipe({ name: "Omelet", servings: 2, instructions: [], ingredients: [eggs] });
+    const good = (
+      await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 2 })
+    ).json<MealPlanEntry>();
+    await insertStoredEntry(recipe.id, { slot: "brunch" });
+
+    const response = await app.inject({ method: "GET", url: "/api/meal-plans", cookies });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<ListMealPlanEntriesResponse>().entries.map((entry) => entry.id)).toEqual([good.id]);
+  });
+
+  it("generates from the recipes and entries the lists show, leaving out ones that fail the schema", async () => {
+    const good = await createRecipe({ name: "Omelet", servings: 2, instructions: [], ingredients: [eggs] });
+    const broken = await createRecipe({ name: "Bread", servings: 2, instructions: [], ingredients: [flour] });
+    await recipesCollection().updateOne({ _id: new ObjectId(broken.id) }, { $set: { servings: 0 } });
+    await insertStoredEntry(good.id);
+    await insertStoredEntry(good.id, { dayOfWeek: "tuesday", servingsPlanned: undefined });
+    await insertStoredEntry(broken.id);
+
+    const response = await generate();
+    expect(response.statusCode).toBe(200);
+    expect(response.json<GenerateShoppingListResponse>().todos).toMatchObject([{ title: "Eggs", notes: "4 each" }]);
+  });
+
+  it("generates from a recipe whose ingredients were stored without bulk", async () => {
+    const recipe = await createRecipe({ name: "Omelet", servings: 2, instructions: [], ingredients: [eggs] });
+    await recipesCollection().updateOne({ _id: new ObjectId(recipe.id) }, { $unset: { "ingredients.$[].bulk": "" } });
+    await insertStoredEntry(recipe.id);
+
+    const response = await generate();
+    expect(response.statusCode).toBe(200);
+    expect(response.json<GenerateShoppingListResponse>().todos).toMatchObject([{ title: "Eggs" }]);
   });
 });

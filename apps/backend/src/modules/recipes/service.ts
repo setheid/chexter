@@ -10,7 +10,8 @@ import {
   type IngredientDocument,
   type RecipeDocument,
 } from "../../db/collections";
-import { mapRecipe } from "./mapper";
+import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { mapRecipe, withRecipeDefaults } from "./mapper";
 
 function buildIngredients(recipeId: string, ingredients: IngredientInput[]): IngredientDocument[] {
   return ingredients.map((ingredient) => ({
@@ -24,9 +25,10 @@ function buildIngredients(recipeId: string, ingredients: IngredientInput[]): Ing
   }));
 }
 
-export async function listRecipes(userId: ObjectId): Promise<Recipe[]> {
-  const recipes = await recipesCollection().find({ userId }).sort({ createdAt: -1 }).toArray();
-  return recipes.map(mapRecipe);
+/** The user's recipes, newest first; none is an empty list. A stored recipe that fails the schema is left out. */
+export async function listRecipes(userId: ObjectId, onSkipped: OnSkipped): Promise<Recipe[]> {
+  const stored = await recipesCollection().find({ userId }).sort({ createdAt: -1 }).toArray();
+  return mapStored("recipe", stored, mapRecipe, onSkipped);
 }
 
 export async function createRecipe(userId: ObjectId, input: CreateRecipeRequest): Promise<Recipe> {
@@ -48,12 +50,17 @@ export async function createRecipe(userId: ObjectId, input: CreateRecipeRequest)
   return mapRecipe(doc);
 }
 
-/** Null when the recipe does not exist or belongs to another user. */
+/**
+ * Null when the recipe does not exist or belongs to another user. The result
+ * is checked against the schema before anything is written, so an update that
+ * leaves a malformed stored recipe still malformed throws without saving.
+ */
 export async function updateRecipe(userId: ObjectId, id: ObjectId, input: UpdateRecipeRequest): Promise<Recipe | null> {
-  const existing = await recipesCollection().findOne({ _id: id, userId });
-  if (!existing) {
+  const found = await recipesCollection().findOne({ _id: id, userId });
+  if (!found) {
     return null;
   }
+  const existing = withRecipeDefaults(found);
 
   const next = {
     name: input.name ?? existing.name,
@@ -64,8 +71,9 @@ export async function updateRecipe(userId: ObjectId, id: ObjectId, input: Update
     updatedAt: new Date(),
   };
 
+  const updated = mapRecipe({ ...existing, ...next });
   await recipesCollection().updateOne({ _id: existing._id, userId }, { $set: next });
-  return mapRecipe({ ...existing, ...next });
+  return updated;
 }
 
 /**

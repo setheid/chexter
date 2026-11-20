@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { createBucketRequestSchema, listBucketsResponseSchema, updateBucketRequestSchema } from "@todo-app/shared";
 
 import { type IdParams, parseInput, parseObjectId, sendError, sendNotFound } from "../../lib/http";
+import { logSkipped } from "../../lib/stored-documents";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { createBucket, deleteBucket, listBuckets, updateBucket } from "./service";
 
@@ -12,7 +13,9 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
   app.addHook("preHandler", requireSession);
 
   app.get("/", async (request, reply) => {
-    return reply.send(listBucketsResponseSchema.parse({ buckets: await listBuckets(sessionUserId(request)) }));
+    return reply.send(
+      listBucketsResponseSchema.parse({ buckets: await listBuckets(sessionUserId(request), logSkipped(request)) }),
+    );
   });
 
   app.post("/", async (request, reply) => {

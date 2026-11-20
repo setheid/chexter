@@ -5,15 +5,17 @@ import type { Bucket, CreateBucketRequest, UpdateBucketRequest } from "@todo-app
 import { bucketsCollection, nextPosition, type BucketDocument } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { deleteTodosInBucket } from "../todos/service";
-import { mapBucket } from "./mapper";
+import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { mapBucket, withBucketDefaults } from "./mapper";
 
 // Names are stored trimmed (the request schemas trim them) and are unique per user, case-insensitively, so two
 // users can each have a "Groceries". The unique index (userId_name_ci_unique)
 // enforces it; a write it rejects is reported as "duplicate".
 
-export async function listBuckets(userId: ObjectId): Promise<Bucket[]> {
+/** The user's buckets in sidebar order. A stored bucket that fails the schema is left out. */
+export async function listBuckets(userId: ObjectId, onSkipped: OnSkipped): Promise<Bucket[]> {
   const buckets = await bucketsCollection().find({ userId }).sort({ sortOrder: 1, createdAt: 1 }).toArray();
-  return buckets.map(mapBucket);
+  return mapStored("bucket", buckets, mapBucket, onSkipped);
 }
 
 export async function createBucket(userId: ObjectId, input: CreateBucketRequest): Promise<Bucket | "duplicate"> {
@@ -39,16 +41,20 @@ export async function createBucket(userId: ObjectId, input: CreateBucketRequest)
   }
 }
 
-/** Null when the bucket does not exist or belongs to another user. */
+/**
+ * Null when the bucket does not exist or belongs to another user. The result
+ * is checked against the schema before anything is written (see updateRecipe).
+ */
 export async function updateBucket(
   userId: ObjectId,
   id: ObjectId,
   input: UpdateBucketRequest,
 ): Promise<Bucket | "duplicate" | null> {
-  const existing = await bucketsCollection().findOne({ _id: id, userId });
-  if (!existing) {
+  const found = await bucketsCollection().findOne({ _id: id, userId });
+  if (!found) {
     return null;
   }
+  const existing = withBucketDefaults(found);
 
   const next = {
     name: input.name ?? existing.name,
@@ -59,13 +65,14 @@ export async function updateBucket(
     updatedAt: new Date(),
   };
 
+  const updated = mapBucket({ ...existing, ...next });
   try {
     await bucketsCollection().updateOne({ _id: existing._id, userId }, { $set: next });
   } catch (error) {
     if (isDuplicateKeyError(error)) return "duplicate";
     throw error;
   }
-  return mapBucket({ ...existing, ...next });
+  return updated;
 }
 
 /** Deletes the user's bucket and every todo inside it. False if they don't own one with this id. */

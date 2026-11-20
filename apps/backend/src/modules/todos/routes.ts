@@ -8,6 +8,7 @@ import {
 } from "@todo-app/shared";
 
 import { type IdParams, parseInput, parseObjectId, sendNotFound } from "../../lib/http";
+import { logSkipped } from "../../lib/stored-documents";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { createTodo, deleteTodo, listTodos, reorderTodos, updateTodo } from "./service";
 
@@ -15,7 +16,9 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", requireSession);
 
   app.get("/", async (request, reply) => {
-    return reply.send(listTodosResponseSchema.parse({ todos: await listTodos(sessionUserId(request)) }));
+    return reply.send(
+      listTodosResponseSchema.parse({ todos: await listTodos(sessionUserId(request), logSkipped(request)) }),
+    );
   });
 
   app.post("/", async (request, reply) => {

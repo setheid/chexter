@@ -12,7 +12,8 @@ import {
   userOwns,
   type TodoDocument,
 } from "../../db/collections";
-import { mapTodo } from "./mapper";
+import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { mapTodo, withTodoDefaults } from "./mapper";
 
 const COMPLETED_DUE_TODO_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const TODO_PURGE_INTERVAL_MS = 60 * 60 * 1000;
@@ -40,14 +41,15 @@ export async function purgeExpiredCompletedTodos(now = new Date()): Promise<numb
 /**
  * Lists the user's todos without writing anything: GET is exempt from the
  * Origin check, so it must have no side effects. Expired todos are filtered
- * out here and deleted by startTodoPurgeSweep.
+ * out here and deleted by startTodoPurgeSweep. A stored todo that fails the
+ * schema is left out.
  */
-export async function listTodos(userId: ObjectId): Promise<Todo[]> {
+export async function listTodos(userId: ObjectId, onSkipped: OnSkipped): Promise<Todo[]> {
   const todos = await todosCollection()
     .find({ userId, $nor: [expiredCompletedTodos(new Date())] })
     .sort({ priorityOrder: 1, createdAt: 1 })
     .toArray();
-  return todos.map(mapTodo);
+  return mapStored("todo", todos, mapTodo, onSkipped);
 }
 
 type PurgeLogger = Pick<FastifyBaseLogger, "info" | "error">;
@@ -125,16 +127,20 @@ export async function createTodo(userId: ObjectId, input: CreateTodoRequest): Pr
   return mapTodo({ ...doc, _id: result.insertedId });
 }
 
-/** Null when the todo does not exist or belongs to another user. */
+/**
+ * Null when the todo does not exist or belongs to another user. The result is
+ * checked against the schema before anything is written (see updateRecipe).
+ */
 export async function updateTodo(
   userId: ObjectId,
   id: ObjectId,
   input: UpdateTodoRequest,
 ): Promise<Todo | "bucket-not-found" | null> {
-  const existing = await todosCollection().findOne({ _id: id, userId });
-  if (!existing) {
+  const found = await todosCollection().findOne({ _id: id, userId });
+  if (!found) {
     return null;
   }
+  const existing = withTodoDefaults(found);
   if (input.bucketId && !(await userOwns(bucketsCollection(), userId, input.bucketId))) {
     return "bucket-not-found";
   }
@@ -159,6 +165,7 @@ export async function updateTodo(
     updatedAt: new Date(),
   };
 
+  const updated = mapTodo({ ...existing, ...next });
   const result = await todosCollection().updateOne({ _id: existing._id, userId }, { $set: next });
   if (result.matchedCount === 0) {
     return null; // Deleted since the lookup (e.g. with its bucket).
@@ -179,7 +186,7 @@ export async function updateTodo(
     if (existing.bucketId) await dropTodosIfBucketGone(userId, existing.bucketId);
     return "bucket-not-found";
   }
-  return mapTodo({ ...existing, ...next });
+  return updated;
 }
 
 /**

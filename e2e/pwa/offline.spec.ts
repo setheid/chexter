@@ -61,6 +61,8 @@ test("offline, the last-fetched lists show read-only, and reconnecting turns wri
     await page.getByRole("button", { name: "Due date" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Due date" })).toBeVisible();
     await expect(page.getByRole("checkbox", { name: task.title })).toBeDisabled();
+    // Every list came from the cache: no read failed.
+    await expect(page.getByText("Connect to the internet to load this.")).toHaveCount(0);
   });
 
   await test.step("back online: announced, the banner goes, and writes are on", async () => {

@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { createRecipeRequestSchema, listRecipesResponseSchema, updateRecipeRequestSchema } from "@todo-app/shared";
 
 import { type IdParams, parseInput, parseObjectId, sendNotFound } from "../../lib/http";
+import { logSkipped } from "../../lib/stored-documents";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { createRecipe, deleteRecipe, listRecipes, updateRecipe } from "./service";
 
@@ -10,7 +11,8 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
   app.addHook("preHandler", requireSession);
 
   app.get("/", async (request, reply) => {
-    return reply.send(listRecipesResponseSchema.parse({ recipes: await listRecipes(sessionUserId(request)) }));
+    const recipes = await listRecipes(sessionUserId(request), logSkipped(request));
+    return reply.send(listRecipesResponseSchema.parse({ recipes }));
   });
 
   app.post("/", async (request, reply) => {
