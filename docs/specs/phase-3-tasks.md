@@ -1,8 +1,8 @@
 # Phase 3 Task Breakdown — Installable PWA
 
-**Status:** code complete 2026-11-20, waiting on the iPhone check (T8, below). Written 2026-11-18; batches 1 (T1,
-T2), 2 (T3, T7) and 3 (T4, T5) done 2026-11-19, batches 4 (T6) and 5 (T8's docs) done 2026-11-20. Eight tasks in five
-batches, one PR per task. The phase is done when every line of the iPhone check passes.
+**Status:** done 2026-11-23: every line of the iPhone check (T8, below) passed. Code complete 2026-11-20. Written
+2026-11-18; batches 1 (T1, T2), 2 (T3, T7) and 3 (T4, T5) done 2026-11-19, batches 4 (T6) and 5 (T8's docs) done
+2026-11-20. Eight tasks in five batches, plus T9 from the iPhone check, one PR per task.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 3). Phases 1 and 2 are done; Phase 1 is deployed and in use. Written so
 it can be picked up with no prior conversation context.
 
@@ -430,21 +430,22 @@ axe scan covers both offline states.
 
 #### iPhone check record
 
-**Not run yet** (as of 2026-11-20, when T8's docs were written). Fill in when it's run, against the numbered list
-above: each row is a short name for that line, and a line passes only when every step of it does.
+**Passed** on every line, reported by the user on 2026-11-23, against production with the logo, icons and drawer
+layout from the UI polish (#47). Line 5 first failed on 2026-11-20 and was fixed by T9 (#46); this run includes it.
+Each row is a short name for its line in the numbered list above, and a line passes only when every step of it does.
 
-- Date: —
-- iPhone model: —
-- iOS version: —
+- Date: 2026-11-23
+- iPhone model: not recorded
+- iOS version: not recorded
 
 | Line | Check | Result |
 |---|---|---|
-| 1 | Install app opens the steps; Add to Home Screen adds Chexter with its icon and name | — |
-| 2 | Runs standalone: no address bar, nothing under the notch or home indicator | — |
-| 3 | Signs in inside the installed app, still signed in after swiping it away | — |
-| 4 | Create, flag, reorder a task; plan a meal; generate the shopping list | — |
-| 5 | Airplane mode, reopen (cold start offline): banner, step 4's lists, writes off; airplane mode off: the banner goes away, and a write works | — |
-| 6 | After a deploy, the open app shows the update bar within an hour or on the next return to it (no manual reload), and Reload loads the new version | — |
+| 1 | Install app opens the steps; Add to Home Screen adds Chexter with its icon and name | Pass |
+| 2 | Runs standalone: no address bar, nothing under the notch or home indicator | Pass |
+| 3 | Signs in inside the installed app, still signed in after swiping it away | Pass |
+| 4 | Create, flag, reorder a task; plan a meal; generate the shopping list | Pass |
+| 5 | Airplane mode, reopen (cold start offline): banner, step 4's lists, writes off; airplane mode off: the banner goes away, and a write works | Pass |
+| 6 | After a deploy, the open app shows the update bar within an hour or on the next return to it (no manual reload), and Reload loads the new version | Pass |
 
 Other devices run: none yet.
 
@@ -915,7 +916,8 @@ numbers), and where the build differs from this doc.
   so it needed no change.
 - **Added:** an "iPhone check record" under T8, with a line per check to fill in, and the definition of done below
   ticked for everything but the iPhone item and the status change that follows it. Findings with no task are closed by moving them to Deferred.
-- **The iPhone check hasn't been run.** Phase 3 is "code complete, waiting on the iPhone check" until it is.
+- **The iPhone check hadn't been run.** Phase 3 was "code complete, waiting on the iPhone check" until it passed
+  on 2026-11-23 (see the record above).
 
 ### From the UI polish before Phase 4 (2026-11-23)
 
@@ -967,10 +969,10 @@ needs only the manifest and a worker. Offline mode comes last because it needs r
 - [x] The bundle-size budget runs in CI; the Lighthouse run and the split decision are recorded.
 - [x] No request leaves the origin on a page load (fonts self-hosted).
 - [x] The app is named Chexter everywhere a user sees it.
-- [ ] **On the user's iPhone:** installed from Safari, runs standalone, stays signed in, works offline read-only, and
+- [x] **On the user's iPhone:** installed from Safari, runs standalone, stays signed in, works offline read-only, and
       takes updates (every line of T8's iPhone check passes, recorded with the date and device). The one manual
       item.
 - [x] README and roadmap say what the phase built; the roadmap and this doc's status read "code complete, waiting on
       the iPhone check".
-- [ ] Once the iPhone check passes: the roadmap's Phase 3 status and this doc's status line say done, with the date.
+- [x] Once the iPhone check passes: the roadmap's Phase 3 status and this doc's status line say done, with the date.
 - [x] No `.env` values in git; no secrets in the workflow.

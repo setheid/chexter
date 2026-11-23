@@ -147,10 +147,10 @@ dialogs, toasts and skeleton loaders (Phase 8).
 
 ## Phase 3 — PWA
 
-**Status:** T1–T8 code complete 2026-11-20 ([phase-3-tasks.md](phase-3-tasks.md)). T9, found by line 5 of the
-iPhone check (a stored recipe failed the whole recipe list in production), is open, and that line is run again after
-it deploys. Installing and running it on the user's iPhone is required for the phase to be done: one manual check,
-run whenever the iPhone is at hand, recorded in the task doc under T8. Phase 3 is done when every line of it passes.
+**Status:** done 2026-11-23 ([phase-3-tasks.md](phase-3-tasks.md)). T1–T8 code complete 2026-11-20. T9, found by
+line 5 of the iPhone check (a stored recipe failed the whole recipe list in production), merged in #46. Every line of
+the iPhone check (installed from Safari, standalone, stays signed in, offline read-only, takes updates) passed on the
+user's iPhone on 2026-11-23, recorded in the task doc under T8.
 
 What landed: the app is renamed **Chexter** and installs from a web app manifest with generated icons. A service
 worker precaches the app shell, opens offline, and waits for the user's Reload before an update takes over, with a
