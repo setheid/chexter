@@ -2,9 +2,8 @@
 
 **Status:** planned 2026-11-23, not started. Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
-Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1 and 2 are done. Phase 3 is code complete and waiting on its
-iPhone check, which doesn't block this phase: Phase 4 depends only on Phase 1. Written so it can be picked up with no
-prior conversation context.
+Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
+Written so it can be picked up with no prior conversation context.
 
 **Goal:** tasks can repeat. Completed Groceries tasks build a purchase history the user can see and correct. A
 preferences screen stores product-type rules and shopping defaults. Generated grocery tasks keep their structured
