@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Bucket, MeResponse } from "@todo-app/shared";
 
 import { AuthGate } from "./components/AuthGate";
+import { BrandLogo } from "./components/BrandLogo";
 import { BucketBoard } from "./components/BucketBoard";
 import { ConnectivityProvider } from "./components/ConnectivityProvider";
 import { DeskHeader } from "./components/DeskHeader";
@@ -21,6 +22,7 @@ import { useAuth } from "./hooks/useAuth";
 import { useCanWrite, useConnectivity } from "./hooks/useConnectivity";
 import { useFocusOnChange } from "./hooks/useFocusOnChange";
 import { useMealPlanning } from "./hooks/useMealPlanning";
+import { useNavMenu } from "./hooks/useNavMenu";
 import { usePageTitle } from "./hooks/usePageTitle";
 import { useTodos } from "./hooks/useTodos";
 import { isOfflineMessage } from "./lib/api";
@@ -44,6 +46,11 @@ export default function App(props: AppProps) {
       </ConnectivityProvider>
     </LiveAnnouncer>
   );
+}
+
+/** What's on screen, for moving focus when it changes: a view, or the bucket a bucket view shows. */
+function pageKey(view: View, bucketId: string | null): string {
+  return view === "bucket" ? `bucket:${bucketId}` : view;
 }
 
 // No router: the only path besides "/" is the invite signup page.
@@ -116,6 +123,11 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
 
   const showSignupPage = isSignupPath(pathname) && session.state !== "loading";
   const isAlreadySignedInPage = showSignupPage && session.state === "authenticated";
+  const showsShell = !showSignupPage && session.state === "authenticated";
+
+  // Before useFocusOnChange: closing the drawer can put focus on the Menu
+  // button, and a page change then moves it on to the new title.
+  const { isOpen: isNavOpen, open: openNav, close: closeNav, menuButtonRef, drawerRef } = useNavMenu(showsShell);
 
   // No router, so the tab title follows the view. SignupPage names its own
   // screens (the form, and each invalid-invite page).
@@ -140,16 +152,8 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   // a click isn't :focus-visible, and the title is tabIndex -1 (see styles.css).
   const pageTitleRef = useRef<HTMLHeadingElement>(null);
   const mainRef = useRef<HTMLElement>(null);
-  useFocusOnChange(
-    showSignupPage
-      ? "signup"
-      : session.state !== "authenticated"
-        ? null
-        : activeView === "bucket"
-          ? `bucket:${selectedBucketId}`
-          : activeView,
-    pageTitleRef,
-  );
+  const currentPageKey = pageKey(activeView, selectedBucketId);
+  useFocusOnChange(showSignupPage ? "signup" : session.state !== "authenticated" ? null : currentPageKey, pageTitleRef);
 
   function goHome() {
     window.history.pushState(null, "", "/");
@@ -163,13 +167,23 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     setPathname("/");
   }
 
+  // The drawer closes with the shell (useNavMenu).
   async function handleSignOut() {
     await auth.signOut();
     setView("priorities");
     setSelectedBucketId(null);
   }
 
+  // Each closes the narrow layout's drawer. Picking the page already showing
+  // changes nothing on screen, so focus goes back to the Menu button; another
+  // page takes it to its title (useFocusOnChange, on the same key).
+  function handleViewChange(nextView: View) {
+    closeNav(pageKey(nextView, selectedBucketId) === currentPageKey);
+    setView(nextView);
+  }
+
   function handleSelectBucket(bucket: Bucket) {
+    closeNav(pageKey("bucket", bucket.id) === currentPageKey);
     setSelectedBucketId(bucket.id);
     setView("bucket");
   }
@@ -194,7 +208,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
       <main className="auth-shell">
         <div className="auth-card">
           <UpdateBanner />
-          <p className="eyebrow">Chexter</p>
+          <BrandLogo className="auth-logo" />
           <h1>You&apos;re already signed in</h1>
           <p>
             You&apos;re signed in as {session.user.displayName}. To create a new account with this invite, log out
@@ -225,10 +239,17 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
       : (selectedBucketEntry?.todos.filter((todo) => todo.status !== "completed").length ?? 0);
 
   return (
-    <div className="app-shell">
+    <div className={isNavOpen ? "app-shell nav-open" : "app-shell"}>
+      {/*
+       * While the drawer is open, everything but the drawer and its backdrop
+       * is inert. Each of the shell's other children takes it itself: a
+       * wrapper would break the grid, whose columns are the sidebar and main.
+       * App.structure.test.tsx checks every child.
+       */}
       <a
         className="skip-link"
         href="#main"
+        inert={isNavOpen}
         onClick={(event) => {
           // Focus <main> directly: following the link would add #main to the
           // address bar and a history entry.
@@ -238,21 +259,56 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
       >
         Skip to content
       </a>
-      {/* Across the top of the whole shell, so a phone, where the sidebar stacks above main, shows it on load. */}
-      <OfflineBanner />
+      {/* Across the top of the whole shell, so it shows on load. */}
+      <OfflineBanner inert={isNavOpen} />
+      {/*
+       * The narrow layout's Menu button (hidden on wider screens, where the
+       * sidebar shows). The bar takes no room: it sits straight above main,
+       * and the button overlays the page header's top right corner. The h1
+       * is for screen readers only, standing in for the sidebar's logo.
+       */}
+      <header className="mobile-bar" inert={isNavOpen}>
+        <h1 className="sr-only">Chexter</h1>
+        <button
+          ref={menuButtonRef}
+          type="button"
+          className="menu-button"
+          aria-label="Menu"
+          aria-expanded={isNavOpen}
+          aria-controls="app-sidebar"
+          onClick={openNav}
+        >
+          <span className="menu-icon" aria-hidden="true" />
+        </button>
+      </header>
       <Sidebar
+        drawerRef={drawerRef}
         view={activeView}
         selectedBucketId={selectedBucketId}
         groupedByBucket={todoStore.groupedByBucket}
-        onViewChange={setView}
+        onViewChange={handleViewChange}
         onSelectBucket={handleSelectBucket}
         onCreateBucket={todoStore.createBucket}
         onLogout={handleSignOut}
         userName={session.user.displayName}
         isAdmin={isAdmin}
+        isMenuOpen={isNavOpen}
+        onCloseMenu={() => closeNav(true)}
       />
+      {isNavOpen ? (
+        // A tap beside the drawer closes it. Pointer only, so out of the Tab
+        // order and hidden from screen readers: the drawer's Close button and
+        // Esc are the keyboard's way.
+        <button
+          type="button"
+          className="menu-backdrop"
+          tabIndex={-1}
+          aria-hidden="true"
+          onClick={() => closeNav(true)}
+        />
+      ) : null}
 
-      <main ref={mainRef} id="main" className="content-shell" tabIndex={-1}>
+      <main ref={mainRef} id="main" className="content-shell" tabIndex={-1} inert={isNavOpen}>
         <UpdateBanner />
         <DeskHeader
           title={headerTitle}
@@ -286,7 +342,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
         ) : null}
 
         {activeView === "bucket" && !selectedBucketEntry ? (
-          <p className="empty-note">This bucket is no longer available. Pick another from the sidebar.</p>
+          <p className="empty-note">This bucket is no longer available. Pick another from the list of buckets.</p>
         ) : null}
 
         {activeView === "bucket" && selectedBucketEntry ? (

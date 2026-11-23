@@ -13,6 +13,7 @@ import { useFormErrors, type FormErrors } from "../hooks/useFormErrors";
 import { usePageTitle } from "../hooks/usePageTitle";
 import { ApiError, getInviteStatus, signup } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
+import { BrandLogo } from "./BrandLogo";
 import { FormField } from "./FormField";
 import { UpdateBanner } from "./UpdateBanner";
 
@@ -220,7 +221,7 @@ export function SignupPage({ inviteToken, onSignedUp }: SignupPageProps) {
     <main className="auth-shell">
       <div className="auth-card">
         <UpdateBanner />
-        <p className="eyebrow">Chexter</p>
+        <BrandLogo className="auth-logo" />
         {renderScreen()}
       </div>
     </main>

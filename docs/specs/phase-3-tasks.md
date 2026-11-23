@@ -917,6 +917,31 @@ numbers), and where the build differs from this doc.
   ticked for everything but the iPhone item and the status change that follows it. Findings with no task are closed by moving them to Deferred.
 - **The iPhone check hasn't been run.** Phase 3 is "code complete, waiting on the iPhone check" until it is.
 
+### From the UI polish before Phase 4 (2026-11-23)
+
+Not a planned task; recorded here because it changes what T2, T3, T6 and T8 describe.
+
+- **Changed: the installed app's icons are the Chexter character**, from `assets/ChexterAppLogo.jpeg` at the repo
+  root. `generate-icons.ts` now composes `pwa-192x192` and `pwa-512x512` (on a white rounded square) and
+  `maskable-icon-512x512` and `apple-touch-icon-180x180` (on full-bleed white, the maskable one inside the 40% safe
+  circle) with sharp. `icon-maskable.svg` is gone. `icon.svg` still makes `favicon.ico` and `favicon.svg`, where the
+  character wouldn't read at 16px. The iPhone check's line 1 ("the Chexter icon") now means this one.
+- **Changed: T2's "Chexter" eyebrow on the sign-in, signup and already-signed-in cards is the logo** (the mascot
+  over the name, from `assets/Chexter Logo with text.png` via `pnpm --filter @todo-app/frontend logos`), as is the
+  sidebar's "My to-dos" title. Its alt text is "Chexter", and the sidebar's is the page's h1.
+- **Changed: the narrow layout (1100px and under).** The sidebar no longer stacks above `main`. `main` fills the
+  screen, and the sidebar is a drawer from the right behind a Menu button over the page header. T3's update bar is
+  still pinned to the bottom, and T6's offline banner still spans the top, now padded clear of the notch. The
+  iPhone check's lines 2 and 5 check the same things on this layout.
+- **Changed: Phase 2 T4's view glyphs (`⚑ ◷ 🍳 ✉`) are [Solar](https://github.com/saoudi-h/solar-icons) Linear icons**
+  from `@solar-icons/react`: flag, alarm, fork-knife and letter-opened, for Priorities, Due date, Meal planning and
+  Invites. Still hidden from screen readers (Solar sets `aria-hidden` on an icon with no `alt`), so each button's name
+  is its label alone. They take the label's color at a 1.75 stroke (`.nav-icon` in `styles.css`). The README credits
+  the icons (CC BY 4.0).
+- **Changed: T3's precache skips `pwa-512x512.png` and `maskable-icon-512x512.png`** (`globIgnores` in
+  `vite.config.ts`). The character icons are 40-60 kB each, against a few kB for the check card, and only the OS
+  fetches the 512px ones, at install; no page does. The 192px icon, the touch icon and the logo are still precached.
+
 ## Why this order
 
 T1 and T2 change nothing a user sees beyond the name, and each is safe to deploy alone, so they go first. They also make the shell

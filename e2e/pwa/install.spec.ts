@@ -1,4 +1,4 @@
-import { expect, pressEnterOn, test } from "../fixtures";
+import { expect, openMenu, pressEnterOn, test } from "../fixtures";
 import { pretendIosSafari } from "./install";
 
 /**
@@ -19,11 +19,13 @@ test("on iOS, Install app opens the steps, and closing them returns focus to the
 
   await test.step("Esc", async () => {
     // From the keyboard: Safari doesn't focus a button on click, so there'd be nothing to return to.
+    await openMenu(page, { keyboard: true });
     await pressEnterOn(page, install);
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Add to Home Screen");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+    // The dialog's Esc, not the drawer's: in the narrow layout, the drawer stays open.
     await expect(install).toBeFocused();
   });
 

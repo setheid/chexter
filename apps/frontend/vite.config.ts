@@ -26,6 +26,9 @@ export default defineConfig({
           // system font.
           "**/*-latin-[0-9]*.woff2",
         ],
+        // Fetched only by the OS when the app is installed, never by a page:
+        // each would add its 40-60 kB to every install of the worker.
+        globIgnores: ["**/pwa-512x512.png", "**/maskable-icon-512x512.png"],
       },
       // No worker under `pnpm dev`, where it would cache the dev server's modules.
       devOptions: { enabled: false },

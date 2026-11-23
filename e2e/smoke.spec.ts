@@ -1,4 +1,12 @@
-import { clickPastRateLimit, expect, MEMBER_PASSWORD, SEEDED_INGREDIENT, SEEDED_RECIPE, test } from "./fixtures";
+import {
+  clickPastRateLimit,
+  expect,
+  MEMBER_PASSWORD,
+  openMenu,
+  SEEDED_INGREDIENT,
+  SEEDED_RECIPE,
+  test,
+} from "./fixtures";
 
 /**
  * The enhancement plan's end-to-end smoke: an admin invites someone, they sign
@@ -17,6 +25,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
 
   await test.step("admin creates and copies an invite link", async () => {
     await adminPage.goto("/");
+    await openMenu(adminPage);
     await adminPage.getByRole("button", { name: "Invites" }).click();
     // The specs before this one make about ten invites, so this one can land past the 10-a-minute limit.
     const inviteLink = adminPage.getByLabel("Invite link");
@@ -37,14 +46,16 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Display name").fill(displayName);
     await page.getByLabel("Password").fill(MEMBER_PASSWORD);
-    const signedIn = page.getByRole("heading", { name: "My to-dos" });
+    const signedIn = page.getByRole("heading", { level: 1, name: "Chexter" });
     // Signup has the same 10-a-minute limit.
     await clickPastRateLimit(test.info(), page.getByRole("button", { name: "Create account" }), signedIn);
     await expect(signedIn).toBeVisible();
+    await openMenu(page);
     await expect(page.getByText(`Signed in as ${displayName}`)).toBeVisible();
   });
 
   await test.step("create a bucket from the sidebar", async () => {
+    await openMenu(page);
     await page.getByRole("button", { name: "+ New bucket" }).click();
     await page.getByRole("textbox", { name: "Bucket name" }).fill(bucketName);
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -67,6 +78,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   }
 
   await test.step("reorder Priorities so the second task comes first", async () => {
+    await openMenu(page);
     await page.getByRole("button", { name: "Priorities" }).click();
     await expect(page.locator("article.todo-card")).toHaveText([new RegExp(firstTask), new RegExp(secondTask)]);
     // The Move buttons are the reorder path that works on touch as well as with a mouse or keyboard.
@@ -78,6 +90,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   const sundayLunch = page.locator(".week-day-column").nth(6).locator(".week-slot").nth(1);
 
   await test.step("add a recipe to an empty slot", async () => {
+    await openMenu(page);
     await page.getByRole("button", { name: "Meal planning" }).click();
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await expect(sundayLunch.locator(".meal-chip")).toHaveCount(0);
@@ -107,7 +120,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   });
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: "My to-dos" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Chexter" })).toBeVisible();
 
   await test.step("after reload: Priorities keep the new order", async () => {
     await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
@@ -115,6 +128,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   });
 
   await test.step("after reload: the bucket has both prioritized tasks", async () => {
+    await openMenu(page);
     await page.locator(".sidebar-bucket-row", { hasText: bucketName }).click();
     await expect(page.getByRole("heading", { level: 2, name: bucketName })).toBeVisible();
     for (const title of [firstTask, secondTask]) {
@@ -124,12 +138,14 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   });
 
   await test.step("after reload: the planned meal is still in its slot", async () => {
+    await openMenu(page);
     await page.getByRole("button", { name: "Meal planning" }).click();
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await expect(sundayLunch.locator(".meal-chip-name")).toHaveText(SEEDED_RECIPE);
   });
 
   await test.step("after reload: the shopping list is in Groceries, its task still complete", async () => {
+    await openMenu(page);
     await page.locator(".sidebar-bucket-row", { hasText: "Groceries" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeVisible();
     await expect(groceryTask.getByRole("checkbox")).toBeChecked();

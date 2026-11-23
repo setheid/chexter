@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Full-bleed accent (#ffc23d); the check stays inside the maskable safe zone (the central circle, radius 204.8). -->
-  <rect width="512" height="512" fill="#ffc23d"/>
-  <path d="M136 264 L222 350 L380 178" fill="none" stroke="#1a1410" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>

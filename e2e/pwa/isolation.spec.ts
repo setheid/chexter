@@ -1,7 +1,7 @@
 import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
 
 import { ORIGIN } from "../env";
-import { Api, MEMBER_PASSWORD, expect, inviteTokenFrom, sendPastRateLimit, test } from "../fixtures";
+import { Api, MEMBER_PASSWORD, expect, inviteTokenFrom, openMenu, sendPastRateLimit, test } from "../fixtures";
 import { expectControlled } from "./update";
 
 /**
@@ -94,6 +94,7 @@ test("offline after A signs out and B signs in, the page has only B's data, and 
 
   const page = await context.newPage();
   await page.goto("/");
+  await openMenu(page);
   await expect(page.getByText(`Signed in as ${a.displayName}`)).toBeVisible();
   // The first load installs the worker; the reload is the first load it sees.
   await expectControlled(page);
@@ -101,27 +102,33 @@ test("offline after A signs out and B signs in, the page has only B's data, and 
   await test.step("A opens Priorities, a bucket and Meal planning, then signs out", async () => {
     await page.reload();
     await expect(page.getByText(aTask.title)).toBeVisible();
+    await openMenu(page);
     await page.getByRole("navigation", { name: "Buckets" }).getByRole("button", { name: aBucket.name }).click();
     await expect(page.getByRole("heading", { level: 2, name: aBucket.name })).toBeVisible();
+    await openMenu(page);
     await page.getByRole("button", { name: "Meal planning" }).click();
     await expect(page.getByText(aRecipe.name).first()).toBeVisible();
     expect(await apiCacheNames(page)).toEqual([`api-${a.userId}`]);
 
+    await openMenu(page);
     await page.getByRole("button", { name: "Log out" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   });
 
   await test.step("B signs in through the form and opens Priorities", async () => {
     await signInThroughForm(page, b.email, testInfo);
-    await expect(page.getByText(`Signed in as ${b.displayName}`)).toBeVisible();
     await expect(page.getByText(bTask.title)).toBeVisible();
+    await openMenu(page);
+    await expect(page.getByText(`Signed in as ${b.displayName}`)).toBeVisible();
   });
 
   await test.step("offline, a reload shows B's name and task, and nothing of A's", async () => {
     await context.setOffline(true);
     await page.reload();
-    await expect(page.getByText(`Signed in as ${b.displayName}`)).toBeVisible();
     await expect(page.getByText(bTask.title)).toBeVisible();
+    // Open in the narrow layout, so the text below has the drawer's names in it too.
+    await openMenu(page);
+    await expect(page.getByText(`Signed in as ${b.displayName}`)).toBeVisible();
 
     const text = await page.evaluate(() => document.body.innerText);
     for (const name of [a.displayName, aBucket.name, aTask.title, aRecipe.name]) {
@@ -147,6 +154,7 @@ test("offline after a sign-out, a reload shows the sign-in page, and no API cach
   await expect(page.getByText(aTask.title)).toBeVisible();
   expect(await apiCacheNames(page)).toEqual([`api-${a.userId}`]);
 
+  await openMenu(page);
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   expect(await apiCacheNames(page)).toEqual([]);

@@ -166,36 +166,95 @@ p {
   color: var(--muted);
 }
 
+/* The logo, and in the narrow layout's drawer, the Close button beside it. */
 .brand-row {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
-.brand-mark {
-  width: 24px;
-  height: 24px;
-  border-radius: 8px;
-  border: 2px solid var(--line);
-  background: var(--accent);
-  display: grid;
-  place-items: center;
-  font-size: 14px;
-  font-weight: 800;
-}
-
-.brand-title {
+.brand {
   margin: 0;
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-size: 32px;
-  letter-spacing: -0.02em;
+  line-height: 0;
+}
+
+.brand-logo {
+  display: block;
+  width: 168px;
+  height: auto;
+}
+
+/* On the sign-in, signup and already-signed-in cards, above the heading. */
+.auth-logo {
+  display: block;
+  width: 150px;
+  height: auto;
+  margin: 0 auto 16px;
+}
+
+/*
+ * The narrow layout (see its @media block): the Menu button over the page
+ * header, and the sidebar as a drawer with a Close button and a backdrop.
+ * None of it shows on wider screens.
+ */
+.mobile-bar,
+.menu-close-button,
+.menu-backdrop {
+  display: none;
+}
+
+.menu-button,
+.menu-close-button {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 2.5px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 2px 2px 0 var(--line);
+}
+
+.menu-button {
+  display: grid;
+}
+
+/* Three bars: the middle one is the span, the outer two its shadows. */
+.menu-icon {
+  width: 20px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow:
+    0 -6px 0 currentColor,
+    0 6px 0 currentColor;
+}
+
+.menu-close-button {
+  font-size: 1.1rem;
+  font-weight: 800;
 }
 
 .view-nav {
   display: grid;
   gap: 6px;
   margin-bottom: 8px;
+  /* The views' Solar icons (Linear) take their size from this. */
+  --solar-size: 20px;
+}
+
+/* Set here, not by the icon's own color and stroke-width attributes, which
+   can't read a custom property. The color follows the label's: muted, and
+   ink on the active view. Decorative beside the label, so not held to a
+   contrast ratio. */
+.nav-icon {
+  flex: 0 0 auto;
+  color: inherit;
+  stroke-width: 1.75;
 }
 
 .nav-button,
@@ -299,8 +358,8 @@ textarea {
 }
 
 /* "You're offline. …" (OfflineBanner, Phase 3 T6): a strip across the top of
-   the whole app shell, above the sidebar and main, so a phone, where the
-   sidebar stacks above main, shows it without scrolling. */
+   the whole app shell, above the sidebar and main, so it shows without
+   scrolling. */
 .offline-banner {
   grid-column: 1 / -1;
   padding: 10px 24px;
@@ -329,8 +388,8 @@ input:disabled {
   cursor: not-allowed;
 }
 
-/* Where the sidebar stacks above main, the top of main is a scroll away, so
-   the bar is pinned to the bottom of the screen instead. Main gets room at
+/* In the narrow layout the bar is pinned to the bottom of the screen instead,
+   so it stays in view however far a long list is scrolled. Main gets room at
    its end so the bar never covers the last of the page. */
 @media (max-width: 1100px) {
   .content-shell > .update-banner {
@@ -991,24 +1050,124 @@ code {
   padding: 0.15rem 0.4rem;
 }
 
+/*
+ * The narrow layout (useNavMenu's NARROW_LAYOUT_QUERY): no framed card on the
+ * page color. Main fills the screen edge to edge in its own light color, with
+ * the Menu button over its header, and the sidebar is a drawer over it.
+ */
 @media (max-width: 1100px) {
+  /* Main's color behind the app shell, so an overscroll shows no other.
+     Only there: the sign-in, signup and loading pages stay on --page, the
+     color of the install splash (manifest.webmanifest). */
+  :root:has(.app-shell),
+  body:has(.app-shell) {
+    background: var(--cream);
+  }
+
   .app-shell {
-    width: calc(100vw - 20px - var(--safe-left) - var(--safe-right));
-    margin: calc(10px + var(--safe-top)) auto calc(10px + var(--safe-bottom));
-    min-height: auto;
-    grid-template-columns: 1fr;
+    width: auto;
+    min-height: 100dvh;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    border: 0;
+    border-radius: 0;
     box-shadow: none;
+    /* No rounded frame to clip to. */
+    overflow: visible;
+  }
+
+  /* Whatever is at the top of the screen keeps clear of the notch: the offline banner if it's showing, otherwise the page header. */
+  .app-shell {
+    --header-top: calc(20px + var(--safe-top));
+  }
+
+  .app-shell:has(> .offline-banner) {
+    --header-top: 20px;
+  }
+
+  .offline-banner {
+    padding: calc(10px + var(--safe-top)) max(24px, var(--safe-right)) 10px max(24px, var(--safe-left));
+  }
+
+  /* Clear of the notch and the rounded corners, which nothing frames now. */
+  .content-shell {
+    flex: 1;
+    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+  }
+
+  /* Takes no room: straight above main, it's what the Menu button is placed from. */
+  .mobile-bar {
+    position: relative;
+    z-index: 20;
+    display: block;
+    height: 0;
+  }
+
+  /* Over the page header's top right corner, its top in line with the top of the date's capitals, 2px into their line. */
+  .menu-button {
+    position: absolute;
+    top: calc(var(--header-top) + 2px);
+    right: calc(24px + var(--safe-right));
   }
 
   .sidebar {
+    display: none;
+  }
+
+  /* From the right, where the Menu button is. Its Close button lands in the Menu button's place. */
+  .app-shell.nav-open .sidebar {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 30;
+    display: flex;
+    width: min(320px, 86vw);
+    padding: calc(22px + var(--safe-top)) calc(24px + var(--safe-right)) max(18px, var(--safe-bottom)) 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     border-right: 0;
-    border-bottom: 2.5px solid var(--line);
+    border-left: 2.5px solid var(--line);
+  }
+
+  .app-shell.nav-open .menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 25;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: rgba(26, 20, 16, 0.45);
+    cursor: default;
+  }
+
+  /* The page behind the drawer doesn't scroll. */
+  :root:has(.app-shell.nav-open) {
+    overflow: hidden;
+  }
+
+  .brand-row {
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+
+  .brand-logo {
+    width: 112px;
+  }
+
+  .menu-close-button {
+    display: grid;
   }
 
   .desk-header {
     flex-direction: column;
     align-items: flex-start;
     gap: 10px;
+    padding-top: var(--header-top);
+  }
+
+  /* The date and the title keep clear of the Menu button. */
+  .desk-heading {
+    padding-right: 56px;
   }
 
   .composer-grid {

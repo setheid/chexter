@@ -1,4 +1,4 @@
-import { expect, pressEnterOn, SEEDED_INGREDIENT, SEEDED_RECIPE, tabTo, test } from "../fixtures";
+import { expect, openMenu, pressEnterOn, SEEDED_INGREDIENT, SEEDED_RECIPE, tabTo, test } from "../fixtures";
 
 /**
  * The flows that aren't a form: flagging a task from its bucket, adding a
@@ -18,6 +18,7 @@ test("flag a task from its bucket, with the keyboard only", async ({ adminPage: 
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
 
   await test.step("open the bucket from the sidebar", async () => {
+    await openMenu(page, { keyboard: true });
     await pressEnterOn(
       page,
       page.getByRole("navigation", { name: "Buckets" }).getByRole("button", { name: bucketName }),
@@ -35,11 +36,13 @@ test("flag a task from its bucket, with the keyboard only", async ({ adminPage: 
   });
 
   await test.step("it is on Priorities", async () => {
-    // The sidebar comes before the bucket's cards: Shift+Tab back to it.
+    // The sidebar comes before the bucket's cards: Shift+Tab back to it. In
+    // the narrow layout, back to the Menu button, then on into the drawer.
+    const opened = await openMenu(page, { keyboard: true, shift: true });
     await pressEnterOn(
       page,
       page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Priorities" }),
-      { shift: true },
+      { shift: !opened },
     );
     await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeFocused();
     await expect(page.locator("article.todo-card", { hasText: title })).toBeVisible();
@@ -61,6 +64,7 @@ test("plan a meal, generate the shopping list, check off an item, with the keybo
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
 
   await test.step("open the Weekly Plan", async () => {
+    await openMenu(page, { keyboard: true });
     await pressEnterOn(page, page.getByRole("button", { name: "Meal planning" }));
     await expect(page.getByRole("heading", { level: 2, name: "Meal planning" })).toBeFocused();
     await pressEnterOn(page, page.getByRole("button", { name: "Weekly Plan" }));

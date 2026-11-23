@@ -186,6 +186,31 @@ export async function typeInto(page: Page, target: Locator, text: string): Promi
   await page.keyboard.type(text);
 }
 
+/**
+ * Makes the sidebar reachable. In the narrow layout (the mobile-webkit
+ * project) it's a drawer behind the top bar's Menu button: this opens it,
+ * with a click, or with `keyboard` by Tabbing to Menu (backwards with
+ * `shift`) and pressing Enter, and waits for focus on its Close button. Picking
+ * a view or a bucket closes it again. Where the sidebar always shows, and when
+ * the drawer is already open, does nothing. Returns whether it opened the
+ * drawer. Call it once the signed-in app is up.
+ */
+export async function openMenu(page: Page, { keyboard = false, shift = false } = {}): Promise<boolean> {
+  // The signed-in app's <main> (the loading and sign-in pages' has no id): up means the layout is.
+  await expect(page.locator("#main")).toBeVisible();
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  if (!(await menu.isVisible()) || (await menu.getAttribute("aria-expanded")) === "true") {
+    return false;
+  }
+  if (keyboard) {
+    await pressEnterOn(page, menu, { shift });
+  } else {
+    await menu.click();
+  }
+  await expect(page.getByRole("button", { name: "Close menu" })).toBeFocused();
+  return true;
+}
+
 /** The token from an invite URL's `#invite=` fragment. */
 export function inviteTokenFrom(url: string): string {
   const token = new URLSearchParams(new URL(url).hash.slice(1)).get("invite");

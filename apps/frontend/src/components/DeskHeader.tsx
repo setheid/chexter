@@ -18,7 +18,7 @@ export function DeskHeader({ title, titleRef, remainingCount, showActions, onCre
 
   return (
     <header className="desk-header">
-      <div>
+      <div className="desk-heading">
         <p className="date-label">{headerDate}</p>
         <h2 ref={titleRef} className="page-title" tabIndex={-1}>
           {title}

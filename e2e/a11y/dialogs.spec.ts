@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { expect, SEEDED_RECIPE, tabKey, test } from "../fixtures";
+import { expect, openMenu, SEEDED_RECIPE, tabKey, test } from "../fixtures";
 
 /**
  * Every modal is the shared Dialog (a native <dialog> opened with
@@ -137,6 +137,7 @@ test("composer", async ({ adminPage: page }) => {
 
 test("meal planning dialogs", async ({ freshMember: { page } }) => {
   await page.goto("/");
+  await openMenu(page);
   await page.getByRole("button", { name: "Meal planning" }).click();
   await expect(page.getByRole("button", { name: SEEDED_RECIPE })).toBeVisible();
 

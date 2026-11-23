@@ -1,11 +1,14 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Bucket, MeResponse, Todo, User } from "@todo-app/shared";
 
 import App from "../src/App";
+import { NARROW_LAYOUT_QUERY } from "../src/hooks/useNavMenu";
 import * as api from "../src/lib/api";
+import { PRESET_BUCKET_COLORS } from "../src/lib/constants";
+import { goOffline, goOnline } from "./offline";
 
 vi.mock("../src/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/lib/api")>();
@@ -261,5 +264,201 @@ describe("Priorities cards", () => {
 
     expect(screen.getByRole("article", { name: "1 of 2: Buy stamps" })).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "2 of 2: Return library books" })).toBeInTheDocument();
+  });
+});
+
+// The narrow layout's drawer (useNavMenu). jsdom applies no CSS, so these
+// check the wiring: what's expanded, what's inert, and where focus goes.
+// e2e/a11y/flows.spec.ts and the specs on the mobile-webkit project check it
+// on a phone-sized screen.
+describe("the narrow layout's menu", () => {
+  const menuButton = () => screen.getByRole("button", { name: "Menu" });
+  const closeButton = () => screen.getByRole("button", { name: "Close menu" });
+
+  async function openMenu() {
+    const user = await renderApp("admin");
+    await user.click(menuButton());
+    return user;
+  }
+
+  it("opens the sidebar as a drawer, Close focused and the rest of the page inert", async () => {
+    const user = await renderApp();
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(menuButton()).toHaveAttribute("aria-controls", "app-sidebar");
+    expect(screen.queryByRole("button", { name: "Close menu" })).not.toBeInTheDocument();
+
+    await user.click(menuButton());
+    // Its bar is inert now, so the button is out of the accessibility tree: find it by what it controls.
+    expect(document.querySelector('[aria-controls="app-sidebar"]')).toHaveAttribute("aria-expanded", "true");
+    expect(closeButton()).toHaveFocus();
+    expect(document.getElementById("main")).toHaveAttribute("inert");
+    expect(document.querySelector(".mobile-bar")).toHaveAttribute("inert");
+    expect(screen.getByRole("complementary", { name: "Navigation and buckets" })).not.toHaveAttribute("inert");
+  });
+
+  it("makes every other part of the shell inert, the offline banner included", async () => {
+    await openMenu();
+    goOffline();
+    try {
+      expect(screen.getByRole("region", { name: "Offline" })).toBeInTheDocument();
+      const shell = document.querySelector(".app-shell")!;
+      const notInert = [...shell.children]
+        .filter((child) => !child.matches("#app-sidebar, .menu-backdrop") && !child.hasAttribute("inert"))
+        .map((child) => child.outerHTML.slice(0, 80));
+      expect(notInert).toEqual([]);
+    } finally {
+      goOnline();
+    }
+  });
+
+  it.each([
+    ["Close", async (user: ReturnType<typeof userEvent.setup>) => user.click(closeButton())],
+    ["Esc", async (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}")],
+    [
+      "the backdrop",
+      async (user: ReturnType<typeof userEvent.setup>) => user.click(document.querySelector(".menu-backdrop")!),
+    ],
+  ])("closes on %s, focus back on Menu", async (_, close) => {
+    const user = await openMenu();
+    await close(user);
+
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(menuButton()).toHaveFocus();
+    expect(document.getElementById("main")).not.toHaveAttribute("inert");
+  });
+
+  it("closes on picking another view, focus on its title", async () => {
+    const user = await openMenu();
+    await user.click(viewButton("Due date"));
+
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("heading", { level: 2, name: "Due date" })).toHaveFocus();
+  });
+
+  it("closes on picking the view already showing, focus back on Menu", async () => {
+    const user = await openMenu();
+    await user.click(viewButton("Priorities"));
+
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(menuButton()).toHaveFocus();
+  });
+
+  it("closes on picking a bucket, focus on its title", async () => {
+    const user = await openMenu();
+    await user.click(bucketButton(/^Garden/));
+
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("heading", { level: 2, name: "Garden" })).toHaveFocus();
+  });
+
+  it("stays open when Esc cancels the new-bucket form", async () => {
+    const user = await openMenu();
+    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.keyboard("{Escape}");
+
+    expect(screen.getByRole("button", { name: "+ New bucket" })).toHaveFocus();
+    expect(closeButton()).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(menuButton()).toHaveFocus();
+  });
+
+  it("stays open when Esc cancels the new-bucket form from a control past the name", async () => {
+    const user = await openMenu();
+    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.type(screen.getByRole("textbox", { name: /Bucket name/ }), "Garage");
+    screen.getByRole("button", { name: PRESET_BUCKET_COLORS[1].name }).focus();
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("textbox", { name: /Bucket name/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ New bucket" })).toHaveFocus();
+    expect(closeButton()).toBeInTheDocument();
+  });
+
+  it("starts closed in the next shell when the session ends with it open", async () => {
+    const user = await openMenu();
+    // A pasted invite link: the already-signed-in page replaces the shell.
+    act(() => {
+      window.history.replaceState(null, "", "/signup#invite=abc");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await user.click(screen.getByRole("button", { name: "Go to my to-dos" }));
+
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Close menu" })).not.toBeInTheDocument();
+    expect(document.getElementById("main")).not.toHaveAttribute("inert");
+  });
+
+  describe("when the window grows past the breakpoint", () => {
+    let narrow: { matches: boolean; listeners: Set<() => void> };
+
+    beforeEach(() => {
+      narrow = { matches: true, listeners: new Set() };
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) =>
+          query === NARROW_LAYOUT_QUERY
+            ? {
+                get matches() {
+                  return narrow.matches;
+                },
+                media: query,
+                addEventListener: (_type: string, listener: () => void) => narrow.listeners.add(listener),
+                removeEventListener: (_type: string, listener: () => void) => narrow.listeners.delete(listener),
+              }
+            : { matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+        ),
+      );
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    function widen() {
+      narrow.matches = false;
+      act(() => narrow.listeners.forEach((listener) => listener()));
+    }
+
+    it("closes, and focus on Close moves to the sidebar's current page", async () => {
+      await openMenu();
+      expect(closeButton()).toHaveFocus();
+      widen();
+
+      expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+      expect(document.getElementById("main")).not.toHaveAttribute("inert");
+      expect(viewButton("Priorities")).toHaveFocus();
+    });
+
+    it("leaves focus where it was on a control the sidebar keeps", async () => {
+      await openMenu();
+      bucketButton(/^Garden/).focus();
+      widen();
+
+      expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+      expect(bucketButton(/^Garden/)).toHaveFocus();
+    });
+  });
+});
+
+describe("the logo", () => {
+  it("is the signed-in page's h1, named Chexter", async () => {
+    await renderApp();
+    // The sidebar's logo, and for the narrow layout, where the sidebar is a
+    // closed drawer, a screen-reader-only one beside the Menu button. CSS
+    // shows one at a time.
+    expect(screen.getAllByRole("heading", { level: 1, name: "Chexter" })).toHaveLength(2);
+    const sidebarHeading = within(screen.getByRole("complementary")).getByRole("heading", { level: 1 });
+    expect(within(sidebarHeading).getByRole("img", { name: "Chexter" })).toBeInTheDocument();
+    const menuBar = screen.getByRole("button", { name: "Menu" }).closest("header")!;
+    expect(within(menuBar).getByRole("heading", { level: 1, name: "Chexter" })).toHaveClass("sr-only");
+  });
+
+  it("tops the sign-in card", async () => {
+    mocked.getSession.mockResolvedValue({ authenticated: false, user: null, expiresAt: null });
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(within(screen.getByRole("main")).getByRole("img", { name: "Chexter" })).toBeInTheDocument();
   });
 });

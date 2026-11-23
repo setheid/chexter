@@ -140,6 +140,8 @@ describe("offline, every write control is disabled", () => {
           onLogout={vi.fn().mockResolvedValue(undefined)}
           userName="Ada"
           isAdmin
+          isMenuOpen={false}
+          onCloseMenu={vi.fn()}
         />
       </LiveAnnouncer>,
     );

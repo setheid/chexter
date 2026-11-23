@@ -22,16 +22,17 @@ export function offlineBannerText(cachedAt: string | null, now = new Date()): st
  * The offline banner (Phase 3 T6), across the top of the signed-in app while
  * offline: a landmark of its own, between the skip link and the sidebar. Not
  * a live region: `ConnectivityProvider` announces going offline and coming
- * back once each, so nothing is read twice.
+ * back once each, so nothing is read twice. `inert` while the narrow
+ * layout's drawer is open over it.
  */
-export function OfflineBanner() {
+export function OfflineBanner({ inert = false }: { inert?: boolean }) {
   const { online, cachedAt } = useConnectivity();
   if (online) {
     return null;
   }
   return (
     // A named region, since it sits outside the sidebar and main.
-    <section className="offline-banner" aria-label="Offline">
+    <section className="offline-banner" aria-label="Offline" inert={inert}>
       <p>{offlineBannerText(cachedAt)}</p>
     </section>
   );

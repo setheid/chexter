@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { Page } from "@playwright/test";
 
-import { expect, SEEDED_RECIPE, test } from "../fixtures";
+import { expect, openMenu, SEEDED_RECIPE, test } from "../fixtures";
 import { pretendIosSafari } from "../pwa/install";
 import { expectControlled, openWithUpdateWaiting } from "../pwa/update";
 import { expectNoA11yViolations, expectTargetSizes } from "./scan";
@@ -112,6 +112,8 @@ test("admin: install app", async ({ adminPage: page }) => {
   await pretendIosSafari(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  // In the narrow layout, this is the open drawer's scan.
+  await openMenu(page);
   await expect(page.getByRole("button", { name: "Install app" })).toBeVisible();
   await checkState(page, "sidebar: install app");
 
@@ -134,6 +136,7 @@ test("admin: offline with cached data", async ({ adminPage: page }) => {
   await expect(page.getByText(/^You're offline\. Showing your lists as of /)).toBeVisible();
   await checkState(page, "priorities: offline with cached data");
 
+  await openMenu(page);
   await page.getByRole("button", { name: "Invites" }).click();
   await expect(page.getByText("Invites need a connection.")).toBeVisible();
   await checkState(page, "invites: offline");
@@ -174,21 +177,25 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
   await expect(page.locator("article", { hasText: flagged.title })).toBeVisible();
   await checkState(page, "priorities populated");
 
+  await openMenu(page);
   await page.locator(".sidebar-bucket-row", { hasText: bucket.name }).click();
   await expect(page.getByRole("heading", { level: 2, name: bucket.name })).toBeVisible();
   await expect(page.locator("article", { hasText: done.title })).toBeVisible();
   await checkState(page, "bucket");
 
+  await openMenu(page);
   await page.getByRole("button", { name: "Due date" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Due date" })).toBeVisible();
   await expect(page.getByText(flagged.title)).toBeVisible();
   await checkState(page, "due date");
 
+  await openMenu(page);
   await page.getByRole("button", { name: "Invites" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Invites" })).toBeVisible();
   await expect(page.locator(".invites-table tbody tr").first()).toBeVisible();
   await checkState(page, "invites");
 
+  await openMenu(page);
   await page.getByRole("button", { name: "+ New bucket" }).click();
   await expect(page.getByRole("textbox", { name: "Bucket name" })).toBeFocused();
   await checkState(page, "sidebar bucket form");
@@ -223,6 +230,7 @@ test("member: empty priorities and meal planning", async ({ freshMember: { page 
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
   await checkState(page, "priorities empty");
 
+  await openMenu(page);
   await page.getByRole("button", { name: "Meal planning" }).click();
   await expect(page.getByRole("button", { name: SEEDED_RECIPE })).toBeVisible();
   await checkState(page, "meal planning: recipes");

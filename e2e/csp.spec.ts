@@ -1,5 +1,5 @@
 import { BASE_URL } from "./env";
-import { expect, test } from "./fixtures";
+import { expect, openMenu, test } from "./fixtures";
 
 /** The faces main.tsx imports from @fontsource. */
 const SELF_HOSTED_FONTS: [family: string, weight: number][] = [
@@ -37,8 +37,10 @@ test("the app loads without a Content-Security-Policy violation", async ({ admin
 
   const response = await adminPage.goto("/");
   expect(response?.headers()["content-security-policy"]).toContain("default-src 'self'");
-  await expect(adminPage.getByRole("heading", { name: "My to-dos" })).toBeVisible();
+  // The logo is an image from the bundle, which img-src must allow.
+  await expect(adminPage.getByRole("heading", { level: 1, name: "Chexter" })).toBeVisible();
   // Bucket colors and recipe accents are React style props.
+  await openMenu(adminPage);
   await adminPage.getByRole("button", { name: "Meal planning" }).click();
   await adminPage.evaluate(() => document.fonts.ready);
 

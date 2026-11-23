@@ -1,4 +1,4 @@
-import { expect, MEMBER_PASSWORD, pressEnterOn, test, typeInto } from "../fixtures";
+import { expect, MEMBER_PASSWORD, openMenu, pressEnterOn, test, typeInto } from "../fixtures";
 
 /**
  * Signup and sign-in, the composer, the sidebar's bucket form and the recipe
@@ -62,6 +62,7 @@ test("sidebar: a new bucket, with the keyboard only", async ({ adminPage: page, 
 
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
   await pressEnterOn(page, page.getByRole("button", { name: "+ New bucket" }));
 
   const name = page.getByRole("textbox", { name: "Bucket name" });
@@ -81,6 +82,7 @@ test("recipe editor: a new recipe, with the keyboard only", async ({ adminPage: 
 
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
   await pressEnterOn(page, page.getByRole("button", { name: "Meal planning" }));
   await pressEnterOn(page, page.getByRole("button", { name: "+ New recipe" }));
 
@@ -154,9 +156,11 @@ test("signup from an invite, log out, sign back in, with the keyboard only", asy
     await typeInto(page, page.getByRole("textbox", { name: "Display name" }), displayName);
     await typeInto(page, page.getByLabel("Password"), MEMBER_PASSWORD);
     await page.keyboard.press("Enter");
-    await expect(page.getByText(`Signed in as ${displayName}`)).toBeVisible();
     // The signup form is gone; focus is on the title of the page that replaced it.
     await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeFocused();
+    // In the narrow layout the name is in the drawer: back from the title to the Menu button.
+    await openMenu(page, { keyboard: true, shift: true });
+    await expect(page.getByText(`Signed in as ${displayName}`)).toBeVisible();
   });
 
   await test.step("log out", async () => {
@@ -187,7 +191,8 @@ test("signup from an invite, log out, sign back in, with the keyboard only", asy
   await test.step("sign in: the right password", async () => {
     await typeInto(page, signInPassword, MEMBER_PASSWORD);
     await page.keyboard.press("Enter");
-    await expect(page.getByText(`Signed in as ${displayName}`)).toBeVisible();
     await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+    await openMenu(page);
+    await expect(page.getByText(`Signed in as ${displayName}`)).toBeVisible();
   });
 });

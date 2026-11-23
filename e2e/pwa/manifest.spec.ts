@@ -61,7 +61,10 @@ test("the head links the touch icon, both favicons and the theme color", async (
   await page.goto("/");
   await expect(page).toHaveTitle("Sign in · Chexter");
 
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#efe9df");
+  await expect(page.locator('meta[name="theme-color"]:not([media])')).toHaveAttribute("content", "#efe9df");
+  const narrow = page.locator('meta[name="theme-color"][media]');
+  await expect(narrow).toHaveAttribute("media", "(max-width: 1100px)");
+  await expect(narrow).toHaveAttribute("content", "#ffffff");
   await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute("content", "Chexter");
 
   const links = [

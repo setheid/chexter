@@ -95,13 +95,16 @@ export default tseslint.config(
       // The strict preset's options, plus the three drag events on <article>:
       // a Priorities card is a mouse drag-and-drop source and target. Dragging
       // is a mouse shortcut; the keyboard and touch path is the card's Move
-      // up / Move down buttons (Phase 2 T6). Every other handler on a
-      // non-interactive element is still an error.
+      // up / Move down buttons (Phase 2 T6). And Esc on <form>: the sidebar's
+      // new-bucket form cancels from any of its controls, each one focusable
+      // itself; the form only hears the key bubble up. Every other handler on
+      // a non-interactive element is still an error.
       "jsx-a11y/no-noninteractive-element-interactions": [
         "error",
         {
           ...jsxA11y.flatConfigs.strict.rules["jsx-a11y/no-noninteractive-element-interactions"][1],
           article: ["onDragStart", "onDragOver", "onDrop"],
+          form: ["onKeyDown"],
         },
       ],
     },

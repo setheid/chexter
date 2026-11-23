@@ -5,6 +5,7 @@ import type { LoginRequest } from "@todo-app/shared";
 import { useFormErrors } from "../hooks/useFormErrors";
 import { OfflineError } from "../lib/api";
 import { OFFLINE_SIGN_IN_MESSAGE, toErrorMessage } from "../lib/errors";
+import { BrandLogo } from "./BrandLogo";
 import { FormField } from "./FormField";
 import { UpdateBanner } from "./UpdateBanner";
 
@@ -74,7 +75,7 @@ export function AuthGate({ authState, errorMessage, onSignIn }: AuthGateProps) {
     <main className="auth-shell">
       <div className="auth-card">
         <UpdateBanner />
-        <p className="eyebrow">Chexter</p>
+        <BrandLogo className="auth-logo" />
         <h1>Sign in</h1>
         <form
           onSubmit={(event) => void handleSubmit(event)}

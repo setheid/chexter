@@ -1,4 +1,4 @@
-import { SEEDED_RECIPE, expect, test } from "../fixtures";
+import { SEEDED_RECIPE, expect, openMenu, test } from "../fixtures";
 import { expectControlled } from "./update";
 
 /**
@@ -35,6 +35,7 @@ test("offline, the last-fetched lists show read-only, and reconnecting turns wri
     // The first load installed the worker; this one is cached through it.
     await page.reload();
     await expect(page.getByText(task.title)).toBeVisible();
+    await openMenu(page);
     await page.getByRole("button", { name: "Meal planning" }).click();
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await expect(page.locator(".week-board .meal-chip").first()).toBeVisible();
@@ -49,6 +50,7 @@ test("offline, the last-fetched lists show read-only, and reconnecting turns wri
     await expect(newTodo).toBeDisabled();
     await expect(page.getByRole("checkbox", { name: task.title })).toBeDisabled();
 
+    await openMenu(page);
     await page.getByRole("button", { name: "Meal planning" }).click();
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await expect(page.locator(".week-board .meal-chip").first()).toBeVisible();
@@ -58,6 +60,7 @@ test("offline, the last-fetched lists show read-only, and reconnecting turns wri
     await expect(page.getByRole("button", { name: SEEDED_RECIPE })).toBeVisible();
     await expect(page.getByRole("button", { name: "+ New recipe" })).toBeDisabled();
 
+    await openMenu(page);
     await page.getByRole("button", { name: "Due date" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Due date" })).toBeVisible();
     await expect(page.getByRole("checkbox", { name: task.title })).toBeDisabled();
@@ -69,6 +72,7 @@ test("offline, the last-fetched lists show read-only, and reconnecting turns wri
     await context.setOffline(false);
     await expect(announcer).toHaveText("Back online");
     await expect(banner).toHaveCount(0);
+    await openMenu(page);
     await page.getByRole("button", { name: "Priorities" }).click();
     await expect(newTodo).toBeEnabled();
   });

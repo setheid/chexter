@@ -85,6 +85,8 @@ describe("Sidebar", () => {
           onLogout={vi.fn().mockResolvedValue(undefined)}
           userName="Ada"
           isAdmin
+          isMenuOpen={false}
+          onCloseMenu={vi.fn()}
         />
       </LiveAnnouncer>,
     );

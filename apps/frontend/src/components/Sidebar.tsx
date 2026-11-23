@@ -1,24 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 
+import { AlarmIcon, FlagIcon, ForkKnifeIcon, LetterOpenedIcon } from "@solar-icons/react/linear";
 import type { Bucket, Todo } from "@todo-app/shared";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useNewBucket } from "../hooks/useNewBucket";
 import { focusNearest } from "../lib/focus";
 import { VIEW_LABELS, type View } from "../lib/views";
+import { BrandLogo } from "./BrandLogo";
 import { BucketColorField } from "./BucketColorField";
 import { FormField } from "./FormField";
 import { InstallAppButton } from "./InstallAppButton";
 import { TaskCount } from "./TaskCount";
 
-const VIEW_ICONS: Array<[Exclude<View, "bucket">, string]> = [
-  ["priorities", "⚑"],
-  ["due-date", "◷"],
-  ["meal-planning", "🍳"],
-  ["invites", "✉"],
+// Solar's Linear set; styles.css sizes and colors them (.view-nav, .nav-icon).
+const VIEW_ICONS: Array<[Exclude<View, "bucket">, typeof FlagIcon]> = [
+  ["priorities", FlagIcon],
+  ["due-date", AlarmIcon],
+  ["meal-planning", ForkKnifeIcon],
+  ["invites", LetterOpenedIcon],
 ];
 
 type SidebarProps = {
+  /** The aside, for useNavMenu, which moves focus into it when the drawer closes past the breakpoint. */
+  drawerRef?: Ref<HTMLElement>;
   view: View;
   selectedBucketId: string | null;
   groupedByBucket: Array<{ bucket: Bucket; todos: Todo[] }>;
@@ -28,9 +33,14 @@ type SidebarProps = {
   onLogout: () => Promise<void>;
   userName: string;
   isAdmin: boolean;
+  /** The narrow layout's drawer is open (useNavMenu). Its Close button takes focus when it opens. */
+  isMenuOpen: boolean;
+  /** The drawer's Close button, shown while it's open. */
+  onCloseMenu: () => void;
 };
 
 export function Sidebar({
+  drawerRef,
   view,
   selectedBucketId,
   groupedByBucket,
@@ -40,6 +50,8 @@ export function Sidebar({
   onLogout,
   userName,
   isAdmin,
+  isMenuOpen,
+  onCloseMenu,
 }: SidebarProps) {
   const [isCreatingBucket, setIsCreatingBucket] = useState(false);
   const {
@@ -56,6 +68,7 @@ export function Sidebar({
   const newBucketButtonRef = useRef<HTMLButtonElement>(null);
   const logoutButtonRef = useRef<HTMLButtonElement>(null);
   const refocusNewBucketButton = useRef(false);
+  const closeMenuButtonRef = useRef<HTMLButtonElement>(null);
   // Read-only offline (Phase 3 T6). Log out too: it couldn't end the
   // session on the server, so the app would be signed in again on reconnect.
   const canWrite = useCanWrite();
@@ -72,6 +85,12 @@ export function Sidebar({
       newBucketButtonRef.current?.focus();
     }
   }, [isCreatingBucket, bucketNameInputRef]);
+
+  useEffect(() => {
+    if (isMenuOpen) {
+      closeMenuButtonRef.current?.focus();
+    }
+  }, [isMenuOpen]);
 
   function closeBucketForm() {
     setIsCreatingBucket(false);
@@ -93,17 +112,27 @@ export function Sidebar({
   }
 
   return (
-    <aside className="sidebar" aria-label="Navigation and buckets">
+    <aside ref={drawerRef} id="app-sidebar" className="sidebar" aria-label="Navigation and buckets">
       <div className="brand-row">
-        <span className="brand-mark" aria-hidden="true">
-          ✓
-        </span>
-        <h1 className="brand-title">My to-dos</h1>
+        <h1 className="brand">
+          <BrandLogo className="brand-logo" />
+        </h1>
+        {/* Only while the drawer is open, so nothing on a wide screen (where it never opens) can land on it. */}
+        {isMenuOpen ? (
+          <button
+            ref={closeMenuButtonRef}
+            type="button"
+            className="menu-close-button"
+            aria-label="Close menu"
+            onClick={onCloseMenu}
+          >
+            <span aria-hidden="true">✕</span>
+          </button>
+        ) : null}
       </div>
 
-      <p className="eyebrow">Views</p>
       <nav className="view-nav" aria-label="Views">
-        {VIEW_ICONS.filter(([nextView]) => nextView !== "invites" || isAdmin).map(([nextView, icon]) => (
+        {VIEW_ICONS.filter(([nextView]) => nextView !== "invites" || isAdmin).map(([nextView, ViewIcon]) => (
           <button
             key={nextView}
             type="button"
@@ -111,7 +140,8 @@ export function Sidebar({
             aria-current={view === nextView ? "page" : undefined}
             onClick={() => onViewChange(nextView)}
           >
-            <span aria-hidden="true">{icon}</span>
+            {/* Hidden from screen readers: Solar sets aria-hidden on an icon with no alt. */}
+            <ViewIcon className="nav-icon" />
             {VIEW_LABELS[nextView]}
           </button>
         ))}
@@ -145,6 +175,14 @@ export function Sidebar({
           onSubmit={(event) => void handleCreateBucket(event)}
           noValidate
           aria-busy={isSavingBucket || undefined}
+          onKeyDown={(event) => {
+            // From any of its controls, not only the name. Handled, so the
+            // narrow layout's drawer stays open (useNavMenu).
+            if (event.key === "Escape") {
+              event.preventDefault();
+              cancelBucketForm();
+            }
+          }}
         >
           <FormField
             ref={bucketNameInputRef}
@@ -155,11 +193,6 @@ export function Sidebar({
             value={newBucketName}
             error={bucketNameError}
             onChange={(event) => setNewBucketName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                cancelBucketForm();
-              }
-            }}
           />
           <BucketColorField value={newBucketColor} onChange={setNewBucketColor} />
           <div className="bucket-create-actions">

@@ -102,6 +102,8 @@ describe("the sidebar's Install app, removed with focus", () => {
           onLogout={vi.fn().mockResolvedValue(undefined)}
           userName="Ada"
           isAdmin={false}
+          isMenuOpen={false}
+          onCloseMenu={vi.fn()}
         />
       </LiveAnnouncer>,
     );
