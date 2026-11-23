@@ -50,7 +50,8 @@ Three layers, weakest claim to strongest, all user-visible and editable:
    **prefer** (rank boost), **avoid** (never auto-picked, still selectable in cart review). Per-type overrides
    beat the global default.
 3. **Purchase history** — the strongest "what you actually buy" signal; see the ledger below. Drives top picks in
-   deal matching, recipe anchoring, and default product selection (brand memory).
+   deal matching, recipe anchoring, and default product selection. Product selection auto-picks only products the
+   user has approved with a thumbs up; buying a product doesn't approve it (Phase 7).
 
 Nothing in this model rejects a recipe. A recipe that calls for cheese is fine; "no Kraft" means Kraft never gets
 auto-selected when the cheese line becomes a product. The LLM's drafts are *ranked and resolved* through these
@@ -202,6 +203,24 @@ line of the iPhone check in [phase-3-tasks.md](phase-3-tasks.md) T8 passes.
 
 Everything the recipe engine will consume, built first so it has signal on day one.
 
+**Status:** planned 2026-11-23, not started. Task breakdown: [phase-4-tasks.md](phase-4-tasks.md) (13 tasks, T1–T13,
+in six batches). The plan departs from the bullets below in these places, each explained under the task doc's
+"Decisions":
+- Where you buy an item is remembered per item, not per recipe (the user's decision, 2026-11-23). Recipe ingredients
+  lose their free-text `bestStore`, and an item with no store set is bought at Kroger. Phase 7's cart picks its
+  lines by this (T13).
+- Found while planning: due dates show a day early, and as overdue on their own day, anywhere west of UTC. T1 fixes
+  that first, because recurrence is calendar math.
+- Item keys are deterministic in this phase. Claude-proposed keys and the global `itemAliases` cache move to Phase 6,
+  where the Anthropic setup arrives. A per-user rename/merge (`itemSettings`) corrects keys meanwhile.
+- Learned likes and dislikes move to Phase 6, with the suggestion feedback that feeds them. The profile stores the
+  explicit settings and rules.
+- Completing a task gets its own endpoint, and its side effects (the next occurrence, the purchase signal) are
+  repaired by a sweep. "This one or all future" is asked only when a repeating task's due date changes.
+- Purchase events record each signal together with what sent it, and item rebuilds are guarded against landing out
+  of order.
+- There is no `jobs` collection yet: the new sweeps are interval loops like the existing ones.
+
 ### 4.0 Item identity (decide first; everything below joins on it)
 
 `itemKey` and `productTypeKey` appear in the ledger, the preference rules, grocery tasks, deal matching, suggestions,
@@ -242,7 +261,7 @@ The app's own substitute for the order-history API Kroger doesn't offer. Two col
 // purchaseItems — one doc per user per normalized item; a DERIVED projection rebuilt from purchaseEvents
 {
   userId,
-  itemKey,                 // normalized: "chicken thighs"
+  itemKey,                 // normalized: "chicken thigh"
   displayName,
   productTypeKey,          // joins to product-type preference rules: "pasta"
   totalPurchases,          // lifetime count — "bought 25 times"
@@ -418,13 +437,23 @@ ingredient resolution (GF pasta, organic produce), and two weeks of "not for me"
 The [cart-builder spec](agent-shopping-spec.md) executes here, per user, triggered from meal planning.
 
 1. **Entry:** a planned week with a generated list shows **"Build Kroger cart"** → creates a `cartRuns` doc from
-   the week's Groceries tasks (structured quantities from 4d).
-2. **Matching:** ingredient → product via snapshot/live search at the user's store; unit and package-size math;
-   preference layers pick the default variant (brand memory from the ledger wins; then product-type rules; then
-   quality tier). "Avoid" items are never auto-picked but appear among swappable candidates. Confidence below
-   threshold → `needsReview`.
+   the week's Groceries tasks (structured quantities from 4d). It takes every active Groceries task whose item is
+   bought at Kroger, which is any item with no store set. The store is remembered per item, not per recipe
+   (decided 2026-11-23; [phase-4-tasks.md](phase-4-tasks.md) T13). A toggle includes the other stores' items too.
+2. **Matching:** ingredient → product via snapshot/live search at the user's store; unit and package-size math.
+   Picking follows the [cart-builder spec](agent-shopping-spec.md)'s "Choosing the product" (decided 2026-11-23):
+   - Only **approved** products are auto-picked. A product is approved by a thumbs up, or by confirming it as the
+     product for a brand already in the user's history. Its other sizes count too.
+   - Among approved products, the cheapest per unit wins, sale prices included, when the surplus stays small.
+   - A cheaper product that isn't approved is offered in review, never picked. Buying it marks it **tried**, not
+     approved, and the next run asks for a thumbs up or down.
+   - Items with nothing approved fall back to product-type rules, then quality tier, marked "new for you".
+   - "Avoid" and thumbs-down products are never auto-picked but appear among swappable candidates.
+   - Confidence below threshold → `needsReview`.
 3. **Review screen:** matched product, size, price, quantity per line; swap from stored candidates; "skip —
-   already have it"; running estimated total; needs-review grouped on top; fully keyboard operable.
+   already have it"; "buy elsewhere", which sets the item's store so it stays out of later carts; "switch this
+   time" to a cheaper option; a thumbs up or down for a product tried last time; running estimated total;
+   needs-review grouped on top, then lines with a question; fully keyboard operable.
 4. **Send:** Kroger OAuth (authorization-code + PKCE, `cart.basic:write`, per-user tokens encrypted at rest) →
    `PUT /v1/cart/add` with `{ items: [{ upc, quantity }] }` (verified live: returns `204`, empty body) → success
    screen with *our* estimated total and a deep link to the Kroger app/site. **No checkout, ever.**
@@ -447,8 +476,9 @@ The [cart-builder spec](agent-shopping-spec.md) executes here, per user, trigger
    the "mark all done" action offered on the success screen, or completing tasks later, only enriches these events
    and never counts the purchase twice (see 4b). Tasks stay open until shopped.
 
-Tests: matching/unit math as pure-function units; e2e against the fake Kroger adapter — happy path, needs-review
-flow, OAuth-declined, double-send warning, and a timeout mid-run (no auto-retry, run ends in "check your cart").
+Tests: matching/unit math and the approval rule as pure-function units; e2e against the fake Kroger adapter —
+happy path, needs-review flow, a cheaper option switched to and then rated on the next run, OAuth-declined,
+double-send warning, and a timeout mid-run (no auto-retry, run ends in "check your cart").
 
 **Done when:** finish planning Sunday night, tap one button, review the lines in under two minutes, and the cart
 is waiting in the Kroger app.

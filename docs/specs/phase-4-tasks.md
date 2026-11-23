@@ -1,0 +1,855 @@
+# Phase 4 Task Breakdown — Personalization foundation
+
+**Status:** planned 2026-11-23, not started. Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+item) was added the same day, after review.
+Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1 and 2 are done. Phase 3 is code complete and waiting on its
+iPhone check, which doesn't block this phase: Phase 4 depends only on Phase 1. Written so it can be picked up with no
+prior conversation context.
+
+**Goal:** tasks can repeat. Completed Groceries tasks build a purchase history the user can see and correct. A
+preferences screen stores product-type rules and shopping defaults. Generated grocery tasks keep their structured
+quantity and item key. Each item remembers where you buy it, and that is Kroger unless you say otherwise. One
+definition of item identity joins all of it. Phases 5–7 read everything this phase stores:
+staple scores for deal ranking, rules for product resolution, quantities and occurrence keys for the cart builder.
+
+**Decisions already made (don't re-litigate):**
+
+- **Due dates are calendar dates (found while planning).** The composer turns its date input's `"2026-11-23"` into
+  `new Date("2026-11-23").toISOString()`, which is UTC midnight. `formatDueLabel` and `deriveDueGroup` read it in
+  local time, so anywhere west of UTC the label is a day early and the task is "Overdue" on its due day (checked
+  under `TZ=America/Chicago`: due Nov 23 shows "Nov 22" and is overdue on Nov 23). This is live in production. T1
+  fixes it first, because recurrence is calendar math. From T1 on, a due date means the calendar date in its first
+  ten characters, stored as that date's UTC midnight. Every stored due date already has this form, so no data
+  changes; only the readers. The server never needs the user's time zone.
+- **Item identity is deterministic in this phase.** `normalizeItem()`, a built-in alias table and a curated
+  product-type map, all in `packages/shared` (T2). Roadmap 4.0's "Claude proposes the key once" moves to Phase 6:
+  this phase has no Anthropic adapter, key, metering or budget guard, and building them for this one use would pull
+  Phase 6's setup forward. The fragmentation it was meant to prevent is handled by a per-user rename/merge on the
+  Purchase history screen (`itemSettings`, T7), and by the receipt preview, where the user fixes names before
+  saving (T11).
+- **Item keys are singular.** Roadmap 4.0's rule ("chicken thighs" → `chicken thigh`) wins over the `"chicken
+  thighs"` in the ledger example, which is corrected in the roadmap.
+- **Completing a task is its own endpoint.** `POST /api/todos/:id/complete` and `/reopen` replace
+  `PATCH { status }`. Completion now has side effects (the next occurrence of a repeating task, a purchase signal, a
+  completion-log row), and a plain field update shouldn't. The PATCH schema becomes strict, so a page left open
+  across the deploy that still sends `status` gets a 400 and an error banner instead of silently not completing.
+- **Completion side effects are idempotent and repaired by a sweep.** The transition writes `effectsPendingSince`.
+  The effects then run, and a successful run clears the marker. A sweep reruns any marker older than a minute
+  (T4). This is the same pattern as the roadmap's `projectedAt` for purchases. There are no transactions: the
+  in-memory test server has none, and nothing here needs them.
+- **A repeating task has one live occurrence.** Completing it creates the next one, with an id derived from the
+  completed one, so a double tap, a retry or the sweep can't create two. The schedule doesn't drift: the next date
+  comes from the series, not from the completion day. Missed occurrences are skipped: the next date is the first
+  series date after both the occurrence's own date and today.
+- **Edit scope asks only about due dates.** The roadmap's "this one vs all future" applies when a repeating task's
+  due date changes ("only this one" for a holiday, or "this and later ones" to re-anchor the series). Title, notes,
+  bucket and flag carry forward to later occurrences because each one is copied from the last. A per-field "only
+  this one" would need a separate series template, and nothing asks for it.
+- **Only Groceries tasks feed the ledger automatically.** "Groceries" means the system bucket
+  (`system: "groceries"`), checked when the task is completed. A user's own shopping-type bucket ("Hardware") doesn't
+  count; the user can add those purchases by hand.
+- **Where you buy an item is remembered per item, not per recipe** (the user's decision, 2026-11-23).
+  - An item with no store set is bought at Kroger. There is no default-store setting.
+  - The recipe ingredient's free-text `bestStore` is removed, for three reasons:
+    - It describes the user's habit, not the recipe.
+    - Recipes sharing an ingredient could disagree, and the merged line took whichever store it found first.
+    - "Kroger" only matched as exact text.
+  - Stored recipe values are left in place, unread, and not carried over to items.
+  - The store is part of the user's per-item settings (`itemSettings.store`, T7; `null` means Kroger). It is set on
+    a Groceries task (T13) or in Purchase history (T9).
+  - It is shown as a label wherever the item appears, not written into task notes, so changing it never leaves a
+    stale note.
+  - Store names are compared through `storeKey()`, which also maps Kroger's other store names (King Soopers, Ralphs,
+    Fred Meyer, …) to Kroger.
+  - Phase 7's cart takes every active Groceries task whose item is bought at Kroger, and its review screen's "Buy
+    elsewhere" sets the item's store. The roadmap's Phase 7 and the [cart-builder spec](agent-shopping-spec.md) say
+    so.
+- **A purchase event records each signal with what sent it**, as `signals: [{ source, ref }]` (ref is a task id, a
+  cart-run line id or a manual entry id), not as a set of source names. Two tasks can share one occurrence key:
+  complete "Milk", regenerate the week's list, and generation creates a second "Milk" task for the same week (it
+  matches only active tasks). Reopening one of them must withdraw only its own signal.
+- **Item rebuilds are guarded by a per-item `seq`.** The roadmap's rebuild is idempotent and order-independent for
+  one run. But two concurrent rebuilds of the same item can land in the wrong order: the older read is written
+  last, while the newer run has already marked its events projected, so the sweep never sees the gap. A rebuild
+  writes only if the item's `seq` is unchanged since it read it; otherwise it reads again (T7).
+- **Learned weights are Phase 6.** Their feeders are suggestion feedback (Phase 6) and cart-review brand swaps
+  (Phase 7), and their consumer is Phase 6's ranking. The other feeders, recipes and meal plans, are kept in the
+  database, so Phase 6 can compute weights from their whole history, and nothing is lost by waiting. The profile
+  stores `likes` and `dislikes` as empty fields now. The "what Chexter has learned" section of the preferences
+  screen ships with Phase 6, when it has something to show and remove.
+- **No `jobs` collection yet.** The new sweeps are interval loops like the two that exist (`startReconcileSweep`,
+  `startTodoPurgeSweep`), moved onto one shared helper (T4). Railway runs one replica, and every sweep here is safe
+  to run twice. The lease-based jobs collection arrives with Phase 5's nightly price snapshot, which is the first
+  job that must run once a day across restarts.
+- **Cold start doesn't invent history.** Each common item ticked or receipt line saved is one `manualAdd` event
+  dated when it was saved (T11). Back-dating events to fake a frequency would corrupt the lifetime counts.
+- **New screens load lazily.** The entry chunk is 119.92 kB gzipped against a 127.7 kB budget. Purchase history
+  and Preferences are `React.lazy` chunks. The edit dialog and the item normalizer must fit in the entry chunk.
+  The product-type map lives in its own module so it loads only with the lazy screens.
+- **`shopping` stays server-side.** The structured grocery line is on `TodoDocument`, not the API's `todoSchema`,
+  until a screen needs it. Phase 7's review screen will read its own `cartRuns` API.
+- **Every task ships to production when it merges**, and the database holds real data. A field added to an
+  existing collection is optional on the stored type and defaulted on read; a list read skips and logs a stored
+  document that fails its schema (Phase 3 T9, `lib/stored-documents.ts`).
+
+**Rule for every task:** never read, print, or commit `.env` values. See `apps/backend/.env.example` for variable
+names only. The hostname in any doc or test is `app.example.com`, never the real one. Receipt and purchase fixtures
+are invented, never copied from a real receipt.
+
+## What exists today (read before starting)
+
+- **Tasks** ([todos.ts](../../packages/shared/src/todos.ts), [service.ts](../../apps/backend/src/modules/todos/service.ts)):
+  `title`, `notes`, `bucketId`, `status`, `isFlagged`, `source` (`manual` | `mealPlan`), `dueDate`,
+  `priorityOrder`, `completedAt`. There is no recurrence field; the enhancement plan's placeholder was never added.
+  Completing is `PATCH /api/todos/:id { status }`. `updateTodo` reads the task, then writes without a status
+  guard. `startTodoPurgeSweep` deletes completed tasks that have a due date 7 days after completion, so a completed
+  task with a due date doesn't stay in history for long. **There is no edit UI.** Cards have a complete checkbox,
+  a flag button and (in a bucket view) Delete. [TodoComposer.tsx](../../apps/frontend/src/components/TodoComposer.tsx)
+  only creates tasks.
+- **Due dates:** see the first decision. `deriveDueGroup` (shared) groups the Due date board; `formatDueLabel`
+  ([format.ts](../../apps/frontend/src/lib/format.ts)) renders cards. Meal-plan `weekOf` uses the same encoding (UTC
+  midnight of the local Monday) but is compared by its first 10 characters, so it isn't affected.
+- **Groceries:** `generateShoppingListForWeek` ([meal-plans/service.ts](../../apps/backend/src/modules/meal-plans/service.ts))
+  aggregates with `aggregateShoppingList` ([shopping-list.ts](../../packages/shared/src/shopping-list.ts)), which
+  merges by `normalizeIngredientName` (trim and lowercase only). It writes one task per line into the system
+  Groceries bucket, with `source: "mealPlan"` and the quantity in `notes` ("2 lbs · Kroger"). On regenerate it
+  updates active `mealPlan` tasks matched by lowercased title; completed ones aren't matched. The structured
+  amount and unit are computed, then dropped (the [cart-builder spec](agent-shopping-spec.md)'s "Prerequisite").
+  Users also add Groceries tasks by hand. The pending-list preview ([ShoppingListPanel.tsx](../../apps/frontend/src/components/ShoppingListPanel.tsx))
+  runs the same shared function, and its ignore/override choices are sent keyed by normalized name.
+- **Recipes:** ingredients are `{ name, quantity, bestStore, storeQuantity, bulk }`, all free text. `bestStore` is
+  optional, and the seed recipes have none. A merged shopping line takes the first one it finds among its recipes
+  ([shopping-list.ts](../../packages/shared/src/shopping-list.ts)), so recipes that disagree get whichever was
+  planned first. T13 removes the field. New accounts get 6
+  seed recipes with 30 ingredients ([seed.ts](../../apps/backend/src/db/seed.ts)), which are T2's first fixtures.
+  `seedId(userId, key)` derives a stable ObjectId from a hash; T4 derives the next occurrence's id the same way.
+- **Sweeps:** `startReconcileSweep` (invites) and `startTodoPurgeSweep` (todos) are `setInterval` loops started in
+  [index.ts](../../apps/backend/src/index.ts). Each returns a stop function that shutdown awaits. There is no jobs
+  collection.
+- **Ownership and stored data:** every query filters by `userId`; client-supplied references go through `userOwns`
+  ([collections.ts](../../apps/backend/src/db/collections.ts)). [isolation.test.ts](../../apps/backend/test/isolation.test.ts)
+  runs every endpoint as two users. Reads go through each mapper's `with*Defaults`, and lists through `mapStored`.
+  `ensureIndexes` is checked by `collections.indexes.test.ts`.
+- **Frontend:** no router. [views.ts](../../apps/frontend/src/lib/views.ts) holds the `View` union and labels;
+  [Sidebar.tsx](../../apps/frontend/src/components/Sidebar.tsx) renders the nav with Solar Linear icons. No code is
+  lazy-loaded today. The bundle budget is in `scripts/check-bundle-size.mts` (entry 119.92 / 127.7 kB, CSS 6.28 /
+  7.885 kB gzipped).
+- **Offline:** the service worker caches every API `GET` per user (NetworkFirst, 24 h), so new `GET` endpoints are
+  cached with no worker change, and a non-GET is always network-only. Write controls are disabled offline through
+  `useCanWrite()`.
+- **Kroger data:** `apps/backend/test/fixtures/kroger` holds milk searches only (10 product titles with brand and
+  categories). Product records carry `organicClaimName`, `nonGmoClaimName`, `allergens` and
+  `manufacturerDeclarations` ([deep dive](kroger-api-deep-dive.md)). T5's tag vocabulary is chosen so Phase 7 can
+  match each tag against those fields.
+- **Accessibility rules** (README "Accessibility"): every modal is `Dialog`, every control is named, every async
+  result is announced through `useAnnouncer()` with failures in `ErrorBanner`, new colors go into
+  `e2e/a11y/contrast.test.ts`, and `e2e/a11y/views.spec.ts` scans every view and modal state with no allowlist, plus
+  the 24×24 target check.
+
+## How the work is batched
+
+Thirteen tasks in six batches. **Every task is its own branch and its own PR** into `main`. Tasks in a batch touch
+mostly different files, so they can run at the same time. A batch starts once every PR in the previous one has
+merged. Whichever PR in a batch merges second rebases onto `main` and resolves any conflict.
+
+| Batch | Tasks (one PR each) | Needs |
+|---|---|---|
+| 1 — Groundwork | **T1** Due dates are calendar dates ∥ **T2** Item identity | Phase 1 |
+| 2 — Models | **T3** Structured grocery lines ∥ **T4** Completion endpoints and repeating tasks ∥ **T5** Preference profile API | T3, T5: T2. T4: T1 |
+| 3 — Features | **T6** Edit dialog and repeat control ∥ **T7** Purchase ledger ∥ **T8** Preferences screen | T6: T4. T7: T3, T4. T8: T5 |
+| 4 — History | **T9** Purchase history screen ∥ **T10** Repeat suggestions ∥ **T13** Where you buy it | T9: T7. T10: T4, T5. T13: T3, T6, T7 |
+| 5 — Cold start | **T11** Common items and pasted receipts | T9 |
+| 6 — Close-out | **T12** Docs, roadmap, smoke spec | All |
+
+Known overlaps: T3, T4 and T5 each add to `collections.ts` (new fields and collections, and their indexes in
+`ensureIndexes`). T2 and T5 both add exports to `packages/shared/src/index.ts`. T4 changes `useTodos.ts` and
+`api.ts`, and T6 and T10 change both again. T6, T8, T9 and T10 all touch `App.tsx`; T8 and T9 both touch
+`views.ts` and `Sidebar.tsx`. T7 and T10 each add an effect to T4's completion effects runner. T13 changes
+`shopping-list.ts` after T3 and `TodoComposer.tsx` after T6, and changes `useTodos.ts` and `api.ts` beside T9 and
+T10.
+
+**Rules for every PR.** `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm e2e` are green, and CI is green. A new
+endpoint is added to the isolation suite. A new collection's indexes are in `ensureIndexes` and its test. A new
+view, dialog or bar is a new state in the axe scan, gets a keyboard-only spec, and disables its writes offline.
+New colors go into the contrast test. The bundle budget passes; raise it only with a reason written into this doc.
+Keep the PR to its task. Anything found for a later task goes under Findings with that task's number. Anything
+built differently from this doc is written into the doc in the same PR.
+
+## Batch 1 — Groundwork
+
+### T1 — Due dates are calendar dates
+Fixes the live bug in the first decision. Nothing else changes.
+- **Shared calendar helpers** (`packages/shared/src/calendar.ts`). Days are `"YYYY-MM-DD"` strings; the arithmetic is
+  done on UTC dates internally:
+  - `dueDay(iso)`: the first 10 characters.
+  - `localDay(date = new Date())`: that moment's local calendar date.
+  - `dayToIso(day)`: `${day}T00:00:00.000Z`.
+  - `addDays(day, n)`, `addMonthsClamped(day, n, dayOfMonth)`, `weekdayOf(day)`, `mondayOf(day)`.
+  - T4 builds recurrence on these.
+- **`deriveDueGroup`** compares `dueDay(todo.dueDate)` with `localDay(now)` as strings: before is overdue, equal is
+  today, after is upcoming.
+- **`formatDueLabel`** formats with `timeZone: "UTC"`.
+- **Composer** sends `dayToIso(dueDate)`. This is the same value as today, written so it doesn't depend on how
+  `Date` parses date-only strings.
+- **Backend:** `createTodo` and `updateTodo` store a due date at UTC midnight of its date. A stored one with a time
+  of day still reads correctly through `dueDay`. `e2e/a11y/views.spec.ts` builds its due date with `dayToIso`.
+- `startOfWeekIso` in the frontend's `lib/date.ts` can call `localDay`. Its result doesn't change.
+- **Tests:**
+  - Shared: `deriveDueGroup` and the helpers under `America/Chicago`, `America/Los_Angeles` and
+    `Pacific/Auckland`. Node applies a change to `process.env.TZ` at once, so one test file can loop over the
+    zones.
+  - Frontend: `formatDueLabel` under `America/Chicago` shows the stored date.
+  - e2e: a context with `timezoneId: "America/Chicago"` creates a task due today, and it shows under Today with
+    today's date.
+
+**Done when:** the tests pass; a task due today shows as today in every zone tested; no stored document is
+rewritten.
+
+### T2 — Item identity: `normalizeItem`, aliases, product types
+Roadmap 4.0, minus the Claude fallback (see Decisions). Shared code and tests only; nothing calls it until T3.
+- **`packages/shared/src/items.ts`:**
+  - `normalizeItem(text): string` returns the ingredient a person would say: lowercase and singular, with no
+    quantity, size, packaging, brand or preparation. `""` means "no item": a Groceries task titled "2 lbs" has none
+    and makes no ledger event.
+  - `splitBrand(text): { brand, rest }`: on a product title, the text before the last `®` or `™` is the brand
+    ("Simple Truth Organic® …"). T11 uses it.
+  - `ITEM_ALIASES`: a small exact-match table, such as `scallion` → `green onion`, `garbanzo bean` → `chickpea`,
+    `capsicum` → `bell pepper`.
+- **`normalizeItem` steps, in order** (each step has fixture lines):
+  1. Unicode fractions (`½ ⅓ ¼ ¾ ⅔ ⅛`) become `1/2` and so on. Then NFKC, with the fraction slash U+2044 turned back
+     into `/`. Lowercase. Drop `® ™ ©` and the brand before them.
+  2. Remove parentheticals, everything after the first comma ("chicken thighs, diced"), and trailing "to taste",
+     "for serving" and "optional".
+  3. Remove the leading amount. Export `parseLeadingAmount` from `shopping-list.ts` rather than writing a second
+     parser. Then remove a following unit or package word and "of" ("2 cans of beans"). Remove size tokens anywhere
+     ("16 fl. oz.", "12 ct", "half gallon") and trailing package words ("bottle", "bag", "jar").
+  4. Remove descriptors that never change which product you'd pick: fresh, large, medium, small, extra-large, jumbo,
+     ripe, boneless, skinless, and organic (a quality tier, applied when an ingredient resolves to a product; see
+     the roadmap's preference model). **Keep** words that change the product: ground, diced, crushed, shredded,
+     frozen, canned, dried, smoked, whole, 2%, low-fat. "Diced tomatoes" (canned) and "tomatoes" (fresh) must stay
+     different items.
+  5. Singularize the last word only ("brussels sprouts" → `brussels sprout`). Regular rules plus exception lists:
+     -oes words (tomatoes, potatoes), -ves words (leaves, halves), and words that don't change (oats, grits,
+     hummus, asparagus, couscous, molasses, swiss, greens).
+  6. Collapse whitespace, trim punctuation, then apply `ITEM_ALIASES`.
+  7. Cut the result to `NORMALIZED_INGREDIENT_NAME_MAX_LENGTH`. NFKC can lengthen text a lot (one character can
+     become 18), and generation's request limits assume this bound.
+- **`packages/shared/src/product-types.ts`** (its own module, so the entry chunk doesn't carry it):
+  - `PRODUCT_TYPES`: a list of `{ key, label }` shelf categories: pasta, rice, bread, tortilla, cereal, cracker,
+    flour, cheese, milk, yogurt, butter, egg, chicken, beef, pork, turkey, seafood, tofu, produce, bean, sauce,
+    snack, beverage, and so on. Fruits and vegetables are `produce`, so "prefers organic produce" is one rule.
+  - `PRODUCT_TYPE_BY_ITEM`: a curated map from item key to type.
+  - `productTypeKeyFor(itemKey)`: the exact item first, then its last word ("penne pasta" → `pasta`, "cheddar
+    cheese" → `cheese`), else `null`. Phase 5 adds the Kroger `categories` fallback for unmapped items.
+- **Fixtures** (`packages/shared/test/fixtures/item-lines.ts`), each line with its expected key:
+  - Every seed ingredient name (30).
+  - At least 60 hand-written recipe lines covering amounts, units, packaging, prep after a comma, parentheses,
+    plurals, unicode fractions and aliases.
+  - The 10 Kroger product titles from `apps/backend/test/fixtures/kroger`, copied in with a comment naming their
+    source. Brand and size must be gone, e.g. "Kroger® 2% Reduced Fat Milk Gallon" → `2% reduced fat milk`. The
+    full expected-key table is reviewed in the PR.
+  - Pairs that must match: "chicken thighs", "Chicken Thigh" and "2 lbs boneless chicken thighs, diced".
+  - Pairs that must not: diced tomato and tomato, ground turkey and turkey, red onion and onion.
+- **Tests:**
+  - Every fixture line gives its expected key.
+  - `normalizeItem` is idempotent: applying it to its own output returns the same key.
+  - The output stays within its length cap for adversarial input ("İ", "ﷺ").
+  - `productTypeKeyFor` gives its expected type for each fixture key.
+
+**Done when:** the fixture tests pass and the expected-key table has been reviewed. No app behavior changes.
+
+## Batch 2 — Models
+
+### T3 — Structured grocery lines (roadmap 4d)
+The cart builder's prerequisite and the ledger's join key. Generation keeps what it already computes.
+- **Merge by item key.** `aggregateShoppingList` merges by `normalizeItem(ingredient.name)`. A name that normalizes
+  to `""` keeps its trimmed, lowercased name as the key, so it never merges with other lines. `ShoppingLine` replaces
+  `normalizedName` with `itemKey` and also returns `quantity` (the merged `ScaledQuantity`) and `recipeIds`
+  (`ShoppingSource` gains `recipeId`). Bulk detection uses item keys too. "Chicken thighs" in one recipe and
+  "chicken thigh" in another now make one line.
+- **The pending list's ignore and override choices are keyed by item key.** The preview and the server use the same
+  function, so they agree. The request's field names (`excludedIngredientNames`,
+  `ingredientQuantityOverrides[].name`) stay the same, so a page left open across the deploy still sends a request
+  the server accepts. Their schema comments say they carry item keys.
+- **Generation writes `shopping`** on every task it inserts or updates:
+  ```ts
+  shopping: {
+    itemKey: string;          // "chicken thigh" (the global key; per-user merges apply in the ledger, T7)
+    weekIso: string;          // the plan's Monday, "2026-11-23": weekOf's first 10 characters
+    occurrenceKey: string;    // "week:2026-11-23:chicken thigh"
+    quantity: { numeric: number; unit: string; packaged: boolean } | null;  // null for a mixed-unit line
+    quantityText: string;     // what the note shows: the typed override, if there is one
+    fromRecipeIds: ObjectId[];
+  }
+  ```
+  - A typed override is parsed like a store quantity (`scaleStoreQuantity(override, 1)`).
+  - The roadmap's `ingredient` field isn't stored: the task's title already holds the display name.
+  - There is no store field: the store belongs to the item, not the line (see Decisions). It is looked up when it's
+    used. The cart-builder spec's `shopping.bestStore` is dropped.
+- **Occurrence keys have one builder each** in shared: `groceryOccurrenceKey(weekIso, itemKey)`,
+  `taskOccurrenceKey(todoId)` and `manualOccurrenceKey(id)`. T7 and Phase 7 build their keys with these.
+- **Regenerating** matches active `mealPlan` tasks by `shopping.itemKey`. A task stored without `shopping` is
+  matched by `normalizeItem(title)`.
+- **Editing the title of a task that has `shopping` removes `shopping`** (in `updateTodo`). The task is no longer the
+  generated line, so the ledger keys it by task id (T7). Other edits keep it.
+- `TodoDocument.shopping` is optional and nullable, and is not added to the API's `todoSchema` (see Decisions).
+- **Tests:**
+  - Shared: item-key merging (the two chicken lines become one, with the summed quantity and both recipe ids); a
+    name that normalizes to `""`; bulk merging by key.
+  - Backend: generation writes `shopping` on insert and on update; an override sets `quantityText` and the parsed
+    quantity; a mixed-unit line has a `null` quantity; regenerating matches a task stored without `shopping`; a
+    title edit removes `shopping`.
+  - Frontend: the existing `ShoppingListPanel` tests pass with item keys, and ignoring a line still leaves it out of
+    Generate.
+
+**Done when:** the tests pass; a generated week's tasks carry `shopping`; the preview and the generated list still
+agree line for line.
+
+### T4 — Completion endpoints and repeating tasks (backend)
+The API for repeating tasks, and the completion effects runner that T7 and T10 add to. The frontend switches to the
+new endpoints in this PR. Nothing else changes for the user until T6 adds the repeat control.
+- **Contract** (`todos.ts`):
+  ```ts
+  recurrenceRuleSchema = z.object({
+    freq: z.enum(["daily", "weekly", "monthly"]),
+    interval: z.number().int().min(1).max(99),
+    byWeekday: z.array(weekdaySchema).min(1).max(7).nullable(),  // weekly only; null = the anchor's weekday
+  });
+  // On Todo: recurrence: (rule & { anchor: Day; slot: Day }) | null
+  //   anchor: the date the series counts from. slot: this occurrence's date in the series. dueDate differs from
+  //   slot after an "only this one" move.
+  ```
+  - `POST /todos` takes `recurrence: rule | null`. A repeating task needs a due date (400 "A repeating task needs a
+    due date"). `anchor` and `slot` are set to the due day.
+  - `PATCH /todos/:id` takes `recurrence: rule | null` (null stops the repeat) and `dueDateScope: "this" |
+    "series"`. `dueDateScope` is required when a request changes the due date of a repeating task, and is ignored
+    otherwise. `"this"` moves `dueDate` only; `"series"` also sets `anchor` and `slot` to the new day. Setting a rule
+    on a task with no due date, or clearing the due date of a repeating task (unless the same request stops the
+    repeat), is a 400.
+  - The PATCH schema loses `status` and becomes strict (see Decisions).
+- **Endpoints:**
+  - `POST /todos/:id/complete { today }` → `{ todo, nextOccurrence: Todo | null }`. T10 adds
+    `recurrenceSuggestion`. Completing a task that is already complete returns its current state and runs nothing.
+  - `POST /todos/:id/reopen` → `{ todo, removedOccurrenceId: string | null }`. Reopening an active task does nothing.
+  - `today` is the client's `localDay()`. It is used only to skip missed occurrences. A value more than one day from
+    the server's UTC date is replaced by the server's date.
+- **Next date** (shared, `nextOccurrenceDay(recurrence, today)`): the first series date strictly after
+  `max(slot, today)`.
+  - daily: the anchor plus a multiple of `interval` days.
+  - weekly: each of `byWeekday` (or the anchor's weekday) in weeks a multiple of `interval` from the anchor's week,
+    on or after the anchor.
+  - monthly: the anchor's day of the month every `interval` months, clamped to the month's last day. Jan 31 →
+    Feb 28 → Mar 31; Feb 29 → Feb 28 in a non-leap year.
+- **The next occurrence** copies `title`, `notes`, `bucketId`, `isFlagged` and the rule. Its `slot` and `dueDate`
+  are the next date, `source` is `"manual"`, and its `priorityOrder` is set as `createTodo` sets it. It never
+  copies `shopping`. Its `_id` is derived from the completed task's id (`derivedId(todoId, "next")`; generalize
+  `seedId` into `lib/derived-id.ts`).
+- **The effects runner** (`modules/todos/effects.ts`):
+  - Complete: `findOneAndUpdate({ _id, userId, status: "active" }, { $set: { status: "completed", completedAt,
+    updatedAt, effectsPendingSince: now } })`. No match means it's already complete or gone, so no effects run.
+  - Reopen is the same with the statuses swapped.
+  - `runEffects(todo)` makes the world match the task's *current* status. Every step is idempotent:
+    - Completed and repeating: insert the next occurrence (a duplicate key means it's already there).
+    - Active: delete the derived next occurrence if it is still active. A completed one stays; the series goes on
+      from it. An edited one is deleted too: reopening means the completion was a mistake.
+    - T7 adds the purchase signal, and T10 the completion-log row.
+  - It then clears the marker with `{ _id, effectsPendingSince: <the value it ran for> }` in the filter, so it can't
+    clear a newer transition's marker.
+  - **Sweep:** every minute, tasks whose `effectsPendingSince` is older than a minute get `runEffects`. Because
+    effects follow the current status, a complete and a reopen that both crash still end right. Index:
+    `{ effectsPendingSince: 1 }`, partial on `$type: "date"`.
+  - A deleted next occurrence ends the series. The sweep doesn't bring it back, because the completion's marker is
+    already cleared.
+- **`lib/sweep.ts`:** `startSweep(log, { name, run, intervalMs })` returns a stop function, with the same no-overlap
+  and `unref` behavior as `startTodoPurgeSweep`. The purge moves onto it with no change in behavior, and
+  `index.ts` starts and stops the effects sweep beside it.
+- **Frontend (same PR):** `api.completeTodo` and `api.reopenTodo`. `useTodos.toggleComplete` sends `today`, adds
+  `nextOccurrence` to the list, and removes `removedOccurrenceId`. The announcement names the next due date when
+  there is one ("Water plants completed. Next one due Dec 1."). The e2e fixture `completeTodo` uses the endpoint.
+- **Tests:**
+  - Shared: a `nextOccurrenceDay` table covering each frequency, `interval > 1`, several weekdays, month-end
+    clamping, leap years, completing early, late by three periods and on the day, and a moved occurrence
+    (`dueDate` ≠ `slot`).
+  - Routes:
+    - Completing a repeating task creates exactly one next occurrence, also on a double request.
+    - Complete, reopen, complete leaves exactly one next occurrence.
+    - Reopening after the next occurrence was completed leaves that one alone.
+    - The 400s above, `dueDateScope` both ways, and stopping the repeat.
+    - A PATCH with `status` is a 400.
+    - Completing and reopening another user's task is a 404 (isolation suite).
+  - Crash: run only the transition, then the sweep: one next occurrence. Run it again: still one. The same for
+    reopen.
+  - The purge test still passes on `startSweep`.
+
+**Done when:** the tests pass; completing and reopening work in the app as before; the API creates and schedules
+repeating tasks.
+
+### T5 — Preference profile (backend)
+Roadmap 4c's data and API. T8 builds its screen.
+- **Contract** (`packages/shared/src/profile.ts`):
+  ```ts
+  PRODUCT_TAGS = ["glutenFree", "organic", "nonGmo", "dairyFree", "vegan", "vegetarian", "nutFree", "kosher",
+                  "lowSodium", "noSugarAdded"]  // each with a label ("labeled gluten-free"); closed, so Phase 7
+                                                // can match each against Kroger's product fields
+  qualityTierSchema = z.enum(["storeBrand", "nameBrand", "organic"]);
+  productTypeRuleSchema = z.object({
+    productTypeKey: z.string().min(1).max(60),         // "pasta", or "*" for every type
+    require: z.array(tag).max(10),                     // "always": auto-applied
+    preferTags: z.array(tag).max(10), preferBrands: z.array(brand).max(20),   // "prefer": rank boost
+    avoidTags: z.array(tag).max(10),  avoidBrands: z.array(brand).max(20),    // "avoid": never auto-picked
+    qualityTier: qualityTierSchema.nullable(),         // overrides the default for this type
+  });
+  profileSchema = z.object({
+    productTypeRules: z.array(productTypeRuleSchema).max(100),
+    defaultQualityTier: qualityTierSchema.nullable(),  // null: no preference (Phase 7 picks the cheapest)
+    servingsDefault: z.number().int().min(1).max(20).nullable(),
+    weeknightTimeBudgetMinutes: z.number().int().min(5).max(240).nullable(),
+    likes: { ingredients: Weighted[], cuisines: Weighted[], proteins: Weighted[] },  // empty; Phase 6 writes them
+    dislikes: Weighted[],
+    updatedAt: z.string().datetime().nullable(),
+  });
+  ```
+  - The roadmap's `qualityTier: { default }` becomes `defaultQualityTier`.
+  - `krogerLocationId` waits for Phase 5's store picker.
+  - `servingsDefault` and the time budget are stored now and first read by Phase 6's suggestion context.
+- **Validation** (in shared, so the screen shows the same errors as the API):
+  - One rule per `productTypeKey`.
+  - A tag can't be both required or preferred and avoided.
+  - A brand can't be both preferred and avoided (compared case-insensitively).
+  - The `"*"` rule can't set `qualityTier`: `defaultQualityTier` is the one place for that.
+  - A rule must set something.
+  - Normalization: `productTypeKey` is `"*"` or `normalizeItem(text)` ("Pastas" → `pasta`). Brands are trimmed and
+    deduplicated case-insensitively, and keep the case they were typed in.
+- **Pure functions** (shared):
+  - `describeRule(rule)` gives plain language: "Pasta: always gluten-free · prefer Barilla · never auto-pick
+    Kraft". The screen shows it now, and Phase 6 puts it in the prompt.
+  - `effectiveRule(profile, productTypeKey)` merges the `"*"` rule with the type's rule. Tag and brand lists are
+    unions, and a type-level prefer removes the same brand or tag from `"*"`'s avoid list. `qualityTier` is the
+    type's tier, else the default. Tests pin these semantics for Phases 6 and 7.
+- **API** (`modules/profile`, collection `profiles`, index `userId` unique):
+  - `GET /api/profile` returns the stored profile with defaults for missing fields, or all defaults when there is no
+    document. It writes nothing (GET is exempt from the Origin check).
+  - `PATCH /api/profile` upserts the given editable fields. Rules are replaced as a whole list. It returns the
+    profile. `likes` and `dislikes` aren't writable.
+  - A stored rule that fails the schema is left out and logged; it never fails the read.
+- **Tests:** a round trip; the defaults with no document, and that GET wrote none; each validation error; the
+  `effectiveRule` table; a malformed stored rule is skipped; isolation.
+
+**Done when:** the tests pass; the API round-trips product-type rules and settings.
+
+## Batch 3 — Features
+
+### T6 — Edit dialog, repeat control, repeating badge (frontend)
+- **Edit:**
+  - Every task card (Priorities, a bucket, Due date) gets an Edit button named "Edit <title>".
+  - It opens `TodoComposer` in an edit mode: the same form, prefilled, saving through `PATCH`.
+  - Offline the dialog opens but Save is disabled, as the composer does now.
+- **Repeat field** in the form:
+  - A select: Doesn't repeat, Daily, Weekly, Every 2 weeks, Monthly, Custom.
+  - Custom shows an interval number, a unit select, and, for weeks, a fieldset of weekday checkboxes with the legend
+    "On these days".
+  - Choosing a repeat with no due date sets the due date to today, and a line of text under the field says so.
+  - "Doesn't repeat" on a repeating task stops it.
+- **Scope question:** saving a changed due date on a repeating task shows, inside the dialog, a radio group "Change
+  only this one" (default) or "Change this and later ones", which becomes `dueDateScope`. No other change asks.
+- **Badge:** a repeating task's card shows a repeat icon (Solar, `aria-hidden`) and text such as "Weekly" or "Every 2
+  weeks on Mon, Thu", so it never relies on color alone.
+- **Delete:** deleting a repeating task ends the series, and the announcement says so ("Water plants deleted. It
+  won't repeat.").
+- **Tests:**
+  - Unit: the dialog creates a weekly task; custom weekdays; the scope question shows only when the due date
+    changes on a repeating task; edit sends only the changed fields; `buttonNames` covers the Edit buttons.
+  - e2e:
+    - Create a weekly task due today, complete it, and the next one shows under Upcoming with next week's date.
+    - "Only this one" and "this and later ones" each give the right next date after completing.
+    - A keyboard-only spec for create, edit, repeat and scope.
+  - axe states: the edit dialog, Custom open, and the scope question showing.
+
+**Done when:** the tests pass; a user can make, edit, move and stop a repeating task from the UI; the entry chunk
+stays in budget.
+
+### T7 — Purchase ledger (backend)
+Roadmap 4b, with the changes in Decisions. Completed Groceries tasks start counting when this merges.
+- **Collections:**
+  ```ts
+  // purchaseEvents: one per purchase occurrence; authoritative, never pruned
+  { userId, occurrenceKey,                // T3's builders: week:<weekIso>:<itemKey> | task:<todoId> | manual:<id>
+    itemKey,                              // resolved through the user's itemSettings (mergeInto) when written
+    rawText,                              // the text the key came from, so keys can be recomputed if T2 changes
+    upc, brand, description: string | null,
+    quantity: { numeric: number; unit: string } | null,
+    signals: [{ source: "cartRunSent" | "taskCompleted" | "manualAdd"; ref: string }],
+    strongestSource, at /* the first signal's time */, rev /* +1 per write */, updatedAt, projectedAt: Date | null }
+
+  // purchaseItems: one per user per item; DERIVED from purchaseEvents
+  { userId, itemKey, displayName, productTypeKey, totalPurchases, monthly: [{ month: "2026-11", count }],
+    firstPurchasedAt, lastPurchasedAt, products: [{ upc, brand, description, count, lastAt }], seq, computedAt }
+
+  // itemSettings: what the user has said about an item (T9 and T13 write them). One per user per item, including
+  // items never bought.
+  { userId, itemKey,
+    store: string | null,                 // where they buy it, as typed ("Costco"); null means Kroger
+    mergeInto: string | null, displayName: string | null, productTypeKey: string | null, updatedAt }
+  ```
+  Indexes:
+  - `purchaseEvents`: `(userId, occurrenceKey)` unique, `(userId, itemKey, at)`, `(userId, signals.ref)`,
+    `(projectedAt)`.
+  - `purchaseItems`: `(userId, itemKey)` unique.
+  - `itemSettings`: `(userId, itemKey)` unique.
+- **Stores** (`packages/shared/src/stores.ts`):
+  - `storeKey(name)` lowercases, removes apostrophes and punctuation, and collapses spaces ("Trader Joe's" →
+    `trader joes`).
+  - `KROGER_STORE_NAMES` lists Kroger and its other store names (King Soopers, Ralphs, Fred Meyer, …), all of which
+    map to `kroger`. Phase 5 checks the list against the store names the Locations API returns.
+  - `isKroger(name)`.
+  - A store name that `isKroger` is saved as `null`.
+- **Writing a signal** (`recordSignal`):
+  - Resolve the key: `normalizeItem(rawText)` unless one is given, then the user's `mergeInto` (one hop; T9 collapses
+    chains). An empty key writes nothing.
+  - Compute the new event with a pure `applySignal(event | null, signal)`:
+    - Add the signal if it isn't there.
+    - Recompute `strongestSource` (cartRunSent > taskCompleted > manualAdd).
+    - Fill `upc`, `brand`, `description` and `quantity` when missing or when the new source is stronger.
+    - `at` is the earliest time.
+  - Write with `{ _id, rev }` in the filter, or insert. A lost race (no match, or a duplicate key) reads again;
+    retry up to 3 times.
+  - Every write sets `projectedAt: null`, then calls `rebuildItem`.
+- **Withdrawing** (`withdrawSignal(userId, source, ref)`): find the event holding that signal through the
+  `signals.ref` index, remove the signal the same way, and delete the event if no signals are left. Then rebuild.
+- **`rebuildItem(userId, itemKey)`:**
+  1. Read the item's `seq` (none if there is no item).
+  2. Read the item's events with their `rev`.
+  3. Compute the item with a pure `projectItem(events, override)`. The monthly buckets use each event's UTC month,
+     limited to the last 24 months. `displayName` is the override's, else the newest event's `rawText`.
+     `productTypeKey` is the override's, else `productTypeKeyFor`.
+  4. Write only if `seq` is unchanged, and increment it. That is an upsert when there was no item (a duplicate key
+     means someone else won), or a conditional delete when no events are left. If another write won, start again;
+     try up to 3 times.
+  5. Mark each event read as projected with `{ _id, rev: <the rev read> }` in the filter. An event changed since
+     stays unprojected, for its own rebuild or the sweep.
+- **Sweep** (`startSweep`, every 10 minutes and at startup): events with `projectedAt: null` and `updatedAt` older
+  than a minute. Rebuild each distinct `(userId, itemKey)`.
+- **Derived on read:**
+  - `last30Count`: this month plus last month, pro-rated.
+  - `stapleScore`: the sum of `count × 0.5^(ageMonths / 3)`.
+  - `lapsed`: at least 4 purchases and none in 182 days.
+  - `usualBrand`: the brand with the highest product count; ties go to the most recent.
+  - The constants are named and exported. `topStaples(items, n)` is exported for Phase 5.
+- **Hooks into T4's effects runner:**
+  - Completed and in the Groceries bucket: `recordSignal` with `taskCompleted` and ref = the task id. The
+    occurrence key is `shopping.occurrenceKey`, else `taskOccurrenceKey(id)`. The item key is `shopping.itemKey`,
+    else the title's. `rawText` is the title, and the quantity comes from `shopping`.
+  - Reopened: `withdrawSignal("taskCompleted", id)`.
+  - Deleting a completed task or its bucket, or the 7-day purge, leaves the event in place: the purchase happened,
+    and the history screen is where it's corrected. Moving a task in or out of Groceries after completion changes
+    nothing.
+- **API** (`/api/purchases`):
+  - `GET /` → `{ items }` with the derived fields, by `stapleScore` (malformed documents skipped).
+  - `GET /events?itemKey=` → that item's events, newest first, at most 200.
+  - `POST /` → manual add `{ name, brand?, description?, quantity?, at? }` (`at` defaults to now, not in the
+    future). It writes a `manual:<uuid>` event.
+  - `DELETE /events/:id` → removes one event and all its signals.
+  - `DELETE /items?itemKey=` → removes every event of that item.
+- **API** (`/api/items`, the user's item settings; T9's and T13's screens use it):
+  - `GET /` → every setting the user has saved.
+  - `PATCH / { itemKey, store?, displayName?, productTypeKey?, mergeInto? }`:
+    - Upserts the setting. `store` is trimmed, 1 to 60 characters or `null`, and a Kroger name is saved as `null`.
+    - `mergeInto` re-keys the item's events to the target's key and writes the setting. Any setting that pointed at
+      the merged item is repointed at the target, so chains stay one hop. The target keeps its own store, or takes
+      the merged item's if it has none. Both items are rebuilt.
+    - Merging an item into itself is a 400.
+- **Tests:** the roadmap's three, plus the ones its design changes call for:
+  - A synthetic `cartRunSent` signal then `taskCompleted` on the same key, and the reverse: `totalPurchases` goes up
+    by 1 and the product is credited in both orders.
+  - The same item in two weeks counts twice.
+  - Crash between the event write and the rebuild, and between the rebuild and the marking: the sweep makes the item
+    equal a from-scratch `projectItem`.
+  - Two rebuilds interleaved (an injected pause between read and write): the result still equals a from-scratch
+    `projectItem`.
+  - Two tasks sharing a week key, both completed, count once. Reopening one keeps the event; reopening both deletes
+    it.
+  - A merge re-keys the events, and later signals land on the target. The target keeps its store, or takes the
+    merged item's.
+  - A store is saved trimmed, and any of `KROGER_STORE_NAMES` (in any case, with or without punctuation) is saved as
+    `null`. A setting for an item never bought saves and lists.
+  - The derived values: a weekly buyer outranks a monthly one, and `lapsed` and `last30Count` are right.
+  - Isolation for every route.
+
+**Done when:** the tests pass; completing a Groceries task in the app shows up in `GET /api/purchases`, and reopening
+it takes it back out.
+
+### T8 — Preferences screen (frontend)
+- **View:** `preferences`, labeled "Preferences", with a Solar tuning icon in the nav. It is a `React.lazy` chunk
+  with a fallback that the announcer reads once.
+- **Shopping defaults:** a quality tier radio group (No preference, Store brand, Name brand, Organic), Default
+  servings, and the Weeknight time budget in minutes. One Save button; "Preferences saved" is announced.
+- **Product rules:**
+  - Each rule is shown in plain language through `describeRule`, with Edit and Remove.
+  - "Add a rule" opens a `Dialog` with:
+    - The product type: a text input with a `datalist` of `PRODUCT_TYPES`, plus "All products".
+    - Always: tag checkboxes, as a fieldset with a legend.
+    - Prefer: tags, and brands as comma-separated text.
+    - Avoid: the same.
+    - Quality tier for this type, hidden for All products.
+  - The shared validator's errors show inline, tied to their fields as `FormField` does.
+- No "what Chexter has learned" section (Phase 6; see Decisions).
+- Offline: shows the cached profile with every control disabled.
+- **Tests:**
+  - Unit: the rule dialog's validation messages; rules render in plain language.
+  - e2e: add "Pasta: always gluten-free, avoid Kraft", reload, and it's there; edit it, remove it. A keyboard-only
+    spec.
+  - axe states: no rules, with rules, and the rule dialog with errors.
+
+**Done when:** the roadmap's "the preferences screen round-trips product-type rules"; the tests pass; the screen is a
+lazy chunk.
+
+## Batch 4 — History and suggestions
+
+### T9 — Purchase history screen (frontend)
+- **View:** `purchases`, labeled "Purchase history", with a Solar bag or cart icon. It is a `React.lazy` chunk.
+- **List:**
+  - A search box filters by name, item key and brand.
+  - Each row reads like "Chicken thighs — Bought 25× · last 2 weeks ago · usually Simple Truth", using
+    `Intl.RelativeTimeFormat`, with the product type when known and "at Costco" when the item isn't bought at
+    Kroger.
+  - A lapsed item says "You used to buy this".
+  - It is sorted by staple score, with a toggle for most recent.
+- **Details dialog** for each item:
+  - Its purchases (date; source "Groceries task", "Added by you" or later "Kroger cart"; brand), each with Remove.
+  - Rename. A name that resolves to an existing item says "This will combine it with Green onion (12×)" before
+    saving.
+  - Product type (`PRODUCT_TYPES` or none).
+  - Where you buy it: a text field suggesting the stores the user already uses (a `datalist`, with Kroger first). Left
+    empty, it means Kroger. It saves through `PATCH /api/items`.
+  - Remove item, with a confirmation inside the dialog.
+- **Add a purchase:** name, brand (optional), and date (defaults to today; not in the future).
+- **Empty state:** says what fills the history (completed Groceries tasks and what you add) and offers "Add a
+  purchase". T11 adds its two cold-start options here.
+- Offline: read-only.
+- **Tests:**
+  - Unit: row text for counts, recency, usual brand, store and lapsed; the merge warning.
+  - e2e:
+    - Generate a week's list, complete one Groceries task, and it shows "Bought 1×". Reopen it and it's gone.
+    - Manual add.
+    - Set "Costco" as where you buy an item, and the row says "at Costco". Clear it, and it doesn't.
+    - Rename into an existing item merges them.
+    - Remove an event and an item.
+    - A keyboard-only spec.
+  - axe states: empty, with items, the details dialog, the merge warning, and the add dialog.
+
+**Done when:** the roadmap's "the ledger visibly accumulates from completed grocery tasks"; the tests pass; the screen
+is a lazy chunk.
+
+### T10 — Repeat suggestions
+Roadmap 4a's "Make this repeat weekly?", always confirmed, never automatic.
+- **Completion log:** `taskCompletions { userId, todoId, titleKey, completedAt }`.
+  - Indexes: `(userId, todoId)` unique, `(userId, titleKey, completedAt)`, and a TTL of 180 days on `completedAt`.
+    The pattern only needs recent history, and the purge deletes completed tasks themselves too soon to use them.
+  - It is added to T4's effects: completing upserts the row and reopening deletes it, so an accidental tick doesn't
+    count.
+  - `titleKey` is `taskTitleKey(title)`: lowercase, trimmed, whitespace collapsed, trailing punctuation removed. It
+    is not `normalizeItem`, because these are any tasks, not ingredients.
+  - Tasks with `source: "mealPlan"` aren't logged.
+- **Detection** (pure, `detectCadence(completedDays)`):
+  - Take the last three completions of the title in the last 120 days. The two gaps, in days, must fit one
+    cadence:
+    - both 1: daily
+    - both 6–8: weekly
+    - both 13–15: every 2 weeks
+    - both 27–33: monthly
+  - It is not offered when the task already repeats, when an active repeating task has the same title key, or
+    when the key is in the profile's `recurrenceDismissals`.
+- **Response:** the complete endpoint adds `recurrenceSuggestion: { titleKey, freq, interval, nextDueDate } | null`.
+  `nextDueDate` is the next series date anchored on this completion's day.
+- **UI:** a suggestion bar in `main`, built like the update bar: 'You've done "Water plants" every week lately.
+  Make it repeat weekly?' It has three buttons:
+  - **Make it repeat** creates the next task through `POST /todos`, copying the title, notes, bucket and flag, with
+    the due date and rule.
+  - **Not now** closes the bar.
+  - **Don't ask again** sends `POST /api/profile/recurrence-dismissals { titleKey }`, which adds the key to a list
+    on the profile capped at 500.
+
+  The bar is announced once, never takes focus, and its buttons are disabled offline.
+- **Tests:**
+  - Unit: the detection table.
+  - Routes:
+    - A third weekly completion returns a suggestion.
+    - None is returned for a repeating task, a `mealPlan` task or a dismissed title.
+    - Reopening removes the log row.
+    - Isolation for the dismissal route.
+  - e2e: `page.route` answers one complete request with a suggestion (non-GETs never go through the service
+    worker, so the route sees it). The bar shows, and Make it repeat creates a repeating task through the real API.
+    A keyboard-only spec. The bar is an axe state.
+
+**Done when:** the tests pass; after three regular completions the app offers to repeat the task and does nothing
+until the user accepts.
+
+### T13 — Where you buy it: stores per item, not per recipe (added 2026-11-23)
+The user's decision after review: where you buy something is remembered per item, and an item with no store is bought
+at Kroger. This task takes the store off recipes and shows it wherever a grocery item appears. T7 already stores it
+(`itemSettings.store`), and T9 sets it from Purchase history. Kroger is the default, so a Kroger item shows nothing.
+- **Remove the recipe-level store:**
+  - `ingredientSchema` and `ingredientInputSchema` lose `bestStore`.
+  - The recipe form loses its "Best store" field, and the seed stops writing it.
+  - `IngredientDocument.bestStore` becomes optional and is ignored on read. Stored values stay where they are and
+    are not carried over (see Decisions).
+  - `aggregateShoppingList` drops it (`ShoppingSourceIngredient.bestStore`, `ShoppingLine.bestStore`,
+    `ingredientLine`), so a generated task's note is its quantity alone ("2 lbs"). Regenerating rewrites older notes.
+- **A Groceries task's item key** comes from one shared function, `groceryItemKey(title)`:
+  - It is `normalizeItem(title)`, or the trimmed, lowercased title when that is `""`. That is the key T3 merges by.
+  - Then the user's `mergeInto` applies.
+  - The server uses `shopping.itemKey` when the task has one, and the two always agree: a generated task's title is
+    one of the names that made its key, and editing the title removes `shopping` (T3).
+  - The frontend computes the key from the title, so the API's `Todo` needs no new field.
+- **Set it on a Groceries task:**
+  - The edit dialog (T6) shows "Where you buy it" for tasks in the Groceries bucket: a text field suggesting the
+    stores already used, where empty means Kroger.
+  - Saving writes the item's setting through `PATCH /api/items`, not the task. The help text says it applies to this
+    item from now on, in every week's list.
+- **Show it:**
+  - Groceries task cards and the Shopping List panel's pending lines show a store label ("Costco", as text, not
+    color alone) for items not bought at Kroger.
+  - The labels read the settings live (`GET /api/items`, loaded with the app's data and cached offline like any
+    `GET`), so changing a store updates every card at once.
+  - The preview and the generated list still agree line for line.
+- **Tests:**
+  - Shared: `groceryItemKey` gives T3's merge key for every T2 fixture line; aggregation has no store.
+  - Backend: a stored recipe with `bestStore` still lists, without it; generation notes have no store.
+  - Frontend:
+    - The store field shows only for Groceries tasks, and saving it sends `PATCH /api/items`, not a task update.
+    - Cards and pending lines label a non-Kroger store.
+    - "King Soopers" counts as Kroger: no label.
+  - e2e:
+    - Generate a week and set "Costco" on one Groceries task: its card shows "Costco", and so does the pending line
+      for the same item.
+    - Clear it, and the label is gone.
+    - A keyboard-only spec.
+  - axe states: the edit dialog for a Groceries task, and cards with a store label.
+
+**Done when:** the tests pass; recipes no longer carry a store; every grocery item is bought at Kroger unless the user
+set otherwise on the item, and the label shows wherever it isn't.
+
+## Batch 5 — Cold start
+
+### T11 — Common items and pasted receipts
+The roadmap's cold start: a few minutes of setup gives a new account a useful staples list before weeks of
+Groceries tasks have built one.
+- **Where:** in the Purchase history empty state, and behind an "Add from a list" button any time.
+- **Common items:**
+  - A checklist of about 40 staples in shared `COMMON_ITEMS`, grouped (Dairy and eggs, Produce, Meat and fish,
+    Pantry, Bakery), each with an optional brand field.
+  - Save writes one `manualAdd` event per ticked item, dated now (see Decisions).
+- **Paste a receipt:**
+  - A textarea. `parseReceipt(text)` (shared, pure) splits it into lines and drops:
+    - lines that are only prices, totals, tax, payment, change or savings;
+    - dates and store headers.
+  - From each line it takes:
+    - a trailing price ("3.49", "$3.49", "3.49 F");
+    - a leading quantity ("2 @ 1.99", "2 x");
+    - the brand, through `splitBrand`.
+  - The result is a row with the raw text, a name (`normalizeItem`), the brand and the quantity.
+  - A preview table shows each row with an editable name, the brand, and an include checkbox. Store receipts are
+    abbreviated ("KRO 2% MLK GAL"), and this is where the user fixes the name. The help text says that pasting the
+    Kroger site's order details gives full product names.
+- **API:** `POST /api/purchases/bulk { entries: [{ name, brand?, quantity?, rawText? }] }`, at most 200 entries. Each
+  entry is a `manual:<uuid>` event, and each distinct item is rebuilt once.
+- **Fixtures** (invented, not copied from a real receipt): a pasted online order, using the Kroger fixture titles
+  plus hand-written ones, and an abbreviated paper receipt, each with its expected rows.
+  - The paper receipt draws on the fixture products' `receiptDescription` field ("KROGER 2% RF MILK", "KRO VITAMIN
+    D MILK", "SIMPLE TRUTH MILK"), which looks like the text Kroger prints on receipts. That is product data, not
+    anyone's purchase.
+  - Several products share one receipt text ("KROGER MILK" is four different products), so a receipt line alone
+    can't name the product.
+- **Tests:**
+  - Unit: the `parseReceipt` fixtures; the bulk route, including its limit and isolation.
+  - e2e:
+    - Tick three common items, and the history shows three.
+    - Paste a receipt, fix one name in the preview, save, and the rows appear.
+    - A keyboard-only spec.
+  - axe states: the checklist and the receipt preview.
+
+**Done when:** the tests pass; a new account can seed its history from the checklist or a pasted order in one
+sitting.
+
+## Batch 6 — Close-out
+
+### T12 — Docs, roadmap, smoke spec
+- **README:**
+  - "Current scope" names repeating tasks, purchase history and preferences.
+  - A "Purchase history" section says what feeds the ledger (completed Groceries tasks and manual adds; cart runs
+    from Phase 7), how corrections work, what the effects and projection sweeps repair, and that each item
+    remembers where it's bought (Kroger unless set).
+  - "Accessibility scan" lists the new states, and "Testing" names the new specs.
+- **`e2e/smoke.spec.ts`** gains two steps: after generating the list, complete a Groceries task, and Purchase history
+  shows it; and complete a weekly task, and the next one appears.
+- **`v2-roadmap.md`:**
+  - The Phase 4 status line: the done date, what landed, and the departures in Decisions.
+  - The collections table gains `taskCompletions` and `itemSettings`, and `itemAliases` moves under Phase 6.
+  - The Jobs paragraph names the Phase 4 sweeps.
+  - Phase 6 gains the Claude item-key fallback and learned weights with their screen section.
+- **This doc:** the status line, and each Findings item closed with the task that handled it.
+- **Production check (recommended, doesn't block):** after T11 deploys, generate a real week, complete a few
+  Groceries tasks and see them in Purchase history; set one real repeating task; save one real rule. Record the date
+  here.
+
+**Done when:** the docs say what the phase built and how it departed from the roadmap; CI is green.
+
+### Deferred (don't build now)
+- Claude-proposed item keys and the global `itemAliases` cache, and learned likes and dislikes with their screen
+  section (Phase 6).
+- `krogerLocationId` and the Kroger `categories` fallback for product types (Phase 5).
+- The `jobs` collection with leases (Phase 5).
+- The brand-swap prefer-rule offer (Phase 7).
+- Product approvals and a thumbs up or down per product on Purchase history (Phase 7; see the
+  [cart-builder spec](agent-shopping-spec.md)'s "Choosing the product"). They need the UPCs that cart sends bring.
+  Phase 7 adds `products` to `itemSettings`. Nothing in Phase 4 depends on them, but T9's details dialog should
+  leave room for a rating per product.
+- `shopping` on the API's `Todo`.
+- A script that recomputes stored item keys if `normalizeItem` changes (events keep `rawText`, so it can be written
+  then).
+- "Only this one" for fields other than the due date.
+- Matching pasted receipt lines to products by `receiptDescription`, once Phase 5's price snapshots hold the store's
+  products: it would give receipt entries a brand and UPC, where the text alone identifies one.
+- A store control on the Shopping List panel's pending lines: the store is set on a Groceries task or in Purchase
+  history. Also, a default-store setting: Kroger is everyone's default.
+- Due-date reminders and notifications (roadmap "Other useful features").
+
+## Findings
+
+None yet. Each task adds its own section here ("From the … work (Tn, date)"), as in Phase 3.
+
+## Why this order
+
+T1 is a live bug, and T4's date math assumes its fix. T2 comes first because everything else joins on its keys, and a
+wrong key fragments the ledger. Batch 2 builds the three data models with no new screens, and each is safe to deploy
+alone: T3 adds a field, T4 changes how completion is sent but nothing a user sees, and T5 adds endpoints nothing
+calls yet. Batch 3 builds on them: the ledger needs T3's keys and T4's effects runner, and the screens need their
+APIs. The history screen and the suggestions need the ledger and the profile. T13 waits for the structured lines,
+the edit dialog and the item settings, since it touches all three. Cold start comes last: it needs the
+history screen, and it's the part most likely to change once the rest is in real use.
+
+## Phase 4 definition of done
+
+- [ ] Due dates show and group on their own calendar day in every zone tested, including the Chicago e2e.
+- [ ] `normalizeItem` passes its reviewed fixture table, is idempotent, and is bounded; product types map from item
+      keys.
+- [ ] Generated grocery tasks carry `shopping` (item key, occurrence key, quantity, recipes); the preview and the
+      generated list agree.
+- [ ] Repeating tasks: daily, weekly, monthly and custom; completing creates exactly one next occurrence on the right
+      date, under double requests, reopening and crashes; due-date edits ask "only this one" or "this and later
+      ones".
+- [ ] Completing a Groceries task adds it to Purchase history and reopening takes it back; there is no double
+      counting in either signal order; the crash and concurrency tests equal a from-scratch recompute.
+- [ ] The Purchase history screen searches, shows details, removes, renames or merges, sets the product type and adds
+      by hand; cold start offers the checklist and the receipt paste.
+- [ ] The Preferences screen round-trips product-type rules, the quality tier, servings and the time budget.
+- [ ] Each item remembers where it's bought, set on a Groceries task or in Purchase history; an item with none is
+      bought at Kroger; recipes no longer carry a store; non-Kroger items are labeled on cards and the preview.
+- [ ] A repeat suggestion is offered after three regular completions, never converts by itself, and "Don't ask
+      again" sticks.
+- [ ] Every new endpoint is in the isolation suite, and every new collection's indexes are in the index test.
+- [ ] Every new view, dialog and bar passes the strict axe scan, the target check and a keyboard-only spec. Offline,
+      the new views read from the cache with their writes disabled.
+- [ ] The bundle budget passes, and Purchase history and Preferences are lazy chunks.
+- [ ] The README and roadmap say what the phase built and where it departed from the roadmap.
+- [ ] No `.env` values in git; no secrets in the workflow.
