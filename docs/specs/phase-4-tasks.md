@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 in progress (T7 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 in progress (T6 and T7 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -478,7 +478,7 @@ Roadmap 4c's data and API. T8 builds its screen. (Built as `@todo-app/shared/pro
   - axe states: the edit dialog, Custom open, and the scope question showing.
 
 **Done when:** the tests pass; a user can make, edit, move and stop a repeating task from the UI; the entry chunk
-stays in budget.
+stays in budget. (The JS budget was raised to 130 kB in this task; see Findings.)
 
 ### T7 — Purchase ledger (backend)
 Roadmap 4b, with the changes in Decisions. Completed Groceries tasks start counting when this merges. (Built with
@@ -1059,6 +1059,65 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   the dismissals route is its own endpoint, as planned. Its frontend call needs nothing from the profile module.
 - **For T12:** the new test files are `packages/shared/test/profile.test.ts` and
   `apps/backend/test/profile.routes.test.ts`.
+
+### From the edit dialog and repeat work (T6, 2026-11-24)
+
+- **Changed: the JS budget is raised from 127.7 to 130.0 kB** (`scripts/check-bundle-size.mts`, which says why).
+  - T6 takes the entry chunk from 125.83 to 127.70 kB (+1.87 kB). That is the edit mode, the Repeat field with
+    Custom and the scope question, the badge with its Solar icon (0.13 kB), and the focus fix below.
+  - That passed by 0 bytes, which left nothing for T13's store labels.
+  - Phase 4 decided the normalizer (T3, +2.37 kB) and the edit dialog belong in the entry chunk. The budget was set
+    before either, so it moved with them. The review fixes below add 0.32 kB (128.02 kB), so T13 has about 2.0 kB.
+  - The other way out was to make the composer, create and edit both, a lazy chunk. That goes against the decision,
+    so it wasn't done.
+- **Built as planned, with these additions:**
+  - **The edit dialog is a second `TodoComposer` in App**, with a `todo` prop and `onUpdateTodo`. Editing never
+    touches a new task's unsaved draft. Each opening fills the form in from the task, and an opening abandoned with
+    Esc is forgotten.
+  - **An edit sends only the fields that changed**, and one that changed nothing closes without a request. Title and
+    notes are compared trimmed, as they are sent, so notes stored with spaces around them (or as `""`) don't count as
+    changed. A changed rule (`sameRecurrenceRule`) sends `recurrence`. With the rule kept, a moved due date sends
+    `dueDateScope`.
+  - **The dialog follows the task as the store has it now**, not a copy taken when it opened. App passes the task
+    from `todos` by id (the copy only if it was deleted meanwhile). A change while it's open (a save from an earlier
+    opening landing, a refresh) carries into each field the user hasn't changed, and the save compares against the
+    task as it is then. Comparing against the copy dropped a change back to the date the dialog opened with, after
+    an earlier save had moved it.
+  - **The scope question shows in the form** as soon as an active repeating task's due date differs from its own,
+    with the rule unchanged. It doesn't wait for Save. It is a fieldset with the legend "This task repeats" and the
+    plan's two radios. A completed occurrence doesn't ask: its move sends `dueDateScope: "this"`, since its series
+    goes on from the next occurrence, and "series" would re-anchor only the completed one.
+  - **Choosing Doesn't repeat takes back the due date a repeat set** (and its hint), but keeps one the user set.
+  - **Custom chosen after a preset starts from that preset** ("Every 1 Months" after Monthly; `withChoice` in
+    `lib/repeat.ts`), so saving without looking doesn't make a different repeat.
+  - **A task in an archived bucket** (a flagged one still shows on Priorities) lists that bucket in the edit dialog
+    as "Garden (archived)", so the select shows it and No bucket can take the task out.
+  - **The form checks a repeat before sending it**: "A repeating task needs a due date" on Due date (the field was
+    cleared after choosing a repeat), and "Enter a whole number from 1 to 99" on Custom's Every.
+  - Custom has Every (a number) and Unit (Days, Weeks, Months). For weeks it adds "On these days", Monday first, with
+    the meal plan's short day names (`mealPlanLabels.ts`). With no day ticked, the repeat falls on the due date's
+    weekday.
+  - `lib/repeat.ts` holds the field's presets (`draftOf`, `ruleOf`) and the badge text (`describeRepeat`: "Weekly",
+    "Every 3 days", "Every 2 weeks on Mon, Thu"). The badge reuses `.meta-chip`.
+  - Edit buttons stay enabled offline: they only open the dialog, and its Save changes is off.
+    `offlineControls.test.tsx` allows them by name.
+  - The save is announced as "Task Water plants saved".
+  - Deleting an active repeating task adds ". It won't repeat." to the existing "Task … deleted". A completed one
+    doesn't, since its series goes on from its next occurrence.
+  - **Focus after an edit that moves the card:** a new due date can move the card to another Due date column, and a
+    new bucket or no due date can take it out of the view. The Edit button that opened the dialog goes with it, so
+    closing left focus on `<body>`, and WebKit's Tab then went nowhere (CI's Linux WebKit lost it elsewhere too).
+    `Dialog` takes a `returnFocus` prop: it remembers what had focus when it opened, and on close, if that is gone,
+    focuses what `returnFocus()` gives, right after its own `close()`, so the browser's focus return can't undo it.
+    Any dialog can use it. The edit dialog's gives the task's Edit button where the card is now (`data-edit`), else
+    the page's title. Two keyboard specs check it: the card moved to Upcoming, and the card moved out of its bucket.
+  - A composer mounted already open sets itself up like any other opening.
+- **For T13:** the store field goes in `TodoComposer`'s edit mode (`todo` is set, and the task is in the Groceries
+  bucket). Its save is a separate `PATCH /api/items`, not part of `changesTo`.
+- **For T12:** the new specs are `e2e/repeating.spec.ts` and the keyboard spec "repeating task: create, edit,
+  repeat and scope" and "edit dialog: a task moved out of the view" in `e2e/a11y/forms.spec.ts`. The new axe states are "edit dialog", "edit dialog with a custom
+  repeat" and "edit dialog asking which occurrences move", and the cards scanned now include a repeat badge. The new
+  unit test file is `apps/frontend/test/repeat.test.ts`.
 
 ### From the purchase ledger work (T7, 2026-11-24)
 

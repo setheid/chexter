@@ -4,6 +4,7 @@ import { useCanWrite } from "../hooks/useConnectivity";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
 import { TaskCount } from "./TaskCount";
+import { EditButton, RepeatBadge } from "./TodoCardParts";
 
 type BucketBoardProps = {
   bucket: Bucket;
@@ -11,6 +12,7 @@ type BucketBoardProps = {
   onToggleComplete: (todo: Todo) => Promise<void>;
   onToggleFlag: (todo: Todo) => Promise<void>;
   onDeleteTodo: (todo: Todo) => Promise<void>;
+  onEditTodo: (todo: Todo) => void;
   onDeleteBucket: (bucket: Bucket) => void;
 };
 
@@ -20,6 +22,7 @@ export function BucketBoard({
   onToggleComplete,
   onToggleFlag,
   onDeleteTodo,
+  onEditTodo,
   onDeleteBucket,
 }: BucketBoardProps) {
   const canWrite = useCanWrite();
@@ -64,9 +67,11 @@ export function BucketBoard({
             <div className="todo-footer-row">
               <div className="todo-meta">
                 <span>{formatDueLabel(todo.dueDate)}</span>
+                <RepeatBadge todo={todo} />
                 {todo.source === "mealPlan" ? <span className="meta-chip">From meal plan</span> : null}
               </div>
               <div className="todo-action-row">
+                <EditButton todo={todo} onEdit={onEditTodo} />
                 <button
                   type="button"
                   className={todo.isFlagged ? "flag-button active" : "flag-button"}

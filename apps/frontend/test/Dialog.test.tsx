@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { Dialog } from "../src/components/Dialog";
@@ -191,5 +191,71 @@ describe("Dialog", () => {
 
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog")).toHaveAttribute("open");
+  });
+});
+
+/** A dialog whose close removes the button that opened it, as an edit that moves its card does. */
+function RemovesOpener({ removes, returnFocus }: { removes: boolean; returnFocus: () => HTMLElement | null }) {
+  const [open, setOpen] = useState(false);
+  const [gone, setGone] = useState(false);
+  return (
+    <>
+      {gone ? null : (
+        <button type="button" onClick={() => setOpen(true)}>
+          Open
+        </button>
+      )}
+      <Dialog
+        open={open}
+        onClose={() => {
+          setGone(removes);
+          setOpen(false);
+        }}
+        title="Edit task"
+        returnFocus={returnFocus}
+      >
+        <button type="button">Save</button>
+      </Dialog>
+    </>
+  );
+}
+
+function Elsewhere({ removes, onReturn }: { removes: boolean; onReturn?: () => void }) {
+  const target = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button type="button" ref={target}>
+        Where the card is now
+      </button>
+      <RemovesOpener
+        removes={removes}
+        returnFocus={() => {
+          onReturn?.();
+          return target.current;
+        }}
+      />
+    </>
+  );
+}
+
+describe("Dialog focus on close", () => {
+  it("goes to returnFocus() when the control that opened it is gone", async () => {
+    const user = userEvent.setup();
+    render(<Elsewhere removes />);
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(screen.queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Where the card is now" })).toHaveFocus();
+  });
+
+  it("is left to the browser while that control is still there", async () => {
+    const user = userEvent.setup();
+    const onReturn = vi.fn();
+    render(<Elsewhere removes={false} onReturn={onReturn} />);
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(onReturn).not.toHaveBeenCalled();
   });
 });

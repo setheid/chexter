@@ -12,6 +12,12 @@ type DialogProps = {
   description?: ReactNode;
   /** Maximum width in CSS pixels. Defaults to 720. */
   width?: number;
+  /**
+   * Where focus goes on close when the control that opened the dialog is gone
+   * (its action moved or removed it). Called after the close; null, or no
+   * prop, leaves focus where the browser put it.
+   */
+  returnFocus?: () => HTMLElement | null;
   children: ReactNode;
 };
 
@@ -19,7 +25,10 @@ type DialogProps = {
  * A modal dialog: a native `<dialog>` opened with `showModal()`, portaled to
  * `<body>`. The browser traps focus inside it, makes the page behind inert,
  * closes it on Esc, and returns focus to whatever had it before it opened.
- * None of that is hand-rolled here.
+ * None of that is hand-rolled here. The one gap: when the dialog's action
+ * removed that control (a card that moved to another column), the browser
+ * leaves focus on `<body>`, a dead end for Tab in WebKit. Then focus goes
+ * to `returnFocus()`.
  *
  * It is fully controlled: `open` alone opens and closes it. Esc, the Close
  * button and a backdrop click only call `onClose`, and the parent closes it by
@@ -40,10 +49,13 @@ type DialogProps = {
  * text in a field) and is released over the backdrop is sent to the
  * `<dialog>`, and would throw away the open form.
  */
-export function Dialog({ open, onClose, title, eyebrow, description, width, children }: DialogProps) {
+export function Dialog({ open, onClose, title, eyebrow, description, width, returnFocus, children }: DialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const onCloseRef = useRef(onClose);
+  const returnFocusRef = useRef(returnFocus);
+  // What had focus when the dialog opened, for the close to check.
+  const openerRef = useRef<Element | null>(null);
   const titleId = useId();
   const descriptionId = useId();
 
@@ -59,15 +71,22 @@ export function Dialog({ open, onClose, title, eyebrow, description, width, chil
       return;
     }
     if (open && !dialog.open) {
+      openerRef.current = document.activeElement;
       show(dialog);
     } else if (!open && dialog.open) {
       dialog.close();
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener && !opener.isConnected) {
+        returnFocusRef.current?.()?.focus();
+      }
     }
   }, [open]);
 
   useEffect(() => {
     onCloseRef.current = onClose;
-  }, [onClose]);
+    returnFocusRef.current = returnFocus;
+  }, [onClose, returnFocus]);
 
   // Backdrop clicks. The <dialog> has no padding (.dialog-body has it), but
   // its border and its scrollbar are its own box too, so a pointer event

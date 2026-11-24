@@ -1,29 +1,100 @@
 import { useEffect, useRef, useState } from "react";
 
-import { dayToIso, type Bucket, type CreateTodoRequest, type Todo } from "@todo-app/shared";
+import {
+  dayToIso,
+  dueDay,
+  localDay,
+  sameRecurrenceRule,
+  type Bucket,
+  type CreateTodoRequest,
+  type DueDateScope,
+  type RecurrenceFreq,
+  type RecurrenceRule,
+  type Todo,
+  type UpdateTodoRequest,
+} from "@todo-app/shared";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
 import { useNewBucket } from "../hooks/useNewBucket";
+import { draftOf, ruleOf, WEEK, WEEKDAY_NAMES, withChoice, type RepeatChoice, type RepeatDraft } from "../lib/repeat";
 import { BucketColorField } from "./BucketColorField";
 import { Dialog } from "./Dialog";
 import { FormField, SelectField, TextAreaField } from "./FormField";
 
 type TodoComposerProps = {
   isOpen: boolean;
+  /** The buckets to choose from. An archived one (an edited task's own) is labeled so. */
   buckets: Bucket[];
+  /**
+   * The task to edit, as it is now: each opening fills the form in from it,
+   * and a change to it while open (a save from an earlier opening landing, a
+   * refresh) carries into the fields the user hasn't changed. Absent or null,
+   * the composer creates a task.
+   */
+  todo?: Todo | null;
   onClose: () => void;
+  /** Where focus goes on close if the control that opened the dialog is gone (see Dialog). */
+  returnFocus?: () => HTMLElement | null;
   onCreateBucket: (name: string, color: string) => Promise<Bucket | null>;
   onCreateTodo: (input: CreateTodoRequest) => Promise<Todo | null>;
+  /** Saves an edit: only the fields that changed. */
+  onUpdateTodo?: (todo: Todo, changes: UpdateTodoRequest) => Promise<Todo | null>;
 };
 
-const TASK_FOCUS_ORDER = ["title"] as const;
+const TASK_FOCUS_ORDER = ["title", "dueDate", "interval"] as const;
+const NO_REPEAT = draftOf(null);
+const SCOPES: Array<[DueDateScope, string]> = [
+  ["this", "Change only this one"],
+  ["series", "Change this and later ones"],
+];
 
-export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreateTodo }: TodoComposerProps) {
+/** A stored due date's day, or "". */
+const dayOf = (dueDate: string | null) => (dueDate ? dueDay(dueDate) : "");
+
+type Draft = { title: string; notes: string | null; bucketId: string | null; dueDay: string };
+
+/** Whether a due date move on `todo` asks which occurrences it moves: only a live occurrence moves the series. */
+const movesSeries = (todo: Todo) => todo.status === "active";
+
+/**
+ * What an edit changes on `todo`. A changed rule starts the series again from
+ * the due day; with the rule kept, a moved due date says which occurrences it
+ * moves (`scope`): only this one, for a completed occurrence. The text fields
+ * are compared trimmed, as they are sent.
+ */
+function changesTo(todo: Todo, draft: Draft, rule: RecurrenceRule | null, scope: DueDateScope): UpdateTodoRequest {
+  const changes: UpdateTodoRequest = {};
+  if (draft.title !== todo.title.trim()) changes.title = draft.title;
+  if (draft.notes !== (todo.notes?.trim() || null)) changes.notes = draft.notes;
+  if (draft.bucketId !== todo.bucketId) changes.bucketId = draft.bucketId;
+  if (draft.dueDay !== dayOf(todo.dueDate)) changes.dueDate = draft.dueDay ? dayToIso(draft.dueDay) : null;
+  if (!sameRecurrenceRule(rule, todo.recurrence)) {
+    changes.recurrence = rule;
+  } else if (rule && changes.dueDate !== undefined) {
+    changes.dueDateScope = movesSeries(todo) ? scope : "this";
+  }
+  return changes;
+}
+
+export function TodoComposer({
+  isOpen,
+  buckets,
+  todo,
+  onClose,
+  onCreateBucket,
+  onCreateTodo,
+  onUpdateTodo,
+  returnFocus,
+}: TodoComposerProps) {
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [selectedBucketId, setSelectedBucketId] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const [repeat, setRepeat] = useState<RepeatDraft>(NO_REPEAT);
+  // Choosing a repeat with no due date set it to today; the Repeat field says so.
+  const [dueSetToToday, setDueSetToToday] = useState(false);
+  const [scope, setScope] = useState<DueDateScope>("this");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isBucketBuilderOpen, setIsBucketBuilderOpen] = useState(false);
   const {
@@ -40,12 +111,14 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
   } = useNewBucket(onCreateBucket);
 
   const titleRef = useRef<HTMLInputElement>(null);
+  const dueDateRef = useRef<HTMLInputElement>(null);
+  const intervalRef = useRef<HTMLInputElement>(null);
   const bucketSelectRef = useRef<HTMLSelectElement>(null);
   const focusBucketSelect = useRef(false);
-  const taskErrors = useFormErrors(TASK_FOCUS_ORDER, { title: titleRef });
+  const taskErrors = useFormErrors(TASK_FOCUS_ORDER, { title: titleRef, dueDate: dueDateRef, interval: intervalRef });
   // Offline (Phase 3 T6) the saves are off, but the dialog stays open with its draft.
   const canWrite = useCanWrite();
-  // Bumped on every open and close, so a create still running from an earlier
+  // Bumped on every open and close, so a save still running from an earlier
   // opening can tell that it no longer owns the dialog.
   const session = useRef(0);
   useEffect(() => {
@@ -53,9 +126,13 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
   }, [isOpen]);
 
   // Each opening starts with the bucket builder closed and empty, no errors
-  // showing and no save pending (the task draft itself is kept). Reset while
-  // rendering, not in an effect, so the stale state never paints.
-  const [wasOpen, setWasOpen] = useState(isOpen);
+  // showing and no save pending. A new task's draft is kept; an edit starts
+  // from the task as it is. Reset while rendering, not in an effect, so the
+  // stale state never paints. Starts closed, so one mounted open is set up
+  // like any other opening.
+  const [wasOpen, setWasOpen] = useState(false);
+  // The task as the fields were last filled in from it.
+  const [base, setBase] = useState<Todo | null>(null);
   if (isOpen !== wasOpen) {
     setWasOpen(isOpen);
     if (isOpen) {
@@ -63,6 +140,33 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
       setIsBucketBuilderOpen(false);
       resetNewBucket();
       taskErrors.clearErrors();
+      setDueSetToToday(false);
+      setScope("this");
+      if (todo) {
+        setTitle(todo.title);
+        setNotes(todo.notes ?? "");
+        setSelectedBucketId(todo.bucketId ?? "");
+        setDueDate(dayOf(todo.dueDate));
+        setRepeat(draftOf(todo.recurrence));
+      }
+      setBase(todo ?? null);
+    }
+  } else if (isOpen && todo && base && todo !== base) {
+    // The task changed while open. A field still as it was filled in follows
+    // the task; one the user changed keeps their change. The save then
+    // compares against the task as it is now.
+    setBase(todo);
+    if (title === base.title) setTitle(todo.title);
+    if (notes === (base.notes ?? "")) setNotes(todo.notes ?? "");
+    if (selectedBucketId === (base.bucketId ?? "")) setSelectedBucketId(todo.bucketId ?? "");
+    if (dueDate === dayOf(base.dueDate) && !dueSetToToday) setDueDate(dayOf(todo.dueDate));
+    const shown = ruleOf(repeat);
+    if (
+      !sameRecurrenceRule(base.recurrence, todo.recurrence) &&
+      shown !== undefined &&
+      sameRecurrenceRule(shown, base.recurrence)
+    ) {
+      setRepeat(draftOf(todo.recurrence));
     }
   }
 
@@ -78,28 +182,81 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
     }
   }, [isBucketBuilderOpen]);
 
+  const rule = ruleOf(repeat);
+  // Moving a repeating task's due date asks which occurrences move. A new
+  // rule starts the series again from the due date, so it doesn't ask then.
+  // A completed occurrence's move is only its own, so it doesn't ask then either.
+  const asksScope = Boolean(
+    todo?.recurrence &&
+    movesSeries(todo) &&
+    rule &&
+    sameRecurrenceRule(rule, todo.recurrence) &&
+    dueDate !== dayOf(todo.dueDate),
+  );
+
+  function chooseRepeat(choice: RepeatChoice) {
+    setRepeat((current) => withChoice(current, choice));
+    if (choice && !dueDate) {
+      setDueDate(localDay());
+      setDueSetToToday(true);
+    } else if (!choice && dueSetToToday) {
+      // The date was only there for the repeat: back to none.
+      setDueDate("");
+      setDueSetToToday(false);
+    }
+  }
+
+  function toggleDay(day: (typeof WEEK)[number]) {
+    setRepeat((current) => ({
+      ...current,
+      days: current.days.includes(day) ? current.days.filter((other) => other !== day) : [...current.days, day],
+    }));
+  }
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSubmitting) {
       return;
     }
-    if (!title.trim()) {
-      taskErrors.showErrors({ title: "Enter a task" });
+    const errors = {
+      title: title.trim() ? undefined : "Enter a task",
+      dueDate: rule && !dueDate ? "A repeating task needs a due date" : undefined,
+      interval: rule === undefined ? "Enter a whole number from 1 to 99" : undefined,
+    };
+    // Any error stops the save. (`rule === undefined` always has one, as `interval`; it is named only so the type narrows.)
+    if (Object.values(errors).some(Boolean) || rule === undefined) {
+      taskErrors.showErrors(errors);
+      return;
+    }
+
+    const draft: Draft = {
+      title: title.trim(),
+      notes: notes.trim() || null,
+      bucketId: selectedBucketId || null,
+      dueDay: dueDate,
+    };
+    const changes = todo && changesTo(todo, draft, rule, scope);
+    if (changes && Object.keys(changes).length === 0) {
+      onClose();
       return;
     }
 
     taskErrors.clearErrors();
     setIsSubmitting(true);
-    const sent = { title, notes, selectedBucketId, dueDate };
+    const sent = { title, notes, selectedBucketId, dueDate, repeat };
     const startedIn = session.current;
-    let created: Todo | null;
+    let saved: Todo | null;
     try {
-      created = await onCreateTodo({
-        title: title.trim(),
-        notes: notes.trim() || null,
-        bucketId: selectedBucketId || null,
-        dueDate: dueDate ? dayToIso(dueDate) : null,
-      });
+      saved =
+        todo && changes
+          ? ((await onUpdateTodo?.(todo, changes)) ?? null)
+          : await onCreateTodo({
+              title: draft.title,
+              notes: draft.notes,
+              bucketId: draft.bucketId,
+              dueDate: dueDate ? dayToIso(dueDate) : null,
+              recurrence: rule,
+            });
     } finally {
       // A reopened composer has already reset this for its own opening.
       if (session.current === startedIn) {
@@ -107,7 +264,11 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
       }
     }
 
-    if (!created) {
+    if (!saved) {
+      return;
+    }
+    if (todo) {
+      if (session.current === startedIn) onClose();
       return;
     }
 
@@ -116,6 +277,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
       setNotes("");
       setSelectedBucketId("");
       setDueDate("");
+      setRepeat(NO_REPEAT);
       onClose();
       return;
     }
@@ -127,6 +289,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
     setNotes((current) => (current === sent.notes ? "" : current));
     setSelectedBucketId((current) => (current === sent.selectedBucketId ? "" : current));
     setDueDate((current) => (current === sent.dueDate ? "" : current));
+    setRepeat((current) => (current === sent.repeat ? NO_REPEAT : current));
   }
 
   async function handleCreateBucket() {
@@ -144,8 +307,15 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
     setIsBucketBuilderOpen(false);
   }
 
+  const savingLabel = todo ? "Saving…" : "Adding task…";
   return (
-    <Dialog open={isOpen} onClose={onClose} eyebrow="New to-do" title="Create a task">
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      returnFocus={returnFocus}
+      eyebrow={todo ? "Edit to-do" : "New to-do"}
+      title={todo ? "Edit task" : "Create a task"}
+    >
       <form
         onSubmit={(event) => void handleSubmit(event)}
         className="composer-modal-form"
@@ -187,20 +357,108 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
             <option value="">No bucket</option>
             {buckets.map((bucket) => (
               <option key={bucket.id} value={bucket.id}>
-                {bucket.name}
+                {bucket.archivedAt === null ? bucket.name : `${bucket.name} (archived)`}
               </option>
             ))}
           </SelectField>
 
           <FormField
+            ref={dueDateRef}
             id="composer-due-date"
             label="Due date"
             fieldClassName="field-stack"
             type="date"
             value={dueDate}
-            onChange={(event) => setDueDate(event.target.value)}
+            error={taskErrors.errors.dueDate}
+            onChange={(event) => {
+              setDueDate(event.target.value);
+              setDueSetToToday(false);
+            }}
           />
         </div>
+
+        <SelectField
+          id="composer-repeat"
+          label="Repeat"
+          fieldClassName="field-stack"
+          value={repeat.choice}
+          hint={dueSetToToday ? "Due date set to today: a repeating task needs one." : undefined}
+          onChange={(event) => chooseRepeat(event.target.value as RepeatChoice)}
+        >
+          <option value="">Doesn&apos;t repeat</option>
+          <option value="daily">Daily</option>
+          <option value="weekly">Weekly</option>
+          <option value="biweekly">Every 2 weeks</option>
+          <option value="monthly">Monthly</option>
+          <option value="custom">Custom</option>
+        </SelectField>
+
+        {repeat.choice === "custom" ? (
+          <div className="composer-grid composer-grid-modal">
+            <FormField
+              ref={intervalRef}
+              id="composer-interval"
+              label="Every"
+              fieldClassName="field-stack"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={99}
+              value={repeat.interval}
+              error={taskErrors.errors.interval}
+              onChange={(event) => setRepeat({ ...repeat, interval: event.target.value })}
+            />
+            <SelectField
+              id="composer-unit"
+              label="Unit"
+              fieldClassName="field-stack"
+              value={repeat.unit}
+              onChange={(event) => setRepeat({ ...repeat, unit: event.target.value as RecurrenceFreq })}
+            >
+              <option value="daily">Days</option>
+              <option value="weekly">Weeks</option>
+              <option value="monthly">Months</option>
+            </SelectField>
+          </div>
+        ) : null}
+
+        {repeat.choice === "custom" && repeat.unit === "weekly" ? (
+          <fieldset className="choice-fieldset">
+            <legend>On these days</legend>
+            <div className="choice-row">
+              {WEEK.map((day) => (
+                <label key={day}>
+                  <input
+                    type="checkbox"
+                    className="check-box"
+                    checked={repeat.days.includes(day)}
+                    onChange={() => toggleDay(day)}
+                  />
+                  {WEEKDAY_NAMES[day]}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ) : null}
+
+        {asksScope ? (
+          <fieldset className="choice-fieldset">
+            <legend>This task repeats</legend>
+            <div className="choice-row">
+              {SCOPES.map(([value, label]) => (
+                <label key={value}>
+                  <input
+                    type="radio"
+                    name="composer-scope"
+                    checked={scope === value}
+                    onChange={() => setScope(value)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ) : null}
 
         <div className="inline-builder">
           <button
@@ -255,7 +513,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
             Cancel
           </button>
           <button type="submit" className="primary-button" disabled={isSubmitting || !canWrite}>
-            {isSubmitting ? "Adding task…" : "Add task"}
+            {isSubmitting ? savingLabel : todo ? "Save changes" : "Add task"}
           </button>
         </div>
       </form>

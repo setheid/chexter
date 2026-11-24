@@ -168,6 +168,13 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
     isFlagged: true,
   });
   await api.completeTodo(done.id);
+  const repeating = await api.createTodo({
+    title: unique("Repeating task"),
+    bucketId: bucket.id,
+    dueDate: dayToIso(localDay()),
+    isFlagged: true,
+    recurrence: { freq: "weekly", interval: 1, byWeekday: null },
+  });
   await api.createTodo({ title: unique("Plain task"), bucketId: bucket.id });
   await api.createInvite();
 
@@ -212,6 +219,24 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
   await page.getByRole("button", { name: "+ Create a new bucket" }).click();
   await expect(page.getByPlaceholder("Errands")).toBeVisible();
   await checkState(page, "composer with bucket builder");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // The repeating task's card, from Priorities, with its repeat badge.
+  const editButton = page.getByRole("button", { name: `Edit ${repeating.title}` });
+  await editButton.click();
+  const editor = page.getByRole("dialog", { name: "Edit task" });
+  await expect(editor.getByRole("combobox", { name: "Repeat" })).toHaveValue("weekly");
+  await checkState(page, "edit dialog");
+
+  await editor.getByRole("combobox", { name: "Repeat" }).selectOption({ label: "Custom" });
+  await expect(editor.getByRole("group", { name: "On these days" })).toBeVisible();
+  await checkState(page, "edit dialog with a custom repeat");
+
+  await editor.getByRole("combobox", { name: "Repeat" }).selectOption({ label: "Weekly" });
+  await editor.getByLabel("Due date").fill(addDays(localDay(), 3));
+  await expect(editor.getByRole("group", { name: "This task repeats" })).toBeVisible();
+  await checkState(page, "edit dialog asking which occurrences move");
+  await editor.getByRole("button", { name: "Cancel" }).click();
 });
 
 test("admin: already signed in, on an invite link", async ({ adminPage: page }) => {

@@ -621,6 +621,50 @@ describe("useTodos announcements", () => {
     await expectAnnounced("Bucket Errands deleted");
   });
 
+  it("saves an edit, puts it in the list and announces it", async () => {
+    const { result } = await renderTodos();
+    const todo = result.current.flaggedTodos[0];
+    mocked.updateTodo.mockResolvedValue({ ...todo, title: "Water plants" });
+
+    let saved: Todo | null = null;
+    await act(async () => {
+      saved = await result.current.editTodo(todo, { title: "Water plants" });
+    });
+
+    expect(mocked.updateTodo).toHaveBeenCalledWith("a", { title: "Water plants" });
+    expect(saved).toMatchObject({ title: "Water plants" });
+    expect(result.current.todos.find((item) => item.id === "a")?.title).toBe("Water plants");
+    await expectAnnounced("Task Water plants saved");
+  });
+
+  it("reports a failed edit and returns null", async () => {
+    mocked.updateTodo.mockRejectedValue(new api.ApiError(400, "A repeating task needs a due date"));
+    const { result, onError } = await renderTodos();
+
+    let saved: Todo | null = makeTodo("n", 4);
+    await act(async () => {
+      saved = await result.current.editTodo(result.current.flaggedTodos[0], { dueDate: null });
+    });
+
+    expect(saved).toBeNull();
+    expect(onError).toHaveBeenLastCalledWith("A repeating task needs a due date");
+  });
+
+  it("says a deleted repeating task won't repeat", async () => {
+    mocked.deleteTodo.mockResolvedValue();
+    const { result } = await renderTodos();
+    const weekly = { freq: "weekly", interval: 1, byWeekday: null, anchor: "2026-11-23", slot: "2026-11-23" } as const;
+
+    await act(() => result.current.deleteTodo({ ...result.current.flaggedTodos[0], recurrence: weekly }));
+    await expectAnnounced("Task Task a deleted. It won't repeat.");
+
+    // A completed one's series goes on from its next occurrence.
+    await act(() =>
+      result.current.deleteTodo({ ...result.current.flaggedTodos[0], recurrence: weekly, status: "completed" }),
+    );
+    await expectAnnounced("Task Task b deleted");
+  });
+
   it("reports a failure through onError and announces nothing", async () => {
     mocked.createTodo.mockRejectedValue(new api.ApiError(500, "Server is down"));
     const { result, onError } = await renderTodos();

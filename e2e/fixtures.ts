@@ -36,6 +36,8 @@ export type Todo = {
   bucketId: string | null;
   isFlagged: boolean;
   status: string;
+  dueDate: string | null;
+  recurrence: { freq: string; interval: number; byWeekday: number[] | null; anchor: string; slot: string } | null;
 };
 export type CreatedInvite = { id: string; url: string; expiresAt: string };
 
@@ -118,6 +120,8 @@ export class Api {
     /** ISO datetime. */
     dueDate?: string | null;
     isFlagged?: boolean;
+    /** A repeating task needs a due date. */
+    recurrence?: { freq: "daily" | "weekly" | "monthly"; interval: number; byWeekday: number[] | null } | null;
   }): Promise<Todo> {
     return this.send("POST", "/api/todos", { bucketId: null, dueDate: null, ...input });
   }

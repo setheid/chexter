@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type { Bucket, MeResponse } from "@todo-app/shared";
+import type { Bucket, MeResponse, Todo } from "@todo-app/shared";
 
 import { AuthGate } from "./components/AuthGate";
 import { BrandLogo } from "./components/BrandLogo";
@@ -60,6 +60,15 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const [view, setView] = useState<View>("priorities");
   const [selectedBucketId, setSelectedBucketId] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
+  // The task the edit dialog was opened on; null when it's closed. The
+  // dialog gets the task as the store has it now (editingTodo, below).
+  const [editOpenedOn, setEditOpenedOn] = useState<Todo | null>(null);
+  // The last task edited, for putting focus back after the dialog closes.
+  const lastEditedId = useRef<string | null>(null);
+  function openEditor(todo: Todo) {
+    lastEditedId.current = todo.id;
+    setEditOpenedOn(todo);
+  }
   const [error, reportError] = useErrorReport();
 
   useAnnounceUpdate();
@@ -69,6 +78,14 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const todoStore = useTodos(isAuthenticated, reportError);
   const mealPlanning = useMealPlanning(isAuthenticated, reportError, todoStore.refresh);
   const isAdmin = session.state === "authenticated" && session.user.role === "admin";
+  // A task deleted meanwhile keeps the copy it was opened on: the save reports it.
+  const editingTodo = editOpenedOn && (todoStore.todos.find((todo) => todo.id === editOpenedOn.id) ?? editOpenedOn);
+  // A task in an archived bucket (a flagged one shows on Priorities) can still be edited, and moved out of it.
+  const editingBucket = editingTodo?.bucketId ? todoStore.bucketMap.get(editingTodo.bucketId) : undefined;
+  const editBuckets =
+    editingBucket && editingBucket.archivedAt !== null
+      ? [...todoStore.activeBuckets, editingBucket]
+      : todoStore.activeBuckets;
   const { online } = useConnectivity();
   const canWrite = useCanWrite();
 
@@ -152,6 +169,15 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   // a click isn't :focus-visible, and the title is tabIndex -1 (see styles.css).
   const pageTitleRef = useRef<HTMLHeadingElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+  // An edit can take its card to another column, or out of the view (another
+  // bucket, no due date), and the Edit button that opened the dialog with it.
+  // Focus then goes to the task's Edit button where the card is now, or, if
+  // it isn't shown, to the page's title.
+  function returnFocusAfterEdit(): HTMLElement | null {
+    const id = lastEditedId.current;
+    const button = id ? document.querySelector<HTMLElement>(`[data-edit="${CSS.escape(id)}"]`) : null;
+    return button ?? pageTitleRef.current;
+  }
   const currentPageKey = pageKey(activeView, selectedBucketId);
   useFocusOnChange(showSignupPage ? "signup" : session.state !== "authenticated" ? null : currentPageKey, pageTitleRef);
 
@@ -325,6 +351,17 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
           onCreateBucket={todoStore.createBucket}
           onCreateTodo={todoStore.createTodo}
         />
+        {/* Its own instance, so editing a task never touches the new task's draft. */}
+        <TodoComposer
+          isOpen={editingTodo !== null}
+          todo={editingTodo}
+          buckets={editBuckets}
+          onClose={() => setEditOpenedOn(null)}
+          returnFocus={returnFocusAfterEdit}
+          onCreateBucket={todoStore.createBucket}
+          onCreateTodo={todoStore.createTodo}
+          onUpdateTodo={todoStore.editTodo}
+        />
 
         {/* Every failure lands here: the data hooks' and the Invites panel's. */}
         <ErrorBanner error={error} />
@@ -334,6 +371,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             flaggedTodos={todoStore.flaggedTodos}
             bucketMap={todoStore.bucketMap}
             onToggleComplete={todoStore.toggleComplete}
+            onEditTodo={openEditor}
             onDragStart={todoStore.startDrag}
             onDrop={todoStore.dropOnTodo}
             onMove={todoStore.moveTodo}
@@ -352,6 +390,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             onToggleComplete={todoStore.toggleComplete}
             onToggleFlag={todoStore.toggleFlag}
             onDeleteTodo={todoStore.deleteTodo}
+            onEditTodo={openEditor}
             onDeleteBucket={handleDeleteBucket}
           />
         ) : null}
@@ -361,6 +400,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             sections={todoStore.dueDateSections}
             bucketMap={todoStore.bucketMap}
             onToggleComplete={todoStore.toggleComplete}
+            onEditTodo={openEditor}
           />
         ) : null}
 

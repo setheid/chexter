@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Bucket, MealPlanEntry, Recipe, Todo } from "@todo-app/shared";
 
+import { BucketBoard } from "../src/components/BucketBoard";
+import { DueDateBoard } from "../src/components/DueDateBoard";
 import { MealPlanBoard } from "../src/components/MealPlanBoard";
+import { PrioritiesBoard } from "../src/components/PrioritiesBoard";
 import { RecipeLibrary } from "../src/components/RecipeLibrary";
 import { LiveAnnouncer } from "../src/components/LiveAnnouncer";
 import { Sidebar } from "../src/components/Sidebar";
@@ -114,6 +117,83 @@ describe("Sidebar", () => {
     expect(screen.getByRole("button", { name: "Teal" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Orange" })).toHaveAttribute("aria-pressed", "false");
   });
+});
+
+describe("task cards", () => {
+  const bucket: Bucket = {
+    id: "b1",
+    name: "Errands",
+    type: "general",
+    color: "#F97316",
+    sortOrder: 0,
+    archivedAt: null,
+    system: null,
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  };
+  const todo: Todo = {
+    id: "t1",
+    title: "Water plants",
+    notes: null,
+    bucketId: "b1",
+    status: "active",
+    isFlagged: true,
+    source: "manual",
+    dueDate: "2026-11-23T00:00:00.000Z",
+    recurrence: { freq: "weekly", interval: 2, byWeekday: [1, 4], anchor: "2026-11-23", slot: "2026-11-23" },
+    priorityOrder: 0,
+    completedAt: null,
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  };
+  const onEditTodo = vi.fn();
+  const boards = {
+    Priorities: () => (
+      <PrioritiesBoard
+        flaggedTodos={[todo]}
+        bucketMap={new Map([[bucket.id, bucket]])}
+        onToggleComplete={vi.fn()}
+        onEditTodo={onEditTodo}
+        onDragStart={vi.fn()}
+        onDrop={vi.fn()}
+        onMove={vi.fn()}
+        isSaving={false}
+      />
+    ),
+    "a bucket": () => (
+      <BucketBoard
+        bucket={bucket}
+        todos={[todo]}
+        onToggleComplete={vi.fn()}
+        onToggleFlag={vi.fn()}
+        onDeleteTodo={vi.fn()}
+        onEditTodo={onEditTodo}
+        onDeleteBucket={vi.fn()}
+      />
+    ),
+    "Due date": () => (
+      <DueDateBoard
+        sections={[{ label: "Upcoming", todos: [todo] }]}
+        bucketMap={new Map([[bucket.id, bucket]])}
+        onToggleComplete={vi.fn()}
+        onEditTodo={onEditTodo}
+      />
+    ),
+  };
+
+  it.each(Object.keys(boards) as Array<keyof typeof boards>)(
+    "%s: names every button in words, Edit by its task, and labels the repeat in words",
+    async (board) => {
+      const user = userEvent.setup();
+      const Board = boards[board];
+      render(<Board />);
+      expectEveryButtonNamedInWords();
+
+      await user.click(screen.getByRole("button", { name: "Edit Water plants" }));
+      expect(onEditTodo).toHaveBeenLastCalledWith(todo);
+      expect(screen.getByText("Every 2 weeks on Mon, Thu")).toBeInTheDocument();
+    },
+  );
 });
 
 describe("MealPlanBoard", () => {

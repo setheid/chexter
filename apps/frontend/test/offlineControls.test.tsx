@@ -52,6 +52,9 @@ const SWATCHES: Allowed[number] = [
   new RegExp(`^(${PRESET_BUCKET_COLORS.map(({ name }) => name).join("|")})$`),
 ];
 
+/** A card's Edit button: it only opens the edit dialog, whose Save is the write. */
+const EDIT: Allowed[number] = ["button", /^Edit /];
+
 const STAMP = "2026-11-01T00:00:00.000Z";
 
 const bucket: Bucket = {
@@ -167,12 +170,13 @@ describe("offline, every write control is disabled", () => {
     expect(screen.getByRole("textbox", { name: /Bucket name/ })).toHaveValue("Garden");
   });
 
-  it("Priorities: the complete boxes and the Move buttons, and cards can't be dragged", () => {
+  it("Priorities: the complete boxes and the Move buttons, and cards can't be dragged; Edit still opens", () => {
     render(
       <PrioritiesBoard
         flaggedTodos={[stamps, todo("t3", "Post letter", { priorityOrder: 1 })]}
         bucketMap={new Map([[bucket.id, bucket]])}
         onToggleComplete={vi.fn().mockResolvedValue(undefined)}
+        onEditTodo={vi.fn()}
         onDragStart={vi.fn()}
         onDrop={vi.fn()}
         onMove={vi.fn().mockReturnValue(true)}
@@ -181,7 +185,7 @@ describe("offline, every write control is disabled", () => {
     );
     expect(screen.getByRole("article", { name: /Buy stamps/ })).toHaveAttribute("draggable", "true");
     goOffline();
-    expectOnlyEnabled([]);
+    expectOnlyEnabled([EDIT]);
     expect(screen.getByRole("article", { name: /Buy stamps/ })).toHaveAttribute("draggable", "false");
   });
 
@@ -193,6 +197,7 @@ describe("offline, every write control is disabled", () => {
         flaggedTodos={[stamps, todo("t3", "Post letter", { priorityOrder: 1 })]}
         bucketMap={new Map([[bucket.id, bucket]])}
         onToggleComplete={vi.fn().mockResolvedValue(undefined)}
+        onEditTodo={vi.fn()}
         onDragStart={onDragStart}
         onDrop={onDrop}
         onMove={vi.fn().mockReturnValue(true)}
@@ -211,7 +216,7 @@ describe("offline, every write control is disabled", () => {
     }
   });
 
-  it("a bucket: the complete boxes, Prioritize and Unprioritize, Delete, and Delete bucket", () => {
+  it("a bucket: the complete boxes, Prioritize and Unprioritize, Delete, and Delete bucket; Edit still opens", () => {
     render(
       <BucketBoard
         bucket={bucket}
@@ -219,15 +224,16 @@ describe("offline, every write control is disabled", () => {
         onToggleComplete={vi.fn().mockResolvedValue(undefined)}
         onToggleFlag={vi.fn().mockResolvedValue(undefined)}
         onDeleteTodo={vi.fn().mockResolvedValue(undefined)}
+        onEditTodo={vi.fn()}
         onDeleteBucket={vi.fn()}
       />,
     );
     expect(screen.getByRole("button", { name: "Unprioritize" })).toBeEnabled();
     goOffline();
-    expectOnlyEnabled([]);
+    expectOnlyEnabled([EDIT]);
   });
 
-  it("Due date: the complete boxes", () => {
+  it("Due date: the complete boxes; Edit still opens", () => {
     render(
       <DueDateBoard
         sections={[
@@ -236,11 +242,12 @@ describe("offline, every write control is disabled", () => {
         ]}
         bucketMap={new Map([[bucket.id, bucket]])}
         onToggleComplete={vi.fn().mockResolvedValue(undefined)}
+        onEditTodo={vi.fn()}
       />,
     );
     goOffline();
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);
-    expectOnlyEnabled([]);
+    expectOnlyEnabled([EDIT]);
   });
 
   it("the composer, opened before: Add task and Save bucket, keeping the draft", async () => {
@@ -265,6 +272,32 @@ describe("offline, every write control is disabled", () => {
 
     goOnline();
     expect(screen.getByRole("button", { name: "Add task" })).toBeEnabled();
+  });
+
+  it("the edit dialog opens offline, filled in, with Save changes off; its weekday choices are only the draft", async () => {
+    const user = userEvent.setup();
+    goOffline();
+    render(
+      <TodoComposer
+        isOpen
+        todo={{ ...stamps, recurrence: null }}
+        buckets={[bucket]}
+        onClose={vi.fn()}
+        onCreateBucket={vi.fn().mockResolvedValue(null)}
+        onCreateTodo={vi.fn().mockResolvedValue(null)}
+        onUpdateTodo={vi.fn().mockResolvedValue(null)}
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: /^Task/ })).toHaveValue(stamps.title);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repeat" }), "Custom");
+
+    expectOnlyEnabled([
+      ["button", "Close"],
+      ["button", "+ Create a new bucket"],
+      ["button", "Cancel"],
+      ["checkbox", /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/],
+    ]);
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
   it("the weekly plan: Add a meal, the servings steppers and Remove meal, and the picker's recipes", async () => {

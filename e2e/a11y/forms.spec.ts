@@ -1,4 +1,4 @@
-import { expect, MEMBER_PASSWORD, openMenu, pressEnterOn, test, typeInto } from "../fixtures";
+import { expect, MEMBER_PASSWORD, openMenu, pressEnterOn, tabTo, test, typeInto } from "../fixtures";
 
 /**
  * Signup and sign-in, the composer, the sidebar's bucket form and the recipe
@@ -55,6 +55,122 @@ test("composer: a task in a new bucket, with the keyboard only", async ({ adminP
   expect(bucket?.color).toBe("#22C55E");
   const todo = (await api.listTodos()).find((candidate) => candidate.title === title);
   expect(todo).toMatchObject({ notes: "Typed, not clicked", bucketId: bucket?.id });
+});
+
+test("repeating task: create, edit, repeat and scope, with the keyboard only", async ({
+  freshMember: { page, api },
+  unique,
+}) => {
+  const title = unique("Water plants");
+  const announcer = page.getByTestId("announcer");
+  await page.clock.setFixedTime(new Date());
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+  await test.step("a weekly task: choosing the repeat sets the due date", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "+ New to-do" }));
+    const composer = page.getByRole("dialog", { name: "Create a task" });
+    await expect(composer.getByRole("textbox", { name: "Task" })).toBeFocused();
+    await page.keyboard.type(title);
+    const repeat = composer.getByRole("combobox", { name: "Repeat" });
+    await tabTo(page, repeat);
+    // Typing a letter picks the first option it starts.
+    await page.keyboard.type("W");
+    await expect(repeat).toHaveValue("weekly");
+    await expect(repeat).toHaveAccessibleDescription("Due date set to today: a repeating task needs one.");
+    await pressEnterOn(page, composer.getByRole("button", { name: "Add task" }));
+    await expect(composer).toBeHidden();
+    await expect(announcer).toHaveText(`Task ${title} created`);
+  });
+
+  const created = (await api.listTodos()).find((todo) => todo.title === title);
+  expect(created?.recurrence).toMatchObject({ freq: "weekly", interval: 1, byWeekday: null });
+
+  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  async function openEdit() {
+    await pressEnterOn(page, page.getByRole("button", { name: `Edit ${title}` }));
+    await expect(dialog.getByRole("textbox", { name: "Task" })).toBeFocused();
+  }
+
+  await test.step("open it from the Due date board", async () => {
+    await openMenu(page, { keyboard: true, shift: true });
+    await pressEnterOn(page, page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Due date" }));
+    await expect(page.getByRole("heading", { level: 2, name: "Due date" })).toBeFocused();
+    await openEdit();
+  });
+
+  await test.step("move this and later ones", async () => {
+    const due = dialog.getByLabel("Due date");
+    await tabTo(page, due);
+    // A date field's arrows step the part with focus.
+    await page.keyboard.press("ArrowUp");
+    await expect(due).not.toHaveValue(created?.recurrence?.anchor ?? "");
+    const choice = dialog.getByRole("group", { name: "This task repeats" });
+    const onlyThis = choice.getByRole("radio", { name: "Change only this one" });
+    await expect(onlyThis).toBeChecked();
+    await tabTo(page, onlyThis);
+    await page.keyboard.press("ArrowDown");
+    await expect(choice.getByRole("radio", { name: "Change this and later ones" })).toBeChecked();
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Save changes" }));
+    await expect(dialog).toBeHidden();
+    await expect(announcer).toHaveText(`Task ${title} saved`);
+    // The card moved to Upcoming; focus is on its Edit button there, not lost.
+    await expect(page.getByRole("button", { name: `Edit ${title}` })).toBeFocused();
+  });
+
+  const moved = (await api.listTodos()).find((todo) => todo.title === title);
+  expect(moved?.recurrence?.anchor).not.toBe(created?.recurrence?.anchor);
+  expect(moved?.recurrence?.anchor).toBe(moved?.dueDate?.slice(0, 10));
+
+  await test.step("make it every 2 weeks on Monday and Thursday", async () => {
+    await openEdit();
+    await tabTo(page, dialog.getByRole("combobox", { name: "Repeat" }));
+    await page.keyboard.type("C");
+    const every = dialog.getByRole("spinbutton", { name: "Every" });
+    await tabTo(page, every);
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("2");
+    const days = dialog.getByRole("group", { name: "On these days" });
+    for (const day of ["Mon", "Thu"]) {
+      await tabTo(page, days.getByRole("checkbox", { name: day }));
+      await page.keyboard.press("Space");
+    }
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Save changes" }));
+    await expect(dialog).toBeHidden();
+  });
+
+  const custom = (await api.listTodos()).find((todo) => todo.title === title);
+  expect(custom?.recurrence).toMatchObject({ freq: "weekly", interval: 2, byWeekday: [1, 4] });
+  await expect(page.locator("article", { hasText: title })).toContainText("Every 2 weeks on Mon, Thu");
+});
+
+test("edit dialog: a task moved out of the view leaves focus on the page's title", async ({
+  freshMember: { page, api },
+  unique,
+}) => {
+  const [title, bucketName] = [unique("Task"), unique("Bucket")];
+  const bucket = await api.createBucket(bucketName);
+  await api.createTodo({ title, bucketId: bucket.id });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
+  await pressEnterOn(page, page.getByRole("navigation", { name: "Buckets" }).getByRole("button", { name: bucketName }));
+  const heading = page.getByRole("heading", { level: 2, name: bucketName });
+  await expect(heading).toBeFocused();
+
+  await pressEnterOn(page, page.getByRole("button", { name: `Edit ${title}` }));
+  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  const bucketSelect = dialog.getByRole("combobox", { name: "Bucket" });
+  await tabTo(page, bucketSelect);
+  // Typing a letter picks the first option it starts.
+  await page.keyboard.type("N");
+  await expect(bucketSelect.locator("option:checked")).toHaveText("No bucket");
+  await pressEnterOn(page, dialog.getByRole("button", { name: "Save changes" }));
+  await expect(dialog).toBeHidden();
+
+  // The card left the bucket, and its Edit button with it; focus isn't lost on <body>.
+  await expect(page.locator("article", { hasText: title })).toHaveCount(0);
+  await expect(heading).toBeFocused();
 });
 
 test("sidebar: a new bucket, with the keyboard only", async ({ adminPage: page, unique }) => {

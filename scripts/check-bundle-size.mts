@@ -13,6 +13,12 @@
 //   JS  116,089 bytes gzipped -> 127,700 (+10%)
 //   CSS   5,885 bytes gzipped ->   7,885 (+2 kB)
 // Raising one is a one-line change here, in a PR that says why.
+//
+// Raised 2026-11-24 (Phase 4 T6): JS 127,700 -> 130,000. Phase 4 decided the
+// item normalizer (T3, +2.37 kB) and the edit dialog with its repeat control
+// (T6, +1.9 kB) belong in the entry chunk, since both are used from the task
+// list on first load and offline. That left no room for T13's store labels.
+// See docs/specs/phase-4-tasks.md, T6's findings.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +26,7 @@ import { gzipSync } from "node:zlib";
 
 import { firstLoadFiles, type Kind, type ViteManifest } from "./bundle-size.mts";
 
-const BUDGET_BYTES: Record<Kind, number> = { js: 127_700, css: 7_885 };
+const BUDGET_BYTES: Record<Kind, number> = { js: 130_000, css: 7_885 };
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), "..", "apps", "frontend", "dist");
 

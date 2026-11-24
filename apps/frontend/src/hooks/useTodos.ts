@@ -341,6 +341,24 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     }
   }
 
+  /** Saves an edit made in the edit dialog: `changes` holds only the fields that changed. */
+  async function editTodo(todo: Todo, changes: UpdateTodoRequest): Promise<Todo | null> {
+    const token = sessionToken.current;
+    try {
+      const updated = await updateTodo(todo.id, changes);
+      if (sessionToken.current !== token) {
+        return null;
+      }
+      setTodos((current) => current.map((item) => (item.id === todo.id ? updated : item)));
+      onError(null);
+      announce(`Task ${updated.title} saved`);
+      return updated;
+    } catch (error) {
+      reportFor(token, toErrorMessage(error, "Unable to save task"));
+      return null;
+    }
+  }
+
   async function toggleFlag(todo: Todo): Promise<void> {
     const token = sessionToken.current;
     try {
@@ -369,7 +387,8 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       setTodos((current) => current.filter((item) => item.id !== todo.id));
       setSessionCompletedFlaggedIds((current) => current.filter((id) => id !== todo.id));
       onError(null);
-      announce(`Task ${todo.title} deleted`);
+      // An active repeating task is the series' only live occurrence, so deleting it ends the series.
+      announce(`Task ${todo.title} deleted${todo.recurrence && todo.status === "active" ? ". It won't repeat." : ""}`);
     } catch (error) {
       reportFor(token, toErrorMessage(error, "Unable to delete task"));
     }
@@ -517,6 +536,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     refresh,
     createTodo,
     createBucket,
+    editTodo,
     toggleComplete,
     toggleFlag,
     deleteTodo,

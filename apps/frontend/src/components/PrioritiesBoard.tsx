@@ -5,6 +5,7 @@ import type { Bucket, Todo } from "@todo-app/shared";
 import { useCanWrite } from "../hooks/useConnectivity";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
+import { EditButton, RepeatBadge } from "./TodoCardParts";
 
 type Direction = -1 | 1;
 
@@ -12,6 +13,7 @@ type PrioritiesBoardProps = {
   flaggedTodos: Todo[];
   bucketMap: Map<string, Bucket>;
   onToggleComplete: (todo: Todo) => Promise<void>;
+  onEditTodo: (todo: Todo) => void;
   onDragStart: (todoId: string) => void;
   onDrop: (todoId: string) => void;
   /** Moves a todo one place; returns false if it didn't move. */
@@ -24,6 +26,7 @@ export function PrioritiesBoard({
   flaggedTodos,
   bucketMap,
   onToggleComplete,
+  onEditTodo,
   onDragStart,
   onDrop,
   onMove,
@@ -126,6 +129,8 @@ export function PrioritiesBoard({
                   </span>
                 ) : null}
                 <span>{formatDueLabel(todo.dueDate)}</span>
+                <RepeatBadge todo={todo} />
+                <EditButton todo={todo} onEdit={onEditTodo} />
               </div>
             </div>
             <div className="move-buttons" role="group" aria-label="Reorder">

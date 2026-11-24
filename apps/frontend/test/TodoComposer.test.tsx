@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Bucket, Todo } from "@todo-app/shared";
+import { dayToIso, localDay, type Bucket, type Recurrence, type Todo, type UpdateTodoRequest } from "@todo-app/shared";
 
 import { TodoComposer } from "../src/components/TodoComposer";
 import { expectEveryFieldNamed } from "./fields";
@@ -227,5 +227,345 @@ describe("TodoComposer", () => {
     expect(name).toHaveFocus();
     expect(name).toHaveAccessibleDescription("Enter a bucket name");
     expect(onCreateBucket).not.toHaveBeenCalled();
+  });
+});
+
+describe("TodoComposer repeats", () => {
+  it("creates a weekly task, setting the due date to today and saying so", async () => {
+    const { user, onCreateTodo } = await openComposer();
+    await user.type(screen.getByRole("textbox", { name: "Task" }), "Water plants");
+
+    const repeat = screen.getByRole("combobox", { name: "Repeat" });
+    await user.selectOptions(repeat, "Weekly");
+
+    expect(screen.getByLabelText("Due date")).toHaveValue(localDay());
+    expect(repeat).toHaveAccessibleDescription("Due date set to today: a repeating task needs one.");
+    await user.click(screen.getByRole("button", { name: "Add task" }));
+    expect(onCreateTodo).toHaveBeenCalledWith({
+      title: "Water plants",
+      notes: null,
+      bucketId: null,
+      dueDate: dayToIso(localDay()),
+      recurrence: { freq: "weekly", interval: 1, byWeekday: null },
+    });
+  });
+
+  it("takes back the due date it set when the repeat is taken back", async () => {
+    const { user, onCreateTodo } = await openComposer();
+    await user.type(screen.getByRole("textbox", { name: "Task" }), "Water plants");
+    const repeat = screen.getByRole("combobox", { name: "Repeat" });
+    await user.selectOptions(repeat, "Weekly");
+    await user.selectOptions(repeat, "Doesn't repeat");
+
+    expect(screen.getByLabelText("Due date")).toHaveValue("");
+    expect(repeat).not.toHaveAccessibleDescription();
+    await user.click(screen.getByRole("button", { name: "Add task" }));
+    expect(onCreateTodo).toHaveBeenCalledWith(expect.objectContaining({ dueDate: null, recurrence: null }));
+  });
+
+  it("keeps a due date the user set when the repeat is taken back", async () => {
+    const { user } = await openComposer();
+    const due = screen.getByLabelText("Due date");
+    await user.type(due, "2026-12-24");
+    const repeat = screen.getByRole("combobox", { name: "Repeat" });
+    await user.selectOptions(repeat, "Weekly");
+    await user.selectOptions(repeat, "Doesn't repeat");
+
+    expect(due).toHaveValue("2026-12-24");
+  });
+
+  it("keeps a due date that is already set", async () => {
+    const { user } = await openComposer();
+    const due = screen.getByLabelText("Due date");
+    await user.type(due, "2026-12-24");
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repeat" }), "Monthly");
+
+    expect(due).toHaveValue("2026-12-24");
+    expect(screen.getByRole("combobox", { name: "Repeat" })).not.toHaveAccessibleDescription();
+  });
+
+  it("repeats on the weekdays ticked under Custom", async () => {
+    const { user, onCreateTodo } = await openComposer();
+    await user.type(screen.getByRole("textbox", { name: "Task" }), "Gym");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repeat" }), "Custom");
+
+    const every = screen.getByRole("spinbutton", { name: "Every" });
+    await user.clear(every);
+    await user.type(every, "2");
+    expect(screen.getByRole("combobox", { name: "Unit" })).toHaveDisplayValue("Weeks");
+    const days = screen.getByRole("group", { name: "On these days" });
+    await user.click(within(days).getByRole("checkbox", { name: "Thu" }));
+    await user.click(within(days).getByRole("checkbox", { name: "Mon" }));
+    expectEveryFieldNamed();
+    await user.click(screen.getByRole("button", { name: "Add task" }));
+
+    expect(onCreateTodo).toHaveBeenCalledWith(
+      expect.objectContaining({ recurrence: { freq: "weekly", interval: 2, byWeekday: [1, 4] } }),
+    );
+  });
+
+  it("asks for days only for a custom weekly repeat", async () => {
+    const { user } = await openComposer();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repeat" }), "Custom");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Unit" }), "Days");
+
+    expect(screen.queryByRole("group", { name: "On these days" })).not.toBeInTheDocument();
+  });
+
+  it("says what's wrong with a custom interval, and with a repeat that lost its due date", async () => {
+    const { user, onCreateTodo } = await openComposer();
+    await user.type(screen.getByRole("textbox", { name: "Task" }), "Gym");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repeat" }), "Custom");
+    const every = screen.getByRole("spinbutton", { name: "Every" });
+    await user.clear(every);
+    await user.type(every, "0");
+    await user.click(screen.getByRole("button", { name: "Add task" }));
+
+    expect(every).toHaveFocus();
+    expect(every).toHaveAccessibleDescription("Enter a whole number from 1 to 99");
+
+    await user.clear(every);
+    await user.type(every, "3");
+    await user.clear(screen.getByLabelText("Due date"));
+    await user.click(screen.getByRole("button", { name: "Add task" }));
+
+    expect(screen.getByLabelText("Due date")).toHaveFocus();
+    expect(screen.getByLabelText("Due date")).toHaveAccessibleDescription("A repeating task needs a due date");
+    expect(onCreateTodo).not.toHaveBeenCalled();
+  });
+});
+
+const weekly: Recurrence = { freq: "weekly", interval: 1, byWeekday: null, anchor: "2026-11-23", slot: "2026-11-23" };
+const waterPlants: Todo = {
+  ...created,
+  id: "t9",
+  title: "Water plants",
+  notes: "The ferns too",
+  dueDate: "2026-11-23T00:00:00.000Z",
+  recurrence: weekly,
+};
+
+type UpdateTodo = NonNullable<ComponentProps<typeof TodoComposer>["onUpdateTodo"]>;
+
+/** The edit dialog open on `todo`, as App drives it: `todo` is the task as it is now. */
+function EditHarness({
+  todo,
+  onUpdateTodo,
+  buckets = [errands],
+}: {
+  todo: Todo;
+  onUpdateTodo: UpdateTodo;
+  buckets?: Bucket[];
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setIsOpen(true)}>
+        Edit {todo.title}
+      </button>
+      <TodoComposer
+        isOpen={isOpen}
+        todo={isOpen ? todo : null}
+        buckets={buckets}
+        onClose={() => setIsOpen(false)}
+        onCreateBucket={vi.fn<CreateBucket>()}
+        onCreateTodo={vi.fn<CreateTodo>()}
+        onUpdateTodo={onUpdateTodo}
+      />
+    </>
+  );
+}
+
+async function openEdit(todo: Todo = waterPlants, buckets?: Bucket[]) {
+  const user = userEvent.setup();
+  const onUpdateTodo = vi
+    .fn<UpdateTodo>()
+    .mockImplementation((_, changes: UpdateTodoRequest) => Promise.resolve({ ...todo, ...changes } as Todo));
+  const { rerender } = render(<EditHarness todo={todo} onUpdateTodo={onUpdateTodo} buckets={buckets} />);
+  await user.click(screen.getByRole("button", { name: `Edit ${todo.title}` }));
+  /** The task changes while the dialog is open (a save landing, a refresh). */
+  const changeTo = (next: Todo) => rerender(<EditHarness todo={next} onUpdateTodo={onUpdateTodo} buckets={buckets} />);
+  return { user, onUpdateTodo, changeTo };
+}
+
+const SCOPE = { name: "This task repeats" };
+
+describe("TodoComposer editing", () => {
+  it("opens as Edit task, filled in with the task", async () => {
+    await openEdit({ ...waterPlants, bucketId: errands.id });
+
+    expect(screen.getByRole("dialog", { name: "Edit task" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Task" })).toHaveValue("Water plants");
+    expect(screen.getByRole("textbox", { name: "Notes" })).toHaveValue("The ferns too");
+    expect(screen.getByRole("combobox", { name: "Bucket" })).toHaveDisplayValue("Errands");
+    expect(screen.getByLabelText("Due date")).toHaveValue("2026-11-23");
+    expect(screen.getByRole("combobox", { name: "Repeat" })).toHaveDisplayValue("Weekly");
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument();
+  });
+
+  it("sends only the fields that changed", async () => {
+    const { user, onUpdateTodo } = await openEdit();
+    await user.clear(screen.getByRole("textbox", { name: "Notes" }));
+    await user.type(screen.getByRole("textbox", { name: "Notes" }), "Just the ferns");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).toHaveBeenCalledWith(waterPlants, { notes: "Just the ferns" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("closes without saving when nothing changed", async () => {
+    const { user, onUpdateTodo } = await openEdit();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("asks which occurrences move only when a repeating task's due date changes", async () => {
+    const { user, onUpdateTodo } = await openEdit();
+    expect(screen.queryByRole("group", SCOPE)).not.toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "Notes" }), "!");
+    expect(screen.queryByRole("group", SCOPE)).not.toBeInTheDocument();
+
+    const due = screen.getByLabelText("Due date");
+    await user.clear(due);
+    await user.type(due, "2026-11-25");
+    const scope = screen.getByRole("group", SCOPE);
+    expect(within(scope).getByRole("radio", { name: "Change only this one" })).toBeChecked();
+    await user.click(within(scope).getByRole("radio", { name: "Change this and later ones" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).toHaveBeenCalledWith(waterPlants, {
+      notes: "The ferns too!",
+      dueDate: "2026-11-25T00:00:00.000Z",
+      dueDateScope: "series",
+    });
+  });
+
+  it("sends only this one by default", async () => {
+    const { user, onUpdateTodo } = await openEdit();
+    const due = screen.getByLabelText("Due date");
+    await user.clear(due);
+    await user.type(due, "2026-11-25");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).toHaveBeenCalledWith(waterPlants, {
+      dueDate: "2026-11-25T00:00:00.000Z",
+      dueDateScope: "this",
+    });
+  });
+
+  it("doesn't ask for a task that doesn't repeat, or when the repeat changes too", async () => {
+    const { user, onUpdateTodo } = await openEdit({ ...waterPlants, recurrence: null });
+    const due = screen.getByLabelText("Due date");
+    await user.clear(due);
+    await user.type(due, "2026-11-25");
+    expect(screen.queryByRole("group", SCOPE)).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repeat" }), "Daily");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(onUpdateTodo).toHaveBeenCalledWith(expect.anything(), {
+      dueDate: "2026-11-25T00:00:00.000Z",
+      recurrence: { freq: "daily", interval: 1, byWeekday: null },
+    });
+  });
+
+  it("stops a repeat with Doesn't repeat", async () => {
+    const { user, onUpdateTodo } = await openEdit();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Repeat" }), "Doesn't repeat");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).toHaveBeenCalledWith(waterPlants, { recurrence: null });
+  });
+
+  it("opens a custom repeat as Custom, with its days ticked", async () => {
+    await openEdit({ ...waterPlants, recurrence: { ...weekly, interval: 2, byWeekday: [1, 4] } });
+
+    expect(screen.getByRole("combobox", { name: "Repeat" })).toHaveDisplayValue("Custom");
+    expect(screen.getByRole("spinbutton", { name: "Every" })).toHaveValue(2);
+    const days = screen.getByRole("group", { name: "On these days" });
+    for (const day of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
+      const box = within(days).getByRole("checkbox", { name: day });
+      if (day === "Mon" || day === "Thu") expect(box, day).toBeChecked();
+      else expect(box, day).not.toBeChecked();
+    }
+  });
+
+  it("starts each opening from the task, not from the last opening's edits", async () => {
+    const { user } = await openEdit();
+    await user.clear(screen.getByRole("textbox", { name: "Task" }));
+    await user.type(screen.getByRole("textbox", { name: "Task" }), "Something else");
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Edit Water plants" }));
+    expect(screen.getByRole("textbox", { name: "Task" })).toHaveValue("Water plants");
+  });
+
+  it.each(["The ferns too\n", ""])("doesn't count notes stored as %j as changed", async (notes) => {
+    const { user, onUpdateTodo } = await openEdit({ ...waterPlants, notes });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("follows a change to the task in the fields left alone, and saves against it", async () => {
+    const { user, onUpdateTodo, changeTo } = await openEdit();
+    await user.clear(screen.getByRole("textbox", { name: "Task" }));
+    await user.type(screen.getByRole("textbox", { name: "Task" }), "Water the ferns");
+
+    // A save from an earlier opening lands: the task is due two days later now, with new notes.
+    const landed = { ...waterPlants, title: "Water plants!", notes: "Moved", dueDate: "2026-11-25T00:00:00.000Z" };
+    changeTo(landed);
+    expect(screen.getByRole("textbox", { name: "Task" })).toHaveValue("Water the ferns");
+    expect(screen.getByRole("textbox", { name: "Notes" })).toHaveValue("Moved");
+    expect(screen.getByLabelText("Due date")).toHaveValue("2026-11-25");
+
+    // Setting the date back to what the dialog opened with is a change now.
+    const due = screen.getByLabelText("Due date");
+    await user.clear(due);
+    await user.type(due, "2026-11-23");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(onUpdateTodo).toHaveBeenCalledWith(landed, {
+      title: "Water the ferns",
+      dueDate: "2026-11-23T00:00:00.000Z",
+      dueDateScope: "this",
+    });
+  });
+
+  it("shows a task's archived bucket, and can take the task out of it", async () => {
+    const archived: Bucket = { ...errands, id: "b3", name: "Garden", archivedAt: STAMP };
+    const { user, onUpdateTodo } = await openEdit({ ...waterPlants, bucketId: archived.id }, [errands, archived]);
+    const bucket = screen.getByRole("combobox", { name: "Bucket" });
+    expect(bucket).toHaveDisplayValue("Garden (archived)");
+
+    await user.selectOptions(bucket, "No bucket");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(onUpdateTodo).toHaveBeenCalledWith(expect.anything(), { bucketId: null });
+  });
+
+  it("moves only a completed occurrence, without asking", async () => {
+    const { user, onUpdateTodo } = await openEdit({ ...waterPlants, status: "completed", completedAt: STAMP });
+    const due = screen.getByLabelText("Due date");
+    await user.clear(due);
+    await user.type(due, "2026-11-25");
+    expect(screen.queryByRole("group", SCOPE)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).toHaveBeenCalledWith(expect.anything(), {
+      dueDate: "2026-11-25T00:00:00.000Z",
+      dueDateScope: "this",
+    });
+  });
+
+  it("starts Custom from the preset chosen before it", async () => {
+    const { user } = await openEdit({ ...waterPlants, recurrence: null, dueDate: null });
+    const repeat = screen.getByRole("combobox", { name: "Repeat" });
+    await user.selectOptions(repeat, "Monthly");
+    await user.selectOptions(repeat, "Custom");
+
+    expect(screen.getByRole("spinbutton", { name: "Every" })).toHaveValue(1);
+    expect(screen.getByRole("combobox", { name: "Unit" })).toHaveDisplayValue("Months");
   });
 });

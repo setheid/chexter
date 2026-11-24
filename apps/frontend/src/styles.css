@@ -542,7 +542,8 @@ html:has(.dialog[open]) {
 
 .field-stack > span,
 .field-stack > label,
-.color-fieldset legend {
+.color-fieldset legend,
+.choice-fieldset legend {
   font-size: 0.8rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -555,8 +556,10 @@ html:has(.dialog[open]) {
   text-transform: none;
 }
 
-/* The bucket color choice: a fieldset, so the swatches are grouped under "Color". */
-.color-fieldset {
+/* The bucket color choice: a fieldset, so the swatches are grouped under "Color". The composer's weekday and
+   due-date choices are fieldsets too. */
+.color-fieldset,
+.choice-fieldset {
   display: grid;
   gap: 8px;
   min-width: 0;
@@ -566,9 +569,23 @@ html:has(.dialog[open]) {
   font-weight: 700;
 }
 
-.color-fieldset legend {
+.color-fieldset legend,
+.choice-fieldset legend {
   padding: 0;
   margin-bottom: 8px;
+}
+
+.choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.choice-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
 }
 
 .composer-grid-modal {
@@ -759,6 +776,7 @@ html:has(.dialog[open]) {
 .meta-chip {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   border: 1.5px solid var(--line);
   border-radius: 999px;
   padding: 2px 8px;
@@ -953,11 +971,13 @@ html:has(.dialog[open]) {
 }
 
 .bucket-action-button,
-.todo-delete-button {
+.todo-delete-button,
+.todo-edit-button {
   margin-top: 0;
 }
 
-.todo-delete-button {
+.todo-delete-button,
+.todo-edit-button {
   padding: 6px 10px;
   border-radius: 999px;
   font-size: 0.8rem;

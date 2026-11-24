@@ -3,14 +3,16 @@ import type { Bucket, Todo } from "@todo-app/shared";
 import { useCanWrite } from "../hooks/useConnectivity";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
+import { EditButton, RepeatBadge } from "./TodoCardParts";
 
 type DueDateBoardProps = {
   sections: Array<{ label: string; todos: Todo[] }>;
   bucketMap: Map<string, Bucket>;
   onToggleComplete: (todo: Todo) => Promise<void>;
+  onEditTodo: (todo: Todo) => void;
 };
 
-export function DueDateBoard({ sections, bucketMap, onToggleComplete }: DueDateBoardProps) {
+export function DueDateBoard({ sections, bucketMap, onToggleComplete, onEditTodo }: DueDateBoardProps) {
   const canWrite = useCanWrite();
   return (
     <section className="board multi-column">
@@ -44,6 +46,8 @@ export function DueDateBoard({ sections, bucketMap, onToggleComplete }: DueDateB
                       </span>
                     ) : null}
                     <span>{formatDueLabel(todo.dueDate)}</span>
+                    <RepeatBadge todo={todo} />
+                    <EditButton todo={todo} onEdit={onEditTodo} />
                   </div>
                 </article>
               );
