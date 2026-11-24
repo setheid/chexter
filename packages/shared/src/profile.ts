@@ -13,6 +13,7 @@
 import { z } from "zod";
 
 import { normalizeItem } from "./items";
+import { PRODUCT_TYPE_KEY_MAX_LENGTH } from "./product-type-key";
 import { PRODUCT_TYPES } from "./product-types";
 
 /**
@@ -55,7 +56,7 @@ export const qualityTierSchema = z.enum(QUALITY_TIERS.map((tier) => tier.key) as
 
 /** The product type key of the rule for every product. */
 export const ALL_PRODUCTS = "*";
-export const PRODUCT_TYPE_KEY_MAX_LENGTH = 60;
+export { PRODUCT_TYPE_KEY_MAX_LENGTH };
 export const BRAND_MAX_LENGTH = 60;
 export const PRODUCT_TYPE_RULES_MAX = 100;
 

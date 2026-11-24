@@ -17,8 +17,10 @@ import { registerAuthRoutes } from "./modules/auth/routes";
 import type { SignupHooks } from "./modules/auth/service";
 import { registerBucketRoutes } from "./modules/buckets/routes";
 import { registerInviteRoutes } from "./modules/invites/routes";
+import { registerItemRoutes } from "./modules/items/routes";
 import { registerMealPlanRoutes } from "./modules/meal-plans/routes";
 import { registerProfileRoutes } from "./modules/profile/routes";
+import { registerPurchaseRoutes } from "./modules/purchases/routes";
 import { registerRecipeRoutes } from "./modules/recipes/routes";
 import { registerTodoRoutes } from "./modules/todos/routes";
 
@@ -187,6 +189,8 @@ export function buildApp(options: BuildAppOptions = {}) {
       api.register(registerMealPlanRoutes, { prefix: "/meal-plans" });
       api.register(registerTodoRoutes, { prefix: "/todos" });
       api.register(registerProfileRoutes, { prefix: "/profile" });
+      api.register(registerPurchaseRoutes, { prefix: "/purchases" });
+      api.register(registerItemRoutes, { prefix: "/items" });
     },
     { prefix: API_PREFIX },
   );

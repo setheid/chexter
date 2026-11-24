@@ -1,5 +1,6 @@
 import type { BucketSystemRole, Recurrence, SingleAmount, UserRole, UserStatus } from "@todo-app/shared";
 import type { Likes, ProductTypeRule, QualityTier, Weighted } from "@todo-app/shared/profile";
+import type { MonthlyCount, PurchaseQuantity, PurchaseSource } from "@todo-app/shared/purchases";
 import { ObjectId, type CollationOptions, type Collection, type Filter } from "mongodb";
 
 import { getDb } from "./mongo";
@@ -222,6 +223,115 @@ export type ProfileDocument = {
   updatedAt: Date;
 };
 
+/** One signal that a purchase happened, and what sent it. */
+export type PurchaseSignal = {
+  source: PurchaseSource;
+  /** What sent it: a task id (taskCompleted), a cart-run line id (cartRunSent) or a manual entry's id (manualAdd). */
+  ref: string;
+  at: Date;
+};
+
+/**
+ * One purchase (Phase 4 T7): authoritative, never pruned. One per user per
+ * occurrence, so signals for the same purchase (a cart sent, then the
+ * Groceries task completed) land on one event. Every write adds 1 to `rev`
+ * and sets `projectedAt` to null; the rebuild of its item sets it again.
+ *
+ * An event with no signals is a tombstone: its purchase was taken back. It
+ * stays, unprojected, until a rebuild of its item has seen it, and that
+ * rebuild deletes it. Deleting it at once would leave nothing for the sweep
+ * to find if the process died before the item was rebuilt. Every read of
+ * purchases spreads in `livePurchaseEventsFilter`.
+ */
+export type PurchaseEventDocument = {
+  _id?: ObjectId;
+  userId: ObjectId;
+  /** groceryOccurrenceKey, taskOccurrenceKey or manualOccurrenceKey. */
+  occurrenceKey: string;
+  /** The item it counts under: `baseItemKey` after the user's merges (itemSettings.mergeInto). */
+  itemKey: string;
+  /**
+   * The item before the user's merges. When a merge is saved, changed or
+   * taken back, the event moves to wherever this key now resolves (see
+   * rebuildItem).
+   */
+  baseItemKey: string;
+  /** The text the key came from, so keys can be worked out again if normalizeItem changes. */
+  rawText: string;
+  upc: string | null;
+  brand: string | null;
+  description: string | null;
+  quantity: PurchaseQuantity | null;
+  signals: PurchaseSignal[];
+  strongestSource: PurchaseSource;
+  /** The earliest signal's time. */
+  at: Date;
+  rev: number;
+  updatedAt: Date;
+  projectedAt: Date | null;
+};
+
+/** Spread into every query for purchases: an event with no signals is a tombstone (see PurchaseEventDocument). */
+export const livePurchaseEventsFilter = { "signals.0": { $exists: true } } as const;
+
+export type PurchasedProductDocument = {
+  upc: string | null;
+  brand: string | null;
+  description: string | null;
+  count: number;
+  lastAt: Date;
+};
+
+/**
+ * One item's purchase history (Phase 4 T7), worked out from its events by
+ * rebuildItem: never written any other way. A write is conditional on `seq`,
+ * which it increments, so a rebuild that read older events can't land last.
+ * An item whose purchases were all removed stays, with `totalPurchases: 0`
+ * and no history, so its `seq` keeps counting; lists leave it out. The
+ * history fields are optional because of it.
+ */
+export type PurchaseItemDocument = {
+  _id?: ObjectId;
+  userId: ObjectId;
+  itemKey: string;
+  totalPurchases: number;
+  displayName?: string;
+  productTypeKey?: string | null;
+  monthly?: MonthlyCount[];
+  firstPurchasedAt?: Date;
+  lastPurchasedAt?: Date;
+  products?: PurchasedProductDocument[];
+  seq: number;
+  computedAt: Date;
+};
+
+/**
+ * What the user has said about an item (Phase 4 T7): one per user per item,
+ * including items never bought. Every field may be missing; the mapper
+ * defaults it to null.
+ */
+export type ItemSettingDocument = {
+  _id?: ObjectId;
+  userId: ObjectId;
+  itemKey: string;
+  /**
+   * Where they buy it, as typed ("Costco"). Null: the user chose Kroger.
+   * Missing: they never said, which is Kroger too, but a merge may give the
+   * item the other item's store.
+   */
+  store?: string | null;
+  /**
+   * The item this one is the same as. Kept one hop when saved (an item merged
+   * into this one is merged into the other), but resolveItemKey follows a
+   * chain that two saves at once, or a save that didn't finish, leave behind.
+   */
+  mergeInto?: string | null;
+  displayName?: string | null;
+  productTypeKey?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 export function sessionsCollection(): Collection<SessionDocument> {
   return getDb().collection<SessionDocument>("sessions");
 }
@@ -252,6 +362,18 @@ export function mealPlansCollection(): Collection<MealPlanEntryDocument> {
 
 export function profilesCollection(): Collection<ProfileDocument> {
   return getDb().collection<ProfileDocument>("profiles");
+}
+
+export function purchaseEventsCollection(): Collection<PurchaseEventDocument> {
+  return getDb().collection<PurchaseEventDocument>("purchaseEvents");
+}
+
+export function purchaseItemsCollection(): Collection<PurchaseItemDocument> {
+  return getDb().collection<PurchaseItemDocument>("purchaseItems");
+}
+
+export function itemSettingsCollection(): Collection<ItemSettingDocument> {
+  return getDb().collection<ItemSettingDocument>("itemSettings");
 }
 
 type UserOwned = { _id?: ObjectId; userId: ObjectId };
@@ -369,5 +491,17 @@ export async function ensureIndexes(): Promise<void> {
     mealPlansCollection().createIndex({ userId: 1, recipeId: 1, weekOf: 1 }),
     // One profile per user, so two first saves at once can't make two.
     profilesCollection().createIndex({ userId: 1 }, { unique: true }),
+    // One event per purchase: signals for the same occurrence land on it.
+    purchaseEventsCollection().createIndex({ userId: 1, occurrenceKey: 1 }, { unique: true }),
+    // An item's events, for its rebuild and its history (newest first).
+    purchaseEventsCollection().createIndex({ userId: 1, itemKey: 1, at: 1 }),
+    // Withdrawing a signal finds its event by what sent it.
+    purchaseEventsCollection().createIndex({ userId: 1, "signals.ref": 1 }),
+    // A merge saved, changed or taken back finds the events of the item it changes, wherever they are.
+    purchaseEventsCollection().createIndex({ userId: 1, baseItemKey: 1 }),
+    // The projection sweep runs across all users, over events no rebuild has seen.
+    purchaseEventsCollection().createIndex({ projectedAt: 1 }),
+    purchaseItemsCollection().createIndex({ userId: 1, itemKey: 1 }, { unique: true }),
+    itemSettingsCollection().createIndex({ userId: 1, itemKey: 1 }, { unique: true }),
   ]);
 }

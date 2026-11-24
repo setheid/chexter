@@ -8,10 +8,13 @@ import {
   bucketsCollection,
   ensureIndexes,
   invitesCollection,
+  itemSettingsCollection,
   mealPlansCollection,
   pendingEffectsFilter,
   pendingUsersFilter,
   profilesCollection,
+  purchaseEventsCollection,
+  purchaseItemsCollection,
   recipesCollection,
   sessionsCollection,
   todosCollection,
@@ -174,6 +177,9 @@ describe("ensureIndexes", () => {
       recipesCollection(),
       mealPlansCollection(),
       profilesCollection(),
+      purchaseEventsCollection(),
+      purchaseItemsCollection(),
+      itemSettingsCollection(),
     ];
     for (const collection of domainCollections) {
       const indexes = await collection.indexes();
@@ -273,6 +279,58 @@ describe("ensureIndexes", () => {
     await expect(profilesCollection().insertOne({ userId, createdAt: now, updatedAt: now })).rejects.toMatchObject({
       code: DUPLICATE_KEY,
     });
+  });
+
+  it("keeps one purchase event per occurrence, per user", async () => {
+    expect(await findIndex(purchaseEventsCollection(), { userId: 1, occurrenceKey: 1 })).toMatchObject({
+      unique: true,
+    });
+    expect(await findIndex(purchaseEventsCollection(), { userId: 1, itemKey: 1, at: 1 })).toBeDefined();
+    expect(await findIndex(purchaseEventsCollection(), { userId: 1, "signals.ref": 1 })).toBeDefined();
+    expect(await findIndex(purchaseEventsCollection(), { userId: 1, baseItemKey: 1 })).toBeDefined();
+    const event = (userId: ObjectId) => ({
+      userId,
+      occurrenceKey: "week:2026-11-23:milk",
+      itemKey: "milk",
+      baseItemKey: "milk",
+      rawText: "Milk",
+      upc: null,
+      brand: null,
+      description: null,
+      quantity: null,
+      signals: [{ source: "taskCompleted" as const, ref: "task", at: new Date() }],
+      strongestSource: "taskCompleted" as const,
+      at: new Date(),
+      rev: 1,
+      updatedAt: new Date(),
+      projectedAt: null,
+    });
+    const userId = new ObjectId();
+    await purchaseEventsCollection().insertOne(event(userId));
+    await purchaseEventsCollection().insertOne(event(new ObjectId()));
+    await expect(purchaseEventsCollection().insertOne(event(userId))).rejects.toMatchObject({ code: DUPLICATE_KEY });
+
+    // The projection sweep's query, across all users.
+    const explain = await purchaseEventsCollection()
+      .find({ projectedAt: null, updatedAt: { $lt: new Date() } })
+      .explain("queryPlanner");
+    expect(winningIndexName(explain)).toBe("projectedAt_1");
+    // Withdrawing a signal finds its event by what sent it.
+    const byRef = await purchaseEventsCollection().find({ userId, "signals.ref": "task" }).explain("queryPlanner");
+    expect(winningIndexName(byRef)).toBe("userId_1_signals.ref_1");
+  });
+
+  it("keeps one purchase item and one item setting per user per item", async () => {
+    const userId = new ObjectId();
+    const now = new Date();
+    const item = { userId, itemKey: "milk", totalPurchases: 0, seq: 1, computedAt: now };
+    await purchaseItemsCollection().insertOne({ ...item });
+    await expect(purchaseItemsCollection().insertOne({ ...item })).rejects.toMatchObject({ code: DUPLICATE_KEY });
+
+    const setting = { userId, itemKey: "milk", createdAt: now, updatedAt: now };
+    await itemSettingsCollection().insertOne({ ...setting });
+    await expect(itemSettingsCollection().insertOne({ ...setting })).rejects.toMatchObject({ code: DUPLICATE_KEY });
+    await itemSettingsCollection().insertOne({ ...setting, userId: new ObjectId() });
   });
 
   it("puts no TTL on invites, so expired rows stay for the admin list", async () => {

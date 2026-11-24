@@ -1,0 +1,158 @@
+/**
+ * What the user has said about each item (Phase 4 T7): where they buy it, a
+ * name or product type of their own, and items that are the same as another.
+ * Purchase history (T9) and a Groceries task's edit dialog (T13) save them.
+ */
+import type { ObjectId, WithId } from "mongodb";
+
+import type { ItemSetting, ItemSettingUpdate } from "@todo-app/shared/item-settings";
+import { ALL_PRODUCTS, normalizeProductTypeKey, PRODUCT_TYPE_KEY_MAX_LENGTH } from "@todo-app/shared/profile";
+
+import { itemSettingsCollection, type ItemSettingDocument } from "../../db/collections";
+import { isDuplicateKeyError } from "../../lib/mongo-errors";
+import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { mergeTargetOf, rebuildItem, resolveItemKey, unprojectEvents } from "../purchases/service";
+import { emptyItemSetting, mapItemSetting } from "./mapper";
+
+/** Every setting the user has saved, by item key. One that fails the schema is left out. */
+export async function listItemSettings(userId: ObjectId, onSkipped: OnSkipped): Promise<ItemSetting[]> {
+  const settings = await itemSettingsCollection().find({ userId }).sort({ itemKey: 1 }).toArray();
+  return mapStored("item setting", settings, mapItemSetting, onSkipped);
+}
+
+/** Why a save was refused: a 400 naming the field. */
+export type ItemSettingRefusal = { error: "invalid"; path: string; message: string };
+
+function refuse(path: string, message: string): ItemSettingRefusal {
+  return { error: "invalid", path, message };
+}
+
+/** Upserts `set` onto `itemKey`'s setting and returns it as saved. */
+async function saveSetting(
+  userId: ObjectId,
+  itemKey: string,
+  set: Partial<ItemSettingDocument>,
+): Promise<WithId<ItemSettingDocument>> {
+  const now = new Date();
+  const write = async () =>
+    (await itemSettingsCollection().findOneAndUpdate(
+      { userId, itemKey },
+      { $set: { ...set, updatedAt: now }, $setOnInsert: { createdAt: now } },
+      { upsert: true, returnDocument: "after" },
+    ))!;
+  try {
+    return await write();
+  } catch (error) {
+    // Two first saves at once: the other inserted it, so this one updates it.
+    if (!isDuplicateKeyError(error)) throw error;
+    return write();
+  }
+}
+
+/**
+ * Settles the other settings once `source` is merged into `target`. Merges
+ * stay one hop: an item merged into `source` before is merged into `target`
+ * now. `target` keeps its own store, Kroger included, or takes `source`'s if
+ * it never had one.
+ */
+async function settleMerge(
+  userId: ObjectId,
+  source: string,
+  target: string,
+  sourceStore: string | null,
+): Promise<void> {
+  const now = new Date();
+  await itemSettingsCollection().updateMany(
+    { userId, mergeInto: source },
+    { $set: { mergeInto: target, updatedAt: now } },
+  );
+  if (sourceStore) {
+    try {
+      // Matches a target setting that never had a store, or makes one. Null is a store: Kroger.
+      await itemSettingsCollection().updateOne(
+        { userId, itemKey: target, store: { $exists: false } },
+        { $set: { store: sourceStore, updatedAt: now }, $setOnInsert: { createdAt: now } },
+        { upsert: true },
+      );
+    } catch (error) {
+      // The target has a store of its own, so the upsert's insert collided with it.
+      if (!isDuplicateKeyError(error)) throw error;
+    }
+  }
+}
+
+/**
+ * Saves the fields `update` has and keeps the rest, making the setting if
+ * there is none. A product type is normalized as a product rule's is. A
+ * merge resolves the target's own merge first, so it never chains, and
+ * refuses a target that comes back to this item. A request with no fields
+ * writes nothing and returns the setting as it is.
+ *
+ * A change to the merge (saved, pointed elsewhere or taken back) moves the
+ * item's purchases, and the purchases of items merged into it. They are
+ * marked unprojected before the setting is saved, so if the process dies
+ * anywhere after, the projection sweep moves them. A merge the other way
+ * saved at the same moment would make a cycle: whichever save sees the
+ * other's takes its own back and is refused.
+ */
+export async function updateItemSetting(
+  userId: ObjectId,
+  update: ItemSettingUpdate,
+): Promise<ItemSetting | ItemSettingRefusal> {
+  const { itemKey } = update;
+  const set: Partial<ItemSettingDocument> = {};
+  if (update.store !== undefined) {
+    set.store = update.store;
+  }
+  if (update.displayName !== undefined) {
+    set.displayName = update.displayName;
+  }
+  if (update.productTypeKey !== undefined) {
+    const key = update.productTypeKey === null ? null : normalizeProductTypeKey(update.productTypeKey);
+    if (key === "" || key === ALL_PRODUCTS) {
+      return refuse("productTypeKey", "Name a product type");
+    }
+    if (key && key.length > PRODUCT_TYPE_KEY_MAX_LENGTH) {
+      return refuse("productTypeKey", "That product type is too long");
+    }
+    set.productTypeKey = key;
+  }
+  if (update.mergeInto !== undefined) {
+    const target = update.mergeInto === null ? null : await resolveItemKey(userId, update.mergeInto);
+    if (target === itemKey) {
+      return refuse("mergeInto", "An item can't be combined with itself");
+    }
+    set.mergeInto = target;
+  }
+
+  if (Object.keys(set).length === 0) {
+    const stored = await itemSettingsCollection().findOne({ userId, itemKey });
+    return stored ? mapItemSetting(stored) : emptyItemSetting(itemKey);
+  }
+
+  // The item's history carries its name and type, and its merge says where its
+  // purchases are. Marking the events first leaves the rebuild to the sweep if
+  // this process dies before it.
+  const merging = set.mergeInto !== undefined;
+  const rebuild = merging || set.displayName !== undefined || set.productTypeKey !== undefined;
+  const previous = merging ? await itemSettingsCollection().findOne({ userId, itemKey }) : null;
+  const touched = rebuild ? await unprojectEvents(userId, itemKey, { merging }) : [];
+  const rebuildTouched = async () => {
+    for (const key of new Set([...touched, itemKey])) await rebuildItem(userId, key);
+  };
+
+  const saved = await saveSetting(userId, itemKey, set);
+  if (set.mergeInto) {
+    if ((await resolveItemKey(userId, set.mergeInto)) === itemKey) {
+      // The target was merged into this item meanwhile.
+      await saveSetting(userId, itemKey, { mergeInto: mergeTargetOf(previous) });
+      await rebuildTouched();
+      return refuse("mergeInto", "That item was just combined with this one");
+    }
+    await settleMerge(userId, itemKey, set.mergeInto, saved.store ?? null);
+  }
+  if (rebuild) {
+    await rebuildTouched();
+  }
+  return mapItemSetting(saved);
+}

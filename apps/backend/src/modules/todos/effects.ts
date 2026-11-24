@@ -11,9 +11,12 @@
  * - completed and repeating: the next occurrence exists (its id is derived
  *   from this task's, so it is only ever inserted once);
  * - active: the next occurrence this task's completion made is gone, unless
- *   it has been completed itself (the series went on from it).
+ *   it has been completed itself (the series went on from it);
+ * - completed and in the Groceries bucket: the purchase ledger has its
+ *   signal (T7; an occurrence key and the task's id identify it);
+ * - active: the ledger has no signal from it.
  *
- * Phase 4 T7 adds the purchase signal here, and T10 the completion log.
+ * T10 adds the completion log.
  */
 import { ObjectId, type WithId } from "mongodb";
 
@@ -38,6 +41,7 @@ import {
 import { derivedId } from "../../lib/derived-id";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { startSweep, type SweepLogger } from "../../lib/sweep";
+import { recordTaskPurchase, withdrawTaskPurchase } from "../purchases/service";
 import { mapTodo } from "./mapper";
 import { dropTodosIfBucketGone } from "./service";
 
@@ -167,14 +171,16 @@ type EffectsResult = {
 export async function runEffects(todo: StoredTodo, today: Day): Promise<EffectsResult> {
   let current = todo;
   for (let run = 1; ; run += 1) {
-    const result: EffectsResult =
-      current.status === "completed"
-        ? {
-            todo: current,
-            nextOccurrence: current.recurrence ? await ensureNextOccurrence(current, today) : null,
-            removedOccurrenceId: null,
-          }
-        : { todo: current, nextOccurrence: null, removedOccurrenceId: await removeNextOccurrence(current) };
+    let result: EffectsResult;
+    if (current.status === "completed") {
+      const nextOccurrence = current.recurrence ? await ensureNextOccurrence(current, today) : null;
+      await recordTaskPurchase(current);
+      result = { todo: current, nextOccurrence, removedOccurrenceId: null };
+    } else {
+      const removedOccurrenceId = await removeNextOccurrence(current);
+      await withdrawTaskPurchase(current);
+      result = { todo: current, nextOccurrence: null, removedOccurrenceId };
+    }
 
     // Cleared only if the status and the mark are still the ones this run
     // acted on. Every transition sets a new mark, so a mismatch means one
@@ -248,11 +254,11 @@ export async function completeTodo(
     const { nextOccurrence } = settled;
     return { todo: mapTodo(settled.todo), nextOccurrence: nextOccurrence ? mapTodo(nextOccurrence) : null };
   }
-  // Nothing ran, or it failed: the next occurrence a finished run made, if any.
+  // Nothing ran, or it failed: the next occurrence a run made, if any. A run
+  // that failed may have made it first (the purchase is recorded after), and
+  // it stays, so it is answered with too.
   const next =
-    todo.status === "completed" && !todo.effectsPendingSince
-      ? await todosCollection().findOne({ _id: nextOccurrenceId(todo._id), userId })
-      : null;
+    todo.status === "completed" ? await todosCollection().findOne({ _id: nextOccurrenceId(todo._id), userId }) : null;
   return { todo: mapTodo(todo), nextOccurrence: next ? mapTodo(next) : null };
 }
 

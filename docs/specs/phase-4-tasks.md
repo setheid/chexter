@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 in progress (T7 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -481,16 +481,18 @@ Roadmap 4c's data and API. T8 builds its screen. (Built as `@todo-app/shared/pro
 stays in budget.
 
 ### T7 — Purchase ledger (backend)
-Roadmap 4b, with the changes in Decisions. Completed Groceries tasks start counting when this merges.
+Roadmap 4b, with the changes in Decisions. Completed Groceries tasks start counting when this merges. (Built with
+tombstones for taken-back events and empty items kept in place of deleted ones; see Findings.)
 - **Collections:**
   ```ts
   // purchaseEvents: one per purchase occurrence; authoritative, never pruned
   { userId, occurrenceKey,                // T3's builders: week:<weekIso>:<itemKey> | task:<todoId> | manual:<id>
     itemKey,                              // resolved through the user's itemSettings (mergeInto) when written
+    baseItemKey,                          // the key before merges, so a changed merge can move it (Findings)
     rawText,                              // the text the key came from, so keys can be recomputed if T2 changes
     upc, brand, description: string | null,
     quantity: { numeric: number; unit: string } | null,
-    signals: [{ source: "cartRunSent" | "taskCompleted" | "manualAdd"; ref: string }],
+    signals: [{ source: "cartRunSent" | "taskCompleted" | "manualAdd"; ref: string; at: Date }],  // `at`: Findings
     strongestSource, at /* the first signal's time */, rev /* +1 per write */, updatedAt, projectedAt: Date | null }
 
   // purchaseItems: one per user per item; DERIVED from purchaseEvents
@@ -500,12 +502,12 @@ Roadmap 4b, with the changes in Decisions. Completed Groceries tasks start count
   // itemSettings: what the user has said about an item (T9 and T13 write them). One per user per item, including
   // items never bought.
   { userId, itemKey,
-    store: string | null,                 // where they buy it, as typed ("Costco"); null means Kroger
+    store?: string | null,                // as typed ("Costco"); null: chose Kroger; missing: never said (Findings)
     mergeInto: string | null, displayName: string | null, productTypeKey: string | null, updatedAt }
   ```
   Indexes:
   - `purchaseEvents`: `(userId, occurrenceKey)` unique, `(userId, itemKey, at)`, `(userId, signals.ref)`,
-    `(projectedAt)`.
+    `(projectedAt)`, `(userId, baseItemKey)` (added; see Findings).
   - `purchaseItems`: `(userId, itemKey)` unique.
   - `itemSettings`: `(userId, itemKey)` unique.
 - **Stores** (`packages/shared/src/stores.ts`):
@@ -528,6 +530,7 @@ Roadmap 4b, with the changes in Decisions. Completed Groceries tasks start count
   - Every write sets `projectedAt: null`, then calls `rebuildItem`.
 - **Withdrawing** (`withdrawSignal(userId, source, ref)`): find the event holding that signal through the
   `signals.ref` index, remove the signal the same way, and delete the event if no signals are left. Then rebuild.
+  (Built as a tombstone that the rebuild deletes; see Findings.)
 - **`rebuildItem(userId, itemKey)`:**
   1. Read the item's `seq` (none if there is no item).
   2. Read the item's events with their `rev`.
@@ -535,8 +538,8 @@ Roadmap 4b, with the changes in Decisions. Completed Groceries tasks start count
      limited to the last 24 months. `displayName` is the override's, else the newest event's `rawText`.
      `productTypeKey` is the override's, else `productTypeKeyFor`.
   4. Write only if `seq` is unchanged, and increment it. That is an upsert when there was no item (a duplicate key
-     means someone else won), or a conditional delete when no events are left. If another write won, start again;
-     try up to 3 times.
+     means someone else won), or a conditional delete when no events are left (built differently: the item is kept,
+     empty; see Findings). If another write won, start again; try up to 3 times.
   5. Mark each event read as projected with `{ _id, rev: <the rev read> }` in the filter. An event changed since
      stays unprojected, for its own rebuild or the sweep.
 - **Sweep** (`startSweep`, every 10 minutes and at startup): events with `projectedAt: null` and `updatedAt` older
@@ -1056,6 +1059,120 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   the dismissals route is its own endpoint, as planned. Its frontend call needs nothing from the profile module.
 - **For T12:** the new test files are `packages/shared/test/profile.test.ts` and
   `apps/backend/test/profile.routes.test.ts`.
+
+### From the purchase ledger work (T7, 2026-11-24)
+
+- **Changed from the plan: a purchase taken back leaves a tombstone, not a deleted event.** Withdrawing the last
+  signal, `DELETE /api/purchases/events/:id` and `DELETE /api/purchases/items` all set the event's `signals` to `[]`
+  and leave it unprojected. The next rebuild of its item leaves it out of the counts and then deletes it, by
+  `{ _id, rev }`. The plan deleted the event at once. A process that died before the rebuild then left the item
+  counting a purchase that no longer existed, with no unprojected event for the sweep to find. Every read of
+  purchases spreads in `livePurchaseEventsFilter` (`signals.0` exists). A signal that lands on a tombstone's
+  occurrence brings it back as a new event.
+- **Changed from the plan: an item with no purchases left is kept, empty, not deleted.** It stays with
+  `totalPurchases: 0` and its history fields unset, and the list leaves it out. With a delete, a rebuild that read the
+  item's events before they were taken back could insert the item again after the delete, and nothing would mark it
+  for the sweep. A kept item's `seq` keeps counting, so that rebuild's write fails and it reads again. The history
+  fields on `PurchaseItemDocument` are optional because of it.
+- **Each signal carries its own `at`** (`{ source, ref, at }`), so withdrawing one works out the event's `at`
+  (earliest) and `strongestSource` again from the signals left. The product fields stay as they were: they still
+  describe what was bought.
+- **Built as planned, with these additions:**
+  - **Added: each event keeps its key before merges (`baseItemKey`), and a rebuild moves the events that the
+    merges now count elsewhere.** `rebuildItem` reads the item's events and setting; each unprojected event whose
+    `baseItemKey` resolves to another item moves there (`moveStrays`, a `rev` bump), and that item is rebuilt too.
+    An event by its own key needs no extra lookup unless the item itself is merged. Only unprojected events are
+    checked: every change to a merge marks the events it may move unprojected *before* the setting is saved. With
+    only `itemKey` on the event, taking a merge back (`mergeInto: null`) or pointing it at another item couldn't
+    find the purchases to move, and a process that died after the save left them projected under the old key,
+    where the sweep never looked. A signal that read the key before a merge was saved, and wrote its event under
+    the old key after, is moved the same way by its own rebuild or the sweep.
+  - **A merge change** (`PATCH /api/items { mergeInto }`: saved, pointed elsewhere or taken back) marks unprojected
+    the events under the item and those whose `baseItemKey` is the item, wherever they are, saves the setting,
+    repoints settings that pointed at the item (one hop), gives the target the item's store if the target never
+    had one, then rebuilds every item those events were under. A process that dies anywhere after the marking
+    leaves the rest to the sweep.
+  - **A merge can't come back to the item**: merging into an item that is itself merged goes to that item's target,
+    and is a 400 when that target is the item being merged ("An item can't be combined with itself"). Two merges
+    the opposite ways saved at once would both pass that check, so after saving, a merge resolves its target
+    again; if that now comes back to the item, it puts its previous `mergeInto` back and is a 400 ("That item was
+    just combined with this one"). At least one of the two sees the other.
+  - **`resolveItemKey` follows a chain of merges** (up to 4 hops, stopping before an item it has seen), not one hop.
+    Saves keep merges one hop, but a save that died between writing its merge and repointing the items merged into
+    it leaves a two-hop chain, and following it still counts those items' purchases at the end of the chain.
+  - **Changed from the plan: a store the user set to Kroger is kept apart from one never set.** `store: null` is
+    stored when the user chose Kroger; the field is left missing when they never said. The API shows both as
+    `null`. A merge gives the target the merged item's store only when the target's `store` is missing, so a target
+    the user set to Kroger keeps Kroger.
+  - **Changing an item's name or product type** (`displayName`, `productTypeKey`) marks its events unprojected (a
+    `rev` bump), then rebuilds it, so the change reaches the item's history even if the process dies first.
+  - **A product type sent to `PATCH /api/items` is normalized as a product rule's is** (`normalizeProductTypeKey`,
+    server-side: "Fish and seafood" is `seafood`). Text that names no type, or `"*"`, is a 400 "Name a product type".
+    The normalizer stays out of `item-settings.ts` so that module doesn't bring `normalizeItem` and `PRODUCT_TYPES`
+    with it.
+  - **A Groceries task with no `shopping` is keyed by `groceryItemKey(title)`**, not `normalizeItem(title)`, the key
+    T13 uses for its store labels. A task titled "2 lbs" counts as the item `2 lbs`, as generation already keys such
+    a line. A manual add still uses `normalizeItem(name)`, and a name that names no item is a 400 ("Name an item, not
+    only an amount").
+  - The Groceries check reads the task's bucket when the effects run: the bucket must be the user's system
+    Groceries bucket.
+  - `KROGER_STORE_NAMES` lists Kroger, Kroger Marketplace, King Soopers, Ralphs, Fred Meyer, Fry's (and Food and
+    Drug, Marketplace), Smith's (and Food and Drug), QFC (and Quality Food Centers), Dillons, Baker's, Gerbes,
+    Jay C, Mariano's, Pick 'n Save and Ruler Foods. Harris Teeter is left out: it is Kroger's, but it has its own
+    site and cart. So are the banners generic enough for another store to share (City Market, Metro Market,
+    Pay Less, Food 4 Less, Foods Co): a store typed that way would be saved as Kroger with no way to keep the name.
+    Someone shopping at those types "Kroger" or leaves the store empty. `isKroger` also ignores spaces ("JayC",
+    "PicknSave"). Phase 5 checks the list against the Locations API, and can map those banners by store id.
+  - **Contracts:** `stores.ts` is in the package index (plain functions). The purchase and item-setting schemas are
+    subpath exports, `@todo-app/shared/purchases` and `@todo-app/shared/item-settings`, as T5's are, so the entry
+    chunk carries neither until a screen imports one.
+  - **API shapes:** `GET /api/items` returns `{ settings }`. An event in `GET /api/purchases/events` has `sources`
+    (the kinds of signal on it, strongest first) and `strongestSource`, not the raw signals. `POST /api/purchases`
+    answers 201 with the event. An item has `last30Count` (rounded to 2 places), `stapleScore` (3 places), `lapsed`
+    and `usualBrand` beside its stored history. A delete answers 404 when there was nothing to delete.
+  - **`at` on a manual add may be up to a day ahead of the server's clock** (`PURCHASE_FUTURE_TOLERANCE_MS`): "today"
+    picked in a zone east of UTC is ahead of the server. Later is a 400 "A purchase can't be in the future".
+  - A product's identity is its UPC, else its brand and description, case aside. An item keeps its 50 most bought
+    products.
+  - `usualBrand` sums each brand's products, case aside, and shows the latest spelling.
+  - `rebuildItem` that loses its race three times returns without writing. The events it read stay unprojected,
+    for the next rebuild or the sweep. `recordSignal` and `withdrawSignal` throw after three lost races, which
+    leaves the task's effects mark for the effects sweep.
+  - The projection sweep takes at most 500 items a pass, those waiting longest first (grouped from their
+    unprojected events), and stops between items at shutdown. It reads items, not events, so one item with more
+    than 500 waiting events, or one whose rebuild keeps failing, can't keep the others out of the pass.
+  - **A completion whose purchase step fails still answers with its next occurrence.** The occurrence step runs
+    first and its insert stays, so `POST /complete` looks the next occurrence up whenever the task is completed, not
+    only when the effects finished.
+  - `PRODUCT_TYPE_KEY_MAX_LENGTH` moved to `product-type-key.ts`, a module with no imports, so
+    `item-settings.ts` shares it with `profile.ts` (which re-exports it) without bringing in `profile.ts`.
+  - A rebuild of an item with no purchases still writes the empty item and bumps its `seq`. The bump is what stops
+    an older rebuild, which read a live event, from writing after it.
+- **For T9:**
+  - Rows read `GET /api/purchases` (sorted by `stapleScore`). The store comes from `GET /api/items`, by item key.
+  - The details dialog's source label comes from the event's `strongestSource`. Remove is
+    `DELETE /api/purchases/events/:id`, and Remove item is `DELETE /api/purchases/items?itemKey=`; the item's
+    settings stay.
+  - Rename is `displayName`; renaming into an existing item is `mergeInto`. A 400 from `PATCH /api/items` has the
+    same `issues: [{ path, message }]` as other routes.
+  - Undoing a merge is `mergeInto: null`: the item's purchases move back to it. Sending another `mergeInto` moves
+    them on to that item.
+  - Add a purchase sends the chosen day as `dayToIso(day)`, or leaves `at` out for now.
+- **For T11:** `recordSignal` rebuilds the item after every event. The bulk route should write its events, then
+  rebuild each distinct item once.
+- **For T13:**
+  - `isKroger` and `storeKey` are in the package index.
+  - `PATCH /api/items` writes the key it is given. Resolve the user's `mergeInto` first (from `GET /api/items`), as
+    the labels do, or the store lands on the merged key.
+  - Importing `@todo-app/shared/item-settings` into `api.ts` puts its schemas in the entry chunk.
+- **For T10:** the effects runner's two branches each run the purchase step after the occurrence step. Add the
+  completion-log step beside it.
+- **For Phase 7:** a cart line records `recordSignal({ source: "cartRunSent", ref: <line id>, occurrenceKey:
+  groceryOccurrenceKey(weekIso, shopping.itemKey), itemKey: shopping.itemKey, rawText, upc, brand, description,
+  quantity })`. It lands on the same event as the week's Groceries task.
+- **For T12:** the new test files are `packages/shared/test/stores.test.ts`,
+  `apps/backend/test/purchases.ledger.test.ts` and `apps/backend/test/purchases.routes.test.ts`.
+- **Bundle:** unchanged at 125.83 kB of 127.7 kB. Nothing in the frontend imports the new modules yet.
 
 ## Why this order
 

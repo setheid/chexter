@@ -5,6 +5,16 @@ import { Collection } from "mongodb";
  * through to it. Typed with an explicit `this`, so it can only be called with
  * `.apply(this, args)` / `.call(this, ...)`, never detached.
  */
-export function originalCollectionMethod(name: "insertOne" | "insertMany" | "updateOne" | "findOne" | "deleteOne") {
+export function originalCollectionMethod(
+  name:
+    | "insertOne"
+    | "insertMany"
+    | "updateOne"
+    | "updateMany"
+    | "findOne"
+    | "findOneAndUpdate"
+    | "deleteOne"
+    | "bulkWrite",
+) {
   return Reflect.get(Collection.prototype, name) as (this: Collection, ...args: unknown[]) => Promise<unknown>;
 }

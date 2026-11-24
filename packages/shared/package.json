@@ -40,6 +40,18 @@
       "import": "./src/describe-rule.ts",
       "require": "./dist/describe-rule.js",
       "default": "./dist/describe-rule.js"
+    },
+    "./item-settings": {
+      "types": "./src/item-settings.ts",
+      "import": "./src/item-settings.ts",
+      "require": "./dist/item-settings.js",
+      "default": "./dist/item-settings.js"
+    },
+    "./purchases": {
+      "types": "./src/purchases.ts",
+      "import": "./src/purchases.ts",
+      "require": "./dist/purchases.js",
+      "default": "./dist/purchases.js"
     }
   },
   "scripts": {

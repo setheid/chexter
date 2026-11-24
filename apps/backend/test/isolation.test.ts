@@ -9,12 +9,16 @@ import type {
   ListTodosResponse,
   Todo,
 } from "@todo-app/shared";
+import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
 import type { Profile } from "@todo-app/shared/profile";
+import type { ListPurchaseEventsResponse, ListPurchaseItemsResponse, PurchaseEvent } from "@todo-app/shared/purchases";
 
 import {
   bucketsCollection,
+  itemSettingsCollection,
   mealPlansCollection,
   profilesCollection,
+  purchaseEventsCollection,
   recipesCollection,
   todosCollection,
 } from "../src/db/collections";
@@ -298,6 +302,105 @@ describe("profile", () => {
   it("never sends userId to the client", async () => {
     await as(alice).patch("/api/profile", { servingsDefault: 2 });
     expect((await as(alice).get("/api/profile")).body).not.toContain("userId");
+  });
+});
+
+describe("purchases", () => {
+  async function addPurchase(user: TestUserSession, name: string): Promise<PurchaseEvent> {
+    return created(await as(user).post("/api/purchases", { name })) as unknown as PurchaseEvent;
+  }
+
+  async function totals(user: TestUserSession): Promise<Record<string, number>> {
+    const { items } = (await as(user).get("/api/purchases")).json<ListPurchaseItemsResponse>();
+    return Object.fromEntries(items.map((item) => [item.itemKey, item.totalPurchases]));
+  }
+
+  it("lists only the caller's own items and purchases", async () => {
+    await addPurchase(alice, "Milk");
+
+    expect(await totals(bob)).toEqual({});
+    const bobEvents = (await as(bob).get("/api/purchases/events?itemKey=milk")).json<ListPurchaseEventsResponse>();
+    expect(bobEvents.events).toEqual([]);
+    expect(await totals(alice)).toEqual({ milk: 1 });
+  });
+
+  it("returns 404 when another user removes a purchase, and keeps it", async () => {
+    const mine = await addPurchase(alice, "Milk");
+
+    expect((await as(bob).delete(`/api/purchases/events/${mine.id}`)).statusCode).toBe(404);
+
+    expect(await totals(alice)).toEqual({ milk: 1 });
+    expect((await as(alice).delete(`/api/purchases/events/${mine.id}`)).statusCode).toBe(204);
+  });
+
+  it("removes an item from the caller's history only", async () => {
+    await addPurchase(alice, "Milk");
+    await addPurchase(bob, "Milk");
+
+    expect((await as(bob).delete("/api/purchases/items?itemKey=milk")).statusCode).toBe(204);
+
+    expect(await totals(alice)).toEqual({ milk: 1 });
+    expect(await totals(bob)).toEqual({});
+  });
+
+  it("counts a completed Groceries task in its owner's history only", async () => {
+    await createEntry(alice, (await createRecipe(alice, "Onion soup")).id);
+    const { todos } = (await generate(alice)).json<GenerateShoppingListResponse>();
+
+    expect((await as(alice).post(`/api/todos/${todos[0].id}/complete`, { today: "2026-11-23" })).statusCode).toBe(200);
+
+    expect(await totals(alice)).toEqual({ "onion soup base": 1 });
+    expect(await totals(bob)).toEqual({});
+  });
+
+  it("never sends userId to the client", async () => {
+    const mine = await addPurchase(alice, "Milk");
+
+    expect(mine).not.toHaveProperty("userId");
+    expect((await as(alice).get("/api/purchases")).body).not.toContain("userId");
+    expect((await as(alice).get("/api/purchases/events?itemKey=milk")).body).not.toContain("userId");
+    expect(await purchaseEventsCollection().countDocuments({ userId: alice.userId })).toBe(1);
+  });
+});
+
+describe("item settings", () => {
+  async function settings(user: TestUserSession): Promise<ItemSetting[]> {
+    return (await as(user).get("/api/items")).json<ListItemSettingsResponse>().settings;
+  }
+
+  it("keeps each user's settings apart", async () => {
+    expect((await as(alice).patch("/api/items", { itemKey: "milk", store: "Costco" })).statusCode).toBe(200);
+
+    expect(await settings(bob)).toEqual([]);
+
+    expect((await as(bob).patch("/api/items", { itemKey: "milk", store: "Aldi" })).statusCode).toBe(200);
+    expect((await settings(alice)).map((setting) => setting.store)).toEqual(["Costco"]);
+    expect(await itemSettingsCollection().countDocuments()).toBe(2);
+  });
+
+  it("merges only the caller's items and purchases", async () => {
+    for (const user of [alice, bob]) {
+      created(await as(user).post("/api/purchases", { name: "Coriander" }));
+      created(await as(user).post("/api/purchases", { name: "Cilantro" }));
+    }
+    await as(alice).patch("/api/items", { itemKey: "chinese parsley", mergeInto: "coriander" });
+
+    expect((await as(bob).patch("/api/items", { itemKey: "coriander", mergeInto: "cilantro" })).statusCode).toBe(200);
+
+    const { items } = (await as(alice).get("/api/purchases")).json<ListPurchaseItemsResponse>();
+    expect(Object.fromEntries(items.map((item) => [item.itemKey, item.totalPurchases]))).toEqual({
+      coriander: 1,
+      cilantro: 1,
+    });
+    // Alice's merge into coriander isn't repointed by Bob's.
+    expect((await settings(alice)).map((setting) => setting.mergeInto)).toEqual(["coriander"]);
+  });
+
+  it("never sends userId to the client", async () => {
+    const response = await as(alice).patch("/api/items", { itemKey: "milk", store: "Costco" });
+
+    expect(response.body).not.toContain("userId");
+    expect((await as(alice).get("/api/items")).body).not.toContain("userId");
   });
 });
 

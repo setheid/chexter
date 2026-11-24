@@ -8,6 +8,7 @@ import { ensureIndexes } from "./db/collections";
 import { closeMongo, connectMongo } from "./db/mongo";
 import { warmPasswordHasher } from "./lib/passwords";
 import { startReconcileSweep } from "./modules/invites/service";
+import { startPurchaseProjectionSweep } from "./modules/purchases/service";
 import { startTodoEffectsSweep } from "./modules/todos/effects";
 import { startTodoPurgeSweep } from "./modules/todos/service";
 import { buildApp } from "./app";
@@ -23,12 +24,13 @@ let app: ReturnType<typeof buildApp> | undefined;
 let stopSweep: (() => Promise<void>) | undefined;
 let stopTodoPurge: (() => Promise<void>) | undefined;
 let stopTodoEffects: (() => Promise<void>) | undefined;
+let stopPurchaseProjection: (() => Promise<void>) | undefined;
 let shuttingDown = false;
 
 // Stop the sweeps (the reconcile stops after its current row), close the
 // server, then the database. Safe at any point in startup: each step skips what never started.
 async function cleanup(): Promise<void> {
-  await Promise.all([stopSweep?.(), stopTodoPurge?.(), stopTodoEffects?.()]);
+  await Promise.all([stopSweep?.(), stopTodoPurge?.(), stopTodoEffects?.(), stopPurchaseProjection?.()]);
   await app?.close();
   await closeMongo();
 }
@@ -78,6 +80,8 @@ async function main() {
   // Finishes the side effects of completions and reopens whose process died
   // before it could (a repeating task's next occurrence).
   stopTodoEffects = startTodoEffectsSweep(app.log);
+  // Rebuilds purchase items whose rebuild a process died before finishing.
+  stopPurchaseProjection = startPurchaseProjectionSweep(app.log);
 
   await app.listen({ port: env.PORT, host: "0.0.0.0" });
 }

@@ -9,6 +9,7 @@ export * from "./occurrence-keys";
 export * from "./recipes";
 export * from "./recurrence";
 export * from "./shopping-list";
+export * from "./stores";
 export * from "./todos";
 export * from "./users";
 export * from "./session-header";
