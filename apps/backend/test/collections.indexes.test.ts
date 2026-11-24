@@ -9,6 +9,7 @@ import {
   ensureIndexes,
   invitesCollection,
   mealPlansCollection,
+  pendingEffectsFilter,
   pendingUsersFilter,
   recipesCollection,
   sessionsCollection,
@@ -228,6 +229,33 @@ describe("ensureIndexes", () => {
     });
     const explain = await todosCollection().find({ userId }).sort({ priorityOrder: 1 }).explain("queryPlanner");
     expect(winningIndexName(explain)).toBe("userId_1_priorityOrder_1");
+  });
+
+  it("serves the completion effects sweep from a partial index of the todos with effects pending", async () => {
+    expect(await findIndex(todosCollection(), { effectsPendingSince: 1 })).toMatchObject({
+      partialFilterExpression: { effectsPendingSince: { $type: "date" } },
+    });
+    const now = new Date();
+    await todosCollection().insertOne({
+      userId: new ObjectId(),
+      title: "Todo",
+      notes: null,
+      bucketId: null,
+      status: "completed",
+      isFlagged: false,
+      source: "manual",
+      dueDate: null,
+      priorityOrder: 0,
+      completedAt: now,
+      effectsPendingSince: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    // The query runPendingEffects sends.
+    const explain = await todosCollection()
+      .find({ effectsPendingSince: { ...pendingEffectsFilter.effectsPendingSince, $lt: new Date() } })
+      .explain("queryPlanner");
+    expect(winningIndexName(explain)).toBe("effectsPendingSince_1");
   });
 
   it("puts no TTL on invites, so expired rows stay for the admin list", async () => {

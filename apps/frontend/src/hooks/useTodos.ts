@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 
 import {
   deriveDueGroup,
+  localDay,
   type Bucket,
   type CreateTodoRequest,
   type Todo,
@@ -10,6 +11,7 @@ import {
 
 import * as api from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
+import { formatDueLabel } from "../lib/format";
 import { useAnnouncer } from "./useAnnouncer";
 import { useToday } from "./useToday";
 
@@ -48,6 +50,16 @@ function withLaterSaves(todo: Todo, saved: SavedOrders, since: number): Todo {
 function mergeMoved(moved: Todo[], more: Todo[]): Todo[] {
   const ids = new Set(more.map((todo) => todo.id));
   return [...moved.filter((todo) => !ids.has(todo.id)), ...more];
+}
+
+/** "Water plants completed. Next one due Dec 1." when completing made a next occurrence still to do. */
+function describeCompletion(todo: Todo, nextOccurrence: Todo | null): string {
+  if (todo.status !== "completed") {
+    return `${todo.title} reopened`;
+  }
+  return nextOccurrence?.status === "active" && nextOccurrence.dueDate
+    ? `${todo.title} completed. Next one due ${formatDueLabel(nextOccurrence.dueDate)}.`
+    : `${todo.title} completed`;
 }
 
 /** "Moved A to position 2 of 5. Moved B to position 1 of 5", with positions in `orderedIds`. */
@@ -284,17 +296,34 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     return withLaterSaves(updated, savedOrders.current, since);
   }
 
+  /**
+   * Completes an active task or reopens a completed one. Completing a
+   * repeating task adds its next occurrence; reopening one takes that
+   * occurrence back out if it was still to do.
+   */
   async function toggleComplete(todo: Todo): Promise<void> {
     const token = sessionToken.current;
     try {
-      const nextStatus = todo.status === "completed" ? "active" : "completed";
-      const updated = await updateTodo(todo.id, { status: nextStatus });
+      const since = saveCount.current;
+      const result =
+        todo.status === "completed"
+          ? { ...(await api.reopenTodo(todo.id)), nextOccurrence: null }
+          : { ...(await api.completeTodo(todo.id, { today: localDay() })), removedOccurrenceId: null };
       if (sessionToken.current !== token) {
         return;
       }
-      setTodos((current) => current.map((item) => (item.id === todo.id ? updated : item)));
+      const updated = withLaterSaves(result.todo, savedOrders.current, since);
+      const added = result.nextOccurrence && withLaterSaves(result.nextOccurrence, savedOrders.current, since);
+      setTodos((current) => {
+        // A retried complete returns the next occurrence the first one made:
+        // replaced, not added twice.
+        const kept = current
+          .filter((item) => item.id !== result.removedOccurrenceId && item.id !== added?.id)
+          .map((item) => (item.id === todo.id ? updated : item));
+        return added ? [...kept, added] : kept;
+      });
       onError(null);
-      announce(`${updated.title} ${updated.status === "completed" ? "completed" : "reopened"}`);
+      announce(describeCompletion(updated, added));
 
       if (!todo.isFlagged) {
         return;

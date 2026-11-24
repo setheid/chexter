@@ -51,6 +51,7 @@ function flagged(id: string, title: string): Todo {
     isFlagged: true,
     source: "manual",
     dueDate: null,
+    recurrence: null,
     priorityOrder: 0,
     completedAt: null,
     createdAt: STAMP,

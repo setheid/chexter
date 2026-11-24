@@ -76,6 +76,7 @@ function todo(id: string, title: string, overrides: Partial<Todo> = {}): Todo {
     isFlagged: true,
     source: "manual",
     dueDate: null,
+    recurrence: null,
     priorityOrder: 0,
     completedAt: null,
     createdAt: STAMP,

@@ -61,6 +61,7 @@ function makeTodo(overrides: Partial<Todo>): Todo {
     isFlagged: false,
     source: "manual",
     dueDate: null,
+    recurrence: null,
     priorityOrder: 0,
     completedAt: null,
     createdAt: STAMP,

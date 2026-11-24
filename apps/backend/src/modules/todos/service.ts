@@ -1,7 +1,15 @@
-import type { FastifyBaseLogger } from "fastify";
 import { ObjectId, type Filter } from "mongodb";
 
-import type { CreateTodoRequest, Todo, UpdateTodoRequest } from "@todo-app/shared";
+import {
+  dueDay,
+  sameRecurrenceRule,
+  utcDay,
+  startRecurrence,
+  type CreateTodoRequest,
+  type Recurrence,
+  type Todo,
+  type UpdateTodoRequest,
+} from "@todo-app/shared";
 
 import {
   bucketsCollection,
@@ -13,6 +21,7 @@ import {
   type TodoDocument,
 } from "../../db/collections";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { startSweep, type SweepLogger } from "../../lib/sweep";
 import { mapTodo, withTodoDefaults } from "./mapper";
 
 /**
@@ -22,6 +31,20 @@ import { mapTodo, withTodoDefaults } from "./mapper";
 function storedDueDate(iso: string | null): Date | null {
   return iso ? new Date(iso) : null;
 }
+
+/** A stored due date's calendar day, or null. */
+function storedDueDay(dueDate: Date | null): string | null {
+  return dueDate ? utcDay(dueDate) : null;
+}
+
+/** Why a create or update that sets a repeat was refused: a 400 with `message`. */
+export type RecurrenceError = { error: "recurrence"; message: string };
+
+const NEEDS_DUE_DATE: RecurrenceError = { error: "recurrence", message: "A repeating task needs a due date" };
+const NEEDS_DUE_DATE_SCOPE: RecurrenceError = {
+  error: "recurrence",
+  message: "Choose whether the new due date is for this task only or for this and later ones",
+};
 
 const COMPLETED_DUE_TODO_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const TODO_PURGE_INTERVAL_MS = 60 * 60 * 1000;
@@ -60,39 +83,16 @@ export async function listTodos(userId: ObjectId, onSkipped: OnSkipped): Promise
   return mapStored("todo", todos, mapTodo, onSkipped);
 }
 
-type PurgeLogger = Pick<FastifyBaseLogger, "info" | "error">;
-
-/**
- * Purge expired completed todos at startup and then every `intervalMs`.
- * Returns a stop function that resolves once any running pass finishes, so
- * shutdown can await it before closing the database. The timer does not keep
- * the process alive.
- */
-export function startTodoPurgeSweep(log: PurgeLogger, intervalMs = TODO_PURGE_INTERVAL_MS): () => Promise<void> {
-  let inProgress: Promise<void> | null = null;
-  let stopped = false;
-
-  const run = () => {
-    if (stopped || inProgress) return;
-    inProgress = purgeExpiredCompletedTodos()
-      .then((deleted) => {
-        if (deleted > 0) log.info({ deleted }, "Purged expired completed todos");
-      })
-      .catch((error: unknown) => log.error({ err: error }, "Todo purge failed"))
-      .finally(() => {
-        inProgress = null;
-      });
-  };
-
-  run();
-  const timer = setInterval(run, intervalMs);
-  timer.unref();
-
-  return async () => {
-    stopped = true;
-    clearInterval(timer);
-    await inProgress;
-  };
+/** Purge expired completed todos at startup and then every `intervalMs` (see startSweep). */
+export function startTodoPurgeSweep(log: SweepLogger, intervalMs = TODO_PURGE_INTERVAL_MS): () => Promise<void> {
+  return startSweep(log, {
+    name: "Todo purge",
+    intervalMs,
+    run: async () => {
+      const deleted = await purgeExpiredCompletedTodos();
+      if (deleted > 0) log.info({ deleted }, "Purged expired completed todos");
+    },
+  });
 }
 
 /**
@@ -104,12 +104,18 @@ export async function dropTodosIfBucketGone(userId: ObjectId, bucketId: ObjectId
   return undoIfParentGone(bucketsCollection(), userId, bucketId, () => deleteTodosInBucket(userId, bucketId));
 }
 
-export async function createTodo(userId: ObjectId, input: CreateTodoRequest): Promise<Todo | "bucket-not-found"> {
+export async function createTodo(
+  userId: ObjectId,
+  input: CreateTodoRequest,
+): Promise<Todo | "bucket-not-found" | RecurrenceError> {
   // A todo may only sit in one of its owner's buckets (or none). Checked
   // after the insert, by dropTodosIfBucketGone, which also catches a bucket
   // deleted meanwhile; a malformed id can't even be written.
   if (input.bucketId && !ObjectId.isValid(input.bucketId)) {
     return "bucket-not-found";
+  }
+  if (input.recurrence && !input.dueDate) {
+    return NEEDS_DUE_DATE;
   }
 
   const now = new Date();
@@ -124,6 +130,8 @@ export async function createTodo(userId: ObjectId, input: CreateTodoRequest): Pr
     dueDate: storedDueDate(input.dueDate),
     priorityOrder: await nextPosition(todosCollection(), { userId }, "priorityOrder"),
     completedAt: null,
+    // The series starts on the due day: its anchor and first slot.
+    recurrence: input.recurrence && input.dueDate ? startRecurrence(input.recurrence, dueDay(input.dueDate)) : null,
     createdAt: now,
     updatedAt: now,
   };
@@ -136,14 +144,51 @@ export async function createTodo(userId: ObjectId, input: CreateTodoRequest): Pr
 }
 
 /**
+ * A repeating task's `recurrence` after an update that sets `dueDate`, or why
+ * the update is refused. Returns `existing.recurrence` itself when nothing
+ * changes.
+ *
+ * - `recurrence: null` stops the repeat.
+ * - A different rule starts the series again from the task's due day.
+ * - A changed due day with the rule kept needs `dueDateScope`: "this" moves
+ *   only this occurrence (its slot stays, so later ones keep their days),
+ *   "series" moves the series to the new day.
+ * - A repeating task always has a due date.
+ */
+function updatedRecurrence(
+  existing: { recurrence: Recurrence | null; dueDate: Date | null },
+  input: UpdateTodoRequest,
+  dueDate: Date | null,
+): Recurrence | null | RecurrenceError {
+  if (input.recurrence === null) {
+    return null;
+  }
+  const day = storedDueDay(dueDate);
+  if (input.recurrence && !sameRecurrenceRule(input.recurrence, existing.recurrence)) {
+    return day ? startRecurrence(input.recurrence, day) : NEEDS_DUE_DATE;
+  }
+  if (!existing.recurrence || day === storedDueDay(existing.dueDate)) {
+    return existing.recurrence;
+  }
+  if (!day) {
+    return NEEDS_DUE_DATE;
+  }
+  if (!input.dueDateScope) {
+    return NEEDS_DUE_DATE_SCOPE;
+  }
+  return input.dueDateScope === "series" ? { ...existing.recurrence, anchor: day, slot: day } : existing.recurrence;
+}
+
+/**
  * Null when the todo does not exist or belongs to another user. The result is
  * checked against the schema before anything is written (see updateRecipe).
+ * Completing and reopening aren't updates: see effects.ts.
  */
 export async function updateTodo(
   userId: ObjectId,
   id: ObjectId,
   input: UpdateTodoRequest,
-): Promise<Todo | "bucket-not-found" | null> {
+): Promise<Todo | "bucket-not-found" | RecurrenceError | null> {
   const found = await todosCollection().findOne({ _id: id, userId });
   if (!found) {
     return null;
@@ -153,9 +198,13 @@ export async function updateTodo(
     return "bucket-not-found";
   }
 
-  const status = input.status ?? existing.status;
   const isFlagged = input.isFlagged ?? existing.isFlagged;
   const title = input.title ?? existing.title;
+  const dueDate = input.dueDate === undefined ? existing.dueDate : storedDueDate(input.dueDate);
+  const recurrence = updatedRecurrence(existing, input, dueDate);
+  if (recurrence && "error" in recurrence) {
+    return recurrence;
+  }
   const next = {
     title,
     // A generated grocery task whose title changes is no longer the generated
@@ -164,8 +213,8 @@ export async function updateTodo(
     ...(title !== existing.title && existing.shopping ? { shopping: null } : {}),
     notes: input.notes === undefined ? existing.notes : input.notes,
     bucketId: input.bucketId === undefined ? existing.bucketId : input.bucketId ? new ObjectId(input.bucketId) : null,
-    dueDate: input.dueDate === undefined ? existing.dueDate : storedDueDate(input.dueDate),
-    status,
+    dueDate,
+    ...(recurrence !== existing.recurrence ? { recurrence } : {}),
     isFlagged,
     source: input.source ?? existing.source,
     // A newly flagged todo goes to the end of the priorities list. Otherwise
@@ -174,7 +223,6 @@ export async function updateTodo(
     ...(isFlagged && !existing.isFlagged
       ? { priorityOrder: await nextPosition(todosCollection(), { userId, isFlagged: true }, "priorityOrder") }
       : {}),
-    completedAt: status === "completed" ? (existing.completedAt ?? new Date()) : null,
     updatedAt: new Date(),
   };
 

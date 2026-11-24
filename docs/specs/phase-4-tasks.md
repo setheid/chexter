@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 in progress (T3 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 in progress (T3 and T4 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -331,8 +331,8 @@ new endpoints in this PR. Nothing else changes for the user until T6 adds the re
   ```
   - `POST /todos` takes `recurrence: rule | null`. A repeating task needs a due date (400 "A repeating task needs a
     due date"). `anchor` and `slot` are set to the due day.
-  - `PATCH /todos/:id` takes `recurrence: rule | null` (null stops the repeat) and `dueDateScope: "this" |
-    "series"`. `dueDateScope` is required when a request changes the due date of a repeating task, and is ignored
+  - `PATCH /todos/:id` takes `recurrence: rule | null` (null stops the repeat; a different rule starts the series
+    again from the due day, see Findings) and `dueDateScope: "this" | "series"`. `dueDateScope` is required when a request changes the due date of a repeating task, and is ignored
     otherwise. `"this"` moves `dueDate` only; `"series"` also sets `anchor` and `slot` to the new day. Setting a rule
     on a task with no due date, or clearing the due date of a repeating task (unless the same request stops the
     repeat), is a 400.
@@ -947,6 +947,61 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
 - **Bundle (for T6 and T13):** the pending-list preview now calls `normalizeItem`, so the normalizer is in the entry
   chunk from T3 on, not from T13 or T6. `main` was 122.93 kB; with T3 it is 125.30 kB of 127.7 kB (+2.37 kB). That
   leaves about 2.4 kB for T6's edit dialog and T13's labels. CSS is unchanged at 6.69 kB.
+
+### From the completion and repeating-task work (T4, 2026-11-24)
+
+- **Built as planned, with these additions:**
+  - **Shared:** `recurrence.ts` holds the rule schemas, `nextOccurrenceDay`, `sameRecurrenceRule`,
+    `startRecurrence` and `dueDateScopeSchema`. `calendar.ts` gains `weekdaySchema` and `daysBetween`.
+  - **Weeks run Monday to Sunday** for "weeks a multiple of `interval` from the anchor's week". The plan didn't say.
+    A Sunday in `byWeekday` is the last day of its week.
+  - **Changing the rule** (the plan didn't say): a PATCH with a different rule starts the series again from the
+    task's due day (anchor and slot both become that day). Resending the same rule, with its weekdays in any order,
+    changes nothing. `dueDateScope` is required only when the due day changes and the rule is kept; with a new rule
+    or `recurrence: null` in the same request it is ignored.
+  - Weekdays are stored sorted. A weekday listed twice, or weekdays on a daily or monthly rule, is a 400.
+  - The 400 messages are "A repeating task needs a due date" and "Choose whether the new due date is for this task
+    only or for this and later ones".
+  - **The effects runner goes again when a transition lands while it runs** (changed from the plan). The plan's
+    clear checks the mark only. A complete and a reopen of one task running at once could then end with the task
+    active and its next occurrence still there: the complete's insert lands after the reopen's delete, and neither
+    leaves a mark for the sweep. The clear now also matches the status the run acted on. A run whose clear doesn't
+    match reads the task again and repeats its effects from the current status, up to 3 times. A test injects a
+    reopen just before the complete's insert, and fails with a single pass.
+  - A repeated complete answers with the next occurrence the first one made, so a retry still gives the client the
+    next task. Nothing runs, unless the task's effects are still owed (changed from the plan's "runs nothing"): a
+    repeated complete or reopen that finds the mark runs them, so a retry after a failed run gets its next
+    occurrence at once instead of a minute later from the sweep.
+  - **A failed effects run doesn't fail the request** (changed from the plan). The transition has already been
+    written, so a 500 told the client the task was still active when it wasn't. The failure is logged and the mark
+    left for a retry or the sweep, and the response is the transition with `nextOccurrence: null` (or
+    `removedOccurrenceId: null`).
+  - **The response follows the task as the effects last found it.** When a reopen lands while a complete's effects
+    run, the complete answers with the task active and no next occurrence, which is what the server has.
+  - **The next date also comes after the task's due day** (changed from the plan's `max(slot, today)`):
+    `nextOccurrenceDay(recurrence, today, due)` counts from `max(slot, due, today)`. An occurrence moved "this" one
+    later than the next series day and completed early would otherwise make a next occurrence due before it.
+  - The sweep reads its batch ids ahead and reads each task again before running its effects, skipping one deleted
+    or finished since. Inserting a next occurrence also checks the task still exists, and takes the occurrence back
+    if it doesn't, so a task deleted mid-run leaves no orphan.
+  - `todoSchema.recurrence` defaults to null when missing, so a list the service worker cached before the deploy
+    still loads offline.
+  - A stored rule that fails the schema makes no next occurrence, rather than failing every sweep. If the task's
+    bucket is deleted while the next occurrence is written, the next occurrence goes with the bucket.
+  - The effects sweep takes at most 500 tasks a pass and uses the server's UTC date as `today`.
+  - `startSweep` passes each pass an `AbortSignal`, so the effects sweep stops between tasks at shutdown.
+    `startReconcileSweep` keeps its own loop, which logs differently; only the purge moved, as planned.
+  - `seedId` is now `derivedId` from `lib/derived-id.ts`, with the same ids.
+  - Frontend: a next occurrence the list already has (a retried complete) replaces it rather than being added twice.
+- **For T6:** `Todo.recurrence` carries the rule, `anchor` and `slot`, which the badge reads. Use
+  `sameRecurrenceRule` to decide whether the dialog's repeat changed, and send `recurrence` only then: a changed rule
+  re-anchors the series. The scope question only matters when the rule is unchanged.
+- **For T7 and T10:** add each step to both branches of `runEffects`. A run can repeat after a race, so each step
+  must be idempotent and follow the task's status as `runEffects` passes it.
+- **For T12:** the new test files are `apps/backend/test/todo-completion.test.ts`, `apps/backend/test/sweep.test.ts`
+  and `packages/shared/test/recurrence.test.ts`.
+- **Bundle (for T6 and T13):** on top of T3, the entry chunk goes from 125.30 to 125.83 kB of 127.7 kB (+0.53 kB:
+  the recurrence schemas now in `todoSchema`). That leaves about 1.9 kB for T6 and T13. CSS is unchanged at 6.69 kB.
 
 ## Why this order
 

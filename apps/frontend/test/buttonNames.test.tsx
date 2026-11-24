@@ -66,6 +66,7 @@ describe("Sidebar", () => {
     isFlagged: false,
     source: "manual",
     dueDate: null,
+    recurrence: null,
     priorityOrder: 0,
     completedAt: null,
     createdAt: STAMP,

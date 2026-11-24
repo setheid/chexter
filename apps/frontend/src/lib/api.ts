@@ -1,6 +1,8 @@
 import {
   authErrorResponseSchema,
   bucketSchema,
+  completeTodoRequestSchema,
+  completeTodoResponseSchema,
   createInviteResponseSchema,
   createBucketRequestSchema,
   createMealPlanEntryRequestSchema,
@@ -19,6 +21,7 @@ import {
   mealPlanEntrySchema,
   meResponseSchema,
   recipeSchema,
+  reopenTodoResponseSchema,
   reorderTodosRequestSchema,
   signupRequestSchema,
   todoSchema,
@@ -27,6 +30,8 @@ import {
   updateRecipeRequestSchema,
   updateTodoRequestSchema,
   type Bucket,
+  type CompleteTodoRequest,
+  type CompleteTodoResponse,
   type CreateBucketRequest,
   type CreateInviteResponse,
   type CreateMealPlanEntryRequest,
@@ -44,6 +49,7 @@ import {
   type MealPlanEntry,
   type MeResponse,
   type Recipe,
+  type ReopenTodoResponse,
   type ReorderTodosRequest,
   type SignupRequest,
   type Todo,
@@ -244,6 +250,21 @@ export async function createTodo(input: CreateTodoRequest): Promise<Todo> {
 export async function updateTodo(id: string, input: UpdateTodoRequest): Promise<Todo> {
   const body = updateTodoRequestSchema.parse(input);
   return request(itemPath("/todos", id), { method: "PATCH", body: JSON.stringify(body) }, todoSchema);
+}
+
+/** Completes a task; a repeating one comes back with its next occurrence. */
+export async function completeTodo(id: string, input: CompleteTodoRequest): Promise<CompleteTodoResponse> {
+  const body = completeTodoRequestSchema.parse(input);
+  return request(
+    `${itemPath("/todos", id)}/complete`,
+    { method: "POST", body: JSON.stringify(body) },
+    completeTodoResponseSchema,
+  );
+}
+
+/** Reopens a task; a repeating one's next occurrence is taken back if it was still to do. */
+export async function reopenTodo(id: string): Promise<ReopenTodoResponse> {
+  return request(`${itemPath("/todos", id)}/reopen`, { method: "POST" }, reopenTodoResponseSchema);
 }
 
 export async function deleteTodo(id: string): Promise<void> {

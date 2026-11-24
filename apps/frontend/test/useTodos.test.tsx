@@ -2,7 +2,7 @@ import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Bucket, Todo } from "@todo-app/shared";
+import { localDay, type Bucket, type CompleteTodoResponse, type Todo } from "@todo-app/shared";
 
 import { ANNOUNCE_DELAY_MS, LiveAnnouncer } from "../src/components/LiveAnnouncer";
 import { useAnnouncer } from "../src/hooks/useAnnouncer";
@@ -17,6 +17,8 @@ vi.mock("../src/lib/api", async (importOriginal) => {
     listTodos: vi.fn(),
     reorderTodos: vi.fn(),
     updateTodo: vi.fn(),
+    completeTodo: vi.fn(),
+    reopenTodo: vi.fn(),
     createTodo: vi.fn(),
     createBucket: vi.fn(),
     deleteTodo: vi.fn(),
@@ -38,6 +40,7 @@ function makeTodo(id: string, priorityOrder: number, overrides: Partial<Todo> = 
     isFlagged: true,
     source: "manual",
     dueDate: null,
+    recurrence: null,
     priorityOrder,
     completedAt: null,
     createdAt: STAMP,
@@ -291,8 +294,11 @@ describe("useTodos moveTodo", () => {
 
   it("keeps changes made while a failed reorder was pending", async () => {
     const calls = holdReorders();
-    mocked.updateTodo.mockImplementation((id, patch) =>
-      Promise.resolve({ ...initialTodos.find((todo) => todo.id === id)!, ...patch }),
+    mocked.completeTodo.mockImplementation((id) =>
+      Promise.resolve({
+        todo: { ...initialTodos.find((todo) => todo.id === id)!, status: "completed" },
+        nextOccurrence: null,
+      }),
     );
     const { result } = await renderTodos();
 
@@ -364,8 +370,8 @@ describe("useTodos and responses racing a reorder", () => {
 
   it("keeps the saved order when an update read before the save lands after it", async () => {
     const { result } = await renderTodos();
-    const update = deferred<Todo>();
-    mocked.updateTodo.mockReturnValueOnce(update.promise);
+    const update = deferred<CompleteTodoResponse>();
+    mocked.completeTodo.mockReturnValueOnce(update.promise);
 
     let toggled!: Promise<void>;
     act(() => {
@@ -377,7 +383,7 @@ describe("useTodos and responses racing a reorder", () => {
     await waitFor(() => expect(result.current.isSyncing).toBe(false));
 
     await act(async () => {
-      update.resolve({ ...initialTodos[0], status: "completed" });
+      update.resolve({ todo: { ...initialTodos[0], status: "completed" }, nextOccurrence: null });
       await toggled;
     });
 
@@ -513,6 +519,45 @@ async function expectAnnounced(text: string) {
   await waitFor(() => expect(screen.getByTestId("announcer").textContent).toBe(text));
 }
 
+describe("useTodos toggleComplete", () => {
+  it("completes through the complete endpoint with today's date, and adds the next occurrence", async () => {
+    const { result } = await renderTodos();
+    const next = makeTodo("a2", 4, { dueDate: "2026-12-01T00:00:00.000Z" });
+    mocked.completeTodo.mockResolvedValue({ todo: { ...initialTodos[0], status: "completed" }, nextOccurrence: next });
+
+    await act(() => result.current.toggleComplete(initialTodos[0]));
+
+    expect(mocked.completeTodo).toHaveBeenCalledWith("a", { today: localDay() });
+    expect(result.current.todos.find((todo) => todo.id === "a")?.status).toBe("completed");
+    expect(result.current.todos.filter((todo) => todo.id === "a2")).toEqual([next]);
+  });
+
+  it("keeps one copy of a next occurrence a retried complete returns again", async () => {
+    const { result } = await renderTodos();
+    const next = makeTodo("a2", 4, { dueDate: "2026-12-01T00:00:00.000Z" });
+    mocked.completeTodo.mockResolvedValue({ todo: { ...initialTodos[0], status: "completed" }, nextOccurrence: next });
+
+    await act(() => result.current.toggleComplete(initialTodos[0]));
+    await act(() => result.current.toggleComplete(initialTodos[0]));
+
+    expect(result.current.todos.filter((todo) => todo.id === "a2")).toHaveLength(1);
+  });
+
+  it("reopens through the reopen endpoint, and drops the occurrence it took back", async () => {
+    const { result } = await renderTodos();
+    const next = makeTodo("a2", 4, { dueDate: "2026-12-01T00:00:00.000Z" });
+    mocked.completeTodo.mockResolvedValue({ todo: { ...initialTodos[0], status: "completed" }, nextOccurrence: next });
+    await act(() => result.current.toggleComplete(initialTodos[0]));
+
+    mocked.reopenTodo.mockResolvedValue({ todo: initialTodos[0], removedOccurrenceId: "a2" });
+    await act(() => result.current.toggleComplete({ ...initialTodos[0], status: "completed" }));
+
+    expect(mocked.reopenTodo).toHaveBeenCalledWith("a");
+    expect(result.current.todos.find((todo) => todo.id === "a")?.status).toBe("active");
+    expect(result.current.todos.some((todo) => todo.id === "a2")).toBe(false);
+  });
+});
+
 describe("useTodos announcements", () => {
   it("announces a created bucket and task", async () => {
     mocked.createBucket.mockResolvedValue(errands);
@@ -530,13 +575,25 @@ describe("useTodos announcements", () => {
     const { result } = await renderTodos();
     const todo = result.current.flaggedTodos[0];
 
-    mocked.updateTodo.mockResolvedValue({ ...todo, status: "completed" });
+    mocked.completeTodo.mockResolvedValue({ todo: { ...todo, status: "completed" }, nextOccurrence: null });
     await act(() => result.current.toggleComplete(todo));
     await expectAnnounced("Task a completed");
 
-    mocked.updateTodo.mockResolvedValue({ ...todo, status: "active" });
+    mocked.reopenTodo.mockResolvedValue({ todo: { ...todo, status: "active" }, removedOccurrenceId: null });
     await act(() => result.current.toggleComplete({ ...todo, status: "completed" }));
     await expectAnnounced("Task a reopened");
+  });
+
+  it("announces when a repeating task's next one is due", async () => {
+    const { result } = await renderTodos();
+    const todo = result.current.flaggedTodos[0];
+    const next = makeTodo("a2", 4, { dueDate: "2026-12-01T00:00:00.000Z" });
+
+    mocked.completeTodo.mockResolvedValue({ todo: { ...todo, status: "completed" }, nextOccurrence: next });
+    await act(() => result.current.toggleComplete(todo));
+    await expectAnnounced(
+      `Task a completed. Next one due ${new Date("2026-12-01T12:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" })}.`,
+    );
   });
 
   it("announces a task flagged and unflagged", async () => {
@@ -582,8 +639,8 @@ describe("useTodos announcements", () => {
   it("drops a result that lands after sign-out: no announcement, state or error", async () => {
     const { result, rerender, onError } = await renderTodos();
     const todo = result.current.flaggedTodos[0];
-    const update = deferred<Todo>();
-    mocked.updateTodo.mockReturnValue(update.promise);
+    const update = deferred<CompleteTodoResponse>();
+    mocked.completeTodo.mockReturnValue(update.promise);
     const failed = deferred<void>();
     mocked.deleteTodo.mockReturnValue(failed.promise);
 
@@ -594,7 +651,7 @@ describe("useTodos announcements", () => {
     rerender({ enabled: false });
     onError.mockClear();
     await act(async () => {
-      update.resolve({ ...todo, status: "completed" });
+      update.resolve({ todo: { ...todo, status: "completed" }, nextOccurrence: null });
       failed.reject(new api.ApiError(500, "Server is down"));
       await Promise.all(requests);
     });

@@ -12,6 +12,7 @@ import {
   type TestInfo,
 } from "@playwright/test";
 
+import { localDay } from "../packages/shared/src/calendar";
 import { ADMIN_STORAGE_STATE, ORIGIN } from "./env";
 
 export { expect };
@@ -125,8 +126,9 @@ export class Api {
     return this.send("PATCH", `/api/todos/${id}`, { isFlagged });
   }
 
-  completeTodo(id: string): Promise<Todo> {
-    return this.send("PATCH", `/api/todos/${id}`, { status: "completed" });
+  async completeTodo(id: string): Promise<Todo> {
+    const result = await this.send<{ todo: Todo }>("POST", `/api/todos/${id}/complete`, { today: localDay() });
+    return result.todo;
   }
 
   async listTodos(): Promise<Todo[]> {

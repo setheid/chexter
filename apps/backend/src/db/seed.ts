@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
-
 import { ObjectId, type Collection, type Document, type OptionalUnlessRequiredId } from "mongodb";
 
+import { derivedId } from "../lib/derived-id";
 import { isOnlyDuplicateKeyErrors } from "../lib/mongo-errors";
 import { recipesCollection, mealPlansCollection, type MealPlanEntryDocument, type RecipeDocument } from "./collections";
 
@@ -161,12 +160,6 @@ function startOfWeekUtc(date: Date): Date {
   return monday;
 }
 
-// The same id for the same user and seed key on every run, so a re-run
-// inserts only what an earlier, interrupted run did not.
-function seedId(userId: ObjectId, key: string): ObjectId {
-  return new ObjectId(createHash("sha256").update(`${userId.toHexString()}:${key}`).digest().subarray(0, 12));
-}
-
 async function insertMissing<T extends Document>(collection: Collection<T>, docs: OptionalUnlessRequiredId<T>[]) {
   try {
     await collection.insertMany(docs, { ordered: false });
@@ -186,7 +179,7 @@ async function insertMissing<T extends Document>(collection: Collection<T>, docs
  */
 export async function seedMealPlanningData(userId: ObjectId): Promise<void> {
   const now = new Date();
-  const recipeIdByKey = new Map(SEED_RECIPES.map((recipe) => [recipe.key, seedId(userId, `recipe:${recipe.key}`)]));
+  const recipeIdByKey = new Map(SEED_RECIPES.map((recipe) => [recipe.key, derivedId(userId, `recipe:${recipe.key}`)]));
 
   const recipes: RecipeDocument[] = SEED_RECIPES.map((seedRecipe) => {
     const recipeId = recipeIdByKey.get(seedRecipe.key)!;
@@ -213,7 +206,7 @@ export async function seedMealPlanningData(userId: ObjectId): Promise<void> {
 
   const weekOf = startOfWeekUtc(now);
   const entries: MealPlanEntryDocument[] = SEED_PLAN.map((planEntry) => ({
-    _id: seedId(userId, `plan:${planEntry.day}:${planEntry.slot}`),
+    _id: derivedId(userId, `plan:${planEntry.day}:${planEntry.slot}`),
     userId,
     recipeId: recipeIdByKey.get(planEntry.recipeKey)!,
     weekOf,

@@ -1,16 +1,24 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { ObjectId } from "mongodb";
 
 import {
+  completeTodoRequestSchema,
   createTodoRequestSchema,
   listTodosResponseSchema,
   reorderTodosRequestSchema,
   updateTodoRequestSchema,
 } from "@todo-app/shared";
 
-import { type IdParams, parseInput, parseObjectId, sendNotFound } from "../../lib/http";
+import { type IdParams, parseInput, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
 import { requireSession, sessionUserId } from "../auth/require-session";
+import { completeTodo, reopenTodo } from "./effects";
 import { createTodo, deleteTodo, listTodos, reorderTodos, updateTodo } from "./service";
+
+/** Logs a transition whose effects failed: the transition stands, and a retry or the sweep finishes them. */
+function effectsFailed(request: FastifyRequest, todoId: ObjectId) {
+  return (error: unknown) => request.log.error({ err: error, todoId }, "Todo effects failed; left for the sweep");
+}
 
 export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("preHandler", requireSession);
@@ -31,6 +39,9 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
     if (created === "bucket-not-found") {
       return sendNotFound(reply, "Bucket not found");
     }
+    if ("error" in created) {
+      return sendError(reply, 400, created.message);
+    }
 
     return reply.code(201).send(created);
   });
@@ -49,8 +60,40 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
     if (updated === "bucket-not-found") {
       return sendNotFound(reply, "Bucket not found");
     }
+    if ("error" in updated) {
+      return sendError(reply, 400, updated.message);
+    }
 
     return reply.send(updated);
+  });
+
+  // Completing and reopening have side effects (a repeating task's next
+  // occurrence), so they are their own endpoints, not a field in PATCH.
+  app.post<{ Params: IdParams }>("/:id/complete", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
+    const body = id && parseInput(reply, completeTodoRequestSchema, request.body);
+    if (!id || !body) {
+      return reply;
+    }
+
+    const result = await completeTodo(sessionUserId(request), id, body.today, effectsFailed(request, id));
+    if (!result) {
+      return sendNotFound(reply, "Todo not found");
+    }
+    return reply.send(result);
+  });
+
+  app.post<{ Params: IdParams }>("/:id/reopen", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
+    if (!id) {
+      return reply;
+    }
+
+    const result = await reopenTodo(sessionUserId(request), id, effectsFailed(request, id));
+    if (!result) {
+      return sendNotFound(reply, "Todo not found");
+    }
+    return reply.send(result);
   });
 
   app.post("/reorder", async (request, reply) => {

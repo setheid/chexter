@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { dueDateSchema, dueDay, localDay, type Day } from "./calendar";
+import { daySchema, dueDateSchema, dueDay, localDay, type Day } from "./calendar";
+import { dueDateScopeSchema, recurrenceRuleSchema, recurrenceSchema } from "./recurrence";
 
 export const todoStatusSchema = z.enum(["active", "completed"]);
 export const dueGroupSchema = z.enum(["overdue", "today", "upcoming", "none", "completed"]);
@@ -15,6 +16,12 @@ export const todoSchema = z.object({
   isFlagged: z.boolean(),
   source: todoSourceSchema,
   dueDate: z.string().datetime().nullable(),
+  /**
+   * Null when the task doesn't repeat. A repeating task always has a due date.
+   * Missing reads as null: a list the service worker cached before repeats
+   * existed must still load offline.
+   */
+  recurrence: recurrenceSchema.nullable().default(null),
   priorityOrder: z.number().int().nonnegative(),
   completedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
@@ -28,16 +35,55 @@ export const createTodoRequestSchema = z.object({
   dueDate: dueDateSchema.nullable(),
   isFlagged: z.boolean().optional(),
   source: todoSourceSchema.optional(),
+  /** A repeating task needs a due date; its series starts on that day. */
+  recurrence: recurrenceRuleSchema.nullable().optional(),
 });
 
-export const updateTodoRequestSchema = z.object({
+/**
+ * Strict: an unknown field is a 400. Completing and reopening have their own
+ * endpoints, so a page left open across that change that still sends
+ * `status` gets an error instead of silently not completing.
+ */
+export const updateTodoRequestSchema = z.strictObject({
   title: z.string().min(1).max(240).optional(),
   notes: z.string().max(2000).nullable().optional(),
   bucketId: z.string().nullable().optional(),
   dueDate: dueDateSchema.nullable().optional(),
-  status: todoStatusSchema.optional(),
   isFlagged: z.boolean().optional(),
   source: todoSourceSchema.optional(),
+  /**
+   * Null stops the repeat. A different rule starts the series again from the
+   * task's due date. A repeating task needs a due date.
+   */
+  recurrence: recurrenceRuleSchema.nullable().optional(),
+  /**
+   * Required when the request changes a repeating task's due date and keeps
+   * its rule: "this" moves only this occurrence, "series" moves the series
+   * to the new day. Ignored otherwise.
+   */
+  dueDateScope: dueDateScopeSchema.optional(),
+});
+
+export const completeTodoRequestSchema = z.object({
+  /**
+   * The client's calendar date (localDay). The next occurrence of a repeating
+   * task is the first one after both this task's day and today, so missed
+   * ones are skipped. The server uses its own date instead when this is more
+   * than a day from it.
+   */
+  today: daySchema,
+});
+
+export const completeTodoResponseSchema = z.object({
+  todo: todoSchema,
+  /** The repeating task's next occurrence; null when the task doesn't repeat. */
+  nextOccurrence: todoSchema.nullable(),
+});
+
+export const reopenTodoResponseSchema = z.object({
+  todo: todoSchema,
+  /** The next occurrence the reopen took back, which the client should drop from its list. */
+  removedOccurrenceId: z.string().nullable(),
 });
 
 // Reorder sends the flagged todos, so this is far above any real list. It
@@ -59,6 +105,9 @@ export type DueGroup = z.infer<typeof dueGroupSchema>;
 export type TodoSource = z.infer<typeof todoSourceSchema>;
 export type CreateTodoRequest = z.infer<typeof createTodoRequestSchema>;
 export type UpdateTodoRequest = z.infer<typeof updateTodoRequestSchema>;
+export type CompleteTodoRequest = z.infer<typeof completeTodoRequestSchema>;
+export type CompleteTodoResponse = z.infer<typeof completeTodoResponseSchema>;
+export type ReopenTodoResponse = z.infer<typeof reopenTodoResponseSchema>;
 export type ReorderTodosRequest = z.infer<typeof reorderTodosRequestSchema>;
 export type ListTodosResponse = z.infer<typeof listTodosResponseSchema>;
 

@@ -314,7 +314,7 @@ describe("reorder", () => {
         url: `/api/todos/${first}`,
         headers: originHeaders,
         cookies,
-        payload: { status: "completed" },
+        payload: { notes: "Edited before the reorder saved" },
       });
       expect(response.statusCode).toBe(200);
     } finally {

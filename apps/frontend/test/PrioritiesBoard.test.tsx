@@ -35,6 +35,7 @@ function makeTodo(id: string, title: string, priorityOrder: number): Todo {
     isFlagged: true,
     source: "manual",
     dueDate: null,
+    recurrence: null,
     priorityOrder,
     completedAt: null,
     createdAt: STAMP,

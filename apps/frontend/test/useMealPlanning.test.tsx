@@ -63,6 +63,7 @@ function groceryItem(id: string): Todo {
     isFlagged: false,
     source: "mealPlan",
     dueDate: null,
+    recurrence: null,
     priorityOrder: 0,
     completedAt: null,
     createdAt: STAMP,

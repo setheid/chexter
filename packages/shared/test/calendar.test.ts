@@ -34,6 +34,7 @@ function todo(overrides: Partial<Todo>): Todo {
     isFlagged: false,
     source: "manual",
     dueDate: null,
+    recurrence: null,
     priorityOrder: 0,
     completedAt: null,
     createdAt: "2026-11-01T00:00:00.000Z",

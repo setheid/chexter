@@ -31,6 +31,8 @@ export const dueDateSchema = z
 /** Sunday is 0, as `Date.getDay` counts. */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
+export const weekdaySchema = z.literal([0, 1, 2, 3, 4, 5, 6]);
+
 /**
  * UTC midnight of a date; out-of-range months and days roll over. Unlike
  * `Date.UTC`, it doesn't read years 0 to 99 as 1900 to 1999.
@@ -73,6 +75,11 @@ export function dueDay(iso: string): Day {
   return iso.slice(0, 10);
 }
 
+/** The UTC calendar date of an instant: a stored due date's day, or the server's today. */
+export function utcDay(date: Date = new Date()): Day {
+  return dueDay(date.toISOString());
+}
+
 /** The calendar date it is at `date` on this machine's clock. */
 export function localDay(date: Date = new Date()): Day {
   return formatDay(date.getFullYear(), date.getMonth(), date.getDate());
@@ -81,6 +88,11 @@ export function localDay(date: Date = new Date()): Day {
 /** The stored form of a day: its UTC midnight. */
 export function dayToIso(day: Day): string {
   return `${day}T00:00:00.000Z`;
+}
+
+/** Whole days from `from` to `to`: negative when `to` comes first. */
+export function daysBetween(from: Day, to: Day): number {
+  return Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / 86_400_000);
 }
 
 export function addDays(day: Day, n: number): Day {

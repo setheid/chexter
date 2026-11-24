@@ -7,6 +7,7 @@ export * from "./items";
 export * from "./meal-plans";
 export * from "./occurrence-keys";
 export * from "./recipes";
+export * from "./recurrence";
 export * from "./shopping-list";
 export * from "./todos";
 export * from "./users";

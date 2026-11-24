@@ -41,7 +41,8 @@ function as(user: TestUserSession) {
   const cookies = user.cookies;
   return {
     get: (url: string) => app.inject({ method: "GET", url, cookies }),
-    post: (url: string, payload: Json) => app.inject({ method: "POST", url, headers: originHeaders, cookies, payload }),
+    post: (url: string, payload?: Json) =>
+      app.inject({ method: "POST", url, headers: originHeaders, cookies, payload }),
     patch: (url: string, payload: Json) =>
       app.inject({ method: "PATCH", url, headers: originHeaders, cookies, payload }),
     delete: (url: string) => app.inject({ method: "DELETE", url, headers: originHeaders, cookies }),
@@ -117,7 +118,7 @@ const resources: Resource[] = [
     listKey: "todos",
     collection: () => todosCollection() as unknown as Collection<Document>,
     create: (user) => createTodo(user),
-    update: { title: "Renamed by B", status: "completed" },
+    update: { title: "Renamed by B", isFlagged: true },
   },
   {
     name: "recipes",
@@ -247,6 +248,25 @@ describe("todos", () => {
     const response = await as(bob).patch(`/api/todos/${mine.id}`, { isFlagged: true });
 
     expect(response.json<Todo>().priorityOrder).toBe(0);
+  });
+
+  it("returns 404 when another user completes or reopens a todo, and changes nothing", async () => {
+    const weekly = { freq: "weekly", interval: 1, byWeekday: null };
+    const open = await createTodo(alice, "Water plants", { dueDate: "2026-11-23T00:00:00.000Z", recurrence: weekly });
+    const done = await createTodo(alice, "Take out trash", { dueDate: "2026-11-23T00:00:00.000Z", recurrence: weekly });
+    expect((await as(alice).post(`/api/todos/${done.id}/complete`, { today: "2026-11-23" })).statusCode).toBe(200);
+    const before = await todosCollection()
+      .find({}, { sort: { _id: 1 } })
+      .toArray();
+
+    expect((await as(bob).post(`/api/todos/${open.id}/complete`, { today: "2026-11-23" })).statusCode).toBe(404);
+    expect((await as(bob).post(`/api/todos/${done.id}/reopen`)).statusCode).toBe(404);
+
+    expect(
+      await todosCollection()
+        .find({}, { sort: { _id: 1 } })
+        .toArray(),
+    ).toEqual(before);
   });
 });
 

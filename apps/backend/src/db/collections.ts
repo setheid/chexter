@@ -1,4 +1,4 @@
-import type { BucketSystemRole, SingleAmount, UserRole, UserStatus } from "@todo-app/shared";
+import type { BucketSystemRole, Recurrence, SingleAmount, UserRole, UserStatus } from "@todo-app/shared";
 import { ObjectId, type CollationOptions, type Collection, type Filter } from "mongodb";
 
 import { getDb } from "./mongo";
@@ -147,9 +147,25 @@ export type TodoDocument = {
    * neither updates nor removes it.
    */
   shopping?: TodoShopping | null;
+  /**
+   * A repeating task's rule and place in its series (Phase 4 T4), as the API
+   * sends it: `anchor` and `slot` are "YYYY-MM-DD" days. Missing or null when
+   * the task doesn't repeat.
+   */
+  recurrence?: Recurrence | null;
+  /**
+   * When the task was last completed or reopened, until that transition's
+   * side effects (modules/todos/effects.ts) have run. Missing or null when
+   * none are pending; the effects sweep runs any left older than a minute.
+   */
+  effectsPendingSince?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 };
+
+// The partial index on effectsPendingSince covers only rows matching this
+// filter. The effects sweep's query spreads it in, so it can use the index.
+export const pendingEffectsFilter = { effectsPendingSince: { $type: "date" } } as const;
 
 export type IngredientDocument = {
   id: string;
@@ -321,6 +337,9 @@ export async function ensureIndexes(): Promise<void> {
     todosCollection().createIndex({ userId: 1, status: 1, dueDate: 1 }),
     // The purge sweep (purgeExpiredCompletedTodos) runs across all users.
     todosCollection().createIndex({ status: 1, completedAt: 1 }),
+    // The completion effects sweep runs across all users too, over the few
+    // todos with effects pending, so only those are indexed.
+    todosCollection().createIndex({ effectsPendingSince: 1 }, { partialFilterExpression: pendingEffectsFilter }),
     recipesCollection().createIndex({ userId: 1, createdAt: -1 }),
     mealPlansCollection().createIndex({ userId: 1, weekOf: 1, dayOfWeek: 1, slot: 1 }),
     mealPlansCollection().createIndex({ userId: 1, recipeId: 1, weekOf: 1 }),
