@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 in progress (T6 and T7 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 in progress (T6, T7 and T8 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -1067,7 +1067,8 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     Custom and the scope question, the badge with its Solar icon (0.13 kB), and the focus fix below.
   - That passed by 0 bytes, which left nothing for T13's store labels.
   - Phase 4 decided the normalizer (T3, +2.37 kB) and the edit dialog belong in the entry chunk. The budget was set
-    before either, so it moved with them. The review fixes below add 0.32 kB (128.02 kB), so T13 has about 2.0 kB.
+    before either, so it moved with them. The review fixes below add 0.32 kB (128.02 kB), so T13 had about 2.0 kB,
+    until T8 took 1.13 kB of it (see T8's findings).
   - The other way out was to make the composer, create and edit both, a lazy chunk. That goes against the decision,
     so it wasn't done.
 - **Built as planned, with these additions:**
@@ -1232,6 +1233,71 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
 - **For T12:** the new test files are `packages/shared/test/stores.test.ts`,
   `apps/backend/test/purchases.ledger.test.ts` and `apps/backend/test/purchases.routes.test.ts`.
 - **Bundle:** unchanged at 125.83 kB of 127.7 kB. Nothing in the frontend imports the new modules yet.
+
+### From the preferences screen work (T8, 2026-11-24)
+
+- **Built as planned, with these additions:**
+  - **`PreferencesView` is the app's first lazy chunk** (6.06 kB gzipped). It holds the profile module, the
+    validator, `describeRule`, `PRODUCT_TYPES` and the rule dialog (`RuleDialog.tsx`, imported only by the
+    screen).
+    - The profile API calls are in `lib/profileApi.ts`, which only the screen imports. `lib/api.ts` now exports
+      `request` for it.
+    - App loads the screen through `LazyScreen.tsx`: `lazyScreen(load)` wraps `React.lazy`, and `ScreenLoader` is an
+      error boundary around its `Suspense`. If the code can't be fetched, the failure is logged and reported to the
+      banner, and the screen says "This screen couldn't load." with Try again. `React.lazy` keeps a failed load for
+      the session, so the loader drops it at once: Try again, or coming back to the screen, fetches the code again.
+    - The fallback is `LoadingNote` ("Loading preferences…"), announced once each time it shows. Coming back to the
+      screen while it still loads announces it again.
+    - The worker precaches every built `.js`, so the chunk opens offline.
+  - **The entry chunk grows 1.13 kB** (128.02 to 129.15 kB of 130.0, on `main` with T6 and T7), though nothing of
+    the profile is in it. That is the nav item and its Solar `TuningIcon`, the lazy route, `ScreenLoader` with its
+    error boundary and Try again, and the fallback. Most of it is Vite's dynamic-import preload helper, which comes
+    with the first lazy chunk; T9's screen won't pay for it again. (Built on T5 alone it was 125.83 to 126.97 kB.)
+  - **That leaves 0.85 kB in the JS budget**, not the 2.0 kB T6 left for T13. T9 adds a nav item and a lazy route to
+    the entry chunk; T13's store labels go in it too. Expect T13 to need either a lazy split or another look at the
+    budget.
+  - **Saves run one at a time, each built on the last.** A save is a function of the profile as the last save left
+    it, queued behind any save still running. Two quick removes each remove from the other's result, so a rule
+    taken out first can't come back. Rules are found by their type, not their place in the list (`withRule` in
+    `RuleDialog.tsx`), so an edit saved after a remove lands on the rule it edits.
+  - **The rule dialog checks the whole list as it would be saved** with `updateProfileRequestSchema.safeParse`.
+    - Each message lands on the field it names: Product type; the Always, Prefer and Avoid fieldsets (each a
+      focusable fieldset with its message tied to it); Brands to prefer and Brands to avoid; Quality tier.
+    - "Choose at least one thing for this rule to do" shows above the tag groups, and so does a problem with the
+      whole list: at 100 rules, "You can have up to 100 rules. Remove one to add another." (the schema's message,
+      so the API gives it too). No problem is dropped, so Save rule never does nothing.
+    - "There's already a rule for this product type" goes on Product type when the other rule has this rule's type,
+      whichever index the validator reports it on. A problem with another stored rule is named instead: "The rule
+      for Rice needs fixing first: …".
+  - **Each opening of the rule dialog is its own instance** (`key` by opening), built from the rule it edits, so
+    nothing carries over from an earlier one. Its close only closes that opening, so a save still running from an
+    earlier one can't close a later one, and each opening has its own saving state.
+  - Product type is a text input with a `datalist` of "All products" and every `PRODUCT_TYPES` label. "All
+    products" (or `*`) is sent as `"*"`. Anything else is sent as typed, and the API normalizes it. Editing shows
+    the type's label.
+  - Brands are typed comma-separated. The validator drops case-insensitive repeats.
+  - The defaults form checks Default servings and the time budget with `updateProfileRequestSchema.safeParse`, as
+    the rule dialog does. The ranges (`SERVINGS_MIN`/`MAX`, `TIME_BUDGET_MIN_MINUTES`/`MAX_MINUTES`) and the "Enter a
+    whole number…" messages are now in `profile.ts`, so the screen's `min`/`max`, its messages and the API's 400
+    agree. An empty field saves as null; text the number field can't read ("4a", `validity.badInput`) is refused,
+    not saved as null.
+  - **A profile that couldn't load loads again** when the connection comes back (`onReconnect`), or on Try again.
+  - Announcements: "Preferences saved", "Rule for Pasta saved" and "Rule for Pasta removed". After a removal,
+    focus goes to Add a rule.
+  - Rule buttons are named "Edit the rule for Pasta" and "Remove the rule for Pasta".
+  - Offline, the defaults form is one disabled fieldset, and Add a rule, Edit and Remove are disabled. The
+    dialog's Save rule is off too.
+  - The screen's CSS is new `pref-` rules at the end of `styles.css`, not T6's `.choice-row`: T6 and T8 were built
+    side by side. T12 can fold the two together.
+- **For T9:** use the same pattern: a `lazyScreen` in App shown through `ScreenLoader`, and its API calls in their
+  own module through `request`. `@todo-app/shared/product-types` is already in the Preferences chunk;
+  Rollup will put it in a shared chunk once both screens import it.
+- **For T12:**
+  - The new specs are `e2e/preferences.spec.ts` and the keyboard spec "preferences: shopping defaults and a
+    product rule" in `e2e/a11y/forms.spec.ts`.
+  - The new axe states are "preferences with no rules", "rule dialog with errors" and "preferences with rules".
+  - The new unit test files are `apps/frontend/test/PreferencesView.test.tsx` and
+    `apps/frontend/test/LazyScreen.test.tsx`.
 
 ## Why this order
 

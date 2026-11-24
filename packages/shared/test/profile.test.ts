@@ -128,6 +128,15 @@ describe("a rule as sent", () => {
 });
 
 describe("the profile request", () => {
+  it("says what's wrong with a default, and with too many rules, as the screen shows it", () => {
+    const messages = (request: Record<string, unknown>) =>
+      updateProfileRequestSchema.safeParse(request).error?.issues.map((issue) => issue.message);
+    expect(messages({ servingsDefault: 2.5 })).toEqual(["Enter a whole number from 1 to 20"]);
+    expect(messages({ weeknightTimeBudgetMinutes: 241 })).toEqual(["Enter a whole number of minutes from 5 to 240"]);
+    const many = Array.from({ length: 101 }, (_, index) => ({ productTypeKey: `type ${index}`, require: ["organic"] }));
+    expect(messages({ productTypeRules: many })).toEqual(["You can have up to 100 rules. Remove one to add another."]);
+  });
+
   it("takes the editable fields, each optional", () => {
     expect(updateProfileRequestSchema.parse({})).toEqual({});
     expect(

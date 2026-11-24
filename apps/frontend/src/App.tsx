@@ -11,6 +11,7 @@ import { DueDateBoard } from "./components/DueDateBoard";
 import { ErrorBanner, useErrorReport } from "./components/ErrorBanner";
 import { InvitesPanel } from "./components/InvitesPanel";
 import { LiveAnnouncer } from "./components/LiveAnnouncer";
+import { lazyScreen, ScreenLoader } from "./components/LazyScreen";
 import { MealPlanningView } from "./components/MealPlanningView";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { PrioritiesBoard } from "./components/PrioritiesBoard";
@@ -34,6 +35,10 @@ type AppProps = {
   /** Captured from the URL fragment before the first render (see main.tsx). */
   inviteToken?: string | null;
 };
+
+// Screens that load their code when first opened (see LazyScreen). If the
+// code can't be fetched, the screen says so and can try again; the app goes on.
+const preferencesScreen = lazyScreen(() => import("./components/PreferencesView"));
 
 // The one live region every hook and component announces through (useAnnouncer)
 // wraps everything, the signed-out pages included, and so does the offline
@@ -422,6 +427,19 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
               onNavigateToGroceries={handleSelectBucket}
             />
           </section>
+        ) : null}
+
+        {activeView === "preferences" ? (
+          <ScreenLoader
+            screen={preferencesScreen}
+            loadingText="Loading preferences…"
+            onFailed={(failure) => {
+              console.error("The Preferences screen's code failed to load", failure);
+              reportError("The Preferences screen couldn't load. Check your connection, then try again.");
+            }}
+          >
+            {(PreferencesView) => <PreferencesView onError={reportError} />}
+          </ScreenLoader>
         ) : null}
 
         {/* Invite requests are never cached (Phase 3 T4), so offline there is nothing to show. */}

@@ -308,3 +308,26 @@ test("member: empty priorities and meal planning", async ({ freshMember: { page 
   await expect(page.getByText("No meals planned yet")).toBeVisible();
   await checkState(page, "shopping list: no meals planned");
 });
+
+test("member: preferences, with and without rules, and the rule dialog with errors", async ({
+  freshMember: { page },
+}) => {
+  await page.goto("/");
+  await openMenu(page);
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(page.getByText(/No rules yet/)).toBeVisible();
+  await checkState(page, "preferences with no rules");
+
+  await page.getByRole("button", { name: "Add a rule" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a rule" });
+  await dialog.getByRole("button", { name: "Save rule" }).click();
+  await expect(dialog.getByText("Choose at least one thing for this rule to do")).toBeVisible();
+  await checkState(page, "rule dialog with errors");
+
+  await dialog.getByRole("combobox", { name: "Product type" }).fill("Pasta");
+  await dialog.getByRole("group", { name: "Always" }).getByRole("checkbox", { name: "gluten-free" }).check();
+  await dialog.getByRole("textbox", { name: "Brands to avoid" }).fill("Kraft");
+  await dialog.getByRole("button", { name: "Save rule" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Pasta:" })).toBeVisible();
+  await checkState(page, "preferences with rules");
+});

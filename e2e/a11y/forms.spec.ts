@@ -173,6 +173,61 @@ test("edit dialog: a task moved out of the view leaves focus on the page's title
   await expect(heading).toBeFocused();
 });
 
+test("preferences: shopping defaults and a product rule, with the keyboard only", async ({
+  freshMember: { page, api },
+}) => {
+  const announcer = page.getByTestId("announcer");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+  await test.step("open Preferences", async () => {
+    await openMenu(page, { keyboard: true });
+    await pressEnterOn(
+      page,
+      page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Preferences" }),
+    );
+    await expect(page.getByRole("heading", { level: 2, name: "Preferences" })).toBeFocused();
+  });
+
+  await test.step("save the shopping defaults", async () => {
+    const noPreference = page.getByRole("radio", { name: "No preference" });
+    await tabTo(page, noPreference);
+    // Arrows move through a radio group.
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("radio", { name: "Store brand" })).toBeChecked();
+    await typeInto(page, page.getByRole("spinbutton", { name: "Default servings" }), "4");
+    await pressEnterOn(page, page.getByRole("button", { name: "Save", exact: true }));
+    await expect(announcer).toHaveText("Preferences saved");
+  });
+
+  const dialog = page.getByRole("dialog", { name: "Add a rule" });
+  await test.step("Save rule with nothing chosen says what's missing", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Add a rule" }));
+    const type = dialog.getByRole("combobox", { name: "Product type" });
+    await expect(type).toBeFocused();
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Save rule" }));
+    await expect(type).toBeFocused();
+    await expect(type).toHaveAttribute("aria-invalid", "true");
+  });
+
+  await test.step("add Pasta: always gluten-free, avoid Kraft", async () => {
+    await page.keyboard.type("Pasta");
+    await tabTo(page, dialog.getByRole("group", { name: "Always" }).getByRole("checkbox", { name: "gluten-free" }));
+    await page.keyboard.press("Space");
+    await typeInto(page, dialog.getByRole("textbox", { name: "Brands to avoid" }), "Kraft");
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Save rule" }));
+    await expect(dialog).toBeHidden();
+    await expect(announcer).toHaveText("Rule for Pasta saved");
+  });
+
+  const profile = (await (await api.request.get("/api/profile")).json()) as Record<string, unknown>;
+  expect(profile).toMatchObject({
+    defaultQualityTier: "storeBrand",
+    servingsDefault: 4,
+    productTypeRules: [{ productTypeKey: "pasta", require: ["glutenFree"], avoidBrands: ["Kraft"] }],
+  });
+});
+
 test("sidebar: a new bucket, with the keyboard only", async ({ adminPage: page, unique }) => {
   const bucketName = unique("Bucket");
 

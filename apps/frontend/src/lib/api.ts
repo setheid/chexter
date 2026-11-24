@@ -163,7 +163,12 @@ async function requestJson(
   return payload;
 }
 
-async function request<T>(
+/**
+ * A request whose answer is checked against `schema`. Exported for API calls
+ * that live in a lazy screen's chunk (lib/profileApi.ts), so their schemas
+ * stay out of the entry chunk.
+ */
+export async function request<T>(
   path: string,
   init: RequestInit,
   schema: { parse: (input: unknown) => T },

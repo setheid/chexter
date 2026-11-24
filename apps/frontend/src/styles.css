@@ -2073,3 +2073,75 @@ textarea[aria-invalid="true"] {
   display: grid;
   gap: 8px;
 }
+
+/* Preferences (Phase 4 T8). */
+.pref-board {
+  gap: 18px;
+}
+
+.pref-section {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+}
+
+.pref-section h3 {
+  margin: 0;
+}
+
+.pref-form,
+.pref-fieldset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pref-fieldset legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+.pref-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.pref-choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.pref-rules {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pref-rules li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.pref-rule-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ghost-button.pref-small-button {
+  margin-top: 0;
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+}

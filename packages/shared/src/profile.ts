@@ -59,6 +59,10 @@ export const ALL_PRODUCTS = "*";
 export { PRODUCT_TYPE_KEY_MAX_LENGTH };
 export const BRAND_MAX_LENGTH = 60;
 export const PRODUCT_TYPE_RULES_MAX = 100;
+export const SERVINGS_MIN = 1;
+export const SERVINGS_MAX = 20;
+export const TIME_BUDGET_MIN_MINUTES = 5;
+export const TIME_BUDGET_MAX_MINUTES = 240;
 
 const TAGS_MAX = PRODUCT_TAGS.length;
 const BRANDS_MAX = 20;
@@ -243,8 +247,22 @@ export const likesSchema = z.object({
   proteins: weightedListSchema,
 });
 
-const servingsDefaultSchema = z.number().int().min(1).max(20).nullable();
-const weeknightTimeBudgetSchema = z.number().int().min(5).max(240).nullable();
+/** A whole number in `min`–`max`, with one message for anything else, as the screen shows it. */
+const wholeNumberIn = (min: number, max: number, message: string) =>
+  z.number({ error: message }).int(message).min(min, message).max(max, message);
+
+const servingsDefaultSchema = wholeNumberIn(
+  SERVINGS_MIN,
+  SERVINGS_MAX,
+  `Enter a whole number from ${SERVINGS_MIN} to ${SERVINGS_MAX}`,
+).nullable();
+const weeknightTimeBudgetSchema = wholeNumberIn(
+  TIME_BUDGET_MIN_MINUTES,
+  TIME_BUDGET_MAX_MINUTES,
+  `Enter a whole number of minutes from ${TIME_BUDGET_MIN_MINUTES} to ${TIME_BUDGET_MAX_MINUTES}`,
+).nullable();
+/** The rules list's cap, as the screen and the API both say it. */
+const RULES_MAX_MESSAGE = `You can have up to ${PRODUCT_TYPE_RULES_MAX} rules. Remove one to add another.`;
 
 export const profileSchema = z.object({
   productTypeRules: z.array(productTypeRuleSchema).max(PRODUCT_TYPE_RULES_MAX).superRefine(checkUniqueTypes),
@@ -269,7 +287,7 @@ export const profileSchema = z.object({
 export const updateProfileRequestSchema = z.strictObject({
   productTypeRules: z
     .array(productTypeRuleInputSchema)
-    .max(PRODUCT_TYPE_RULES_MAX)
+    .max(PRODUCT_TYPE_RULES_MAX, RULES_MAX_MESSAGE)
     .superRefine(checkUniqueTypes)
     .optional(),
   defaultQualityTier: qualityTierSchema.nullable().optional(),
