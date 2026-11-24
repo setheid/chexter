@@ -15,6 +15,14 @@ import {
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
 import { mapTodo, withTodoDefaults } from "./mapper";
 
+/**
+ * A due date is a calendar day, stored as that day's UTC midnight. The request
+ * schemas accept only that form (`dueDateSchema`), so it is stored as sent.
+ */
+function storedDueDate(iso: string | null): Date | null {
+  return iso ? new Date(iso) : null;
+}
+
 const COMPLETED_DUE_TODO_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const TODO_PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -113,7 +121,7 @@ export async function createTodo(userId: ObjectId, input: CreateTodoRequest): Pr
     status: "active",
     isFlagged: input.isFlagged ?? false,
     source: input.source ?? "manual",
-    dueDate: input.dueDate ? new Date(input.dueDate) : null,
+    dueDate: storedDueDate(input.dueDate),
     priorityOrder: await nextPosition(todosCollection(), { userId }, "priorityOrder"),
     completedAt: null,
     createdAt: now,
@@ -151,7 +159,7 @@ export async function updateTodo(
     title: input.title ?? existing.title,
     notes: input.notes === undefined ? existing.notes : input.notes,
     bucketId: input.bucketId === undefined ? existing.bucketId : input.bucketId ? new ObjectId(input.bucketId) : null,
-    dueDate: input.dueDate === undefined ? existing.dueDate : input.dueDate ? new Date(input.dueDate) : null,
+    dueDate: input.dueDate === undefined ? existing.dueDate : storedDueDate(input.dueDate),
     status,
     isFlagged,
     source: input.source ?? existing.source,

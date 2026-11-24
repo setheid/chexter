@@ -1,3 +1,4 @@
+import { addDays, dayToIso, localDay } from "../../packages/shared/src/calendar";
 import { SEEDED_RECIPE, expect, openMenu, test } from "../fixtures";
 import { expectControlled } from "./update";
 
@@ -23,7 +24,7 @@ test("offline, the last-fetched lists show read-only, and reconnecting turns wri
   const task = await api.createTodo({
     title: unique("Flagged task"),
     isFlagged: true,
-    dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    dueDate: dayToIso(addDays(localDay(), 1)),
   });
   const announcer = page.getByTestId("announcer");
   const banner = page.getByText(/^You're offline\./);

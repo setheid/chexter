@@ -1,5 +1,6 @@
 export * from "./auth";
 export * from "./buckets";
+export * from "./calendar";
 export * from "./invites";
 export * from "./items";
 export * from "./meal-plans";

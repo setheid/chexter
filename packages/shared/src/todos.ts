@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { dueDateSchema, dueDay, localDay, type Day } from "./calendar";
+
 export const todoStatusSchema = z.enum(["active", "completed"]);
 export const dueGroupSchema = z.enum(["overdue", "today", "upcoming", "none", "completed"]);
 export const todoSourceSchema = z.enum(["manual", "mealPlan"]);
@@ -23,7 +25,7 @@ export const createTodoRequestSchema = z.object({
   title: z.string().min(1).max(240),
   notes: z.string().max(2000).nullable().optional(),
   bucketId: z.string().nullable(),
-  dueDate: z.string().datetime().nullable(),
+  dueDate: dueDateSchema.nullable(),
   isFlagged: z.boolean().optional(),
   source: todoSourceSchema.optional(),
 });
@@ -32,7 +34,7 @@ export const updateTodoRequestSchema = z.object({
   title: z.string().min(1).max(240).optional(),
   notes: z.string().max(2000).nullable().optional(),
   bucketId: z.string().nullable().optional(),
-  dueDate: z.string().datetime().nullable().optional(),
+  dueDate: dueDateSchema.nullable().optional(),
   status: todoStatusSchema.optional(),
   isFlagged: z.boolean().optional(),
   source: todoSourceSchema.optional(),
@@ -60,7 +62,12 @@ export type UpdateTodoRequest = z.infer<typeof updateTodoRequestSchema>;
 export type ReorderTodosRequest = z.infer<typeof reorderTodosRequestSchema>;
 export type ListTodosResponse = z.infer<typeof listTodosResponseSchema>;
 
-export function deriveDueGroup(todo: Todo, now = new Date()): DueGroup {
+/**
+ * Which Due date board section a todo belongs in, on `today`. A caller placing
+ * many todos works out `today` once and passes it, so one render sorts them
+ * all against the same day.
+ */
+export function deriveDueGroup(todo: Todo, today: Day = localDay()): DueGroup {
   // A todo with no due date never belongs on the Due date board, completed
   // or not — the "Completed" section there is due-date-completions only.
   if (!todo.dueDate) {
@@ -71,17 +78,15 @@ export function deriveDueGroup(todo: Todo, now = new Date()): DueGroup {
     return "completed";
   }
 
-  const due = new Date(todo.dueDate);
-  const localNow = new Date(now);
-  const startOfToday = new Date(localNow.getFullYear(), localNow.getMonth(), localNow.getDate());
-  const startOfTomorrow = new Date(startOfToday);
-  startOfTomorrow.setDate(startOfTomorrow.getDate() + 1);
+  // Both are calendar days ("YYYY-MM-DD"), so they compare as strings. The
+  // due day is the stored date's own; today is the reader's.
+  const due = dueDay(todo.dueDate);
 
-  if (due < startOfToday) {
+  if (due < today) {
     return "overdue";
   }
 
-  if (due < startOfTomorrow) {
+  if (due === today) {
     return "today";
   }
 

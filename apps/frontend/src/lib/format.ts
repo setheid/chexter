@@ -1,11 +1,17 @@
+import { dayToIso, dueDay } from "@todo-app/shared";
+
 export function formatDueLabel(value: string | null): string {
   if (!value) {
     return "No due date";
   }
 
-  return new Date(value).toLocaleDateString(undefined, {
+  // The label is the due day, read the way deriveDueGroup reads it: dueDay of
+  // the stored value. Formatted in UTC, that day's UTC midnight shows as that
+  // day in any zone; read in local time, it would show the day before west of UTC.
+  return new Date(dayToIso(dueDay(value))).toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
+    timeZone: "UTC",
   });
 }
 

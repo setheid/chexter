@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import type { Bucket, CreateTodoRequest, Todo } from "@todo-app/shared";
+import { dayToIso, type Bucket, type CreateTodoRequest, type Todo } from "@todo-app/shared";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
@@ -98,7 +98,7 @@ export function TodoComposer({ isOpen, buckets, onClose, onCreateBucket, onCreat
         title: title.trim(),
         notes: notes.trim() || null,
         bucketId: selectedBucketId || null,
-        dueDate: dueDate ? new Date(dueDate).toISOString() : null,
+        dueDate: dueDate ? dayToIso(dueDate) : null,
       });
     } finally {
       // A reopened composer has already reset this for its own opening.

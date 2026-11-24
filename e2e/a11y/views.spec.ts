@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { Page } from "@playwright/test";
 
+import { addDays, dayToIso, localDay } from "../../packages/shared/src/calendar";
 import { expect, openMenu, SEEDED_RECIPE, test } from "../fixtures";
 import { pretendIosSafari } from "../pwa/install";
 import { expectControlled, openWithUpdateWaiting } from "../pwa/update";
@@ -39,8 +40,6 @@ async function checkState(page: Page, state: string): Promise<void> {
 
 /** POST /api/auth/invite-status's response (InviteStatusResponse in @todo-app/shared). */
 type InviteStatus = { valid: true } | { valid: false; reason: "used" | "expired" | "revoked" | "unknown" };
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 test("signed out: sign in", async ({ newContext }) => {
   const page = await (await newContext()).newPage();
@@ -159,13 +158,13 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
     title: unique("Flagged task"),
     notes: "Bring the receipt.",
     bucketId: bucket.id,
-    dueDate: new Date(Date.now() + DAY_MS).toISOString(),
+    dueDate: dayToIso(addDays(localDay(), 1)),
     isFlagged: true,
   });
   const done = await api.createTodo({
     title: unique("Completed task"),
     bucketId: bucket.id,
-    dueDate: new Date(Date.now() - DAY_MS).toISOString(),
+    dueDate: dayToIso(addDays(localDay(), -1)),
     isFlagged: true,
   });
   await api.completeTodo(done.id);

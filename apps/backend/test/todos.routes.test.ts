@@ -180,6 +180,48 @@ describe("todos and a concurrently deleted bucket", () => {
   });
 });
 
+describe("due dates", () => {
+  const post = (payload: Record<string, unknown>) =>
+    app.inject({ method: "POST", url: "/api/todos", headers: originHeaders, cookies, payload });
+  const patch = (id: string, payload: Record<string, unknown>) =>
+    app.inject({ method: "PATCH", url: `/api/todos/${id}`, headers: originHeaders, cookies, payload });
+  const storedDueDate = async (id: string) => (await todosCollection().findOne({ _id: new ObjectId(id) }))?.dueDate;
+
+  it("stores a due date as the UTC midnight of its calendar date", async () => {
+    const created = (
+      await post({ title: "Water plants", bucketId: null, dueDate: "2026-11-23T00:00:00.000Z" })
+    ).json<Todo>();
+    expect(created.dueDate).toBe("2026-11-23T00:00:00.000Z");
+    expect(await storedDueDate(created.id)).toEqual(new Date("2026-11-23T00:00:00.000Z"));
+  });
+
+  it.each([
+    // Auckland's local midnight of Nov 23 as an instant: cut to its UTC date, it would be Nov 22.
+    ["a time of day", "2026-11-22T11:00:00.000Z"],
+    ["an offset", "2026-11-23T00:00:00.000+13:00"],
+    ["a bare date", "2026-11-23"],
+    ["a date that doesn't exist", "2026-02-30T00:00:00.000Z"],
+  ])("refuses a due date with %s, on create and on update", async (_what, dueDate) => {
+    expect((await post({ title: "Water plants", bucketId: null, dueDate })).statusCode).toBe(400);
+
+    const created = (
+      await post({ title: "Water plants", bucketId: null, dueDate: "2026-11-23T00:00:00.000Z" })
+    ).json<Todo>();
+    expect((await patch(created.id, { dueDate })).statusCode).toBe(400);
+    expect(await storedDueDate(created.id)).toEqual(new Date("2026-11-23T00:00:00.000Z"));
+  });
+
+  it("leaves the due date alone on an update that doesn't send one, and clears it on null", async () => {
+    const created = (
+      await post({ title: "Water plants", bucketId: null, dueDate: "2026-11-23T00:00:00.000Z" })
+    ).json<Todo>();
+    expect((await patch(created.id, { title: "Water the plants" })).json<Todo>().dueDate).toBe(
+      "2026-11-23T00:00:00.000Z",
+    );
+    expect((await patch(created.id, { dueDate: null })).json<Todo>().dueDate).toBeNull();
+  });
+});
+
 describe("positions for new and newly flagged todos", () => {
   const post = (payload: Record<string, unknown>) =>
     app.inject({ method: "POST", url: "/api/todos", headers: originHeaders, cookies, payload });

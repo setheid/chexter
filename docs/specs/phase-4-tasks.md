@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 in progress (T2 done 2026-11-23). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -184,14 +184,22 @@ Fixes the live bug in the first decision. Nothing else changes.
   - `localDay(date = new Date())`: that moment's local calendar date.
   - `dayToIso(day)`: `${day}T00:00:00.000Z`.
   - `addDays(day, n)`, `addMonthsClamped(day, n, dayOfMonth)`, `weekdayOf(day)`, `mondayOf(day)`.
+  - `daySchema` (a real `YYYY-MM-DD`) and `dueDateSchema` (a real day's UTC midnight, exactly as `dayToIso`
+    writes it).
   - T4 builds recurrence on these.
-- **`deriveDueGroup`** compares `dueDay(todo.dueDate)` with `localDay(now)` as strings: before is overdue, equal is
-  today, after is upcoming.
-- **`formatDueLabel`** formats with `timeZone: "UTC"`.
+- **`deriveDueGroup(todo, today = localDay())`** compares `dueDay(todo.dueDate)` with `today` as strings: before is
+  overdue, equal is today, after is upcoming. It takes the day rather than a `Date`, so the board works it out once
+  per render. The board's `today` comes from a `useToday` hook that changes at local midnight (and checks again
+  when the page comes back into view), so an app left open overnight regroups without a reload.
+- **`formatDueLabel`** formats `dueDay(value)`'s UTC midnight with `timeZone: "UTC"`, so the label and the grouping
+  read the day the same way.
 - **Composer** sends `dayToIso(dueDate)`. This is the same value as today, written so it doesn't depend on how
   `Date` parses date-only strings.
-- **Backend:** `createTodo` and `updateTodo` store a due date at UTC midnight of its date. A stored one with a time
-  of day still reads correctly through `dueDay`. `e2e/a11y/views.spec.ts` builds its due date with `dayToIso`.
+- **Backend:** the create and update request schemas take a due date only as `dueDateSchema`; anything else is a
+  400. (Changed in review: the plan was to cut any datetime down to its UTC date, but that quietly stores the day
+  before for a sender east of UTC who sends local midnight as an instant.) The response schema still takes any
+  datetime, so a stored one with a time of day still lists and reads correctly through `dueDay`.
+  `e2e/a11y/views.spec.ts` and `e2e/pwa/offline.spec.ts` build their due dates with `dayToIso`.
 - `startOfWeekIso` in the frontend's `lib/date.ts` can call `localDay`. Its result doesn't change.
 - **Tests:**
   - Shared: `deriveDueGroup` and the helpers under `America/Chicago`, `America/Los_Angeles` and
@@ -199,7 +207,9 @@ Fixes the live bug in the first decision. Nothing else changes.
     zones.
   - Frontend: `formatDueLabel` under `America/Chicago` shows the stored date.
   - e2e: a context with `timezoneId: "America/Chicago"` creates a task due today, and it shows under Today with
-    today's date.
+    today's date. The page's clock is held at the start instant, so a run that crosses midnight doesn't flake.
+  - Tests that set the zone use `vi.stubEnv("TZ", …)` and `vi.unstubAllEnvs()`: assigning an unset `TZ` back
+    leaves the string `"undefined"`, which reads as UTC for the rest of the worker.
 
 **Done when:** the tests pass; a task due today shows as today in every zone tested; no stored document is
 rewritten.
@@ -817,6 +827,24 @@ sitting.
 
 Each task adds its own section here ("From the … work (Tn, date)"), as in Phase 3: what it found for later tasks
 (with their numbers), and where the build differs from this doc.
+
+### From the due-date work (T1, 2026-11-23)
+
+- **Built as planned.** `packages/shared/src/calendar.ts` has the helpers listed in T1, plus two that T4 needs:
+  - `daySchema` accepts only a real calendar date ("2027-02-29" is refused).
+  - The `Weekday` type counts Sunday as 0, as `Date.getDay` does. `weekdayOf` returns it.
+  - The arithmetic helpers throw a `RangeError` on a string that isn't a calendar date.
+- **Added:** the backend test `todos.routes.test.ts` "due dates" checks that create and update store UTC midnight
+  and refuse any other form with a 400 (see T1's Backend bullet). The e2e spec is `e2e/due-dates.spec.ts`. It runs on both projects, and before the fix the
+  shared and label tests fail in Chicago and Los Angeles.
+- **Changed in review:** `e2e/pwa/offline.spec.ts` sent `now + 24h` as its due date, which the server now refuses.
+  It sends `dayToIso(addDays(localDay(), 1))`. Also added in review: `useToday`, `dueDateSchema`, and the TZ
+  stubbing in the zone tests (`date.test.ts` too, which had the same restore bug).
+- **For every later e2e spec:** the e2e project can't import `@todo-app/shared` (the root package doesn't depend on
+  it). Import from `packages/shared/src/<module>` by relative path, as `contrast.test.ts` and `views.spec.ts` do.
+- **Bundle (for T6, T8, T9):** the entry chunk was already 122.47 kB gzipped on `main`, not the 119.92 kB above; that
+  number predates the Phase 3 UI polish (#47). T1 makes it 122.70 kB of 127.7 kB; with the review fixes and T2, `main` plus T1 is 122.93 kB, so about
+  4.8 kB is left for the edit dialog and the normalizer, not 7.8 kB. CSS is 6.69 kB of 7.885 kB.
 
 ### From the item identity work (T2, 2026-11-23)
 

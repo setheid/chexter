@@ -11,6 +11,7 @@ import {
 import * as api from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 import { useAnnouncer } from "./useAnnouncer";
+import { useToday } from "./useToday";
 
 type ErrorReporter = (message: string | null) => void;
 
@@ -210,6 +211,9 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       })),
     [activeBuckets, sortedTodos],
   );
+  // Recomputes the sections when local midnight passes, so yesterday's tasks
+  // move to Overdue and today's to Today without a reload.
+  const today = useToday();
   const dueDateSections = useMemo(() => {
     const sections: Array<{ label: string; todos: Todo[] }> = [
       { label: "Overdue", todos: [] },
@@ -220,14 +224,14 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     const indexByGroup = { overdue: 0, today: 1, upcoming: 2, completed: 3, none: -1 } as const;
 
     for (const todo of sortedTodos) {
-      const index = indexByGroup[deriveDueGroup(todo)];
+      const index = indexByGroup[deriveDueGroup(todo, today)];
       if (index >= 0) {
         sections[index].todos.push(todo);
       }
     }
 
     return sections;
-  }, [sortedTodos]);
+  }, [sortedTodos, today]);
   // Each mutation below notes the session it started in and, if the user has
   // signed out by the time the response lands, drops it: no state, no
   // announcement (which may name the task), no error banner for the next user.
