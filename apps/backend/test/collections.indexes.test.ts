@@ -11,6 +11,7 @@ import {
   mealPlansCollection,
   pendingEffectsFilter,
   pendingUsersFilter,
+  profilesCollection,
   recipesCollection,
   sessionsCollection,
   todosCollection,
@@ -167,7 +168,13 @@ describe("ensureIndexes", () => {
   });
 
   it("starts every domain-data index with userId", async () => {
-    const domainCollections = [bucketsCollection(), todosCollection(), recipesCollection(), mealPlansCollection()];
+    const domainCollections = [
+      bucketsCollection(),
+      todosCollection(),
+      recipesCollection(),
+      mealPlansCollection(),
+      profilesCollection(),
+    ];
     for (const collection of domainCollections) {
       const indexes = await collection.indexes();
       const userScoped = indexes.filter((index) => Object.keys(index.key)[0] === "userId");
@@ -256,6 +263,16 @@ describe("ensureIndexes", () => {
       .find({ effectsPendingSince: { ...pendingEffectsFilter.effectsPendingSince, $lt: new Date() } })
       .explain("queryPlanner");
     expect(winningIndexName(explain)).toBe("effectsPendingSince_1");
+  });
+
+  it("keeps one profile per user", async () => {
+    expect(await findIndex(profilesCollection(), { userId: 1 })).toMatchObject({ unique: true });
+    const userId = new ObjectId();
+    const now = new Date();
+    await profilesCollection().insertOne({ userId, createdAt: now, updatedAt: now });
+    await expect(profilesCollection().insertOne({ userId, createdAt: now, updatedAt: now })).rejects.toMatchObject({
+      code: DUPLICATE_KEY,
+    });
   });
 
   it("puts no TTL on invites, so expired rows stay for the admin list", async () => {

@@ -9,8 +9,15 @@ import type {
   ListTodosResponse,
   Todo,
 } from "@todo-app/shared";
+import type { Profile } from "@todo-app/shared/profile";
 
-import { bucketsCollection, mealPlansCollection, recipesCollection, todosCollection } from "../src/db/collections";
+import {
+  bucketsCollection,
+  mealPlansCollection,
+  profilesCollection,
+  recipesCollection,
+  todosCollection,
+} from "../src/db/collections";
 import {
   createUserSession,
   originHeaders,
@@ -267,6 +274,30 @@ describe("todos", () => {
         .find({}, { sort: { _id: 1 } })
         .toArray(),
     ).toEqual(before);
+  });
+});
+
+describe("profile", () => {
+  it("gives each user their own profile: one's save neither shows nor changes in the other's", async () => {
+    const rules = [{ productTypeKey: "pasta", require: ["glutenFree"] }];
+    expect((await as(alice).patch("/api/profile", { productTypeRules: rules, servingsDefault: 2 })).statusCode).toBe(
+      200,
+    );
+
+    const bobs = (await as(bob).get("/api/profile")).json<Profile>();
+    expect(bobs.productTypeRules).toEqual([]);
+    expect(bobs.servingsDefault).toBeNull();
+
+    expect((await as(bob).patch("/api/profile", { servingsDefault: 6 })).statusCode).toBe(200);
+    const alices = (await as(alice).get("/api/profile")).json<Profile>();
+    expect(alices.servingsDefault).toBe(2);
+    expect(alices.productTypeRules).toHaveLength(1);
+    expect(await profilesCollection().countDocuments()).toBe(2);
+  });
+
+  it("never sends userId to the client", async () => {
+    await as(alice).patch("/api/profile", { servingsDefault: 2 });
+    expect((await as(alice).get("/api/profile")).body).not.toContain("userId");
   });
 });
 

@@ -9,12 +9,22 @@ import type { ZodType } from "zod";
 // @fastify/compress is still streaming is exactly that case, so it goes out
 // empty.
 
-/** Parse `input`, or reply 400 and return null. On null, the handler returns `reply`. */
+/** A request validation error: its field's dotted path ("productTypeRules.1.avoidTags"; "" for the whole body) and message. */
+export type InputIssue = { path: string; message: string };
+
+/**
+ * Parse `input`, or reply 400 with each issue on its full path and return
+ * null. On null, the handler returns `reply`.
+ */
 export function parseInput<T>(reply: FastifyReply, schema: ZodType<T>, input: unknown): T | null {
   const parsed = schema.safeParse(input);
 
   if (!parsed.success) {
-    reply.code(400).send({ message: "Invalid request", issues: parsed.error.flatten() });
+    const issues: InputIssue[] = parsed.error.issues.map((issue) => ({
+      path: issue.path.map(String).join("."),
+      message: issue.message,
+    }));
+    reply.code(400).send({ message: "Invalid request", issues });
     return null;
   }
 

@@ -28,6 +28,18 @@
       "import": "./src/product-types.ts",
       "require": "./dist/product-types.js",
       "default": "./dist/product-types.js"
+    },
+    "./profile": {
+      "types": "./src/profile.ts",
+      "import": "./src/profile.ts",
+      "require": "./dist/profile.js",
+      "default": "./dist/profile.js"
+    },
+    "./describe-rule": {
+      "types": "./src/describe-rule.ts",
+      "import": "./src/describe-rule.ts",
+      "require": "./dist/describe-rule.js",
+      "default": "./dist/describe-rule.js"
     }
   },
   "scripts": {

@@ -1,0 +1,84 @@
+import {
+  emptyProfile,
+  PRODUCT_TYPE_RULES_MAX,
+  productTypeRuleSchema,
+  profileSchema,
+  type Profile,
+} from "@todo-app/shared/profile";
+import type { ZodType } from "zod";
+
+import type { ProfileDocument } from "../../db/collections";
+import type { OnSkipped } from "../../lib/stored-documents";
+
+const fields = profileSchema.shape;
+
+/**
+ * A stored profile as the API sends it, or all defaults when there is none.
+ * A field that is missing gets its default. One that fails its schema gets its
+ * default too, and a rule that fails is left out, each passed to `onSkipped`,
+ * so one bad value never fails the read. A second rule for a product type
+ * already ruled, and any rule past the most a profile holds, are left out the
+ * same way. Each part is checked on its own, so the result passes
+ * `profileSchema` without a check of the whole (which could only throw).
+ */
+export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped): Profile {
+  const profile = emptyProfile();
+  if (!stored) {
+    return profile;
+  }
+  const id = stored._id!.toHexString();
+  const skip = (part: string, error: unknown) => onSkipped({ kind: `profile ${part}`, id, error });
+
+  /** `value` if it passes `schema`, else `fallback` (and, unless it was missing, reported). */
+  function field<T>(name: string, schema: ZodType<T>, value: unknown, fallback: T): T {
+    if (value === undefined) return fallback;
+    const parsed = schema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    skip(name, parsed.error);
+    return fallback;
+  }
+
+  const rules: Profile["productTypeRules"] = [];
+  const storedRules: unknown = stored.productTypeRules ?? [];
+  if (!Array.isArray(storedRules)) {
+    skip("productTypeRules", new Error("Not a list"));
+  }
+  for (const [index, rule] of (Array.isArray(storedRules) ? storedRules : []).entries()) {
+    const parsed = productTypeRuleSchema.safeParse(rule);
+    if (!parsed.success) {
+      skip(`rule ${index}`, parsed.error);
+    } else if (rules.some((kept) => kept.productTypeKey === parsed.data.productTypeKey)) {
+      skip(`rule ${index}`, new Error(`A second rule for ${parsed.data.productTypeKey}`));
+    } else if (rules.length >= PRODUCT_TYPE_RULES_MAX) {
+      skip(`rule ${index}`, new Error(`More than ${PRODUCT_TYPE_RULES_MAX} rules`));
+    } else {
+      rules.push(parsed.data);
+    }
+  }
+
+  const storedUpdatedAt: unknown = stored.updatedAt;
+  const updatedAtIsValid = storedUpdatedAt instanceof Date && !Number.isNaN(storedUpdatedAt.getTime());
+  if (storedUpdatedAt !== undefined && !updatedAtIsValid) {
+    skip("updatedAt", new Error("Not a valid date"));
+  }
+
+  return {
+    productTypeRules: rules,
+    defaultQualityTier: field(
+      "defaultQualityTier",
+      fields.defaultQualityTier,
+      stored.defaultQualityTier,
+      profile.defaultQualityTier,
+    ),
+    servingsDefault: field("servingsDefault", fields.servingsDefault, stored.servingsDefault, profile.servingsDefault),
+    weeknightTimeBudgetMinutes: field(
+      "weeknightTimeBudgetMinutes",
+      fields.weeknightTimeBudgetMinutes,
+      stored.weeknightTimeBudgetMinutes,
+      profile.weeknightTimeBudgetMinutes,
+    ),
+    likes: field("likes", fields.likes, stored.likes, profile.likes),
+    dislikes: field("dislikes", fields.dislikes, stored.dislikes, profile.dislikes),
+    updatedAt: updatedAtIsValid ? storedUpdatedAt.toISOString() : null,
+  };
+}

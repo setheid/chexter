@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 in progress (T3 and T4 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -161,7 +161,8 @@ merged. Whichever PR in a batch merges second rebases onto `main` and resolves a
 | 6 — Close-out | **T12** Docs, roadmap, smoke spec | All |
 
 Known overlaps: T3, T4 and T5 each add to `collections.ts` (new fields and collections, and their indexes in
-`ensureIndexes`). T2 and T5 both add exports to `packages/shared/src/index.ts`. T4 changes `useTodos.ts` and
+`ensureIndexes`). T2 and T5 both add exports to `packages/shared/src/index.ts` (built differently: T5's are
+subpath exports; see its Findings). T4 changes `useTodos.ts` and
 `api.ts`, and T6 and T10 change both again. T6, T8, T9 and T10 all touch `App.tsx`; T8 and T9 both touch
 `views.ts` and `Sidebar.tsx`. T7 and T10 each add an effect to T4's completion effects runner. T13 changes
 `shopping-list.ts` after T3 and `TodoComposer.tsx` after T6, and changes `useTodos.ts` and `api.ts` beside T9 and
@@ -395,7 +396,8 @@ new endpoints in this PR. Nothing else changes for the user until T6 adds the re
 repeating tasks.
 
 ### T5 — Preference profile (backend)
-Roadmap 4c's data and API. T8 builds its screen.
+Roadmap 4c's data and API. T8 builds its screen. (Built as `@todo-app/shared/profile` and
+`@todo-app/shared/describe-rule`, outside the package index; see Findings.)
 - **Contract** (`packages/shared/src/profile.ts`):
   ```ts
   PRODUCT_TAGS = ["glutenFree", "organic", "nonGmo", "dairyFree", "vegan", "vegetarian", "nutFree", "kosher",
@@ -1002,6 +1004,58 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   and `packages/shared/test/recurrence.test.ts`.
 - **Bundle (for T6 and T13):** on top of T3, the entry chunk goes from 125.30 to 125.83 kB of 127.7 kB (+0.53 kB:
   the recurrence schemas now in `todoSchema`). That leaves about 1.9 kB for T6 and T13. CSS is unchanged at 6.69 kB.
+
+### From the preference profile work (T5, 2026-11-24)
+
+- **Changed from the plan: the profile is a subpath export**, `@todo-app/shared/profile`, not in the package index.
+  In the index it added 3.25 kB to the entry chunk with nothing on the frontend using it. Its zod schemas are built
+  when the module loads, so the bundler keeps them, and the rule schema's normalization brings `normalizeItem` with
+  them. As a subpath the entry chunk is unchanged: 122.93 kB on the T2 base, and 125.83 kB, as `main`, once rebased on
+  T3 and T4.
+- **`describeRule` is in `describe-rule.ts`**, also a subpath (`@todo-app/shared/describe-rule`), because it reads
+  the `PRODUCT_TYPES` labels ("Eggs", "Fish and seafood"). A type that isn't listed shows as typed, capitalized
+  ("Hot sauce"). `productTypeLabel` is exported with it.
+- **Built as planned, with these additions:**
+  - **Tag labels are short** ("gluten-free"), not the plan's "labeled gluten-free", because `describeRule`'s example
+    reads them in a sentence ("always gluten-free"). The comment on `PRODUCT_TAGS` says each tag means the product's
+    label says so.
+  - `QUALITY_TIERS` carries the labels for T8's radio group (Store brand, Name brand, Organic). `describeRule` says
+    "buy name brand". Required tags are joined with "and", preferred and avoided ones with "or".
+  - **`effectiveRule` settles conflicts in both directions**, where the plan gave one: the type's rule wins because
+    it is more specific. A tag or brand the type requires or prefers leaves the all-products avoid list, and one it
+    avoids leaves the all-products require and prefer lists. The test table pins both.
+  - A rule in a request may leave out its lists (they default to empty) and `qualityTier` (null). Repeated tags are
+    dropped. A product type that names nothing ("3") or is longer than 60 characters once normalized is refused,
+    with one message; the raw text has no length limit of its own (`normalizeItem` bounds the work).
+  - **The product type normalizes to a listed type's key from its label too**, beyond the plan's `normalizeItem(text)`:
+    "Fish and seafood" is `seafood`, not `fish and seafood`, so a rule typed from T8's datalist matches
+    `productTypeKeyFor`. Eleven of the 34 labels didn't normalize to their key. Other text stays a type of the user's
+    own ("Hot sauce" is `hot sauce`, "spaghetti" is `spaghetti`), which T9's per-item type override can assign.
+  - `Weighted` is `{ key, weight }`, since the roadmap doesn't define it. Phase 6 can change it while nothing is
+    stored.
+  - The mapper also defaults a stored setting that fails its schema, and reports it, as it leaves out a bad rule.
+    It leaves out a second stored rule for one type, too, and rules past the first 100. Stored rules that aren't a
+    list and an invalid `updatedAt` are reported and defaulted. It checks each part on its own and never the whole
+    profile, so no stored value can make the read a 500.
+  - Two first saves at once make one profile: the upsert retries once if the unique index refuses it.
+  - `PATCH` writes with `findOneAndUpdate` and returns the document that write left. An empty `PATCH` (`{}`) writes
+    nothing: no profile is created and `updatedAt` doesn't move.
+  - **Every route's 400 body changed:** `parseInput` sends `issues` as a list of `{ path, message }`, each path the
+    full dotted path (`productTypeRules.1.avoidTags`; `""` for the whole body), not zod's `flatten()`, which kept only
+    the top-level field. No client read the old shape.
+- **For T8:**
+  - Import the profile, its validator and `describeRule` from the subpaths inside the lazy Preferences chunk. That
+    includes the API calls: a profile function in `lib/api.ts` would put the module back in the entry chunk.
+  - The validator's messages are "Name a product type", "Gluten-free can't be both wanted and avoided", "Kraft can't
+    be both preferred and avoided", "Set the quality tier for all products under Shopping defaults", "Choose at least
+    one thing for this rule to do" and "There's already a rule for this product type".
+  - Each message is on its field's path (`productTypeRules.<index>.<field>`). The "at least one thing" message is on
+    the rule itself (`productTypeRules.<index>`). Run `updateProfileRequestSchema.safeParse` on the form to get them.
+    The API's 400 gives the same paths and messages as `issues: [{ path, message }]`.
+- **For T10:** `recurrenceDismissals` goes on the profile document and `profileSchema` then. `PATCH` stays strict, so
+  the dismissals route is its own endpoint, as planned. Its frontend call needs nothing from the profile module.
+- **For T12:** the new test files are `packages/shared/test/profile.test.ts` and
+  `apps/backend/test/profile.routes.test.ts`.
 
 ## Why this order
 

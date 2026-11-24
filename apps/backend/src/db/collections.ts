@@ -1,4 +1,5 @@
 import type { BucketSystemRole, Recurrence, SingleAmount, UserRole, UserStatus } from "@todo-app/shared";
+import type { Likes, ProductTypeRule, QualityTier, Weighted } from "@todo-app/shared/profile";
 import { ObjectId, type CollationOptions, type Collection, type Filter } from "mongodb";
 
 import { getDb } from "./mongo";
@@ -202,6 +203,25 @@ export type MealPlanEntryDocument = {
   updatedAt: Date;
 };
 
+/**
+ * One user's preference profile (Phase 4 T5): at most one per user
+ * (userId unique), written on first save. Every field may be missing; the
+ * mapper defaults it, and leaves out a stored rule that fails the schema.
+ */
+export type ProfileDocument = {
+  _id?: ObjectId;
+  userId: ObjectId;
+  productTypeRules?: ProductTypeRule[];
+  defaultQualityTier?: QualityTier | null;
+  servingsDefault?: number | null;
+  weeknightTimeBudgetMinutes?: number | null;
+  /** Learned by Phase 6; nothing writes them yet. */
+  likes?: Likes;
+  dislikes?: Weighted[];
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 export function sessionsCollection(): Collection<SessionDocument> {
   return getDb().collection<SessionDocument>("sessions");
 }
@@ -228,6 +248,10 @@ export function recipesCollection(): Collection<RecipeDocument> {
 
 export function mealPlansCollection(): Collection<MealPlanEntryDocument> {
   return getDb().collection<MealPlanEntryDocument>("mealPlans");
+}
+
+export function profilesCollection(): Collection<ProfileDocument> {
+  return getDb().collection<ProfileDocument>("profiles");
 }
 
 type UserOwned = { _id?: ObjectId; userId: ObjectId };
@@ -343,5 +367,7 @@ export async function ensureIndexes(): Promise<void> {
     recipesCollection().createIndex({ userId: 1, createdAt: -1 }),
     mealPlansCollection().createIndex({ userId: 1, weekOf: 1, dayOfWeek: 1, slot: 1 }),
     mealPlansCollection().createIndex({ userId: 1, recipeId: 1, weekOf: 1 }),
+    // One profile per user, so two first saves at once can't make two.
+    profilesCollection().createIndex({ userId: 1 }, { unique: true }),
   ]);
 }
