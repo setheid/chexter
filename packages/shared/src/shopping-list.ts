@@ -119,7 +119,7 @@ function parseFraction(raw: string) {
  * "a"/"an" (-> 1). A bare unit with no leading number (e.g. "bunch") is also
  * treated as 1 so it can merge with numeric counterparts.
  */
-function parseLeadingAmount(trimmed: string): { amount: number; rest: string } {
+export function parseLeadingAmount(trimmed: string): { amount: number; rest: string } {
   const mixed = trimmed.match(/^(\d+)\s+(\d+)\/(\d+)\s*(.*)$/);
   if (mixed) {
     const [, whole, numerator, denominator, rest] = mixed;

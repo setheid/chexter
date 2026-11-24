@@ -22,6 +22,12 @@
       "import": "./src/session-header.ts",
       "require": "./dist/session-header.js",
       "default": "./dist/session-header.js"
+    },
+    "./product-types": {
+      "types": "./src/product-types.ts",
+      "import": "./src/product-types.ts",
+      "require": "./dist/product-types.js",
+      "default": "./dist/product-types.js"
     }
   },
   "scripts": {

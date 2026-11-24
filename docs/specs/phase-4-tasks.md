@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23, not started. Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 in progress (T2 done 2026-11-23). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -815,7 +815,56 @@ sitting.
 
 ## Findings
 
-None yet. Each task adds its own section here ("From the … work (Tn, date)"), as in Phase 3.
+Each task adds its own section here ("From the … work (Tn, date)"), as in Phase 3: what it found for later tasks
+(with their numbers), and where the build differs from this doc.
+
+### From the item identity work (T2, 2026-11-23)
+
+- **Built as planned, with these additions:**
+  - `splitBrand` also takes one of Kroger's own brands (`KROGER_OWN_BRANDS`: Kroger, Simple Truth, Simple Truth
+    Organic, Private Selection, Heritage Farm) from the start of a title with no mark. One fixture title has no ®
+    ("Kroger 1% Lowfat Chocolate Milk Half Gallon"), and receipts never have one ("SIMPLE TRUTH MILK"), which T11 needs.
+  - The descriptors add "freshly" and "original" ("Philadelphia® Original Cream Cheese" is `cream cheese`). The
+    trailing phrases add "for garnish" and "as needed".
+  - A range's second number goes ("2-3 cloves garlic", "1 to 2 tbsp"), and so does every leading amount, not only
+    the first ("2 3 eggs" is `egg`, which keeps the function idempotent). A number joined to a word ("7-grain", "2%")
+    isn't an amount.
+  - `ITEM_ALIASES` covers Kroger's milk names: "vitamin d whole milk" → `whole milk`, "2% milk" → `2% reduced fat
+    milk`, "1% milk" → `1% lowfat milk`. So a recipe's "whole milk" and the Kroger product share one key.
+  - Input past 960 UTF-16 units is cut before normalizing, so the work stays linear for any string. Real inputs are
+    capped at 240.
+  - Table lookups use own keys only: a task titled "constructor" is the item `constructor`, not `Object.prototype`'s.
+- **Changed in review** (each case is now a fixture row):
+  - `™` becomes `®` before NFKC, which would otherwise spell it "TM" ("Barilla™ Penne" was `barillatm penne`).
+  - A mark that ends the title leaves the brand as the item: "Nutella®" is `nutella`, not `""`.
+  - Sizes take ranges ("1-2 lbs chicken thighs"). A size where the amount goes, with or without a multiplier, counts
+    as the amount, so its unit goes too ("12-oz bag frozen peas", "2 x 400g cans chickpeas"). Descriptors between
+    the amount and the unit go first ("2 large cloves garlic").
+  - Step 3 differs from the plan: a trailing package word goes only right after a size ("… 16 fl. oz. Bottle").
+    "Water bottle", "tea bags" and "ice pack" keep theirs, so they don't merge with `water`, `tea` and `ice`.
+  - Size words and descriptors also match their plurals, which keeps the function idempotent ("blueberry pints"
+    was `blueberry pint` and then `blueberry`).
+  - " & " is read as " and " ("salt & pepper"), and stray `)` and `]` are dropped. -ie and -che plurals that the
+    rules cut short are listed (chilies, quiches, brioches, …), and "chilli" is an alias of `chili`.
+  - `productTypeKeyFor` differs from the plan: after the exact item it tries the longest listed ending, not only the
+    last word ("red bell pepper" → `bell pepper`). A bare `pepper` is now a spice ("1 tsp pepper"), and the
+    vegetable peppers are listed by name. Also listed: chicken and turkey sausage, turkey bacon, `lemon juice` and
+    `lime juice` (condiment), `dried chili` (spice).
+- **The seed has 29 ingredient names, not 30.** All 29 are fixtures.
+- **Product types:** 34 types (`PRODUCT_TYPES`, with a `ProductTypeKey` type).
+  - The module is imported as `@todo-app/shared/product-types`, a subpath export. It isn't in the package index, and
+    a test checks that.
+  - An unmapped item gives `null`, as "tilapia fillet" does in the fixtures. Phase 5's categories fallback covers
+    those.
+  - For T5: every type key normalizes to itself, so a typed "Pastas" finds `pasta`.
+- **For T3:** `parseLeadingAmount` is now exported from `shopping-list.ts`. `normalizeItem` returns `""` for "2 lbs",
+  "16 oz", "3" and "1 bunch".
+- **Bundle (for T6 and T13):** the entry chunk is unchanged at 122.47 kB. `items.ts` holds only literals at module
+  level and builds its patterns on first use, so the app drops the module until something calls it. Its own code is
+  about 2.8 kB gzipped, and the entry chunk takes that on when T13 (or T6) first imports it. The product-type module
+  is about 2.0 kB and loads with the lazy screens.
+- **Review:** the expected-key table is `packages/shared/test/fixtures/item-lines.ts`. Its 203 rows are listed in the
+  PR.
 
 ## Why this order
 
