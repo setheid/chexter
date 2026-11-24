@@ -61,6 +61,7 @@ shopping: {
 
 - Meal-plan tasks get this for free: no normalizer, no LLM.
 - Tasks added by hand have no `shopping`. Their item key comes from the title. Their amount comes from a best-effort parse of the title; failing that, the line is `needsReview`.
+- `quantity.numeric` is the amount the note shows: whole packages already rounded up, measures rounded to 2 decimals (Phase 4 T3). A typed amount on the pending list is stored as typed when it is one amount ("1 1/2 lbs", "3 bags"); anything else ("2 lbs + 8 oz", "none", "1/2 bag") has `quantity: null` and goes to `needsReview`.
 - Mixed-unit merges (`"2 lbs + 8 oz"`) have `quantity: null` and always go to `needsReview`. Unit reconciliation is a v2 concern in the PRD.
 - **Task selection:** by default, every active Groceries task whose item is bought at Kroger (no store set). That means the week's generated lines plus any added by hand. A toggle includes everything.
 - Each run line keeps its task's `occurrenceKey`. The purchase event a send writes and the one completing the task writes are then the same event, so a purchase is never counted twice (see [After send](#after-send-the-purchase-ledger)).

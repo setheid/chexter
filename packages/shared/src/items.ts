@@ -10,7 +10,7 @@
  * Phase 6; until then the user merges items on Purchase history.
  */
 import { NORMALIZED_INGREDIENT_NAME_MAX_LENGTH } from "./meal-plans";
-import { parseLeadingAmount } from "./shopping-list";
+import { parseLeadingAmount } from "./amounts";
 
 /**
  * Exact-match synonyms, applied to the finished key (so the keys are
@@ -317,4 +317,15 @@ export function normalizeItem(text: string): string {
   // A cut can leave a plural or a package word at the new end; one more pass
   // settles it, so the result is still its own key.
   return cut(normalizeOnce(cut(key)));
+}
+
+/**
+ * The item key of a grocery line or a Groceries task: `normalizeItem(name)`,
+ * or, for a name that names no item ("2 lbs"), the name trimmed and
+ * lowercased, so it never merges with another line. Generation merges recipe
+ * lines by it (Phase 4 T3), and the ledger keys a Groceries task's purchase by
+ * it. The user's own merges (`itemSettings.mergeInto`) apply on top.
+ */
+export function groceryItemKey(name: string): string {
+  return normalizeItem(name) || name.trim().toLowerCase();
 }

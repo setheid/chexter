@@ -9,7 +9,7 @@ import type {
   Recipe,
 } from "@todo-app/shared";
 
-import { mealPlansCollection, recipesCollection } from "../src/db/collections";
+import { mealPlansCollection, recipesCollection, todosCollection } from "../src/db/collections";
 import { getDb } from "../src/db/mongo";
 import { deleteRecipe } from "../src/modules/recipes/service";
 import { originalCollectionMethod } from "./helpers/collection-methods";
@@ -505,7 +505,9 @@ describe("generate shopping list", () => {
       headers: { ...originHeaders, "content-type": "application/json" },
       url: "/api/meal-plans/generate-shopping-list",
       cookies,
-      // Sent as the browser sends it, so the server's JSON parser sees the names.
+      // Sent as the browser sends it, so the server's JSON parser sees the
+      // names. The server keys each name itself, so "__proto__" reaches its
+      // override Map and finds the line keyed `proto`.
       payload: JSON.stringify({
         weekOf: WEEK_OF,
         ingredientQuantityOverrides: [
@@ -568,6 +570,290 @@ describe("generate shopping list", () => {
     expect(second).toHaveLength(1);
     expect(second[0].id).toBe(first[0].id); // same task, updated
     expect(second[0].notes).toBe("8 each");
+  });
+});
+
+describe("structured grocery lines", () => {
+  const chickenBake = {
+    name: "Chicken bake",
+    servings: 4,
+    instructions: ["Bake"],
+    ingredients: [{ name: "Chicken thighs", quantity: "2 lb", bestStore: null, storeQuantity: "2 lbs" }],
+  };
+
+  async function storedTask(id: string) {
+    return todosCollection().findOne({ _id: new ObjectId(id) });
+  }
+
+  function generateWith(payload: Record<string, unknown>) {
+    return app.inject({
+      method: "POST",
+      headers: originHeaders,
+      url: "/api/meal-plans/generate-shopping-list",
+      cookies,
+      payload: { weekOf: WEEK_OF, ...payload },
+    });
+  }
+
+  it("writes shopping on each task it creates, merging spellings of one item", async () => {
+    const bake = await createRecipe(chickenBake);
+    const stew = await createRecipe({
+      name: "Stew",
+      servings: 2,
+      instructions: ["Simmer"],
+      ingredients: [{ name: "chicken thigh", quantity: "1 lb", bestStore: null, storeQuantity: "1 lbs" }],
+    });
+    await addEntry({ recipeId: bake.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 });
+    await addEntry({ recipeId: stew.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
+
+    const todos = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(todos).toMatchObject([{ title: "Chicken thighs", notes: "4 lbs" }]);
+    expect(todos[0]).not.toHaveProperty("shopping");
+    const stored = await storedTask(todos[0].id);
+    expect(stored?.shopping).toEqual({
+      itemKey: "chicken thigh",
+      weekIso: "2026-06-29",
+      occurrenceKey: "week:2026-06-29:chicken thigh",
+      quantity: { numeric: 4, unit: "lbs", packaged: false },
+      quantityText: "4 lbs",
+      fromRecipeIds: [new ObjectId(bake.id), new ObjectId(stew.id)],
+    });
+  });
+
+  it("stores the amount the note shows, with packages rounded up", async () => {
+    const recipe = await createRecipe({
+      name: "Tacos",
+      servings: 4,
+      instructions: ["Assemble"],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
+    });
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 });
+
+    const [todo] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(todo.notes).toBe("2 bag");
+    expect((await storedTask(todo.id))?.shopping?.quantity).toEqual({ numeric: 2, unit: "bag", packaged: true });
+  });
+
+  it("updates shopping on the task a regenerate updates", async () => {
+    const recipe = await createRecipe(chickenBake);
+    const entry = (
+      await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 })
+    ).json<MealPlanEntry>();
+    const [first] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    await app.inject({
+      method: "PATCH",
+      headers: originHeaders,
+      url: `/api/meal-plans/${entry.id}`,
+      cookies,
+      payload: { servingsPlanned: 8 },
+    });
+
+    const [second] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(second.id).toBe(first.id);
+    expect((await storedTask(second.id))?.shopping).toMatchObject({
+      quantity: { numeric: 4, unit: "lbs", packaged: false },
+      quantityText: "4 lbs",
+    });
+  });
+
+  it("parses a typed amount like a store quantity", async () => {
+    const recipe = await createRecipe(chickenBake);
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    const response = await generateWith({
+      ingredientQuantityOverrides: [{ name: "chicken thigh", quantity: " 1 1/2 lbs " }],
+    });
+    const [todo] = response.json<GenerateShoppingListResponse>().todos;
+    expect(todo.notes).toBe("1 1/2 lbs");
+    expect((await storedTask(todo.id))?.shopping).toMatchObject({
+      quantity: { numeric: 1.5, unit: "lbs", packaged: false },
+      quantityText: "1 1/2 lbs",
+    });
+  });
+
+  it("stores no quantity for a mixed-unit line", async () => {
+    const a = await createRecipe(chickenBake);
+    const b = await createRecipe({
+      name: "Skewers",
+      servings: 2,
+      instructions: ["Grill"],
+      ingredients: [{ name: "Chicken thighs", quantity: "8 oz", bestStore: null, storeQuantity: "8 oz" }],
+    });
+    await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
+
+    const [todo] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(todo.notes).toBe("2 lbs + 8 oz");
+    expect((await storedTask(todo.id))?.shopping).toMatchObject({ quantity: null, quantityText: "2 lbs + 8 oz" });
+  });
+
+  it("matches a task stored without shopping by its title's item key", async () => {
+    const recipe = await createRecipe(chickenBake);
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    const [first] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    // As a task generated before structured lines was stored.
+    await todosCollection().updateOne(
+      { _id: new ObjectId(first.id) },
+      { $set: { title: "Chicken Thigh" }, $unset: { shopping: "" } },
+    );
+
+    const second = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(second.map((todo) => todo.id)).toEqual([first.id]);
+    expect((await storedTask(first.id))?.shopping?.itemKey).toBe("chicken thigh");
+  });
+
+  it("removes an ignored item's task found by item key", async () => {
+    const recipe = await createRecipe(chickenBake);
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    const [first] = (await generate()).json<GenerateShoppingListResponse>().todos;
+
+    const response = await generateWith({ excludedIngredientNames: ["chicken thigh"] });
+    expect(response.json<GenerateShoppingListResponse>().todos).toEqual([]);
+    expect(await storedTask(first.id)).toBeNull();
+  });
+
+  it("drops shopping when the task's title is edited, and keeps it for other edits", async () => {
+    const recipe = await createRecipe(chickenBake);
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    const [todo] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    function patchTodo(payload: Record<string, unknown>) {
+      return app.inject({ method: "PATCH", headers: originHeaders, url: `/api/todos/${todo.id}`, cookies, payload });
+    }
+
+    expect((await patchTodo({ notes: "the big pack", isFlagged: true, title: todo.title })).statusCode).toBe(200);
+    expect((await storedTask(todo.id))?.shopping?.itemKey).toBe("chicken thigh");
+
+    expect((await patchTodo({ title: "Chicken thighs (organic)" })).statusCode).toBe(200);
+    expect((await storedTask(todo.id))?.shopping).toBeNull();
+  });
+
+  it("leaves a task whose title was edited alone on regenerate, even when its item is ignored", async () => {
+    const recipe = await createRecipe(chickenBake);
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    const [renamed] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    await app.inject({
+      method: "PATCH",
+      headers: originHeaders,
+      url: `/api/todos/${renamed.id}`,
+      cookies,
+      payload: { title: "Chicken thighs (organic)", notes: "my own note" },
+    });
+
+    const [line] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(line.id).not.toBe(renamed.id);
+    expect(await storedTask(renamed.id)).toMatchObject({ notes: "my own note", shopping: null });
+
+    await generateWith({ excludedIngredientNames: ["chicken thigh"] });
+    expect(await storedTask(line.id)).toBeNull();
+    expect(await storedTask(renamed.id)).toMatchObject({ notes: "my own note", shopping: null });
+  });
+
+  it("stores no quantity for a typed amount that isn't one amount", async () => {
+    const recipe = await createRecipe(chickenBake);
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    for (const typed of ["2 lbs + 8 oz", "none", "1/0 lbs"]) {
+      const response = await generateWith({
+        ingredientQuantityOverrides: [{ name: "chicken thigh", quantity: typed }],
+      });
+      const [todo] = response.json<GenerateShoppingListResponse>().todos;
+      expect(todo.notes).toBe(typed);
+      expect((await storedTask(todo.id))?.shopping).toMatchObject({ quantity: null, quantityText: typed });
+    }
+  });
+
+  it("stores no quantity for part of a package typed as the amount", async () => {
+    const recipe = await createRecipe({
+      name: "Tacos",
+      servings: 4,
+      instructions: ["Assemble"],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
+    });
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    const response = await generateWith({ ingredientQuantityOverrides: [{ name: "tortilla", quantity: "1/2 bag" }] });
+    const [todo] = response.json<GenerateShoppingListResponse>().todos;
+    expect(todo.notes).toBe("1/2 bag");
+    expect((await storedTask(todo.id))?.shopping).toMatchObject({ quantity: null, quantityText: "1/2 bag" });
+  });
+
+  it("keys the names a request sends itself, so a lowercased name still applies", async () => {
+    const recipe = await createRecipe(chickenBake);
+    const tacos = await createRecipe({
+      name: "Tacos",
+      servings: 4,
+      instructions: ["Assemble"],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
+    });
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    await addEntry({ recipeId: tacos.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 4 });
+
+    const response = await generateWith({
+      excludedIngredientNames: ["chicken thighs"],
+      ingredientQuantityOverrides: [{ name: "Tortillas", quantity: "3 bags" }],
+    });
+    expect(response.json<GenerateShoppingListResponse>().todos).toMatchObject([
+      { title: "Tortillas", notes: "3 bags" },
+    ]);
+  });
+
+  it("keeps one task per item when an older list made two, removing the newer", async () => {
+    const recipe = await createRecipe(chickenBake);
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    const [first] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    // As a list generated before structured lines left two spellings of one item.
+    await todosCollection().updateOne({ _id: new ObjectId(first.id) }, { $unset: { shopping: "" } });
+    const second = await todosCollection().insertOne({
+      ...(await storedTask(first.id))!,
+      _id: new ObjectId(),
+      title: "chicken thigh",
+      notes: "1 lbs",
+      createdAt: new Date(Date.now() + 1000),
+    });
+
+    const todos = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(todos.map((todo) => [todo.id, todo.notes])).toEqual([[first.id, "2 lbs"]]);
+    expect(await storedTask(second.insertedId.toHexString())).toBeNull();
+  });
+
+  it("names a line by the spelling the preview meets first, whatever order entries were added in", async () => {
+    const stew = await createRecipe({
+      name: "Stew",
+      servings: 2,
+      instructions: ["Simmer"],
+      ingredients: [{ name: "chicken thigh", quantity: "1 lb", bestStore: null, storeQuantity: "1 lbs" }],
+    });
+    const bake = await createRecipe(chickenBake);
+    // Friday sorts before Monday as text, which is how the entries' index
+    // returns them; the preview goes by the calendar.
+    await addEntry({ recipeId: stew.id, weekOf: WEEK_OF, dayOfWeek: "friday", slot: "dinner", servingsPlanned: 2 });
+    await addEntry({ recipeId: bake.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    const [todo] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(todo.title).toBe("Chicken thighs");
+    expect((await storedTask(todo.id))?.shopping?.fromRecipeIds).toEqual([
+      new ObjectId(bake.id),
+      new ObjectId(stew.id),
+    ]);
+  });
+
+  it("records the plan's Monday for a week picked on another day", async () => {
+    const wednesday = "2026-07-01T00:00:00.000Z";
+    const recipe = await createRecipe(chickenBake);
+    await addEntry({ recipeId: recipe.id, weekOf: wednesday, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    const response = await app.inject({
+      method: "POST",
+      headers: originHeaders,
+      url: "/api/meal-plans/generate-shopping-list",
+      cookies,
+      payload: { weekOf: wednesday },
+    });
+    const [todo] = response.json<GenerateShoppingListResponse>().todos;
+    expect((await storedTask(todo.id))?.shopping).toMatchObject({
+      weekIso: "2026-06-29",
+      occurrenceKey: "week:2026-06-29:chicken thigh",
+    });
   });
 });
 

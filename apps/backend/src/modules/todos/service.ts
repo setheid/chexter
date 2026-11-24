@@ -155,8 +155,13 @@ export async function updateTodo(
 
   const status = input.status ?? existing.status;
   const isFlagged = input.isFlagged ?? existing.isFlagged;
+  const title = input.title ?? existing.title;
   const next = {
-    title: input.title ?? existing.title,
+    title,
+    // A generated grocery task whose title changes is no longer the generated
+    // line, so it loses its structured form, and the ledger keys it by task
+    // id (Phase 4 T7). Other edits keep it.
+    ...(title !== existing.title && existing.shopping ? { shopping: null } : {}),
     notes: input.notes === undefined ? existing.notes : input.notes,
     bucketId: input.bucketId === undefined ? existing.bucketId : input.bucketId ? new ObjectId(input.bucketId) : null,
     dueDate: input.dueDate === undefined ? existing.dueDate : storedDueDate(input.dueDate),

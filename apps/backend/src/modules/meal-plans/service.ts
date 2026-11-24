@@ -1,13 +1,21 @@
-import { ObjectId, type AnyBulkWriteOperation } from "mongodb";
+import { ObjectId, type AnyBulkWriteOperation, type WithId } from "mongodb";
 
 import {
   aggregateShoppingList,
+  compareMealPlanEntries,
+  dueDay,
   GROCERIES_BUCKET,
+  groceryItemKey,
+  groceryOccurrenceKey,
   ingredientLine,
+  mondayOf,
+  parseTypedQuantity,
+  renderedAmount,
   type CreateMealPlanEntryRequest,
   type GenerateShoppingListResponse,
   type IngredientQuantityOverride,
   type MealPlanEntry,
+  type ScaledQuantity,
   type ShoppingSource,
   type UpdateMealPlanEntryRequest,
 } from "@todo-app/shared";
@@ -23,6 +31,7 @@ import {
   userOwns,
   type MealPlanEntryDocument,
   type TodoDocument,
+  type TodoShopping,
 } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
@@ -206,6 +215,32 @@ async function findGroceriesBucket(userId: ObjectId): Promise<GroceriesBucket | 
 }
 
 /**
+ * A merged quantity as `shopping` stores it: the amount the note shows, or
+ * null for a mixed-unit line (or a store quantity with no usable number).
+ */
+function storedQuantity(quantity: ScaledQuantity): TodoShopping["quantity"] {
+  if (quantity.displayOverride) {
+    return null;
+  }
+  const numeric = renderedAmount(quantity);
+  return Number.isFinite(numeric) ? { numeric, unit: quantity.unit, packaged: quantity.packaged } : null;
+}
+
+/**
+ * The item a generated task is for: its `shopping.itemKey`, or, for a task
+ * generated before Phase 4 T3 (no `shopping` field), its title's key. A task
+ * whose title the user edited (`shopping: null`) is no longer a generated
+ * line: null, so a regenerate neither updates nor deletes it.
+ */
+function storedItemKey(todo: TodoDocument): string | null {
+  if (todo.shopping === undefined) {
+    return groceryItemKey(todo.title);
+  }
+  const itemKey = todo.shopping?.itemKey;
+  return typeof itemKey === "string" ? itemKey : null;
+}
+
+/**
  * Generation is a deliberate action (PRD §5): only entries with `include`
  * still true at the moment Generate is pressed feed the aggregation, and
  * nothing is written to the Groceries bucket until this runs. Entries,
@@ -220,12 +255,13 @@ export async function generateShoppingListForWeek(
   ingredientQuantityOverrides: IngredientQuantityOverride[] = [],
 ): Promise<GenerateShoppingListResponse> {
   const weekOf = new Date(weekOfIso);
+  // In the preview's order (see compareMealPlanEntries).
   const entries = mapStored(
     "meal-plan entry",
     await mealPlansCollection().find({ userId, weekOf, include: true }).toArray(),
     mapMealPlanEntry,
     onSkipped,
-  );
+  ).sort(compareMealPlanEntries);
   if (!entries.length) {
     const groceriesBucket = await ensureGroceriesBucket(userId);
     return {
@@ -254,6 +290,7 @@ export async function generateShoppingListForWeek(
     }
 
     sources.push({
+      recipeId: recipe.id,
       factor: entry.servingsPlanned / recipe.servings,
       ingredients: recipe.ingredients.map((ingredient) => ({
         name: ingredient.name,
@@ -264,50 +301,83 @@ export async function generateShoppingListForWeek(
     });
   }
 
-  const excludedSet = new Set(excludedIngredientNames);
+  // The preview sends both by item key, as it keys its lines. They are keyed
+  // again here (groceryItemKey is idempotent), so a page whose code is older
+  // or newer than the server's, or one that still sends lowercased names,
+  // still matches the server's lines.
+  const excludedSet = new Set(excludedIngredientNames.map(groceryItemKey));
   // A Map, not a plain object: an ingredient named "constructor" must not
   // find Object.prototype's member as its override.
-  const overrideByName = new Map(ingredientQuantityOverrides.map(({ name, quantity }) => [name, quantity.trim()]));
+  const overrideByKey = new Map(
+    ingredientQuantityOverrides.map(({ name, quantity }) => [groceryItemKey(name), quantity.trim()]),
+  );
+  // The plan's Monday, from the date the entries are stored under.
+  const weekIso = mondayOf(dueDay(weekOf.toISOString()));
   const lines = aggregateShoppingList(sources)
-    .filter((line) => !excludedSet.has(line.normalizedName))
+    .filter((line) => !excludedSet.has(line.itemKey))
     .map((line) => {
-      const override = overrideByName.get(line.normalizedName);
-      if (!override) {
-        return line;
-      }
-      return { ...line, display: override, detail: ingredientLine(override, line.bestStore) };
+      const override = overrideByKey.get(line.itemKey);
+      const shopping: TodoShopping = {
+        itemKey: line.itemKey,
+        weekIso,
+        occurrenceKey: groceryOccurrenceKey(weekIso, line.itemKey),
+        // A typed amount is stored only when it is one amount, exactly as typed.
+        quantity: override ? parseTypedQuantity(override) : storedQuantity(line.quantity),
+        quantityText: override || line.display,
+        fromRecipeIds: line.recipeIds.map((id) => new ObjectId(id)),
+      };
+      return {
+        name: line.name,
+        notes: override ? ingredientLine(override, line.bestStore) : line.detail,
+        shopping,
+      };
     });
 
   const groceriesBucket = await ensureGroceriesBucket(userId);
   const bucketId = groceriesBucket._id;
   const existingMealTasks = await todosCollection()
     .find({ userId, bucketId, source: "mealPlan", status: "active" })
+    .sort({ createdAt: 1, _id: 1 })
     .toArray();
-  const existingByName = new Map(existingMealTasks.map((todo) => [todo.title.trim().toLowerCase(), todo]));
+  const lineKeys = new Set(lines.map((line) => line.shopping.itemKey));
+  // Each line's task: the oldest active generated task for its item.
+  const existingByKey = new Map<string, WithId<TodoDocument>>();
+  // Tasks this run removes:
+  // - An ignored item's task, so a task generated before it was ignored
+  //   doesn't linger.
+  // - A second task for a line's item (two spellings an older list kept
+  //   apart, "Chicken thighs" and "chicken thigh"). Left alone it would keep
+  //   its old amount beside the updated one, and the item would be bought twice.
+  const removedIds: ObjectId[] = [];
+  for (const todo of existingMealTasks) {
+    const key = storedItemKey(todo);
+    if (key === null) {
+      continue;
+    }
+    if (excludedSet.has(key) || (lineKeys.has(key) && existingByKey.has(key))) {
+      removedIds.push(todo._id);
+    } else if (lineKeys.has(key)) {
+      existingByKey.set(key, todo);
+    }
+  }
+  if (removedIds.length) {
+    await todosCollection().deleteMany({ _id: { $in: removedIds }, userId });
+  }
   // This run's list: the tasks it updated or created, one per line.
   const listIds: ObjectId[] = [];
-
-  // An ingredient ignored this round should disappear from the bucket, not
-  // just be skipped — otherwise a task generated before it was ignored lingers.
-  const excludedExistingIds = existingMealTasks
-    .filter((todo) => excludedSet.has(todo.title.trim().toLowerCase()))
-    .map((todo) => todo._id);
-  if (excludedExistingIds.length) {
-    await todosCollection().deleteMany({ _id: { $in: excludedExistingIds }, userId });
-  }
 
   let nextPriority = await nextPosition(todosCollection(), { userId }, "priorityOrder");
   const now = new Date();
   // One round trip for the whole list: update each line's existing task in
   // place, insert the rest with ids chosen here so listIds is known up front.
   const writes: AnyBulkWriteOperation<TodoDocument>[] = lines.map((line) => {
-    const existing = existingByName.get(line.normalizedName);
+    const existing = existingByKey.get(line.shopping.itemKey);
     if (existing) {
       listIds.push(existing._id);
       return {
         updateOne: {
           filter: { _id: existing._id, userId },
-          update: { $set: { notes: line.detail, updatedAt: now, source: "mealPlan" } },
+          update: { $set: { notes: line.notes, shopping: line.shopping, updatedAt: now, source: "mealPlan" } },
         },
       };
     }
@@ -319,7 +389,7 @@ export async function generateShoppingListForWeek(
           _id,
           userId,
           title: line.name,
-          notes: line.detail,
+          notes: line.notes,
           bucketId,
           status: "active",
           isFlagged: false,
@@ -327,6 +397,7 @@ export async function generateShoppingListForWeek(
           dueDate: null,
           priorityOrder: nextPriority++,
           completedAt: null,
+          shopping: line.shopping,
           createdAt: now,
           updatedAt: now,
         },

@@ -1,4 +1,4 @@
-import type { BucketSystemRole, UserRole, UserStatus } from "@todo-app/shared";
+import type { BucketSystemRole, SingleAmount, UserRole, UserStatus } from "@todo-app/shared";
 import { ObjectId, type CollationOptions, type Collection, type Filter } from "mongodb";
 
 import { getDb } from "./mongo";
@@ -104,6 +104,30 @@ export type BucketDocument = {
 // { collation: bucketNameCollation } on any name lookup so it uses the index.
 const bucketNameCollation = caseInsensitiveCollation;
 
+/**
+ * A generated grocery line, kept in structured form (Phase 4 T3) for the
+ * purchase ledger (T7) and the cart builder (Phase 7). Server-side only: the
+ * API's Todo doesn't carry it.
+ */
+export type TodoShopping = {
+  /** groceryItemKey of the line, before the user's own merges (the ledger applies those). */
+  itemKey: string;
+  /** The plan's Monday, "2026-11-23": mondayOf the weekOf's day, which may be any day of the week. */
+  weekIso: string;
+  /** groceryOccurrenceKey(weekIso, itemKey). */
+  occurrenceKey: string;
+  /**
+   * The amount the note shows: whole packages rounded up, measures to 2
+   * decimals (renderedAmount); for a typed amount, the amount as typed
+   * (parseTypedQuantity). Null for a mixed-unit line ("2 lbs + 8 oz") and for
+   * a typed amount that isn't one whole-package or measured amount.
+   */
+  quantity: SingleAmount | null;
+  /** What the note shows for the amount: the typed override, if there was one. */
+  quantityText: string;
+  fromRecipeIds: ObjectId[];
+};
+
 export type TodoDocument = {
   _id?: ObjectId;
   userId: ObjectId;
@@ -116,6 +140,13 @@ export type TodoDocument = {
   dueDate: Date | null;
   priorityOrder: number;
   completedAt: Date | null;
+  /**
+   * Set by shopping-list generation on each task it writes. Missing on tasks
+   * added by hand and on ones generated before Phase 4 T3. A title edit sets
+   * it to null: the task is no longer the generated line, and regenerating
+   * neither updates nor removes it.
+   */
+  shopping?: TodoShopping | null;
   createdAt: Date;
   updatedAt: Date;
 };

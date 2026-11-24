@@ -124,7 +124,42 @@ describe("ShoppingListPanel pending preview", () => {
     await user.click(screen.getByRole("button", { name: "Generate shopping list →" }));
 
     expect(onGenerate).toHaveBeenCalledWith({
-      excludedIngredientNames: ["chicken thighs"],
+      excludedIngredientNames: ["chicken thigh"],
+      ingredientQuantityOverrides: [],
+    });
+  });
+
+  it("shows two spellings of one item as one line, and ignoring it leaves the item out of Generate", async () => {
+    const user = userEvent.setup();
+    const stew = makeRecipe({
+      id: "r2",
+      name: "Stew",
+      servings: 2,
+      ingredients: [
+        {
+          id: "i2",
+          recipeId: "r2",
+          name: "chicken thigh",
+          quantity: "1 lb",
+          bestStore: null,
+          storeQuantity: "1 lbs",
+          bulk: false,
+        },
+      ],
+    });
+    const { onGenerate } = renderPanel({
+      recipes: [makeRecipe(), stew],
+      entries: [makeEntry(), makeEntry({ id: "e2", recipeId: "r2", dayOfWeek: "tuesday", servingsPlanned: 2 })],
+    });
+
+    // 3 lbs from the bake and 1 lb from the stew, under the first spelling.
+    expect(screen.getAllByRole("checkbox", { name: /chicken thigh/i })).toHaveLength(1);
+    expect(screen.getByPlaceholderText("4 lbs · Kroger")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Chicken thighs" }));
+    await user.click(screen.getByRole("button", { name: "Generate shopping list →" }));
+
+    expect(onGenerate).toHaveBeenCalledWith({
+      excludedIngredientNames: ["chicken thigh"],
       ingredientQuantityOverrides: [],
     });
   });
@@ -138,7 +173,7 @@ describe("ShoppingListPanel pending preview", () => {
 
     expect(onGenerate).toHaveBeenCalledWith({
       excludedIngredientNames: [],
-      ingredientQuantityOverrides: [{ name: "chicken thighs", quantity: "5 lbs" }],
+      ingredientQuantityOverrides: [{ name: "chicken thigh", quantity: "5 lbs" }],
     });
   });
 

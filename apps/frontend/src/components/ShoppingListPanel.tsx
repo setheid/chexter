@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 
 import {
   aggregateShoppingList,
+  compareMealPlanEntries,
   isGroceriesBucket,
   STORE_QUANTITY_MAX_LENGTH,
   type Bucket,
@@ -45,19 +46,20 @@ export function ShoppingListPanel({
   const canWrite = useCanWrite();
 
   // Ignore/override state lives here — it only shapes what Generate sends,
-  // nothing is persisted until that button is pressed.
-  const [ignoredNames, setIgnoredNames] = useState<Set<string>>(new Set());
+  // nothing is persisted until that button is pressed. Both are keyed by the
+  // line's item key, which is what the server matches them against.
+  const [ignoredKeys, setIgnoredKeys] = useState<Set<string>>(new Set());
   // A Map, not a plain object: an ingredient named "constructor" must not
   // read Object.prototype's member as its override.
   const [quantityOverrides, setQuantityOverrides] = useState<ReadonlyMap<string, string>>(new Map());
 
-  function toggleIgnored(normalizedName: string) {
-    setIgnoredNames((current) => {
+  function toggleIgnored(itemKey: string) {
+    setIgnoredKeys((current) => {
       const next = new Set(current);
-      if (next.has(normalizedName)) {
-        next.delete(normalizedName);
+      if (next.has(itemKey)) {
+        next.delete(itemKey);
       } else {
-        next.add(normalizedName);
+        next.add(itemKey);
       }
       return next;
     });
@@ -65,16 +67,19 @@ export function ShoppingListPanel({
 
   // Live preview: mirrors the backend's Generate algorithm exactly (shared
   // package), but nothing here is persisted until the Generate button below
-  // is pressed — toggling include only changes this preview.
+  // is pressed — toggling include only changes this preview. Entries feed it
+  // in Generate's order, so a line is named by the same spelling.
   const pending = useMemo(() => {
     const sources: ShoppingSource[] = entriesForWeek
       .filter((entry) => entry.include)
+      .sort(compareMealPlanEntries)
       .map((entry): ShoppingSource | null => {
         const recipe = recipeById.get(entry.recipeId);
         if (!recipe) {
           return null;
         }
         return {
+          recipeId: recipe.id,
           factor: entry.servingsPlanned / recipe.servings,
           ingredients: recipe.ingredients.map((ingredient) => ({
             name: ingredient.name,
@@ -93,7 +98,7 @@ export function ShoppingListPanel({
     const ingredientQuantityOverrides = [...quantityOverrides]
       .filter(([, quantity]) => quantity.trim().length > 0)
       .map(([name, quantity]) => ({ name, quantity }));
-    await onGenerate({ excludedIngredientNames: Array.from(ignoredNames), ingredientQuantityOverrides });
+    await onGenerate({ excludedIngredientNames: Array.from(ignoredKeys), ingredientQuantityOverrides });
   }
 
   return (
@@ -148,25 +153,25 @@ export function ShoppingListPanel({
           </p>
           <div className="pending-box">
             {pending.map((line) => {
-              const isIgnored = ignoredNames.has(line.normalizedName);
+              const isIgnored = ignoredKeys.has(line.itemKey);
               return (
-                <div key={line.normalizedName} className={isIgnored ? "pending-row ignored" : "pending-row"}>
+                <div key={line.itemKey} className={isIgnored ? "pending-row ignored" : "pending-row"}>
                   <label className="pending-include">
                     <input
                       type="checkbox"
                       className="check-box"
                       checked={!isIgnored}
-                      onChange={() => toggleIgnored(line.normalizedName)}
+                      onChange={() => toggleIgnored(line.itemKey)}
                     />
                     <span className="pending-name">{line.name}</span>
                   </label>
                   <input
                     className="pending-qty-input"
-                    value={quantityOverrides.get(line.normalizedName) ?? ""}
+                    value={quantityOverrides.get(line.itemKey) ?? ""}
                     maxLength={STORE_QUANTITY_MAX_LENGTH}
                     placeholder={line.detail}
                     onChange={(event) =>
-                      setQuantityOverrides((current) => new Map(current).set(line.normalizedName, event.target.value))
+                      setQuantityOverrides((current) => new Map(current).set(line.itemKey, event.target.value))
                     }
                     aria-label={`Amount for ${line.name}`}
                   />

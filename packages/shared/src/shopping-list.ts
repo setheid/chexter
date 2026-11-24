@@ -4,6 +4,8 @@
  * frontend can use the exact same math to render a live pending-list preview
  * before the user commits anything to the Groceries bucket.
  */
+import { parseLeadingAmount } from "./amounts";
+import { groceryItemKey } from "./items";
 
 // Measures that scale continuously and keep up to 2 decimals of precision.
 // Everything else (packaged goods, and any unit we don't recognize) rounds up
@@ -69,23 +71,30 @@ export type ShoppingSourceIngredient = {
 };
 
 export type ShoppingSource = {
+  /** The planned recipe these ingredients come from. */
+  recipeId: string;
   ingredients: ShoppingSourceIngredient[];
   factor: number;
 };
 
 export type ShoppingLine = {
+  /** The name as the first recipe that has the item spells it. */
   name: string;
-  normalizedName: string;
+  /**
+   * The item the line is for (`groceryItemKey`). Lines merge by it, and the
+   * pending list's ignore and amount choices are keyed by it.
+   */
+  itemKey: string;
+  /** The merged quantity, before packaging round-up. */
+  quantity: ScaledQuantity;
+  /** The recipes the line came from, each once, in the order they were met. */
+  recipeIds: string[];
   /** Rendered, fully-merged quantity (packaging rounding applied). */
   display: string;
   bestStore: string | null;
   /** The task note text: quantity plus best store when present. */
   detail: string;
 };
-
-export function normalizeIngredientName(name: string) {
-  return name.trim().toLowerCase();
-}
 
 export function formatNumber(value: number) {
   if (Number.isInteger(value)) {
@@ -101,49 +110,6 @@ export function formatNumber(value: number) {
 export function isPackagedUnit(unit: string) {
   const normalized = unit.trim().toLowerCase().replace(/\.$/, "");
   return !CONTINUOUS_UNITS.has(normalized);
-}
-
-function parseFraction(raw: string) {
-  const [numerator, denominator] = raw.split("/");
-  const denominatorValue = Number.parseFloat(denominator);
-  if (!denominatorValue) {
-    return Number.NaN;
-  }
-
-  return Number.parseFloat(numerator) / denominatorValue;
-}
-
-/**
- * Extract the leading amount from a store-quantity string. Handles integers,
- * decimals, fractions ("1/2"), mixed numbers ("1 1/2"), and the article
- * "a"/"an" (-> 1). A bare unit with no leading number (e.g. "bunch") is also
- * treated as 1 so it can merge with numeric counterparts.
- */
-export function parseLeadingAmount(trimmed: string): { amount: number; rest: string } {
-  const mixed = trimmed.match(/^(\d+)\s+(\d+)\/(\d+)\s*(.*)$/);
-  if (mixed) {
-    const [, whole, numerator, denominator, rest] = mixed;
-    return { amount: Number.parseFloat(whole) + parseFraction(`${numerator}/${denominator}`), rest };
-  }
-
-  const fraction = trimmed.match(/^(\d+\/\d+)\s*(.*)$/);
-  if (fraction) {
-    const [, frac, rest] = fraction;
-    return { amount: parseFraction(frac), rest };
-  }
-
-  const decimalOrInt = trimmed.match(/^(\d*\.\d+|\d+)\s*(.*)$/);
-  if (decimalOrInt) {
-    const [, num, rest] = decimalOrInt;
-    return { amount: Number.parseFloat(num), rest };
-  }
-
-  const article = trimmed.match(/^an?\s+(.*)$/i);
-  if (article) {
-    return { amount: 1, rest: article[1] };
-  }
-
-  return { amount: 1, rest: trimmed };
 }
 
 /**
@@ -167,6 +133,37 @@ export function scaleStoreQuantity(storeQuantity: string, factor: number): Scale
     packaged: unit ? isPackagedUnit(unit) : true,
     displayOverride: null,
   };
+}
+
+/** One amount of one unit, as a grocery task stores it. */
+export type SingleAmount = { numeric: number; unit: string; packaged: boolean };
+
+/**
+ * A typed amount from the pending list, when it is exactly one amount that
+ * the note can show as typed: a leading number or "a"/"an" ("1 1/2 lbs",
+ * "a bag", "3") and a unit with no other amount in it. Anything else is null,
+ * as a mixed-unit line is: no leading number ("none", "bunch"), a second
+ * amount ("2 lbs + 8 oz", "1-2 lbs"), an amount that isn't a positive number
+ * ("1/0 lbs", "0 lbs"), or part of a package ("1/2 bag"), which can't be
+ * bought and can't be rounded up without disagreeing with what was typed.
+ */
+export function parseTypedQuantity(text: string): SingleAmount | null {
+  const trimmed = text.trim();
+  if (!/^(\d|\.\d|an?\s)/i.test(trimmed)) {
+    return null;
+  }
+
+  const { amount, rest } = parseLeadingAmount(trimmed);
+  const unit = rest.trim();
+  if (/[\d+]/.test(unit) || !Number.isFinite(amount) || amount <= 0) {
+    return null;
+  }
+
+  const packaged = unit ? isPackagedUnit(unit) : true;
+  if (packaged && !Number.isInteger(amount)) {
+    return null;
+  }
+  return { numeric: amount, unit, packaged };
 }
 
 function unitKey(quantity: ScaledQuantity) {
@@ -206,13 +203,22 @@ export function mergeScaledQuantities(left: ScaledQuantity, right: ScaledQuantit
   };
 }
 
+/**
+ * The amount a merged quantity renders with: whole packages rounded up,
+ * measures rounded to 2 decimals. Meaningless for a mixed-unit quantity
+ * (`displayOverride`), which has no one amount.
+ */
+export function renderedAmount(quantity: ScaledQuantity): number {
+  return quantity.packaged ? Math.ceil(quantity.numeric - 1e-9) : Math.round(quantity.numeric * 100) / 100;
+}
+
 /** Render a fully-merged quantity, applying whole-package round-up last. */
 export function renderQuantity(quantity: ScaledQuantity): string {
   if (quantity.displayOverride) {
     return quantity.displayOverride;
   }
 
-  const value = quantity.packaged ? Math.ceil(quantity.numeric - 1e-9) : Math.round(quantity.numeric * 100) / 100;
+  const value = renderedAmount(quantity);
   return quantity.unit ? `${formatNumber(value)} ${quantity.unit}` : formatNumber(value);
 }
 
@@ -222,51 +228,63 @@ export function ingredientLine(display: string, bestStore: string | null) {
 
 type AggregatedIngredient = {
   name: string;
-  normalizedName: string;
+  itemKey: string;
   quantity: ScaledQuantity;
+  recipeIds: Set<string>;
   bestStore: string | null;
-  bulk: boolean;
 };
 
 /**
- * Pure aggregation: scale, merge by ingredient name (case-insensitive), and
- * render every line. Contains all of the generation correctness logic and is
- * fully testable without a database — and shared verbatim between the
- * backend's real Generate action and the frontend's live pending preview.
+ * Pure aggregation: scale, merge by item key ("Chicken thighs" and "chicken
+ * thigh" are one line), and render every line. Contains all of the generation
+ * correctness logic and is fully testable without a database — and shared
+ * verbatim between the backend's real Generate action and the frontend's live
+ * pending preview.
  */
 export function aggregateShoppingList(sources: ShoppingSource[]): ShoppingLine[] {
-  const aggregated = new Map<string, AggregatedIngredient>();
+  // Each name's key, worked out once: normalizing isn't free, and a name
+  // usually appears in several recipes.
+  const keyByName = new Map<string, string>();
+  function keyOf(name: string) {
+    let key = keyByName.get(name);
+    if (key === undefined) {
+      key = groceryItemKey(name);
+      keyByName.set(name, key);
+    }
+    return key;
+  }
 
-  // A name is bulk if any source marks it so; decide up front so merging
+  // An item is bulk if any source marks it so; decide up front so merging
   // doesn't depend on recipe order.
-  const bulkNames = new Set<string>();
+  const bulkKeys = new Set<string>();
   for (const source of sources) {
     for (const ingredient of source.ingredients) {
       if (ingredient.bulk) {
-        bulkNames.add(normalizeIngredientName(ingredient.name));
+        bulkKeys.add(keyOf(ingredient.name));
       }
     }
   }
 
+  const aggregated = new Map<string, AggregatedIngredient>();
   for (const source of sources) {
     for (const ingredient of source.ingredients) {
-      const normalizedName = normalizeIngredientName(ingredient.name);
+      const itemKey = keyOf(ingredient.name);
       const scaledQuantity = scaleStoreQuantity(ingredient.storeQuantity, source.factor);
-      const bulk = bulkNames.has(normalizedName);
-      const existing = aggregated.get(normalizedName);
+      const existing = aggregated.get(itemKey);
 
       if (!existing) {
-        aggregated.set(normalizedName, {
+        aggregated.set(itemKey, {
           name: ingredient.name.trim(),
-          normalizedName,
+          itemKey,
           quantity: scaledQuantity,
+          recipeIds: new Set([source.recipeId]),
           bestStore: ingredient.bestStore,
-          bulk,
         });
         continue;
       }
 
-      existing.quantity = mergeScaledQuantities(existing.quantity, scaledQuantity, bulk);
+      existing.quantity = mergeScaledQuantities(existing.quantity, scaledQuantity, bulkKeys.has(itemKey));
+      existing.recipeIds.add(source.recipeId);
       if (!existing.bestStore && ingredient.bestStore) {
         existing.bestStore = ingredient.bestStore;
       }
@@ -277,7 +295,9 @@ export function aggregateShoppingList(sources: ShoppingSource[]): ShoppingLine[]
     const display = renderQuantity(ingredient.quantity);
     return {
       name: ingredient.name,
-      normalizedName: ingredient.normalizedName,
+      itemKey: ingredient.itemKey,
+      quantity: ingredient.quantity,
+      recipeIds: Array.from(ingredient.recipeIds),
       display,
       bestStore: ingredient.bestStore,
       detail: ingredientLine(display, ingredient.bestStore),

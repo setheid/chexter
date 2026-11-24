@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   createBucketRequestSchema,
   generateShoppingListRequestSchema,
+  groceryItemKey,
   INGREDIENT_NAME_MAX_LENGTH,
-  normalizeIngredientName,
   ingredientInputSchema,
   REORDER_MAX_IDS,
   reorderTodosRequestSchema,
@@ -46,18 +46,18 @@ describe("generate shopping list request", () => {
     expect(generateShoppingListRequestSchema.safeParse({ weekOf, ingredientQuantityOverrides }).success).toBe(false);
   });
 
-  it("accepts the normalized name of the longest valid ingredient name, even one lowercasing makes longer", () => {
+  it("accepts the item key of the longest valid ingredient name, even one lowercasing makes longer", () => {
     const name = "İ".repeat(INGREDIENT_NAME_MAX_LENGTH);
     expect(ingredientInputSchema.safeParse({ name, quantity: "1", bestStore: null, storeQuantity: "1" }).success).toBe(
       true,
     );
-    const normalized = normalizeIngredientName(name);
-    expect(normalized.length).toBeGreaterThan(INGREDIENT_NAME_MAX_LENGTH);
+    const itemKey = groceryItemKey(name);
+    expect(itemKey.length).toBeGreaterThan(INGREDIENT_NAME_MAX_LENGTH);
     expect(
       generateShoppingListRequestSchema.safeParse({
         weekOf,
-        excludedIngredientNames: [normalized],
-        ingredientQuantityOverrides: [{ name: normalized, quantity: "2" }],
+        excludedIngredientNames: [itemKey],
+        ingredientQuantityOverrides: [{ name: itemKey, quantity: "2" }],
       }).success,
     ).toBe(true);
   });

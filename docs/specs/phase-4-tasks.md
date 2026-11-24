@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 in progress (T3 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -272,7 +272,8 @@ Roadmap 4.0, minus the Claude fallback (see Decisions). Shared code and tests on
 ### T3 — Structured grocery lines (roadmap 4d)
 The cart builder's prerequisite and the ledger's join key. Generation keeps what it already computes.
 - **Merge by item key.** `aggregateShoppingList` merges by `normalizeItem(ingredient.name)`. A name that normalizes
-  to `""` keeps its trimmed, lowercased name as the key, so it never merges with other lines. `ShoppingLine` replaces
+  to `""` keeps its trimmed, lowercased name as the key, so it never merges with other lines. (Built as
+  `groceryItemKey(name)` in `items.ts`, the function T13 names; see Findings.) `ShoppingLine` replaces
   `normalizedName` with `itemKey` and also returns `quantity` (the merged `ScaledQuantity`) and `recipeIds`
   (`ShoppingSource` gains `recipeId`). Bulk detection uses item keys too. "Chicken thighs" in one recipe and
   "chicken thigh" in another now make one line.
@@ -298,7 +299,7 @@ The cart builder's prerequisite and the ledger's join key. Generation keeps what
 - **Occurrence keys have one builder each** in shared: `groceryOccurrenceKey(weekIso, itemKey)`,
   `taskOccurrenceKey(todoId)` and `manualOccurrenceKey(id)`. T7 and Phase 7 build their keys with these.
 - **Regenerating** matches active `mealPlan` tasks by `shopping.itemKey`. A task stored without `shopping` is
-  matched by `normalizeItem(title)`.
+  matched by `groceryItemKey(title)` (built that way: the plan said `normalizeItem(title)`; see Findings).
 - **Editing the title of a task that has `shopping` removes `shopping`** (in `updateTodo`). The task is no longer the
   generated line, so the ledger keys it by task id (T7). Other edits keep it.
 - `TodoDocument.shopping` is optional and nullable, and is not added to the API's `todoSchema` (see Decisions).
@@ -704,7 +705,8 @@ at Kroger. This task takes the store off recipes and shows it wherever a grocery
     are not carried over (see Decisions).
   - `aggregateShoppingList` drops it (`ShoppingSourceIngredient.bestStore`, `ShoppingLine.bestStore`,
     `ingredientLine`), so a generated task's note is its quantity alone ("2 lbs"). Regenerating rewrites older notes.
-- **A Groceries task's item key** comes from one shared function, `groceryItemKey(title)`:
+- **A Groceries task's item key** comes from one shared function, `groceryItemKey(title)` (T3 added it in
+  `items.ts`; T13 uses it):
   - It is `normalizeItem(title)`, or the trimmed, lowercased title when that is `""`. That is the key T3 merges by.
   - Then the user's `mergeInto` applies.
   - The server uses `shopping.itemKey` when the task has one, and the two always agree: a generated task's title is
@@ -885,14 +887,66 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   - An unmapped item gives `null`, as "tilapia fillet" does in the fixtures. Phase 5's categories fallback covers
     those.
   - For T5: every type key normalizes to itself, so a typed "Pastas" finds `pasta`.
-- **For T3:** `parseLeadingAmount` is now exported from `shopping-list.ts`. `normalizeItem` returns `""` for "2 lbs",
+- **For T3:** `parseLeadingAmount` is now exported from `shopping-list.ts` (T3 moved it to `amounts.ts`). `normalizeItem` returns `""` for "2 lbs",
   "16 oz", "3" and "1 bunch".
 - **Bundle (for T6 and T13):** the entry chunk is unchanged at 122.47 kB. `items.ts` holds only literals at module
   level and builds its patterns on first use, so the app drops the module until something calls it. Its own code is
-  about 2.8 kB gzipped, and the entry chunk takes that on when T13 (or T6) first imports it. The product-type module
+  about 2.8 kB gzipped, and the entry chunk takes that on when T13 (or T6) first imports it. (T3's pending-list
+  preview was first; see T3's Findings.) The product-type module
   is about 2.0 kB and loads with the lazy screens.
 - **Review:** the expected-key table is `packages/shared/test/fixtures/item-lines.ts`. Its 203 rows are listed in the
   PR.
+
+### From the structured grocery lines work (T3, 2026-11-24)
+
+- **Built as planned, with these additions:**
+  - **`groceryItemKey(name)`** (`items.ts`) is the merge key: `normalizeItem(name)`, or the trimmed, lowercased name
+    when that is `""`. It is the function T13 names, added now because T3 needs it in three places: merging,
+    the preview's keys, and matching stored tasks. Regenerating matches a task stored without `shopping` by
+    `groceryItemKey(title)` rather than the plan's `normalizeItem(title)`, so a task titled "2 lbs" still finds the
+    line keyed "2 lbs". T13 adds only the user's `mergeInto` on top.
+  - A regenerate that ignores an item deletes its active task by the same key (`shopping.itemKey`, else
+    `groceryItemKey(title)`), where it used to compare lowercased titles.
+  - **A task whose title the user edited (`shopping: null`) is left alone by regenerating**: it isn't matched to a
+    line, updated, or deleted when its item is ignored. Only a task with no `shopping` field at all (generated
+    before T3) is matched by `groceryItemKey(title)`. The line gets a new task beside it.
+  - **The server keys the request's ignored and override names itself** (`groceryItemKey`, which is idempotent)
+    instead of trusting the page's keys. A page whose normalizer is older or newer than the server's still matches.
+  - **Regenerating keeps one task per line.** When more than one active generated task has a line's item key, the
+    oldest is updated and the rest are deleted. Otherwise the extra kept its old amount and the item was bought twice.
+  - **`shopping.quantity.numeric` is the amount the note shows**: whole packages rounded up, measures rounded to 2
+    decimals, through the new exported `renderedAmount(quantity)` (which `renderQuantity` also uses). The plan
+    didn't say whether it was this or the raw sum. With this choice the number always matches `quantityText`, and
+    Phase 7 needs no rounding of its own ("1 bag" at 0.5 + 0.75 is stored as 2, not 1.25). A store quantity with
+    no usable number ("1/0 lbs") stores `quantity: null`.
+  - **A typed amount is stored only when it is one amount** (`parseTypedQuantity` in `shopping-list.ts`): a
+    leading number or "a"/"an", a positive finite amount, a unit with no other amount in it, and a whole number for
+    a packaged unit. It is stored as typed, not rounded. Anything else ("2 lbs + 8 oz", "none", "1/2 bag") stores
+    `quantity: null`, so it goes to `needsReview` as a mixed-unit line does. The note shows the typed text either way.
+  - **`shopping.weekIso` is the Monday of the request's `weekOf`** (`mondayOf`). The week picker allows any day,
+    so `weekOf` isn't always a Monday.
+  - **Preview and Generate read entries in one order**, `compareMealPlanEntries` (`meal-plans.ts`): week, day of
+    the week in calendar order, then when added. Generate used to take them in the index's order (days sorted as
+    text), and the preview in the order they were added, so the two could name a merged line by different spellings.
+  - **Occurrence key builders** are in `packages/shared/src/occurrence-keys.ts`.
+  - **`parseLeadingAmount` moved to `amounts.ts`** and is still exported from the package index. `shopping-list.ts`
+    now imports `items.ts`, which imported `shopping-list.ts` for it; the move avoids the import cycle.
+  - `normalizeIngredientName` is removed: nothing uses it.
+  - A title edit sets `shopping` to `null` only when the title actually changes. A PATCH that sends the stored
+    title again keeps it.
+  - `ShoppingLine.recipeIds` lists each recipe once, in the order the recipes were met. A recipe planned twice
+    appears once.
+- **Known effects of the deploy:**
+  - A page left open across the deploy sends its ignore and amount choices keyed by lowercased name. The server
+    keys them again, so they still apply.
+  - Two active generated tasks that a pre-T3 list made for two spellings of one item ("Chicken thighs" and
+    "chicken thigh") are now one line. The next regenerate updates the older and deletes the newer.
+- **For T7:** regenerating still matches active generated tasks from any week, as before. A task from last week
+  that is still active is updated in place for the new week: its `shopping.weekIso` and `occurrenceKey` move to the
+  new week. Its purchase is recorded when it's completed, so the event takes the week it was bought for.
+- **Bundle (for T6 and T13):** the pending-list preview now calls `normalizeItem`, so the normalizer is in the entry
+  chunk from T3 on, not from T13 or T6. `main` was 122.93 kB; with T3 it is 125.30 kB of 127.7 kB (+2.37 kB). That
+  leaves about 2.4 kB for T6's edit dialog and T13's labels. CSS is unchanged at 6.69 kB.
 
 ## Why this order
 
