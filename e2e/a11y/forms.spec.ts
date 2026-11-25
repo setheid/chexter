@@ -263,6 +263,67 @@ test("preferences: shopping defaults and a product rule, with the keyboard only"
   });
 });
 
+test("purchase history: add a purchase and set where it's bought, with the keyboard only", async ({
+  freshMember: { page, api },
+}) => {
+  const announcer = page.getByTestId("announcer");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+  await test.step("open Purchase history", async () => {
+    await openMenu(page, { keyboard: true });
+    await pressEnterOn(
+      page,
+      page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Purchase history" }),
+    );
+    await expect(page.getByRole("heading", { level: 2, name: "Purchase history" })).toBeFocused();
+  });
+
+  const add = page.getByRole("dialog", { name: "Add a purchase" });
+  const name = add.getByRole("combobox", { name: /What you bought/ });
+  await test.step("Add purchase with no name says what's missing", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Add a purchase" }));
+    await expect(name).toBeFocused();
+    await pressEnterOn(page, add.getByRole("button", { name: "Add purchase" }));
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+  });
+
+  await test.step("add oat milk", async () => {
+    await page.keyboard.type("Oat milk");
+    await typeInto(page, add.getByRole("textbox", { name: "Brand (optional)" }), "Oatly");
+    await pressEnterOn(page, add.getByRole("button", { name: "Add purchase" }));
+    await expect(add).toBeHidden();
+    await expect(announcer).toHaveText("Added a purchase of Oat milk");
+  });
+
+  const row = page.getByRole("button", { name: /^Oat milk/ });
+  await test.step("open it, type a store and save with Enter", async () => {
+    await pressEnterOn(page, row);
+    const details = page.getByRole("dialog", { name: "Oat milk" });
+    await expect(details.getByRole("textbox", { name: "Name" })).toBeFocused();
+    await typeInto(page, details.getByRole("combobox", { name: "Where you buy it" }), "Costco");
+    // Enter in a text field submits the form.
+    await page.keyboard.press("Enter");
+    await expect(details).toBeHidden();
+    await expect(announcer).toHaveText("Oat milk saved");
+    await expect(row).toBeFocused();
+    await expect(row).toContainText("at Costco");
+  });
+
+  await test.step("Esc closes the dialog and returns to the row", async () => {
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog", { name: "Oat milk" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Oat milk" })).toBeHidden();
+    await expect(row).toBeFocused();
+  });
+
+  expect(await api.listItemSettings()).toContainEqual(
+    expect.objectContaining({ itemKey: "oat milk", store: "Costco" }),
+  );
+});
+
 test("sidebar: a new bucket, with the keyboard only", async ({ adminPage: page, unique }) => {
   const bucketName = unique("Bucket");
 

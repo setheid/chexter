@@ -473,6 +473,7 @@ export async function addManualPurchase(userId: ObjectId, input: AddPurchase): P
     at: input.at ? new Date(input.at) : new Date(),
     occurrenceKey: manualOccurrenceKey(id),
     rawText: input.name,
+    ...(input.itemKey ? { itemKey: input.itemKey } : {}),
     brand: input.brand ?? null,
     description: input.description ?? null,
     quantity: input.quantity ?? null,

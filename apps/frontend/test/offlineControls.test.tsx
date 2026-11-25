@@ -151,6 +151,7 @@ describe("offline, every write control is disabled", () => {
       ["button", "Priorities"],
       ["button", "Due date"],
       ["button", "Meal planning"],
+      ["button", "Purchase history"],
       ["button", "Preferences"],
       ["button", "Invites"],
       ["button", /^Errands/],

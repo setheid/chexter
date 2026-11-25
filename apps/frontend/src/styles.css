@@ -2150,3 +2150,305 @@ textarea[aria-invalid="true"] {
   border-radius: 999px;
   font-size: 0.8rem;
 }
+
+/* Purchase history (Phase 4 T9). */
+.purchase-board {
+  gap: 14px;
+}
+
+.purchase-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+
+.purchase-search {
+  flex: 1 1 260px;
+}
+
+.purchase-search input {
+  width: 100%;
+}
+
+.purchase-sort {
+  display: inline-flex;
+  margin: 0;
+  padding: 3px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+}
+
+.purchase-sort label {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.purchase-sort label.active {
+  background: var(--accent);
+}
+
+/* The radios stay real (arrow keys, a name per option), hidden as .sr-only hides; the pill shows the choice and the focus. */
+.purchase-sort input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.purchase-sort label:has(input:focus-visible) {
+  outline: 3px solid var(--accent-focus);
+  outline-offset: 2px;
+}
+
+.purchase-add {
+  margin-left: auto;
+}
+
+.purchase-count {
+  flex-basis: 100%;
+  margin: -2px 2px 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.purchase-list-card {
+  padding: 6px;
+  border-radius: 16px;
+}
+
+.purchase-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.purchase-list li + li {
+  border-top: 1.5px solid rgba(26, 20, 16, 0.1);
+}
+
+.purchase-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.purchase-row:hover {
+  background: var(--cream);
+}
+
+.purchase-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.purchase-row-name {
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-weight: 800;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.purchase-row-line {
+  font-size: 0.82rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.purchase-row-line strong {
+  color: var(--ink);
+}
+
+.purchase-lapsed {
+  justify-self: start;
+  display: inline-flex;
+  padding: 2px 8px;
+  border: 1.5px dashed var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+/* Loading: placeholder rows inside the list's card, at a real row's height. */
+.purchase-skeleton-row {
+  gap: 8px;
+  cursor: default;
+}
+
+.purchase-skeleton-row:hover {
+  background: transparent;
+}
+
+.purchase-skeleton-bar {
+  display: block;
+  border-radius: 999px;
+  background: rgba(26, 20, 16, 0.2);
+  animation: purchase-pulse 1.4s ease-in-out infinite;
+}
+
+/* A name line (1rem, Bricolage) and a sentence line (0.82rem): together a real row's height. */
+.purchase-skeleton-bar.name {
+  min-width: 90px;
+  height: 16px;
+  margin: 3px 0 1px;
+}
+
+.purchase-skeleton-bar.line {
+  min-width: 140px;
+  height: 12px;
+  margin: 2px 0 3px;
+}
+
+/* The color pulses, not the opacity: no rule dims anything that could be text (see the contrast test). */
+@keyframes purchase-pulse {
+  50% {
+    background-color: rgba(26, 20, 16, 0.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .purchase-skeleton-bar {
+    animation: none;
+  }
+}
+
+/* The error and no-results notes: their button under the text, centered. */
+.purchase-board .empty-note {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+.purchase-board .empty-note p {
+  margin: 0;
+}
+
+.purchase-empty {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  max-width: 560px;
+  padding: 24px;
+  border-radius: 16px;
+}
+
+.purchase-empty h3,
+.purchase-empty p {
+  margin: 0;
+}
+
+/* The details and add dialogs. */
+.purchase-details {
+  display: grid;
+  gap: 20px;
+}
+
+.purchase-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.purchase-fields input,
+.purchase-fields select {
+  width: 100%;
+}
+
+.purchase-merge-note {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 194, 61, 0.25);
+  font-size: 0.85rem;
+}
+
+.purchase-events h3 {
+  margin: 0 0 8px;
+}
+
+.purchase-events ul {
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.purchase-events li {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  font-size: 0.85rem;
+}
+
+.purchase-events li + li {
+  border-top: 1px solid rgba(26, 20, 16, 0.1);
+}
+
+.purchase-event-day {
+  font-weight: 700;
+}
+
+.purchase-event-what {
+  overflow-wrap: anywhere;
+}
+
+.purchase-remove {
+  padding-top: 14px;
+  border-top: 2px dashed rgba(26, 20, 16, 0.25);
+}
+
+.purchase-remove p {
+  margin: 0 0 10px;
+}
+
+@media (max-width: 720px) {
+  .purchase-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .purchase-add {
+    margin-left: 0;
+  }
+
+  .purchase-events li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .purchase-event-what {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  .purchase-events li button {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+}

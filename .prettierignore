@@ -9,6 +9,7 @@ apps/backend/test/fixtures
 
 # Design artifacts and prose: hand-wrapped, not code
 prototype
+apps/frontend/prototypes
 docs
 *.md
 

@@ -20,6 +20,8 @@ export default tseslint.config(
       "test-results/**",
       "e2e/.auth/**",
       "prototype/**",
+      // ui-feature prototypes: served by the dev server only, never built.
+      "apps/frontend/prototypes/**",
     ],
   },
 

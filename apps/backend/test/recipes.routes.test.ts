@@ -40,7 +40,6 @@ async function insertStoredRecipe(fields: Record<string, unknown> = {}): Promise
         recipeId: _id.toHexString(),
         name: "Rice",
         quantity: "1 cup",
-        bestStore: null,
         storeQuantity: "1 bag",
         bulk: false,
       },
@@ -159,7 +158,7 @@ describe("recipes routes", () => {
   });
 
   // Phase 4 T13: where an item is bought is the item's own setting, not the recipe's.
-  it("lists a recipe stored with a best store as null, and leaves the stored value in place", async () => {
+  it("lists a recipe stored with a best store without it, and leaves the stored value in place", async () => {
     const id = await insertStoredRecipe({
       ingredients: [
         { id: "i-1", recipeId: "x", name: "Rice", quantity: "1 cup", bestStore: "Aldi", storeQuantity: "1 bag" },
@@ -174,8 +173,6 @@ describe("recipes routes", () => {
       name: "Rice",
       quantity: "1 cup",
       storeQuantity: "1 bag",
-      // Null for a page loaded before T13, whose schema requires the field.
-      bestStore: null,
       bulk: false,
     });
     expect((await recipesCollection().findOne({ _id: id }))?.ingredients[0].bestStore).toBe("Aldi");
@@ -194,7 +191,7 @@ describe("recipes routes", () => {
     });
 
     expect(response.statusCode).toBe(201);
-    expect(response.json<Recipe>().ingredients[0].bestStore).toBeNull();
+    expect(response.json<Recipe>().ingredients[0]).not.toHaveProperty("bestStore");
     const stored = await recipesCollection().findOne({ userId });
     expect(stored?.ingredients[0]).not.toHaveProperty("bestStore");
   });

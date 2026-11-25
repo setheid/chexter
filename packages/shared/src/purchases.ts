@@ -122,6 +122,12 @@ export const purchaseItemQuerySchema = z.object({
  */
 export const addPurchaseRequestSchema = z.strictObject({
   name: z.string().trim().min(1).max(ITEM_DISPLAY_NAME_MAX_LENGTH),
+  /**
+   * The item it is a purchase of, when the name was picked from the history:
+   * a renamed item's name keys to some other item. Left out, the name's own
+   * key. Either way the user's merges are followed.
+   */
+  itemKey: itemKeySchema.optional(),
   brand: z.string().trim().min(1).max(PURCHASE_BRAND_MAX_LENGTH).nullable().optional(),
   description: z.string().trim().min(1).max(PURCHASE_DESCRIPTION_MAX_LENGTH).nullable().optional(),
   quantity: purchaseQuantitySchema.nullable().optional(),

@@ -39,6 +39,7 @@ type AppProps = {
 // Screens that load their code when first opened (see LazyScreen). If the
 // code can't be fetched, the screen says so and can try again; the app goes on.
 const preferencesScreen = lazyScreen(() => import("./components/PreferencesView"));
+const purchasesScreen = lazyScreen(() => import("./components/PurchaseHistoryView"));
 
 // The one live region every hook and component announces through (useAnnouncer)
 // wraps everything, the signed-out pages included, and so does the offline
@@ -433,6 +434,25 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
               storeOfKey={todoStore.itemStores.storeOfKey}
             />
           </section>
+        ) : null}
+
+        {activeView === "purchases" ? (
+          <ScreenLoader
+            screen={purchasesScreen}
+            loadingText="Loading purchase history…"
+            onFailed={(failure) => {
+              console.error("The Purchase history screen's code failed to load", failure);
+              reportError("The Purchase history screen couldn't load. Check your connection, then try again.");
+            }}
+          >
+            {(PurchaseHistoryView) => (
+              <PurchaseHistoryView
+                onError={reportError}
+                itemStores={todoStore.itemStores}
+                onItemSettingsChanged={todoStore.reloadItemSettings}
+              />
+            )}
+          </ScreenLoader>
         ) : null}
 
         {activeView === "preferences" ? (

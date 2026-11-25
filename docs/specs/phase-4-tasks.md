@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 done (T6, T7 and T8 done 2026-11-24); batch 4 in progress (T13 done 2026-11-25). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 done (T6, T7 and T8 done 2026-11-24); batch 4 in progress (T13 and T9 done 2026-11-25). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -1361,6 +1361,79 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     `e2e/a11y/forms.spec.ts`. The new axe states are "edit dialog for a Groceries task", "groceries cards with a
     store label" and "pending list with a store label".
   - `prd-spec.md` and `deals-meal-ideas-plan.md` still describe the recipe's `bestStore`.
+
+### From the purchase history work (T9, 2026-11-25)
+
+- **Designed with a clickable prototype first** (list rows, details and add dialogs, every state), approved by the
+  user before any app code. Of three directions (a list with a details dialog, cards with 12 months of bars, a split
+  view), the list won: it fits the most items per screen, reads the same on phone and desk, and keeps the planned
+  details dialog. The prototype lives in `apps/frontend/prototypes/` and isn't committed (`.gitignore` keeps only the
+  shared `_shell`); eslint and prettier skip that folder.
+- **Built as planned, with these decisions:**
+  - **Nav:** "Purchase history", between Meal planning and Preferences, with Solar's `CartCheckIcon`. `history` was
+    too close to Due date's alarm clock; there will be no Kroger cart view to want the cart (the user's call).
+  - **Changed: the row says "most recently 2 weeks ago", not "last 2 weeks ago".** `Intl.RelativeTimeFormat` with
+    `numeric: "auto"` gives "last week" and "yesterday", so "last" made "last last week". The full row: "Bought 25×
+    · most recently 2 weeks ago · usually Simple Truth · **at Costco**". The store is bold in the sentence (not T13's
+    chip); the product type is a `.slot-tag` beside the name; a lapsed item has a dashed "You used to buy this" pill.
+    No monthly bars anywhere.
+  - **Sort** is a two-option radio pill, "Staples first" (the API's order) and "Most recent". **Search** is client-side
+    over the name, the item key and the brands; the count ("1 item", "3 of 11 items") is read out once typing pauses
+    (700 ms), not on every key.
+  - **Loading keeps the page's frame:** the toolbar (search, sort and Add usable; the count says "Loading items…") and
+    the list's card with 8 placeholder rows, each a real row's height, so nothing moves when the items arrive. The bars
+    pulse by color, not opacity (off under `prefers-reduced-motion`).
+  - **The details dialog** saves name, product type and store together with one Save, sending only what changed
+    (nothing changed: it closes with no request). Each purchase's Remove acts at once; removing the last one removes
+    the item, closes the dialog and puts focus on the next row. Remove item asks inside the dialog ("Remove X and its N
+    purchases? This can't be undone."), with focus on Keep it.
+  - **Combine:** a name whose key (`itemStores.keyOf`, merges followed) is another listed item shows "This will
+    combine it with Hot sauce (4×). Its purchases will count there from now on.", disables type and store, and Save
+    becomes "Combine and save". A name with a new key only sets `displayName`.
+  - **Added: a combine saves the merge, then the target's current name as its `displayName`.** An item with no
+    name of its own shows its newest purchase's text (T7), and after a combine that can be the source's: combining
+    Sriracha into Hot sauce listed "Sriracha (3×)". Found by the e2e spec. The merge goes first (changed in review):
+    if the name's save fails, the combine is done and the banner says the name wasn't kept, rather than a name pinned
+    with nothing combined.
+  - **Product type offers "None" only for an item with no type.** T7's null means "the type its key gives", so None on
+    an item with a derived type would save and change nothing.
+  - **Every settings save reloads the history and `useTodos`' item settings** (new `reloadItemSettings`), as T13's
+    note asked: a combine can also move a store onto the target and repoint other merges, so passing back the one
+    saved setting isn't enough.
+  - **Add a purchase:** today's sends no `at` (the server's now); an earlier day's sends local noon. The date shows
+    today until the user picks one, so a form left open past midnight still means the day it's added. The form refuses
+    a future day and an empty name, with focus on the first error.
+  - **Added in review: `POST /api/purchases` takes an optional `itemKey`.** The name field suggests items by their
+    names, and a renamed item's name keys somewhere else (Cholula renamed "Hot sauce" keys to `hot sauce`), so picking
+    it filed the purchase under a new item. The form sends the key of the item with that name (case aside) when the
+    name's own key isn't a listed item; the server follows merges from it as from a name's key. The suggestions list
+    each name once.
+  - Offline: the list, search, sort and the dialogs open; Add, Save and every Remove are off, and Cancel stays on.
+    Each Remove ignores a second click while its delete is in flight.
+  - New modules: `lib/purchasesApi.ts` (imported only by the lazy screen, so the ledger's schemas stay out of the entry
+    chunk), `lib/purchaseSummary.ts`, `components/PurchaseHistoryView.tsx`, `PurchaseItemDetails.tsx`,
+    `AddPurchaseForm.tsx`.
+- **Done from T13's notes:** `bestStore` is gone from `ingredientSchema` and the recipe mapper, and the route tests
+  check it's absent; a value stored before T13 stays in the database, unread.
+- **Bundle:** on Vite 7 the entry chunk went from 130.46 kB to 131.30 kB: +0.84 kB, about half of it the cart icon,
+  the rest the view's label, nav entry and lazy route. After Vite 8 (#63) it goes from 126.52 kB to 129.40 kB:
+  +2.88 kB. With a second lazy screen sharing the dialog and the schemas, Rolldown moves the modules the entry shares
+  with the lazy screens into chunks the entry imports, and separate files gzip worse than one. The screen is its own
+  chunk. CSS is 7.43 of 7.88 kB.
+- **Added after Vite 8: Zod and `zodConfig.ts` are their own chunk** (a `codeSplitting` group in `vite.config.ts`).
+  The shared chunk Rolldown made runs before the entry's own code, so its schemas were built before
+  `z.config({ jitless: true })`, and Zod's `new Function` probe broke the CSP e2e spec. Every chunk that builds a
+  schema imports the `zod` chunk, which runs the config before any of them. `output.strictExecutionOrder` fixed it too,
+  but cost 2.5 kB and folded the lazy screens into the entry.
+- **For T10:** 2.60 kB of the JS budget is left. The suggestion bar sits in `main`, so either keep it small, load its
+  code lazily on the first suggestion, or raise the budget with a written reason as T13 did.
+- **For T11:** the empty state is the `.purchase-empty` card in `PurchaseHistoryView.tsx`; put "Start from common
+  items" and "Paste a receipt" beside its Add a purchase.
+- **For T12:**
+  - The new test files are `apps/frontend/test/purchaseSummary.test.ts`, `apps/frontend/test/PurchaseHistoryView.test.tsx`
+    and `e2e/purchases.spec.ts`. The keyboard spec is "purchase history: add a purchase and set where it's bought" in
+    `e2e/a11y/forms.spec.ts`. The axe states are "purchase history, empty", "add a purchase dialog, with an error",
+    "purchase history with items", "purchase details dialog" and "purchase details dialog, combine warning".
 
 ## Why this order
 

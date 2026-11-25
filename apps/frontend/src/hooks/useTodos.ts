@@ -160,6 +160,12 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   // as one the worker gave from its cache after its timeout, can't put older
   // lists back over newer ones.
   const loadCount = useRef(0);
+  // Fetches of the item settings started so far (a full load's and
+  // reloadItemSettings'), and the saves of one applied (setItemStore's). Only
+  // the latest fetch applies, and a reload that a save overtook asks again, so
+  // an older answer can't put back a store the user just set.
+  const settingsFetches = useRef(0);
+  const settingsSaves = useRef(0);
 
   // State is set only in the promise callbacks, never synchronously, so the
   // sign-in effect below can call this (react-hooks/set-state-in-effect
@@ -168,6 +174,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     (token: object): Promise<void> => {
       const since = saveCount.current;
       const thisLoad = ++loadCount.current;
+      const thisFetch = ++settingsFetches.current;
       const isLatest = () => sessionToken.current === token && loadCount.current === thisLoad;
       return loadAppData().then(
         ([bucketResponse, todoResponse, itemResponse]) => {
@@ -175,7 +182,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
             setBuckets(bucketResponse.buckets);
             // Kept as they are when nothing changed, so the store lookup and its
             // cache, and every board's labels, aren't rebuilt on each refresh.
-            if (itemResponse)
+            if (itemResponse && settingsFetches.current === thisFetch)
               setItemSettings((current) =>
                 sameSettings(current, itemResponse.settings) ? current : itemResponse.settings,
               );
@@ -405,6 +412,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       if (sessionToken.current !== token) {
         return false;
       }
+      settingsSaves.current += 1;
       setItemSettings((current) => [...current.filter((item) => item.itemKey !== saved.itemKey), saved]);
       onError(null);
       announce(`${name}: bought at ${saved.store ?? "Kroger"} from now on`);
@@ -414,6 +422,36 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       return false;
     }
   }
+
+  /**
+   * Loads where items are bought again, after Purchase history saved an
+   * item's settings: combining items can change other items' too. A failure
+   * keeps the labels as they were.
+   */
+  const reloadItemSettings = useCallback(async (): Promise<void> => {
+    const token = sessionToken.current;
+    if (!token) {
+      return;
+    }
+    try {
+      // Twice at most: a second save overtaking it too keeps the labels as they are.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const thisFetch = ++settingsFetches.current;
+        const saves = settingsSaves.current;
+        const { settings } = await api.listItemSettings();
+        if (sessionToken.current !== token || settingsFetches.current !== thisFetch) {
+          return;
+        }
+        if (settingsSaves.current === saves) {
+          setItemSettings((current) => (sameSettings(current, settings) ? current : settings));
+          return;
+        }
+        // A store was saved while this was asked: the answer may be from before it.
+      }
+    } catch (error) {
+      console.error("Couldn't reload where items are bought", error);
+    }
+  }, []);
 
   async function toggleFlag(todo: Todo): Promise<void> {
     const token = sessionToken.current;
@@ -596,6 +634,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     itemStores: stores,
     storeOfTodo,
     setItemStore,
+    reloadItemSettings,
     toggleComplete,
     toggleFlag,
     deleteTodo,

@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type Ref } from "react";
 
-import { AlarmIcon, FlagIcon, ForkKnifeIcon, LetterOpenedIcon, TuningIcon } from "@solar-icons/react/linear";
+import {
+  AlarmIcon,
+  CartCheckIcon,
+  FlagIcon,
+  ForkKnifeIcon,
+  LetterOpenedIcon,
+  TuningIcon,
+} from "@solar-icons/react/linear";
 import type { Bucket, Todo } from "@todo-app/shared";
 
 import { useCanWrite } from "../hooks/useConnectivity";
@@ -18,6 +25,7 @@ const VIEW_ICONS: Array<[Exclude<View, "bucket">, typeof FlagIcon]> = [
   ["priorities", FlagIcon],
   ["due-date", AlarmIcon],
   ["meal-planning", ForkKnifeIcon],
+  ["purchases", CartCheckIcon],
   ["preferences", TuningIcon],
   ["invites", LetterOpenedIcon],
 ];

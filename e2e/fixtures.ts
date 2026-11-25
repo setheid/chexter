@@ -159,6 +159,21 @@ export class Api {
       .settings;
   }
 
+  /** A purchase added by hand (Phase 4 T7): `at` is an ISO datetime, now if left out. */
+  addPurchase(name: string, { brand, at }: { brand?: string; at?: string } = {}): Promise<{ itemKey: string }> {
+    return this.send("POST", "/api/purchases", { name, brand, at });
+  }
+
+  /** Every item's purchase history, staples first. */
+  async listPurchaseItems(): Promise<Array<{ itemKey: string; displayName: string; totalPurchases: number }>> {
+    return (
+      await this.send<{ items: Array<{ itemKey: string; displayName: string; totalPurchases: number }> }>(
+        "GET",
+        "/api/purchases",
+      )
+    ).items;
+  }
+
   createInvite(): Promise<CreatedInvite> {
     return this.send("POST", "/api/invites");
   }

@@ -1,0 +1,467 @@
+/**
+ * Purchase history (Phase 4 T9): every item the user has bought, how often
+ * and how recently, from the purchase ledger (T7). Each item opens a dialog
+ * to rename or combine it, set its product type and where it's bought, and
+ * remove purchases or the item; purchases the app missed can be added by
+ * hand. A lazy chunk: App loads it with React.lazy, and the ledger's schemas
+ * and the product types load with it. Offline it shows what the worker
+ * cached, with every change turned off.
+ */
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+
+import type { AddPurchaseRequest, PurchaseEvent, PurchaseItem } from "@todo-app/shared/purchases";
+
+import { useAnnouncer } from "../hooks/useAnnouncer";
+import { useCanWrite } from "../hooks/useConnectivity";
+import { useToday } from "../hooks/useToday";
+import { updateItemSetting } from "../lib/api";
+import { onReconnect } from "../lib/connectivity";
+import { toErrorMessage } from "../lib/errors";
+import type { ItemStores } from "../lib/itemStores";
+import {
+  formatPurchaseDay,
+  LAPSED_TEXT,
+  matchesQuery,
+  productTypeName,
+  purchaseSummary,
+  sortItems,
+  type PurchaseSort,
+} from "../lib/purchaseSummary";
+import { addPurchase, listPurchaseItems, removePurchaseEvent, removePurchaseItem } from "../lib/purchasesApi";
+import { AddPurchaseForm } from "./AddPurchaseForm";
+import { Dialog } from "./Dialog";
+import { PurchaseItemDetails, type ItemChanges } from "./PurchaseItemDetails";
+
+type Props = {
+  onError: (message: string | null) => void;
+  /** Where each item is bought, and the key a name counts under (useTodos' item settings). */
+  itemStores: ItemStores;
+  /** After a save to an item's settings: loads them again, so every store label follows. */
+  onItemSettingsChanged: () => Promise<void>;
+};
+
+const SORTS: Array<[PurchaseSort, string]> = [
+  ["staples", "Staples first"],
+  ["recent", "Most recent"],
+];
+
+/** How long typing in the search must pause before the result count is read out. */
+const COUNT_ANNOUNCE_DELAY_MS = 700;
+
+/** "1 item", "11 items". */
+function itemCount(count: number): string {
+  return `${count.toLocaleString("en")} ${count === 1 ? "item" : "items"}`;
+}
+const SKELETON_ROWS = 8;
+
+/** Placeholder rows in the list's own card, each a real row's height, so nothing moves when the items arrive. */
+function LoadingRows() {
+  return (
+    <section className="card purchase-list-card" aria-busy="true" aria-label="Items">
+      <ul className="purchase-list" aria-hidden="true">
+        {Array.from({ length: SKELETON_ROWS }, (_, index) => (
+          <li key={index}>
+            <span className="purchase-row purchase-skeleton-row">
+              <span className="purchase-skeleton-bar name" style={{ width: `${14 + ((index * 7) % 12)}%` }} />
+              <span className="purchase-skeleton-bar line" style={{ width: `${30 + ((index * 13) % 22)}%` }} />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export default function PurchaseHistoryView({ onError, itemStores, onItemSettingsChanged }: Props) {
+  const [items, setItems] = useState<PurchaseItem[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Bumped to load the history again after a failure.
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<PurchaseSort>("staples");
+  // The item whose dialog is open, and a number per opening to key it by, so each starts fresh.
+  const [opened, setOpened] = useState<{ id: number; itemKey: string } | null>(null);
+  const [lastOpening, setLastOpening] = useState(0);
+  const [isAdding, setIsAdding] = useState(false);
+  const [addOpening, setAddOpening] = useState(0);
+  // The row focus goes to when a dialog closes and the control that opened it is gone.
+  const focusAfterClose = useRef<string | null>(null);
+  // Loads of the history started so far, the first and every reload. Only the
+  // latest applies, so a slow first load can't put back a list from before a change.
+  const loadCount = useRef(0);
+  const listRef = useRef<HTMLUListElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const today = useToday();
+  const canWrite = useCanWrite();
+  const { announce } = useAnnouncer();
+
+  useEffect(() => {
+    let current = true;
+    const thisLoad = ++loadCount.current;
+    const isLatest = () => current && loadCount.current === thisLoad;
+    listPurchaseItems().then(
+      (loaded) => {
+        if (!isLatest()) return;
+        setItems(loaded);
+        if (loadAttempt > 0) onError(null);
+      },
+      (error: unknown) => {
+        if (isLatest()) {
+          setLoadFailed(true);
+          onError(toErrorMessage(error, "Unable to load your purchase history"));
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [onError, loadAttempt]);
+
+  function retryLoad() {
+    setLoadFailed(false);
+    setLoadAttempt((attempt) => attempt + 1);
+  }
+
+  // Back online after a load that failed: try again.
+  const reloadIfFailed = useEffectEvent(() => {
+    if (loadFailed) retryLoad();
+  });
+  useEffect(() => onReconnect(() => reloadIfFailed()), []);
+
+  const visible = items
+    ? sortItems(
+        items.filter((item) => matchesQuery(item, query)),
+        sort,
+      )
+    : [];
+  const total = items?.length ?? 0;
+
+  // The count, read once typing pauses rather than on every keystroke.
+  const announceCount = useEffectEvent(() => {
+    announce(visible.length ? `${visible.length} of ${itemCount(total)}` : "No items match");
+  });
+  useEffect(() => {
+    if (!query.trim()) return;
+    const timer = window.setTimeout(() => announceCount(), COUNT_ANNOUNCE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  /**
+   * Loads the history again after a change; null if that failed (reported,
+   * and loaded again on reconnect). An answer a later load overtook isn't shown.
+   */
+  async function reloadItems(): Promise<PurchaseItem[] | null> {
+    const thisLoad = ++loadCount.current;
+    try {
+      const loaded = await listPurchaseItems();
+      if (loadCount.current === thisLoad) {
+        setItems(loaded);
+        setLoadFailed(false);
+      }
+      return loaded;
+    } catch (error) {
+      if (loadCount.current === thisLoad) {
+        setLoadFailed(true);
+        onError(toErrorMessage(error, "Unable to load your purchase history"));
+      }
+      return null;
+    }
+  }
+
+  /** The row beside `itemKey` in the list as shown, for focus once that row is gone. */
+  function neighborOf(itemKey: string): string | null {
+    const index = visible.findIndex((item) => item.itemKey === itemKey);
+    return (visible[index + 1] ?? visible[index - 1])?.itemKey ?? null;
+  }
+
+  function returnFocus(): HTMLElement | null {
+    const key = focusAfterClose.current;
+    focusAfterClose.current = null;
+    const row = key ? listRef.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(key)}"]`) : null;
+    return row ?? searchRef.current ?? document.querySelector<HTMLElement>(".purchase-empty .primary-button");
+  }
+
+  function openItem(itemKey: string) {
+    const id = lastOpening + 1;
+    setLastOpening(id);
+    setOpened({ id, itemKey });
+  }
+
+  function openAdd() {
+    setAddOpening((opening) => opening + 1);
+    setIsAdding(true);
+  }
+
+  const openedItem = opened ? (items?.find((item) => item.itemKey === opened.itemKey) ?? null) : null;
+
+  async function saveItem(item: PurchaseItem, changes: ItemChanges): Promise<boolean> {
+    let announcement: string;
+    // Reported once the reload's error (if any) can't clear it.
+    let warning: string | null = null;
+    if (changes.kind === "combine") {
+      const into = changes.into;
+      try {
+        await updateItemSetting({ itemKey: item.itemKey, mergeInto: into.itemKey });
+      } catch (error) {
+        onError(toErrorMessage(error, "Unable to save this item"));
+        return false;
+      }
+      focusAfterClose.current = into.itemKey;
+      announcement = `${item.displayName} combined with ${into.displayName}`;
+      // An item with no name of its own shows its newest purchase's text,
+      // which after the combine can be this item's: its name is saved, so it
+      // keeps the one the warning showed. After the merge, so a failure here
+      // leaves the combine done and only the name to set, not a name pinned
+      // with nothing combined.
+      try {
+        await updateItemSetting({ itemKey: into.itemKey, displayName: into.displayName });
+      } catch {
+        warning = `Combined, but unable to keep the name ${into.displayName}`;
+      }
+    } else {
+      const { kind, ...fields } = changes;
+      if (Object.keys(fields).length === 0) {
+        setOpened(null);
+        return true;
+      }
+      try {
+        await updateItemSetting({ itemKey: item.itemKey, ...fields });
+      } catch (error) {
+        onError(toErrorMessage(error, "Unable to save this item"));
+        return false;
+      }
+      announcement = `${fields.displayName ?? item.displayName} saved`;
+    }
+    // Cleared before the reload, so an error loading the history stays shown.
+    onError(warning);
+    await Promise.all([reloadItems(), onItemSettingsChanged()]);
+    announce(announcement);
+    setOpened(null);
+    return true;
+  }
+
+  async function removeEvent(item: PurchaseItem, purchase: PurchaseEvent): Promise<boolean> {
+    const neighbor = neighborOf(item.itemKey);
+    try {
+      await removePurchaseEvent(purchase.id);
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to remove that purchase"));
+      return false;
+    }
+    onError(null);
+    const loaded = await reloadItems();
+    if (loaded && !loaded.some((candidate) => candidate.itemKey === item.itemKey)) {
+      // That was its last purchase, so the item went with it.
+      focusAfterClose.current = neighbor;
+      setOpened(null);
+      announce(`${item.displayName} removed: no purchases left`);
+    } else {
+      announce(`Purchase on ${formatPurchaseDay(purchase.at)} removed`);
+    }
+    return true;
+  }
+
+  async function removeItem(item: PurchaseItem): Promise<boolean> {
+    const neighbor = neighborOf(item.itemKey);
+    try {
+      await removePurchaseItem(item.itemKey);
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to remove this item"));
+      return false;
+    }
+    onError(null);
+    focusAfterClose.current = neighbor;
+    await reloadItems();
+    setOpened(null);
+    announce(`${item.displayName} removed`);
+    return true;
+  }
+
+  async function add(purchase: AddPurchaseRequest): Promise<boolean> {
+    try {
+      const added = await addPurchase(purchase);
+      focusAfterClose.current = added.itemKey;
+      onError(null);
+      await reloadItems();
+      setIsAdding(false);
+      announce(`Added a purchase of ${purchase.name}`);
+      return true;
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to add that purchase"));
+      return false;
+    }
+  }
+
+  const toolbar = (
+    <div className="purchase-toolbar">
+      <div className="purchase-search">
+        <label htmlFor="purchase-search" className="sr-only">
+          Search purchases
+        </label>
+        <input
+          ref={searchRef}
+          id="purchase-search"
+          type="search"
+          placeholder="Search by name or brand"
+          autoComplete="off"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      <fieldset className="purchase-sort">
+        <legend className="sr-only">Sort</legend>
+        {SORTS.map(([key, label]) => (
+          <label key={key} className={sort === key ? "active" : undefined}>
+            <input type="radio" name="purchase-sort" checked={sort === key} onChange={() => setSort(key)} />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      <button type="button" className="primary-button purchase-add" disabled={!canWrite} onClick={openAdd}>
+        Add a purchase
+      </button>
+      <p className="purchase-count muted">
+        {items === null
+          ? "Loading items…"
+          : query.trim()
+            ? `${visible.length} of ${itemCount(total)}`
+            : itemCount(total)}
+      </p>
+    </div>
+  );
+
+  let body: React.ReactNode;
+  if (items === null) {
+    body = loadFailed ? (
+      <div className="empty-note">
+        <p>Your purchase history couldn&apos;t load.</p>
+        <button type="button" className="ghost-button" onClick={retryLoad}>
+          Try again
+        </button>
+      </div>
+    ) : (
+      <>
+        {toolbar}
+        <LoadingRows />
+      </>
+    );
+  } else if (items.length === 0) {
+    body = (
+      <section className="card purchase-empty" aria-labelledby="purchase-empty-heading">
+        <h3 id="purchase-empty-heading">Nothing bought yet</h3>
+        <p>
+          Your history fills in as you shop: each Groceries task you check off counts as one purchase, and so does
+          anything you add here.
+        </p>
+        <button type="button" className="primary-button" disabled={!canWrite} onClick={openAdd}>
+          Add a purchase
+        </button>
+      </section>
+    );
+  } else {
+    body = (
+      <>
+        {toolbar}
+        {visible.length ? (
+          <section className="card purchase-list-card" aria-label="Items">
+            <ul ref={listRef} className="purchase-list">
+              {visible.map((item) => {
+                const type = productTypeName(item.productTypeKey);
+                const store = itemStores.storeOfKey(item.itemKey);
+                return (
+                  <li key={item.itemKey}>
+                    <button
+                      type="button"
+                      className="purchase-row"
+                      data-item={item.itemKey}
+                      aria-haspopup="dialog"
+                      onClick={() => openItem(item.itemKey)}
+                    >
+                      <span className="purchase-row-top">
+                        <span className="purchase-row-name">{item.displayName}</span>
+                        {type ? <span className="slot-tag">{type}</span> : null}
+                      </span>
+                      <span className="purchase-row-line">
+                        {purchaseSummary(item, today)}
+                        {store ? (
+                          <>
+                            {" · "}
+                            <strong>at {store}</strong>
+                          </>
+                        ) : null}
+                      </span>
+                      {item.lapsed ? <span className="purchase-lapsed">{LAPSED_TEXT}</span> : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ) : (
+          <div className="empty-note">
+            <p>Nothing matches &ldquo;{query.trim()}&rdquo;.</p>
+            <button
+              type="button"
+              className="ghost-button pref-small-button"
+              onClick={() => {
+                setQuery("");
+                searchRef.current?.focus();
+              }}
+            >
+              Clear search
+            </button>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  const openedStore = openedItem ? itemStores.storeOfKey(openedItem.itemKey) : null;
+
+  return (
+    <section className="board single-column purchase-board">
+      {body}
+
+      <Dialog
+        open={openedItem !== null}
+        onClose={() => setOpened(null)}
+        title={openedItem?.displayName ?? ""}
+        description={
+          openedItem ? `${purchaseSummary(openedItem, today)}${openedStore ? ` · at ${openedStore}` : ""}` : undefined
+        }
+        width={640}
+        returnFocus={returnFocus}
+      >
+        {openedItem && opened ? (
+          <PurchaseItemDetails
+            key={opened.id}
+            item={openedItem}
+            items={items ?? []}
+            itemStores={itemStores}
+            onSave={(changes) => saveItem(openedItem, changes)}
+            onCancel={() => setOpened(null)}
+            onRemoveEvent={(purchase) => removeEvent(openedItem, purchase)}
+            onRemoveItem={() => removeItem(openedItem)}
+            onError={onError}
+          />
+        ) : null}
+      </Dialog>
+
+      <Dialog
+        open={isAdding}
+        onClose={() => setIsAdding(false)}
+        title="Add a purchase"
+        width={520}
+        returnFocus={returnFocus}
+      >
+        <AddPurchaseForm
+          key={addOpening}
+          items={items ?? []}
+          keyOf={itemStores.keyOf}
+          onAdd={add}
+          onCancel={() => setIsAdding(false)}
+        />
+      </Dialog>
+    </section>
+  );
+}

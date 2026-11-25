@@ -27,9 +27,8 @@ export function mapRecipe(stored: RecipeDocument): Recipe {
     name: recipe.name,
     servings: recipe.servings,
     instructions: recipe.instructions,
-    // A `bestStore` stored before Phase 4 T13 stays in the database, unread:
-    // the API sends null in its place (see ingredientSchema).
-    ingredients: recipe.ingredients.map((ingredient) => ({ ...ingredient, recipeId, bestStore: null })),
+    // A `bestStore` stored before Phase 4 T13 stays in the database, unread.
+    ingredients: recipe.ingredients.map(({ bestStore, ...ingredient }) => ({ ...ingredient, recipeId })),
     slot: recipe.slot,
     color: colorForRecipeId(recipeId),
     createdAt: recipe.createdAt.toISOString(),

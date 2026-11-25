@@ -364,3 +364,45 @@ test("member: preferences, with and without rules, and the rule dialog with erro
   await expect(page.getByRole("listitem").filter({ hasText: "Pasta:" })).toBeVisible();
   await checkState(page, "preferences with rules");
 });
+
+test("member: purchase history, empty and with items, and its dialogs", async ({ freshMember: { page, api } }) => {
+  await page.goto("/");
+  await openMenu(page);
+  await page.getByRole("button", { name: "Purchase history" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing bought yet" })).toBeVisible();
+  await checkState(page, "purchase history, empty");
+
+  await page.getByRole("button", { name: "Add a purchase" }).click();
+  const add = page.getByRole("dialog", { name: "Add a purchase" });
+  await add.getByRole("button", { name: "Add purchase" }).click();
+  await expect(add.getByText("Name what you bought")).toBeVisible();
+  await checkState(page, "add a purchase dialog, with an error");
+  await add.getByRole("button", { name: "Cancel" }).click();
+
+  // Invented purchases: one item bought often, one with a store, and two to combine.
+  for (const days of [40, 26, 12, 3]) {
+    await api.addPurchase("Chicken thighs", {
+      brand: "Simple Truth",
+      at: new Date(Date.now() - days * 86_400_000).toISOString(),
+    });
+  }
+  await api.addPurchase("Hot sauce");
+  await api.addPurchase("Sriracha");
+  await page.reload();
+  await openMenu(page);
+  await page.getByRole("button", { name: "Purchase history" }).click();
+  await expect(page.getByRole("button", { name: /^Chicken thighs/ })).toContainText("Bought 4×");
+  await checkState(page, "purchase history with items");
+
+  await page.getByRole("button", { name: /^Chicken thighs/ }).click();
+  const details = page.getByRole("dialog", { name: "Chicken thighs" });
+  await expect(details.getByRole("button", { name: /^Remove the purchase on / })).toHaveCount(4);
+  await checkState(page, "purchase details dialog");
+  await details.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: /^Sriracha/ }).click();
+  const sriracha = page.getByRole("dialog", { name: "Sriracha" });
+  await sriracha.getByRole("textbox", { name: "Name" }).fill("Hot sauce");
+  await expect(sriracha.getByRole("status")).toBeVisible();
+  await checkState(page, "purchase details dialog, combine warning");
+});

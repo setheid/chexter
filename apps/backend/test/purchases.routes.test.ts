@@ -516,6 +516,20 @@ describe("adding a purchase by hand", () => {
     expect(await purchaseEventsCollection().countDocuments()).toBe(0);
   });
 
+  it("records it under the item it names, when given, following merges", async () => {
+    await added("Cholula");
+    await added("Tapatio");
+    await saved({ itemKey: "cholula", displayName: "Hot sauce" });
+    await saved({ itemKey: "tapatio", mergeInto: "cholula" });
+
+    expect(await added("Hot sauce", { itemKey: "cholula" })).toMatchObject({
+      itemKey: "cholula",
+      rawText: "Hot sauce",
+    });
+    expect(await added("Hot sauce", { itemKey: "tapatio" })).toMatchObject({ itemKey: "cholula" });
+    expect(await totals()).toEqual({ cholula: 4 });
+  });
+
   it("counts each entry as its own purchase", async () => {
     await added("Milk");
     await added("Milk");

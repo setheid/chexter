@@ -38,6 +38,19 @@ export default defineConfig({
     // .vite/manifest.json in dist: the chunk graph scripts/check-bundle-size.mts
     // reads. The backend doesn't serve it (@fastify/static skips dot-folders).
     manifest: true,
+    rolldownOptions: {
+      output: {
+        // Zod and zodConfig.ts (jitless: no `new Function`, which the CSP
+        // blocks) in one chunk, the config right after Zod. Every chunk that
+        // builds a schema imports this one, so the config runs first however
+        // Rolldown splits the rest. Left to itself it put the schemas in a
+        // shared chunk the entry imports, which runs before main.tsx's own
+        // `import "./zodConfig"`.
+        codeSplitting: {
+          groups: [{ name: "zod", test: /[\\/]node_modules[\\/]zod[\\/]|[\\/]src[\\/]zodConfig\.ts$/ }],
+        },
+      },
+    },
   },
   server: {
     port: 5173,
