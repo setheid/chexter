@@ -173,6 +173,41 @@ test("edit dialog: a task moved out of the view leaves focus on the page's title
   await expect(heading).toBeFocused();
 });
 
+test("edit dialog: where you buy a Groceries item, with the keyboard only", async ({
+  freshMember: { page, api },
+  unique,
+}) => {
+  const title = unique("Paper towels");
+  // A week with no meals makes only the Groceries bucket.
+  const { bucketId } = await api.generateShoppingList("2030-01-07T00:00:00.000Z");
+  await api.createTodo({ title, bucketId });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
+  await pressEnterOn(
+    page,
+    page.getByRole("navigation", { name: "Buckets" }).getByRole("button", { name: "Groceries" }),
+  );
+  await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeFocused();
+  const card = page.locator("article", { hasText: title });
+
+  await test.step("type a store and save", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: `Edit ${title}` }));
+    const dialog = page.getByRole("dialog", { name: "Edit task" });
+    const store = dialog.getByRole("combobox", { name: "Where you buy it" });
+    await typeInto(page, store, "Costco");
+    // Enter in a text field submits the form.
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId("announcer")).toHaveText(`${title}: bought at Costco from now on`);
+    await expect(page.getByRole("button", { name: `Edit ${title}` })).toBeFocused();
+  });
+
+  await expect(card).toContainText("At Costco");
+  const settings = await api.listItemSettings();
+  expect(settings.filter((setting) => setting.store === "Costco")).toHaveLength(1);
+});
+
 test("preferences: shopping defaults and a product rule, with the keyboard only", async ({
   freshMember: { page, api },
 }) => {
@@ -277,7 +312,6 @@ test("recipe editor: a new recipe, with the keyboard only", async ({ adminPage: 
     await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrots");
     await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 quantity" }), "3 each");
     await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 store quantity" }), "1 bag");
-    await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 best store" }), "Kroger");
 
     await pressEnterOn(page, editor.getByRole("button", { name: "+ Add ingredient" }));
     // Focus moves into the new row.

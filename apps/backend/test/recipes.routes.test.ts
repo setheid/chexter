@@ -17,8 +17,8 @@ function recipePayload(overrides: Record<string, unknown> = {}) {
     servings: 4,
     instructions: ["Brown the beef", "Warm the tortillas"],
     ingredients: [
-      { name: "Ground beef", quantity: "1 lb", bestStore: "Kroger", storeQuantity: "1 lb" },
-      { name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" },
+      { name: "Ground beef", quantity: "1 lb", storeQuantity: "1 lb" },
+      { name: "Tortillas", quantity: "8 each", storeQuantity: "1 bag" },
     ],
     ...overrides,
   };
@@ -148,9 +148,7 @@ describe("recipes routes", () => {
   it("lists a recipe stored without ingredient bulk or slot, with their defaults", async () => {
     const id = await insertStoredRecipe({
       slot: undefined,
-      ingredients: [
-        { id: "i-1", recipeId: "x", name: "Rice", quantity: "1 cup", bestStore: null, storeQuantity: "1 bag" },
-      ],
+      ingredients: [{ id: "i-1", recipeId: "x", name: "Rice", quantity: "1 cup", storeQuantity: "1 bag" }],
     });
 
     const { statusCode, recipes } = await listRecipes();
@@ -158,6 +156,47 @@ describe("recipes routes", () => {
     expect(recipes.map((recipe) => recipe.id)).toEqual([id.toHexString()]);
     expect(recipes[0].slot).toBeNull();
     expect(recipes[0].ingredients[0].bulk).toBe(false);
+  });
+
+  // Phase 4 T13: where an item is bought is the item's own setting, not the recipe's.
+  it("lists a recipe stored with a best store as null, and leaves the stored value in place", async () => {
+    const id = await insertStoredRecipe({
+      ingredients: [
+        { id: "i-1", recipeId: "x", name: "Rice", quantity: "1 cup", bestStore: "Aldi", storeQuantity: "1 bag" },
+      ],
+    });
+
+    const { statusCode, recipes } = await listRecipes();
+    expect(statusCode).toBe(200);
+    expect(recipes[0].ingredients[0]).toEqual({
+      id: "i-1",
+      recipeId: id.toHexString(),
+      name: "Rice",
+      quantity: "1 cup",
+      storeQuantity: "1 bag",
+      // Null for a page loaded before T13, whose schema requires the field.
+      bestStore: null,
+      bulk: false,
+    });
+    expect((await recipesCollection().findOne({ _id: id }))?.ingredients[0].bestStore).toBe("Aldi");
+  });
+
+  it("accepts a best store from a page open across the deploy, and doesn't store it", async () => {
+    const payload = recipePayload({
+      ingredients: [{ name: "Ground beef", quantity: "1 lb", bestStore: "Kroger", storeQuantity: "1 lb" }],
+    });
+    const response = await app.inject({
+      method: "POST",
+      headers: originHeaders,
+      url: "/api/recipes",
+      cookies,
+      payload,
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json<Recipe>().ingredients[0].bestStore).toBeNull();
+    const stored = await recipesCollection().findOne({ userId });
+    expect(stored?.ingredients[0]).not.toHaveProperty("bestStore");
   });
 
   it("leaves a stored recipe that fails the schema out of the list, and lists the rest", async () => {
@@ -242,7 +281,7 @@ describe("recipes routes", () => {
       cookies,
       payload: {
         name: "Tacos Deluxe",
-        ingredients: [{ name: "Cheese", quantity: "2 cups", bestStore: null, storeQuantity: "8 oz" }],
+        ingredients: [{ name: "Cheese", quantity: "2 cups", storeQuantity: "8 oz" }],
       },
     });
 

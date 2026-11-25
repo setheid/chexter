@@ -63,7 +63,6 @@ export type ScaledQuantity = {
 
 export type ShoppingSourceIngredient = {
   name: string;
-  bestStore: string | null;
   storeQuantity: string;
   /** Pantry staples (spices, oil, milk): cap the merged total at whatever the
    * single largest recipe request is, instead of summing across recipes. */
@@ -89,11 +88,12 @@ export type ShoppingLine = {
   quantity: ScaledQuantity;
   /** The recipes the line came from, each once, in the order they were met. */
   recipeIds: string[];
-  /** Rendered, fully-merged quantity (packaging rounding applied). */
+  /**
+   * Rendered, fully-merged quantity (packaging rounding applied): the task's
+   * note. Where the item is bought isn't part of it: that is the item's own
+   * setting (Phase 4 T13), shown as a label wherever the item appears.
+   */
   display: string;
-  bestStore: string | null;
-  /** The task note text: quantity plus best store when present. */
-  detail: string;
 };
 
 export function formatNumber(value: number) {
@@ -222,16 +222,11 @@ export function renderQuantity(quantity: ScaledQuantity): string {
   return quantity.unit ? `${formatNumber(value)} ${quantity.unit}` : formatNumber(value);
 }
 
-export function ingredientLine(display: string, bestStore: string | null) {
-  return bestStore ? `${display} · ${bestStore}` : display;
-}
-
 type AggregatedIngredient = {
   name: string;
   itemKey: string;
   quantity: ScaledQuantity;
   recipeIds: Set<string>;
-  bestStore: string | null;
 };
 
 /**
@@ -278,29 +273,20 @@ export function aggregateShoppingList(sources: ShoppingSource[]): ShoppingLine[]
           itemKey,
           quantity: scaledQuantity,
           recipeIds: new Set([source.recipeId]),
-          bestStore: ingredient.bestStore,
         });
         continue;
       }
 
       existing.quantity = mergeScaledQuantities(existing.quantity, scaledQuantity, bulkKeys.has(itemKey));
       existing.recipeIds.add(source.recipeId);
-      if (!existing.bestStore && ingredient.bestStore) {
-        existing.bestStore = ingredient.bestStore;
-      }
     }
   }
 
-  return Array.from(aggregated.values()).map((ingredient) => {
-    const display = renderQuantity(ingredient.quantity);
-    return {
-      name: ingredient.name,
-      itemKey: ingredient.itemKey,
-      quantity: ingredient.quantity,
-      recipeIds: Array.from(ingredient.recipeIds),
-      display,
-      bestStore: ingredient.bestStore,
-      detail: ingredientLine(display, ingredient.bestStore),
-    };
-  });
+  return Array.from(aggregated.values()).map((ingredient) => ({
+    name: ingredient.name,
+    itemKey: ingredient.itemKey,
+    quantity: ingredient.quantity,
+    recipeIds: Array.from(ingredient.recipeIds),
+    display: renderQuantity(ingredient.quantity),
+  }));
 }

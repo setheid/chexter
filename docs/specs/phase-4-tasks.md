@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 in progress (T6, T7 and T8 done 2026-11-24). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 done (T6, T7 and T8 done 2026-11-24); batch 4 in progress (T13 done 2026-11-25). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -1298,6 +1298,69 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   - The new axe states are "preferences with no rules", "rule dialog with errors" and "preferences with rules".
   - The new unit test files are `apps/frontend/test/PreferencesView.test.tsx` and
     `apps/frontend/test/LazyScreen.test.tsx`.
+
+### From the where-you-buy-it work (T13, 2026-11-25)
+
+- **Changed: the JS budget is raised from 130.0 to 132.0 kB** (`scripts/check-bundle-size.mts`, which says why).
+  - T13 takes the entry chunk from 129.15 to 130.46 kB (+1.31 kB). That is the item settings loaded with the tasks
+    (their schemas from `@todo-app/shared/item-settings` are 0.21 kB of it), the store lookup with `isKroger`, the
+    labels, and the edit dialog's field.
+  - None of it can be lazy: the labels show on first load and offline, and the edit dialog is in the entry chunk by
+    Phase 4's decision. That leaves 1.54 kB for T9's nav item and lazy route and T10's suggestion bar.
+- **Built as planned, with these additions:**
+  - **The label reads "At Costco"**, not the plan's bare "Costco", so it says what the name is. It is a `.meta-chip`
+    (`StoreLabel` in `TodoCardParts.tsx`), on cards in a bucket view, Priorities and Due date, and on pending lines.
+  - **The store lookup is `lib/itemStores.ts`.** `itemStores(settings)` gives `keyOf(name)` (`groceryItemKey`,
+    then the user's merges), `storeOf(name)` (null for Kroger by any of its names, so a stored "King Soopers" shows
+    nothing), `storeOfKey(itemKey)` for a pending line, which already carries its key, and `stores`, the field's
+    suggestions: Kroger, then each store set once (by `storeKey`), A to Z.
+  - **The merge walk moved to shared `item-merges.ts`** (`MAX_MERGE_HOPS`, `mergeTargetOf`, `walkMerges`,
+    `followMerges`), so the client saves a store under the same key the server counts purchases under. `walkMerges`
+    is a generator: the server's `resolveItemKey` sends it each setting from the database, `followMerges` from
+    memory. **What counts as no store is shared `savedStore`** (trimmed; empty or Kroger by any name is null), which
+    `storeNameSchema` saves by and the edit dialog compares by.
+  - **`useTodos` loads `GET /api/items` with the buckets and tasks** and holds the settings. If that one request
+    fails (offline before the worker has cached it), the failure is logged, the tasks still show, and the labels
+    keep what they had. A refresh that brings the same settings keeps the array, so the lookup and the boards'
+    labels aren't rebuilt. It exposes `itemStores`, `storeOfTodo(todo)` (only a task in the system Groceries bucket)
+    and `setItemStore(name, store)`. The labels are props (`storeOfTodo` on the three boards, `storeOf` through
+    `MealPlanningView` to the panel), not a context, which would have re-indented all of App's `main`.
+  - **The field follows the Bucket select**: it shows in the edit dialog whenever the bucket chosen is Groceries,
+    so moving a task into Groceries asks too. It isn't in the create dialog.
+  - **A store the user changed is saved for the item the title names once saved**, after the task's own changes: a
+    failed task save sends no store, and a failed store save keeps the dialog open (a retry sends only the store).
+    Empty, or Kroger by any name, is null. Nothing is sent when the field is as it was filled in (even if the title
+    now names another item, so a rename can't copy one item's store onto another), or when it equals the item's
+    current store (King Soopers for a Kroger item). Like the other fields, an untouched store field follows the
+    saved task's item when the task or the item settings change while the dialog is open. It is announced as "Milk:
+    bought at Costco from now on".
+  - `ShoppingLine.detail` is removed with `bestStore` and `ingredientLine`: it was `display` plus the store. A
+    generated task's note is `override || line.display`.
+  - A page open across the deploy that still sends `bestStore` on a recipe is accepted: `ingredientInputSchema`
+    isn't strict, so the field is dropped and not stored. Saving a recipe's ingredients writes them again without
+    it; any other edit keeps the stored values.
+  - **Changed: the API still sends `bestStore: null` on each ingredient** (`ingredientSchema` has
+    `bestStore: z.null().optional()`), with a stored value left in the database, unread. A page loaded before T13
+    requires the field (nullable, not optional), so without it that page couldn't read any recipe, and the recipe
+    library and meal plan showed an error until a reload.
+  - **Fixed, found by the new axe state:** a selected sidebar bucket's task count was `--muted` on `--accent`
+    (3.67:1). It is `--ink` there now, which the contrast test already allows on `--accent`. No earlier state
+    scanned a selected bucket with tasks in the desktop layout.
+- **For T9:**
+  - Remove `bestStore` from `ingredientSchema` and the recipe mapper (and the `toBeNull` checks in
+    `recipes.routes.test.ts`): once T13 has been live a deploy, no page from before it is still open.
+  - `api.listItemSettings` and `api.updateItemSetting` are in `lib/api.ts`, so the item-settings schemas are
+    already in the entry chunk; the Purchase history chunk can import them at no extra cost.
+  - Use `itemStores(settings).stores` for the store field's `datalist`, and `keyOf` for the key a store is saved
+    under.
+  - The labels read `useTodos`' copy of the settings. A rename, merge or store change made in Purchase history must
+    reach it (refresh, or pass the saved setting back), or the cards keep the old store until the next load.
+- **For T12:**
+  - The new test files are `apps/frontend/test/itemStores.test.ts`, `apps/frontend/test/storeLabels.test.tsx` and
+    `e2e/stores.spec.ts`. The new keyboard spec is "edit dialog: where you buy a Groceries item" in
+    `e2e/a11y/forms.spec.ts`. The new axe states are "edit dialog for a Groceries task", "groceries cards with a
+    store label" and "pending list with a store label".
+  - `prd-spec.md` and `deals-meal-ideas-plan.md` still describe the recipe's `bestStore`.
 
 ## Why this order
 

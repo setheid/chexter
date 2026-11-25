@@ -96,9 +96,7 @@ const recipe: Recipe = {
   name: "Soup",
   servings: 4,
   instructions: ["Simmer"],
-  ingredients: [
-    { id: "i1", recipeId: "r1", name: "Carrot", quantity: "3", bestStore: null, storeQuantity: "3", bulk: false },
-  ],
+  ingredients: [{ id: "i1", recipeId: "r1", name: "Carrot", quantity: "3", storeQuantity: "3", bulk: false }],
   slot: "dinner",
   color: "#F97316",
   createdAt: STAMP,

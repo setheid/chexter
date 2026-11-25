@@ -366,6 +366,8 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
           onCreateBucket={todoStore.createBucket}
           onCreateTodo={todoStore.createTodo}
           onUpdateTodo={todoStore.editTodo}
+          itemStores={todoStore.itemStores}
+          onSetItemStore={todoStore.setItemStore}
         />
 
         {/* Every failure lands here: the data hooks' and the Invites panel's. */}
@@ -381,6 +383,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             onDrop={todoStore.dropOnTodo}
             onMove={todoStore.moveTodo}
             isSaving={todoStore.isSyncing}
+            storeOfTodo={todoStore.storeOfTodo}
           />
         ) : null}
 
@@ -397,6 +400,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             onDeleteTodo={todoStore.deleteTodo}
             onEditTodo={openEditor}
             onDeleteBucket={handleDeleteBucket}
+            storeOfTodo={todoStore.storeOfTodo}
           />
         ) : null}
 
@@ -406,6 +410,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             bucketMap={todoStore.bucketMap}
             onToggleComplete={todoStore.toggleComplete}
             onEditTodo={openEditor}
+            storeOfTodo={todoStore.storeOfTodo}
           />
         ) : null}
 
@@ -425,6 +430,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
               onDeleteEntry={mealPlanning.deleteEntry}
               onGenerate={mealPlanning.generateShoppingList}
               onNavigateToGroceries={handleSelectBucket}
+              storeOfKey={todoStore.itemStores.storeOfKey}
             />
           </section>
         ) : null}

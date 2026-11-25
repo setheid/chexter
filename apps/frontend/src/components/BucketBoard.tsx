@@ -4,7 +4,7 @@ import { useCanWrite } from "../hooks/useConnectivity";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
 import { TaskCount } from "./TaskCount";
-import { EditButton, RepeatBadge } from "./TodoCardParts";
+import { EditButton, RepeatBadge, StoreLabel } from "./TodoCardParts";
 
 type BucketBoardProps = {
   bucket: Bucket;
@@ -14,6 +14,8 @@ type BucketBoardProps = {
   onDeleteTodo: (todo: Todo) => Promise<void>;
   onEditTodo: (todo: Todo) => void;
   onDeleteBucket: (bucket: Bucket) => void;
+  /** Where a Groceries task's item is bought, for its store label (Phase 4 T13), or null for none. */
+  storeOfTodo?: (todo: Todo) => string | null;
 };
 
 export function BucketBoard({
@@ -24,6 +26,7 @@ export function BucketBoard({
   onDeleteTodo,
   onEditTodo,
   onDeleteBucket,
+  storeOfTodo,
 }: BucketBoardProps) {
   const canWrite = useCanWrite();
   return (
@@ -68,6 +71,7 @@ export function BucketBoard({
               <div className="todo-meta">
                 <span>{formatDueLabel(todo.dueDate)}</span>
                 <RepeatBadge todo={todo} />
+                <StoreLabel store={storeOfTodo?.(todo)} />
                 {todo.source === "mealPlan" ? <span className="meta-chip">From meal plan</span> : null}
               </div>
               <div className="todo-action-row">

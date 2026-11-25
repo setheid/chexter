@@ -58,6 +58,14 @@ import {
   type UpdateRecipeRequest,
   type UpdateTodoRequest,
 } from "@todo-app/shared";
+import {
+  itemSettingSchema,
+  listItemSettingsResponseSchema,
+  updateItemSettingRequestSchema,
+  type ItemSetting,
+  type ListItemSettingsResponse,
+  type UpdateItemSettingRequest,
+} from "@todo-app/shared/item-settings";
 
 import { CACHED_AT_HEADER } from "../sw/apiCache";
 import { isOffline, reportResponseSource } from "./connectivity";
@@ -279,6 +287,17 @@ export async function deleteTodo(id: string): Promise<void> {
 export async function reorderTodos(input: ReorderTodosRequest): Promise<void> {
   const body = reorderTodosRequestSchema.parse(input);
   await requestJson("/todos/reorder", { method: "POST", body: JSON.stringify(body) });
+}
+
+/** What the user has said about each item: where it is bought, among other things (Phase 4 T7). */
+export async function listItemSettings(): Promise<ListItemSettingsResponse> {
+  return request("/items", { method: "GET" }, listItemSettingsResponseSchema);
+}
+
+/** Saves the fields sent for one item and keeps the rest. `itemKey` is the item as merges leave it. */
+export async function updateItemSetting(input: UpdateItemSettingRequest): Promise<ItemSetting> {
+  const body = updateItemSettingRequestSchema.parse(input);
+  return request("/items", { method: "PATCH", body: JSON.stringify(body) }, itemSettingSchema);
 }
 
 export async function listRecipes(): Promise<ListRecipesResponse> {

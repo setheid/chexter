@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { dayToIso, localDay, type Bucket, type Recurrence, type Todo, type UpdateTodoRequest } from "@todo-app/shared";
 
 import { TodoComposer } from "../src/components/TodoComposer";
+import { itemStores } from "../src/lib/itemStores";
 import { expectEveryFieldNamed } from "./fields";
 
 const STAMP = "2026-11-01T00:00:00.000Z";
@@ -567,5 +568,202 @@ describe("TodoComposer editing", () => {
 
     expect(screen.getByRole("spinbutton", { name: "Every" })).toHaveValue(1);
     expect(screen.getByRole("combobox", { name: "Unit" })).toHaveDisplayValue("Months");
+  });
+});
+
+const groceries: Bucket = { ...errands, id: "b1", name: "Groceries", type: "shopping", system: "groceries" };
+const milk: Todo = { ...created, id: "t5", title: "Milk", notes: "1 gallon", bucketId: groceries.id };
+const settingAt = (itemKey: string, store: string | null) => ({
+  itemKey,
+  store,
+  mergeInto: null,
+  displayName: null,
+  productTypeKey: null,
+  updatedAt: STAMP,
+});
+type SetItemStore = NonNullable<ComponentProps<typeof TodoComposer>["onSetItemStore"]>;
+
+/** The edit dialog open on a Groceries task, with where items are bought (Phase 4 T13). */
+function openGroceryEdit(todo: Todo = milk, stores = [settingAt("milk", "Costco"), settingAt("egg", "Aldi")]) {
+  const user = userEvent.setup();
+  const onUpdateTodo = vi
+    .fn<UpdateTodo>()
+    .mockImplementation((_, changes: UpdateTodoRequest) => Promise.resolve({ ...todo, ...changes } as Todo));
+  const onSetItemStore = vi.fn<SetItemStore>().mockResolvedValue(true);
+  const dialog = (shown: Todo, settings: typeof stores) => (
+    <TodoComposer
+      isOpen
+      todo={shown}
+      buckets={[errands, groceries]}
+      onClose={vi.fn()}
+      onCreateBucket={vi.fn<CreateBucket>()}
+      onCreateTodo={vi.fn<CreateTodo>()}
+      onUpdateTodo={onUpdateTodo}
+      itemStores={itemStores(settings)}
+      onSetItemStore={onSetItemStore}
+    />
+  );
+  const { rerender } = render(dialog(todo, stores));
+  /** The task or the item settings as a refresh brings them, with the dialog still open. */
+  const refresh = (shown: Todo, settings: typeof stores) => rerender(dialog(shown, settings));
+  return { user, onUpdateTodo, onSetItemStore, refresh };
+}
+
+const STORE = { name: "Where you buy it" };
+
+describe("TodoComposer where you buy it", () => {
+  it("shows a Groceries task's store, saying that empty is Kroger, with the stores already used", () => {
+    openGroceryEdit();
+    const store = screen.getByRole("combobox", STORE);
+
+    expect(store).toHaveValue("Costco");
+    expect(store).toHaveAccessibleDescription(
+      "Leave empty for Kroger. Applies to this item from now on, in every week's list.",
+    );
+    const suggestions = document.getElementById(store.getAttribute("list") ?? "");
+    expect([...(suggestions?.querySelectorAll("option") ?? [])].map((option) => option.value)).toEqual([
+      "Kroger",
+      "Aldi",
+      "Costco",
+    ]);
+    expectEveryFieldNamed();
+  });
+
+  it("is empty for an item bought at Kroger", () => {
+    openGroceryEdit({ ...milk, title: "Bread" });
+    expect(screen.getByRole("combobox", STORE)).toHaveValue("");
+  });
+
+  it("isn't there for a task outside Groceries", () => {
+    openGroceryEdit({ ...milk, bucketId: errands.id });
+    expect(screen.queryByRole("combobox", STORE)).not.toBeInTheDocument();
+  });
+
+  it("isn't there while creating a task, even in Groceries", async () => {
+    const user = userEvent.setup();
+    render(
+      <TodoComposer
+        isOpen
+        buckets={[groceries]}
+        onClose={vi.fn()}
+        onCreateBucket={vi.fn<CreateBucket>()}
+        onCreateTodo={vi.fn<CreateTodo>()}
+        itemStores={itemStores([])}
+        onSetItemStore={vi.fn<SetItemStore>()}
+      />,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Bucket" }), "Groceries");
+    expect(screen.queryByRole("combobox", STORE)).not.toBeInTheDocument();
+  });
+
+  it("follows the Bucket field: moving a task into Groceries asks, moving it out doesn't", async () => {
+    const { user } = openGroceryEdit({ ...milk, bucketId: errands.id });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Bucket" }), "Groceries");
+    expect(screen.getByRole("combobox", STORE)).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Bucket" }), "No bucket");
+    expect(screen.queryByRole("combobox", STORE)).not.toBeInTheDocument();
+  });
+
+  it("saves the store for the item, not as a task update", async () => {
+    const { user, onUpdateTodo, onSetItemStore } = openGroceryEdit({ ...milk, title: "Bread" });
+    await user.type(screen.getByRole("combobox", STORE), "Costco");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onSetItemStore).toHaveBeenCalledExactlyOnceWith("Bread", "Costco");
+    expect(onUpdateTodo).not.toHaveBeenCalled();
+  });
+
+  it("saves Kroger as null when the field is cleared", async () => {
+    const { user, onSetItemStore } = openGroceryEdit();
+    await user.clear(screen.getByRole("combobox", STORE));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onSetItemStore).toHaveBeenCalledExactlyOnceWith("Milk", null);
+  });
+
+  it("sends nothing when the store didn't change: King Soopers is Kroger", async () => {
+    const { user, onUpdateTodo, onSetItemStore } = openGroceryEdit({ ...milk, title: "Bread" });
+    await user.type(screen.getByRole("combobox", STORE), "King Soopers");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onSetItemStore).not.toHaveBeenCalled();
+    expect(onUpdateTodo).not.toHaveBeenCalled();
+  });
+
+  it("saves the task first, then the store for the item the new title names", async () => {
+    const { user, onUpdateTodo, onSetItemStore } = openGroceryEdit();
+    const title = screen.getByRole("textbox", { name: "Task" });
+    await user.clear(title);
+    await user.type(title, "Eggs");
+    await user.clear(screen.getByRole("combobox", STORE));
+    await user.type(screen.getByRole("combobox", STORE), "Trader Joe's");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).toHaveBeenCalledWith(milk, { title: "Eggs" });
+    expect(onSetItemStore).toHaveBeenCalledExactlyOnceWith("Eggs", "Trader Joe's");
+    expect(onUpdateTodo.mock.invocationCallOrder[0]).toBeLessThan(onSetItemStore.mock.invocationCallOrder[0]);
+  });
+
+  it("sends nothing when the field is typed back to what it was filled with", async () => {
+    const { user, onSetItemStore } = openGroceryEdit();
+    await user.clear(screen.getByRole("combobox", STORE));
+    await user.type(screen.getByRole("combobox", STORE), "Costco");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onSetItemStore).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no store onto a Costco item", [settingAt("egg", "Costco")], ""],
+    ["Costco onto a Kroger item", [settingAt("milk", "Costco")], "Costco"],
+  ])("sends no store for a renamed task whose field wasn't touched: %s", async (_, stores, shown) => {
+    const { user, onUpdateTodo, onSetItemStore } = openGroceryEdit(milk, stores);
+    expect(screen.getByRole("combobox", STORE)).toHaveValue(shown);
+    const title = screen.getByRole("textbox", { name: "Task" });
+    await user.clear(title);
+    await user.type(title, "Eggs");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).toHaveBeenCalledWith(milk, { title: "Eggs" });
+    expect(onSetItemStore).not.toHaveBeenCalled();
+  });
+
+  it("follows the item's store when the settings change while open, and doesn't send it back", async () => {
+    const { user, onUpdateTodo, onSetItemStore, refresh } = openGroceryEdit(milk, [settingAt("milk", null)]);
+    expect(screen.getByRole("combobox", STORE)).toHaveValue("");
+
+    refresh(milk, [settingAt("milk", "Costco")]);
+    expect(screen.getByRole("combobox", STORE)).toHaveValue("Costco");
+    await user.type(screen.getByRole("textbox", { name: "Notes" }), " (2%)");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onUpdateTodo).toHaveBeenCalledWith(milk, { notes: "1 gallon (2%)" });
+    expect(onSetItemStore).not.toHaveBeenCalled();
+  });
+
+  it("follows the task's title when it changes while open, and keeps a store the user typed", async () => {
+    const { user, onSetItemStore, refresh } = openGroceryEdit();
+    refresh({ ...milk, title: "Eggs" }, [settingAt("milk", "Costco"), settingAt("egg", "Aldi")]);
+    expect(screen.getByRole("textbox", { name: "Task" })).toHaveValue("Eggs");
+    expect(screen.getByRole("combobox", STORE)).toHaveValue("Aldi");
+
+    await user.clear(screen.getByRole("combobox", STORE));
+    await user.type(screen.getByRole("combobox", STORE), "Sprouts");
+    refresh({ ...milk, title: "Eggs" }, [settingAt("milk", "Costco"), settingAt("egg", "Costco")]);
+    expect(screen.getByRole("combobox", STORE)).toHaveValue("Sprouts");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onSetItemStore).toHaveBeenCalledExactlyOnceWith("Eggs", "Sprouts");
+  });
+
+  it("doesn't save the store when the task's save failed", async () => {
+    const { user, onUpdateTodo, onSetItemStore } = openGroceryEdit();
+    onUpdateTodo.mockResolvedValue(null);
+    await user.type(screen.getByRole("textbox", { name: "Notes" }), " (2%)");
+    await user.clear(screen.getByRole("combobox", STORE));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(onSetItemStore).not.toHaveBeenCalled();
   });
 });

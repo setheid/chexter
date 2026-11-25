@@ -81,7 +81,7 @@ async function createRecipe(user: TestUserSession, name = "Soup"): Promise<ApiRe
       name,
       servings: 4,
       instructions: ["Simmer"],
-      ingredients: [{ name: `${name} base`, quantity: "2 lb", bestStore: "Kroger", storeQuantity: "2 lbs" }],
+      ingredients: [{ name: `${name} base`, quantity: "2 lb", storeQuantity: "2 lbs" }],
     }),
   );
 }

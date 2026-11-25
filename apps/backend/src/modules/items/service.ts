@@ -5,13 +5,14 @@
  */
 import type { ObjectId, WithId } from "mongodb";
 
+import { mergeTargetOf } from "@todo-app/shared";
 import type { ItemSetting, ItemSettingUpdate } from "@todo-app/shared/item-settings";
 import { ALL_PRODUCTS, normalizeProductTypeKey, PRODUCT_TYPE_KEY_MAX_LENGTH } from "@todo-app/shared/profile";
 
 import { itemSettingsCollection, type ItemSettingDocument } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
-import { mergeTargetOf, rebuildItem, resolveItemKey, unprojectEvents } from "../purchases/service";
+import { rebuildItem, resolveItemKey, unprojectEvents } from "../purchases/service";
 import { emptyItemSetting, mapItemSetting } from "./mapper";
 
 /** Every setting the user has saved, by item key. One that fails the schema is left out. */

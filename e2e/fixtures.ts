@@ -148,6 +148,17 @@ export class Api {
     return this.send("POST", "/api/recipes", { name, servings: 2, instructions: [], ingredients: [] });
   }
 
+  /** Generates `weekOf`'s shopping list (an ISO datetime); a week with no meals only makes the Groceries bucket. */
+  generateShoppingList(weekOf: string): Promise<{ bucketId: string; todos: Todo[] }> {
+    return this.send("POST", "/api/meal-plans/generate-shopping-list", { weekOf });
+  }
+
+  /** What the user has said about each item (Phase 4 T7): where it is bought, among other things. */
+  async listItemSettings(): Promise<Array<{ itemKey: string; store: string | null }>> {
+    return (await this.send<{ settings: Array<{ itemKey: string; store: string | null }> }>("GET", "/api/items"))
+      .settings;
+  }
+
   createInvite(): Promise<CreatedInvite> {
     return this.send("POST", "/api/invites");
   }

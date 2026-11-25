@@ -3,6 +3,7 @@ export * from "./auth";
 export * from "./buckets";
 export * from "./calendar";
 export * from "./invites";
+export * from "./item-merges";
 export * from "./items";
 export * from "./meal-plans";
 export * from "./occurrence-keys";

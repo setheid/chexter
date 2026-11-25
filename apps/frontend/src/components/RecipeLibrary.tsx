@@ -20,7 +20,6 @@ type IngredientDraft = {
   name: string;
   quantity: string;
   storeQuantity: string;
-  bestStore: string;
   bulk: boolean;
 };
 
@@ -55,7 +54,7 @@ function emptyForm(): RecipeForm {
     name: "",
     servings: "4",
     slot: "",
-    ingredients: [{ name: "", quantity: "", storeQuantity: "", bestStore: "", bulk: false }],
+    ingredients: [{ name: "", quantity: "", storeQuantity: "", bulk: false }],
     steps: [""],
   };
 }
@@ -69,7 +68,6 @@ function formFromRecipe(recipe: Recipe): RecipeForm {
       name: ingredient.name,
       quantity: ingredient.quantity,
       storeQuantity: ingredient.storeQuantity,
-      bestStore: ingredient.bestStore ?? "",
       bulk: ingredient.bulk,
     })),
     steps: recipe.instructions.slice(),
@@ -158,7 +156,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     pendingFocus.current = () => document.getElementById(id);
     setForm((current) => ({
       ...current,
-      ingredients: [...current.ingredients, { name: "", quantity: "", storeQuantity: "", bestStore: "", bulk: false }],
+      ingredients: [...current.ingredients, { name: "", quantity: "", storeQuantity: "", bulk: false }],
     }));
   }
 
@@ -212,7 +210,6 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
         name: ingredient.name.trim(),
         quantity: ingredient.quantity.trim() || ingredient.storeQuantity.trim(),
         storeQuantity: ingredient.storeQuantity.trim() || ingredient.quantity.trim(),
-        bestStore: ingredient.bestStore.trim() ? ingredient.bestStore.trim() : null,
         ...(ingredient.bulk ? { bulk: true } : {}),
       }));
     const instructions = form.steps.map((step) => step.trim()).filter(Boolean);
@@ -445,16 +442,6 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
                   onChange={(event) => updateIngredient(index, { storeQuantity: event.target.value })}
                   onKeyDown={ignoreEnter}
                   placeholder="2 lbs"
-                />
-                <FormField
-                  id={`${id}-best-store`}
-                  label={`Ingredient ${n} best store`}
-                  hideLabel
-                  fieldClassName="ingredient-field ingredient-qty"
-                  value={ingredient.bestStore}
-                  onChange={(event) => updateIngredient(index, { bestStore: event.target.value })}
-                  onKeyDown={ignoreEnter}
-                  placeholder="Best store (optional)"
                 />
                 <label
                   className="bulk-toggle"

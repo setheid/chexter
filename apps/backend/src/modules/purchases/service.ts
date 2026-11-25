@@ -24,8 +24,10 @@ import {
   GROCERIES_BUCKET,
   groceryItemKey,
   manualOccurrenceKey,
+  mergeTargetOf,
   normalizeItem,
   taskOccurrenceKey,
+  walkMerges,
 } from "@todo-app/shared";
 import {
   PURCHASE_EVENTS_LIST_MAX,
@@ -70,38 +72,26 @@ export const PROJECTION_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 // process that died. A pass reads at most this many events, and the next
 // pass the rest.
 const PROJECTION_SWEEP_BATCH = 500;
-/** How far resolveItemKey follows a chain of merges. Saves keep them one hop; this bounds a chain left behind. */
-const MAX_MERGE_HOPS = 4;
 
 type StoredEvent = WithId<PurchaseEventDocument>;
 
 /** A write that lost its race MAX_ATTEMPTS times running: another writer is busy with the same purchase. */
 export class LedgerContentionError extends Error {}
 
-/** The item a setting merges into, or null when it merges into none. */
-export function mergeTargetOf(setting: { mergeInto?: string | null } | null | undefined): string | null {
-  const target = setting?.mergeInto;
-  return typeof target === "string" && target !== "" ? target : null;
-}
-
 /**
  * The item `itemKey`'s purchases count under: the item the user merged it
- * into (itemSettings.mergeInto), else itself. Saves keep merges one hop, but
- * two saves at once, or one that didn't finish, can leave a chain: it is
- * followed, up to MAX_MERGE_HOPS, and stops before an item it has seen, so a
- * cycle resolves to the same item every time.
+ * into (itemSettings.mergeInto), else itself, by the shared `walkMerges`,
+ * which the client's store lookup also follows.
  */
 export async function resolveItemKey(userId: ObjectId, itemKey: string): Promise<string> {
-  const seen = new Set([itemKey]);
-  let key = itemKey;
-  for (let hop = 0; hop < MAX_MERGE_HOPS; hop += 1) {
-    const setting = await itemSettingsCollection().findOne({ userId, itemKey: key }, { projection: { mergeInto: 1 } });
-    const target = mergeTargetOf(setting);
-    if (!target || seen.has(target)) break;
-    seen.add(target);
-    key = target;
+  const walk = walkMerges(itemKey);
+  let step = walk.next();
+  while (!step.done) {
+    step = walk.next(
+      await itemSettingsCollection().findOne({ userId, itemKey: step.value }, { projection: { mergeInto: 1 } }),
+    );
   }
-  return key;
+  return step.value;
 }
 
 /**

@@ -194,7 +194,6 @@ export async function seedMealPlanningData(userId: ObjectId): Promise<void> {
         recipeId: recipeId.toHexString(),
         name: ingredient.name,
         quantity: ingredient.quantity,
-        bestStore: null,
         storeQuantity: ingredient.storeQuantity,
         bulk: false,
       })),

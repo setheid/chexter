@@ -174,7 +174,12 @@ export type IngredientDocument = {
   recipeId: string;
   name: string;
   quantity: string;
-  bestStore: string | null;
+  /**
+   * Where the recipe said to buy it, before Phase 4 T13. No longer written or
+   * read: where an item is bought is the item's own setting
+   * (`itemSettings.store`). Stored values are left in place.
+   */
+  bestStore?: string | null;
   storeQuantity: string;
   bulk?: boolean;
 };

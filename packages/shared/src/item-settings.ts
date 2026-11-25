@@ -11,7 +11,7 @@
 import { z } from "zod";
 
 import { PRODUCT_TYPE_KEY_MAX_LENGTH } from "./product-type-key";
-import { isKroger } from "./stores";
+import { savedStore } from "./stores";
 
 /**
  * An item key is `groceryItemKey` of a line or a title: a task title is at
@@ -36,7 +36,7 @@ export const storeNameSchema = z
   .min(1, "Name a store, or leave it empty for Kroger")
   .max(STORE_NAME_MAX_LENGTH)
   .nullable()
-  .transform((store) => (store === null || isKroger(store) ? null : store));
+  .transform(savedStore);
 
 export const itemSettingSchema = z.object({
   itemKey: z.string().min(1).max(ITEM_KEY_MAX_LENGTH),

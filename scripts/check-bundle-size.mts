@@ -19,6 +19,15 @@
 // (T6, +1.9 kB) belong in the entry chunk, since both are used from the task
 // list on first load and offline. That left no room for T13's store labels.
 // See docs/specs/phase-4-tasks.md, T6's findings.
+//
+// Raised 2026-11-25 (Phase 4 T13): JS 130,000 -> 132,000. T8's Preferences
+// screen took 1.13 kB of what T6 left (most of it Vite's preload helper, which
+// comes with the first lazy chunk), and T13 adds 1.11 kB (129.15 -> 130.26):
+// store labels on every Groceries card and pending line, the item settings
+// loaded with the tasks, and the edit dialog's "Where you buy it". The labels
+// show on first load and offline, and the edit dialog is in the entry chunk
+// by Phase 4's decision, so none of it can be a lazy chunk. The 1.74 kB left
+// is for T9's nav item and T10's suggestion bar. See T13's findings.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +35,7 @@ import { gzipSync } from "node:zlib";
 
 import { firstLoadFiles, type Kind, type ViteManifest } from "./bundle-size.mts";
 
-const BUDGET_BYTES: Record<Kind, number> = { js: 130_000, css: 7_885 };
+const BUDGET_BYTES: Record<Kind, number> = { js: 132_000, css: 7_885 };
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), "..", "apps", "frontend", "dist");
 

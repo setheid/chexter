@@ -37,7 +37,6 @@ const recipe: Recipe = {
       recipeId: "r1",
       name: "Carrot",
       quantity: "3",
-      bestStore: null,
       storeQuantity: "3",
       bulk: false,
     },

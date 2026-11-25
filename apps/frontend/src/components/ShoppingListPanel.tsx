@@ -14,6 +14,7 @@ import {
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { dayShort, slotLabel } from "../lib/mealPlanLabels";
+import { StoreLabel } from "./TodoCardParts";
 
 type ShoppingListPanelProps = {
   weekOf: string;
@@ -23,6 +24,8 @@ type ShoppingListPanelProps = {
   onToggleInclude: (entryId: string, include: boolean) => Promise<void>;
   onGenerate: (overrides: Omit<GenerateShoppingListRequest, "weekOf">) => Promise<void>;
   onNavigateToGroceries: (bucket: Bucket) => void;
+  /** Where a line's item (by its `itemKey`) is bought, for its store label (Phase 4 T13), or null for Kroger. */
+  storeOfKey?: (itemKey: string) => string | null;
 };
 
 export function ShoppingListPanel({
@@ -33,6 +36,7 @@ export function ShoppingListPanel({
   onToggleInclude,
   onGenerate,
   onNavigateToGroceries,
+  storeOfKey,
 }: ShoppingListPanelProps) {
   const recipeById = useMemo(() => new Map(recipes.map((recipe) => [recipe.id, recipe])), [recipes]);
   const entriesForWeek = useMemo(
@@ -83,7 +87,6 @@ export function ShoppingListPanel({
           factor: entry.servingsPlanned / recipe.servings,
           ingredients: recipe.ingredients.map((ingredient) => ({
             name: ingredient.name,
-            bestStore: ingredient.bestStore,
             storeQuantity: ingredient.storeQuantity,
             bulk: ingredient.bulk,
           })),
@@ -165,11 +168,12 @@ export function ShoppingListPanel({
                     />
                     <span className="pending-name">{line.name}</span>
                   </label>
+                  <StoreLabel store={storeOfKey?.(line.itemKey)} />
                   <input
                     className="pending-qty-input"
                     value={quantityOverrides.get(line.itemKey) ?? ""}
                     maxLength={STORE_QUANTITY_MAX_LENGTH}
-                    placeholder={line.detail}
+                    placeholder={line.display}
                     onChange={(event) =>
                       setQuantityOverrides((current) => new Map(current).set(line.itemKey, event.target.value))
                     }

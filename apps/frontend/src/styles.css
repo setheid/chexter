@@ -949,6 +949,11 @@ html:has(.dialog[open]) {
   font-weight: 700;
 }
 
+/* --muted on --accent is 3.67:1: a selected bucket's count is --ink, as the contrast test allows on --accent. */
+.sidebar-bucket-row.active .sidebar-bucket-count {
+  color: var(--ink);
+}
+
 .bucket-create {
   display: grid;
   gap: 10px;

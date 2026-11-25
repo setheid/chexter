@@ -48,9 +48,7 @@ describe("generate shopping list request", () => {
 
   it("accepts the item key of the longest valid ingredient name, even one lowercasing makes longer", () => {
     const name = "İ".repeat(INGREDIENT_NAME_MAX_LENGTH);
-    expect(ingredientInputSchema.safeParse({ name, quantity: "1", bestStore: null, storeQuantity: "1" }).success).toBe(
-      true,
-    );
+    expect(ingredientInputSchema.safeParse({ name, quantity: "1", storeQuantity: "1" }).success).toBe(true);
     const itemKey = groceryItemKey(name);
     expect(itemKey.length).toBeGreaterThan(INGREDIENT_NAME_MAX_LENGTH);
     expect(

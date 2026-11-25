@@ -25,6 +25,7 @@ vi.mock("../src/lib/api", async (importOriginal) => {
     logout: vi.fn(),
     listBuckets: vi.fn(),
     listTodos: vi.fn(),
+    listItemSettings: vi.fn(() => Promise.resolve({ settings: [] })),
     listRecipes: vi.fn(),
     listMealPlanEntries: vi.fn(),
     listInvites: vi.fn(),

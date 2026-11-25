@@ -19,7 +19,6 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
         recipeId: "r1",
         name: "Ground beef",
         quantity: "1 lb",
-        bestStore: "Kroger",
         storeQuantity: "1 lb",
         bulk: false,
       },
@@ -28,7 +27,6 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
         recipeId: "r1",
         name: "Tortillas",
         quantity: "8 each",
-        bestStore: null,
         storeQuantity: "1 bag",
         bulk: false,
       },
@@ -79,7 +77,7 @@ describe("RecipeLibrary creation flow", () => {
       name: "Soup",
       servings: 4,
       instructions: ["Simmer"],
-      ingredients: [{ name: "Carrot", quantity: "3 each", storeQuantity: "3 each", bestStore: null }],
+      ingredients: [{ name: "Carrot", quantity: "3 each", storeQuantity: "3 each" }],
       slot: null,
     });
   });
@@ -124,9 +122,11 @@ describe("RecipeLibrary creation flow", () => {
     await user.click(screen.getByRole("button", { name: "+ Add ingredient" }));
     await user.click(screen.getByRole("button", { name: "+ Add step" }));
 
-    for (const field of ["name", "quantity", "store quantity", "best store"]) {
+    for (const field of ["name", "quantity", "store quantity"]) {
       expect(screen.getByRole("textbox", { name: `Ingredient 2 ${field}` })).toBeInTheDocument();
     }
+    // Where an item is bought is the item's setting, not the recipe's (Phase 4 T13).
+    expect(screen.queryByRole("textbox", { name: /best store/i })).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Ingredient 2 Bulk" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove ingredient 2" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Step 2" })).toBeInTheDocument();

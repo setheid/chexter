@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   dayToIso,
   dueDay,
+  isGroceriesBucket,
   localDay,
   sameRecurrenceRule,
   type Bucket,
@@ -10,13 +11,16 @@ import {
   type DueDateScope,
   type RecurrenceFreq,
   type RecurrenceRule,
+  savedStore,
   type Todo,
   type UpdateTodoRequest,
 } from "@todo-app/shared";
+import { STORE_NAME_MAX_LENGTH } from "@todo-app/shared/item-settings";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
 import { useNewBucket } from "../hooks/useNewBucket";
+import { type ItemStores } from "../lib/itemStores";
 import { draftOf, ruleOf, WEEK, WEEKDAY_NAMES, withChoice, type RepeatChoice, type RepeatDraft } from "../lib/repeat";
 import { BucketColorField } from "./BucketColorField";
 import { Dialog } from "./Dialog";
@@ -40,6 +44,10 @@ type TodoComposerProps = {
   onCreateTodo: (input: CreateTodoRequest) => Promise<Todo | null>;
   /** Saves an edit: only the fields that changed. */
   onUpdateTodo?: (todo: Todo, changes: UpdateTodoRequest) => Promise<Todo | null>;
+  /** Where items are bought, for a Groceries task's "Where you buy it" (Phase 4 T13). Edit only. */
+  itemStores?: ItemStores;
+  /** Saves where the item `name` names is bought (null: Kroger): the item's setting, not the task's. False if it failed. */
+  onSetItemStore?: (name: string, store: string | null) => Promise<boolean>;
 };
 
 const TASK_FOCUS_ORDER = ["title", "dueDate", "interval"] as const;
@@ -85,6 +93,8 @@ export function TodoComposer({
   onCreateBucket,
   onCreateTodo,
   onUpdateTodo,
+  itemStores,
+  onSetItemStore,
   returnFocus,
 }: TodoComposerProps) {
   const [title, setTitle] = useState("");
@@ -95,6 +105,10 @@ export function TodoComposer({
   // Choosing a repeat with no due date set it to today; the Repeat field says so.
   const [dueSetToToday, setDueSetToToday] = useState(false);
   const [scope, setScope] = useState<DueDateScope>("this");
+  const [store, setStore] = useState("");
+  // Where the saved task's item is bought, as the store field was last filled
+  // in with it: the field is saved only if the user changed it from this.
+  const [storeBase, setStoreBase] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isBucketBuilderOpen, setIsBucketBuilderOpen] = useState(false);
   const {
@@ -149,24 +163,37 @@ export function TodoComposer({
         setDueDate(dayOf(todo.dueDate));
         setRepeat(draftOf(todo.recurrence));
       }
+      const itemStore = (todo && itemStores?.storeOf(todo.title)) ?? "";
+      setStore(itemStore);
+      setStoreBase(itemStore);
       setBase(todo ?? null);
     }
-  } else if (isOpen && todo && base && todo !== base) {
-    // The task changed while open. A field still as it was filled in follows
-    // the task; one the user changed keeps their change. The save then
-    // compares against the task as it is now.
-    setBase(todo);
-    if (title === base.title) setTitle(todo.title);
-    if (notes === (base.notes ?? "")) setNotes(todo.notes ?? "");
-    if (selectedBucketId === (base.bucketId ?? "")) setSelectedBucketId(todo.bucketId ?? "");
-    if (dueDate === dayOf(base.dueDate) && !dueSetToToday) setDueDate(dayOf(todo.dueDate));
-    const shown = ruleOf(repeat);
-    if (
-      !sameRecurrenceRule(base.recurrence, todo.recurrence) &&
-      shown !== undefined &&
-      sameRecurrenceRule(shown, base.recurrence)
-    ) {
-      setRepeat(draftOf(todo.recurrence));
+  } else if (isOpen && todo) {
+    if (base && todo !== base) {
+      // The task changed while open. A field still as it was filled in follows
+      // the task; one the user changed keeps their change. The save then
+      // compares against the task as it is now.
+      setBase(todo);
+      if (title === base.title) setTitle(todo.title);
+      if (notes === (base.notes ?? "")) setNotes(todo.notes ?? "");
+      if (selectedBucketId === (base.bucketId ?? "")) setSelectedBucketId(todo.bucketId ?? "");
+      if (dueDate === dayOf(base.dueDate) && !dueSetToToday) setDueDate(dayOf(todo.dueDate));
+      const shown = ruleOf(repeat);
+      if (
+        !sameRecurrenceRule(base.recurrence, todo.recurrence) &&
+        shown !== undefined &&
+        sameRecurrenceRule(shown, base.recurrence)
+      ) {
+        setRepeat(draftOf(todo.recurrence));
+      }
+    }
+    // Likewise the store, when the item's settings or the task's title change
+    // while open: an untouched field follows where the saved task's item is
+    // bought now.
+    const itemStore = itemStores?.storeOf(todo.title) ?? "";
+    if (itemStore !== storeBase) {
+      setStoreBase(itemStore);
+      if (store === storeBase) setStore(itemStore);
     }
   }
 
@@ -183,6 +210,10 @@ export function TodoComposer({
   }, [isBucketBuilderOpen]);
 
   const rule = ruleOf(repeat);
+  // Where you buy it: an edited task in the Groceries bucket, as the form has it.
+  const asksStore = Boolean(
+    todo && onSetItemStore && buckets.some((bucket) => bucket.id === selectedBucketId && isGroceriesBucket(bucket)),
+  );
   // Moving a repeating task's due date asks which occurrences move. A new
   // rule starts the series again from the due date, so it doesn't ask then.
   // A completed occurrence's move is only its own, so it doesn't ask then either.
@@ -236,7 +267,15 @@ export function TodoComposer({
       dueDay: dueDate,
     };
     const changes = todo && changesTo(todo, draft, rule, scope);
-    if (changes && Object.keys(changes).length === 0) {
+    // A store the user changed is saved for the item the title names once
+    // saved, unless that item is bought there already. An untouched field
+    // saves nothing, even if the title now names another item. Empty, or
+    // Kroger by any name, is Kroger.
+    const nextStore = savedStore(store);
+    const storeChanged =
+      asksStore && nextStore !== savedStore(storeBase) && nextStore !== (itemStores?.storeOf(draft.title) ?? null);
+    const changesTask = changes && Object.keys(changes).length > 0;
+    if (changes && !changesTask && !storeChanged) {
       onClose();
       return;
     }
@@ -249,7 +288,9 @@ export function TodoComposer({
     try {
       saved =
         todo && changes
-          ? ((await onUpdateTodo?.(todo, changes)) ?? null)
+          ? changesTask
+            ? ((await onUpdateTodo?.(todo, changes)) ?? null)
+            : todo
           : await onCreateTodo({
               title: draft.title,
               notes: draft.notes,
@@ -257,6 +298,10 @@ export function TodoComposer({
               dueDate: dueDate ? dayToIso(dueDate) : null,
               recurrence: rule,
             });
+      // After the task, so a failed task save leaves the store unsaved too.
+      if (saved && storeChanged && !(await onSetItemStore?.(draft.title, nextStore))) {
+        saved = null;
+      }
     } finally {
       // A reopened composer has already reset this for its own opening.
       if (session.current === startedIn) {
@@ -376,6 +421,27 @@ export function TodoComposer({
             }}
           />
         </div>
+
+        {asksStore ? (
+          <>
+            <FormField
+              id="composer-store"
+              label="Where you buy it"
+              fieldClassName="field-stack"
+              list="composer-stores"
+              maxLength={STORE_NAME_MAX_LENGTH}
+              autoComplete="off"
+              value={store}
+              hint="Leave empty for Kroger. Applies to this item from now on, in every week's list."
+              onChange={(event) => setStore(event.target.value)}
+            />
+            <datalist id="composer-stores">
+              {itemStores?.stores.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </>
+        ) : null}
 
         <SelectField
           id="composer-repeat"

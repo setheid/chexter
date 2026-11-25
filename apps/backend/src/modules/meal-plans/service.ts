@@ -7,7 +7,6 @@ import {
   GROCERIES_BUCKET,
   groceryItemKey,
   groceryOccurrenceKey,
-  ingredientLine,
   mondayOf,
   parseTypedQuantity,
   renderedAmount,
@@ -294,7 +293,6 @@ export async function generateShoppingListForWeek(
       factor: entry.servingsPlanned / recipe.servings,
       ingredients: recipe.ingredients.map((ingredient) => ({
         name: ingredient.name,
-        bestStore: ingredient.bestStore,
         storeQuantity: ingredient.storeQuantity,
         bulk: ingredient.bulk,
       })),
@@ -328,7 +326,7 @@ export async function generateShoppingListForWeek(
       };
       return {
         name: line.name,
-        notes: override ? ingredientLine(override, line.bestStore) : line.detail,
+        notes: override || line.display,
         shopping,
       };
     });

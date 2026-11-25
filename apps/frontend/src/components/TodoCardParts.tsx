@@ -15,6 +15,15 @@ export function RepeatBadge({ todo }: { todo: Todo }) {
 }
 
 /**
+ * "At Costco", where a Groceries task's or pending line's item is bought when
+ * that isn't Kroger (Phase 4 T13). In words, not color alone. Kroger, where an
+ * item is bought unless the user says otherwise, shows nothing.
+ */
+export function StoreLabel({ store }: { store: string | null | undefined }) {
+  return store ? <span className="meta-chip">At {store}</span> : null;
+}
+
+/**
  * A card's Edit button, named "Edit <title>". It works offline too: the
  * dialog opens, and its Save is what's disabled.
  */

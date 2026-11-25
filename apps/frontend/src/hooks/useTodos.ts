@@ -2,22 +2,41 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 
 import {
   deriveDueGroup,
+  isGroceriesBucket,
   localDay,
   type Bucket,
   type CreateTodoRequest,
   type Todo,
   type UpdateTodoRequest,
 } from "@todo-app/shared";
+import type { ItemSetting } from "@todo-app/shared/item-settings";
 
 import * as api from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 import { formatDueLabel } from "../lib/format";
+import { itemStores } from "../lib/itemStores";
 import { useAnnouncer } from "./useAnnouncer";
 import { useToday } from "./useToday";
 
 type ErrorReporter = (message: string | null) => void;
 
-const loadAppData = () => Promise.all([api.listBuckets(), api.listTodos()]);
+// Where items are bought only labels cards, so failing to load it (offline,
+// before the worker has cached it) doesn't keep the tasks from showing: the
+// labels keep what they had.
+const loadAppData = () =>
+  Promise.all([
+    api.listBuckets(),
+    api.listTodos(),
+    api.listItemSettings().catch((error: unknown) => {
+      console.error("Couldn't load where items are bought", error);
+      return null;
+    }),
+  ]);
+
+/** Whether two lists of item settings say the same: the server sends them in the same order. */
+function sameSettings(left: readonly ItemSetting[], right: readonly ItemSetting[]): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
 
 /** What the server does on reorder: each listed todo's priorityOrder becomes its index; the rest keep theirs. */
 function applyPriorityOrder(todos: Todo[], orderedIds: string[]): Todo[] {
@@ -90,6 +109,8 @@ type UnannouncedMoves = { moved: Todo[]; orderedIds: string[] };
 export function useTodos(enabled: boolean, onError: ErrorReporter) {
   const [todos, setTodos] = useState<Todo[]>([]);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
+  // What the user has said about each item; the store labels read it (Phase 4 T13).
+  const [itemSettings, setItemSettings] = useState<ItemSetting[]>([]);
   // Completed flagged todos stay on the Priorities board for the rest of the
   // session so checking one off doesn't make it vanish mid-review.
   const [sessionCompletedFlaggedIds, setSessionCompletedFlaggedIds] = useState<string[]>([]);
@@ -123,6 +144,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     if (!enabled) {
       setTodos([]);
       setBuckets([]);
+      setItemSettings([]);
       setSessionCompletedFlaggedIds([]);
       setUnsavedOrder(null);
     }
@@ -148,9 +170,15 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       const thisLoad = ++loadCount.current;
       const isLatest = () => sessionToken.current === token && loadCount.current === thisLoad;
       return loadAppData().then(
-        ([bucketResponse, todoResponse]) => {
+        ([bucketResponse, todoResponse, itemResponse]) => {
           if (isLatest()) {
             setBuckets(bucketResponse.buckets);
+            // Kept as they are when nothing changed, so the store lookup and its
+            // cache, and every board's labels, aren't rebuilt on each refresh.
+            if (itemResponse)
+              setItemSettings((current) =>
+                sameSettings(current, itemResponse.settings) ? current : itemResponse.settings,
+              );
             setTodos(todoResponse.todos.map((todo) => withLaterSaves(todo, savedOrders.current, since)));
           }
         },
@@ -201,6 +229,13 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   );
   const bucketMap = useMemo(() => new Map(buckets.map((bucket) => [bucket.id, bucket])), [buckets]);
   const activeBuckets = useMemo(() => buckets.filter((bucket) => bucket.archivedAt === null), [buckets]);
+  const stores = useMemo(() => itemStores(itemSettings), [itemSettings]);
+  const groceriesId = buckets.find(isGroceriesBucket)?.id;
+  /** Where a Groceries task's item is bought, or null: Kroger, or not a Groceries task. */
+  const storeOfTodo = useCallback(
+    (todo: Todo) => (todo.bucketId === groceriesId ? stores.storeOf(todo.title) : null),
+    [stores, groceriesId],
+  );
   const sortedTodos = useMemo(
     () =>
       [...displayedTodos].sort(
@@ -356,6 +391,27 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     } catch (error) {
       reportFor(token, toErrorMessage(error, "Unable to save task"));
       return null;
+    }
+  }
+
+  /**
+   * Saves where the item `name` names is bought (null: Kroger), for every
+   * task and list that has it from now on. False if it failed.
+   */
+  async function setItemStore(name: string, store: string | null): Promise<boolean> {
+    const token = sessionToken.current;
+    try {
+      const saved = await api.updateItemSetting({ itemKey: stores.keyOf(name), store });
+      if (sessionToken.current !== token) {
+        return false;
+      }
+      setItemSettings((current) => [...current.filter((item) => item.itemKey !== saved.itemKey), saved]);
+      onError(null);
+      announce(`${name}: bought at ${saved.store ?? "Kroger"} from now on`);
+      return true;
+    } catch (error) {
+      reportFor(token, toErrorMessage(error, "Unable to save where you buy it"));
+      return false;
     }
   }
 
@@ -537,6 +593,9 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     createTodo,
     createBucket,
     editTodo,
+    itemStores: stores,
+    storeOfTodo,
+    setItemStore,
     toggleComplete,
     toggleFlag,
     deleteTodo,

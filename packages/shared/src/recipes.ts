@@ -31,12 +31,15 @@ export const ingredientSchema = z.object({
   recipeId: z.string(),
   name: z.string().min(1).max(INGREDIENT_NAME_MAX_LENGTH),
   quantity: z.string().min(1).max(60).describe('Cooking amount shown in the recipe, e.g. "8 thighs", "1/2 cup".'),
-  bestStore: z.string().min(1).max(120).nullable(),
   storeQuantity: z
     .string()
     .min(1)
     .max(STORE_QUANTITY_MAX_LENGTH)
     .describe('How you buy it, e.g. "2 lbs", "1 block". Drives the shopping list.'),
+  // Always null, and read by nothing: where an item is bought is the item's
+  // own setting (Phase 4 T13). Sent only because a page loaded before T13
+  // requires it to read a recipe. Removed in the next task to ship (T9).
+  bestStore: z.null().optional(),
   // Pantry staple (spices, oil, milk): the shopping list caps this at the
   // largest single-recipe request instead of summing across recipes.
   bulk: z.boolean(),
@@ -45,7 +48,6 @@ export const ingredientSchema = z.object({
 export const ingredientInputSchema = z.object({
   name: z.string().min(1).max(INGREDIENT_NAME_MAX_LENGTH),
   quantity: z.string().min(1).max(60),
-  bestStore: z.string().min(1).max(120).nullable(),
   storeQuantity: z.string().min(1).max(STORE_QUANTITY_MAX_LENGTH),
   bulk: z.boolean().optional(),
 });

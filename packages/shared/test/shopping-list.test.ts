@@ -12,9 +12,10 @@ import {
   taskOccurrenceKey,
   type ShoppingSourceIngredient,
 } from "../src";
+import { KROGER_PRODUCT_TITLES, NO_ITEM_LINES, RECIPE_LINES, SEED_INGREDIENT_LINES } from "./fixtures/item-lines";
 
 function ingredient(name: string, storeQuantity: string, extra: Partial<ShoppingSourceIngredient> = {}) {
-  return { name, bestStore: null, storeQuantity, ...extra };
+  return { name, storeQuantity, ...extra };
 }
 
 describe("groceryItemKey", () => {
@@ -26,6 +27,26 @@ describe("groceryItemKey", () => {
   it("keys a name that names no item by its trimmed, lowercased self", () => {
     expect(groceryItemKey("  2 LBS ")).toBe("2 lbs");
     expect(groceryItemKey("16 oz")).toBe("16 oz");
+  });
+
+  // The key a Groceries task's store label is looked up by (Phase 4 T13) is
+  // the one its generated line merged by, for every reviewed line.
+  it.each([...SEED_INGREDIENT_LINES, ...RECIPE_LINES, ...KROGER_PRODUCT_TITLES])(
+    "keys %j by its item, as aggregation merges it",
+    (line, key) => {
+      expect(groceryItemKey(line)).toBe(key);
+      expect(aggregateShoppingList([{ recipeId: "r", factor: 1, ingredients: [ingredient(line, "1")] }])).toMatchObject(
+        [{ itemKey: key }],
+      );
+    },
+  );
+
+  it.each(NO_ITEM_LINES)("keys %j, which names no item, as aggregation merges it", (line) => {
+    const key = line.trim().toLowerCase();
+    expect(groceryItemKey(line)).toBe(key);
+    expect(aggregateShoppingList([{ recipeId: "r", factor: 1, ingredients: [ingredient(line, "1")] }])).toMatchObject([
+      { itemKey: key },
+    ]);
   });
 });
 
@@ -40,6 +61,15 @@ describe("occurrence keys", () => {
 });
 
 describe("aggregateShoppingList by item key", () => {
+  // Where an item is bought is the item's own setting (Phase 4 T13), not the recipe's.
+  it("carries no store: a recipe's old bestStore doesn't reach the line or its note", () => {
+    const stored = { ...ingredient("Chicken thighs", "2 lbs"), bestStore: "Aldi" };
+    const [line] = aggregateShoppingList([{ recipeId: "bake", factor: 1, ingredients: [stored] }]);
+
+    expect(line.display).toBe("2 lbs");
+    expect(Object.keys(line).sort()).toEqual(["display", "itemKey", "name", "quantity", "recipeIds"]);
+  });
+
   it("merges two spellings of one item into one line, with the summed quantity and both recipes", () => {
     const lines = aggregateShoppingList([
       { recipeId: "bake", factor: 1, ingredients: [ingredient("Chicken thighs", "2 lbs")] },

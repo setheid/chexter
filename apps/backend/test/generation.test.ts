@@ -10,8 +10,8 @@ import {
   type ShoppingSource,
 } from "@todo-app/shared";
 
-function line(name: string, bestStore: string | null, storeQuantity: string) {
-  return { name, bestStore, storeQuantity };
+function line(name: string, storeQuantity: string) {
+  return { name, storeQuantity };
 }
 
 describe("formatNumber", () => {
@@ -136,28 +136,27 @@ describe("mergeScaledQuantities", () => {
 describe("aggregateShoppingList", () => {
   it("merges the same ingredient across recipes by item key (case-insensitive)", () => {
     const sources: ShoppingSource[] = [
-      { recipeId: "r1", factor: 1, ingredients: [line("Chicken thighs", "Kroger", "2 lbs")] },
-      { recipeId: "r2", factor: 1, ingredients: [line("chicken THIGHS", null, "1 lbs")] },
+      { recipeId: "r1", factor: 1, ingredients: [line("Chicken thighs", "2 lbs")] },
+      { recipeId: "r2", factor: 1, ingredients: [line("chicken THIGHS", "1 lbs")] },
     ];
 
     const lines = aggregateShoppingList(sources);
     expect(lines).toHaveLength(1);
     expect(lines[0].display).toBe("3 lbs");
-    expect(lines[0].detail).toBe("3 lbs · Kroger");
   });
 
   it("scales by servingsPlanned / recipe.servings (PRD example)", () => {
     // 1.5x servings: "2 lbs" -> "3 lbs".
     const lines = aggregateShoppingList([
-      { recipeId: "r3", factor: 1.5, ingredients: [line("Chicken thighs", null, "2 lbs")] },
+      { recipeId: "r3", factor: 1.5, ingredients: [line("Chicken thighs", "2 lbs")] },
     ]);
-    expect(lines[0].detail).toBe("3 lbs");
+    expect(lines[0].display).toBe("3 lbs");
   });
 
   it("does not over-count whole packages when split across recipes", () => {
     const sources: ShoppingSource[] = [
-      { recipeId: "r4", factor: 0.5, ingredients: [line("Tortillas", "Aldi", "1 bag")] },
-      { recipeId: "r5", factor: 0.5, ingredients: [line("Tortillas", "Aldi", "1 bag")] },
+      { recipeId: "r4", factor: 0.5, ingredients: [line("Tortillas", "1 bag")] },
+      { recipeId: "r5", factor: 0.5, ingredients: [line("Tortillas", "1 bag")] },
     ];
 
     const lines = aggregateShoppingList(sources);
@@ -165,45 +164,35 @@ describe("aggregateShoppingList", () => {
     expect(lines[0].display).toBe("1 bag");
   });
 
-  it("keeps distinct ingredients separate and carries best store", () => {
+  it("keeps distinct ingredients separate", () => {
     const lines = aggregateShoppingList([
       {
         recipeId: "r17",
         factor: 1,
-        ingredients: [line("Eggs", "Whole Foods", "1 dozen"), line("Milk", null, "1 carton")],
+        ingredients: [line("Eggs", "1 dozen"), line("Milk", "1 carton")],
       },
     ]);
 
     const byName = Object.fromEntries(lines.map((entry) => [entry.itemKey, entry]));
     expect(Object.keys(byName).sort()).toEqual(["egg", "milk"]);
-    expect(byName.egg.detail).toBe("1 dozen · Whole Foods");
-    expect(byName.milk.detail).toBe("1 carton");
-  });
-
-  it("backfills bestStore from a later occurrence when the first is missing", () => {
-    const lines = aggregateShoppingList([
-      { recipeId: "r6", factor: 1, ingredients: [line("Onion", null, "1 each")] },
-      { recipeId: "r7", factor: 1, ingredients: [line("onion", "Aldi", "1 each")] },
-    ]);
-
-    expect(lines[0].bestStore).toBe("Aldi");
-    expect(lines[0].display).toBe("2 each");
+    expect(byName.egg.display).toBe("1 dozen");
+    expect(byName.milk.display).toBe("1 carton");
   });
 
   it("merges a mix of whole numbers, fractions, and mixed numbers for one ingredient (PRD worked example)", () => {
     // Ground turkey: recipe base 6, planned 4 + 6, storeQuantity "1 lbs" -> 1.67 lbs.
     const lines = aggregateShoppingList([
-      { recipeId: "r8", factor: 4 / 6, ingredients: [line("Ground turkey", null, "1 lbs")] },
-      { recipeId: "r9", factor: 1, ingredients: [line("Ground turkey", null, "1 lbs")] },
+      { recipeId: "r8", factor: 4 / 6, ingredients: [line("Ground turkey", "1 lbs")] },
+      { recipeId: "r9", factor: 1, ingredients: [line("Ground turkey", "1 lbs")] },
     ]);
     expect(lines[0].display).toBe("1.67 lbs");
   });
 
   it("caps a bulk pantry staple at the largest single-recipe request instead of summing", () => {
     const lines = aggregateShoppingList([
-      { recipeId: "r10", factor: 1, ingredients: [{ ...line("Chili powder", null, "1 jar"), bulk: true }] },
-      { recipeId: "r11", factor: 1, ingredients: [{ ...line("chili powder", null, "1 jar"), bulk: true }] },
-      { recipeId: "r12", factor: 1, ingredients: [{ ...line("Chili Powder", null, "1 jar"), bulk: true }] },
+      { recipeId: "r10", factor: 1, ingredients: [{ ...line("Chili powder", "1 jar"), bulk: true }] },
+      { recipeId: "r11", factor: 1, ingredients: [{ ...line("chili powder", "1 jar"), bulk: true }] },
+      { recipeId: "r12", factor: 1, ingredients: [{ ...line("Chili Powder", "1 jar"), bulk: true }] },
     ]);
     expect(lines).toHaveLength(1);
     expect(lines[0].display).toBe("1 jar");
@@ -211,8 +200,8 @@ describe("aggregateShoppingList", () => {
 
   it("still bumps a bulk ingredient up when a single recipe needs more than one package", () => {
     const lines = aggregateShoppingList([
-      { recipeId: "r13", factor: 1, ingredients: [{ ...line("Olive oil", null, "1 bottle"), bulk: true }] },
-      { recipeId: "r14", factor: 2, ingredients: [{ ...line("Olive oil", null, "1 bottle"), bulk: true }] },
+      { recipeId: "r13", factor: 1, ingredients: [{ ...line("Olive oil", "1 bottle"), bulk: true }] },
+      { recipeId: "r14", factor: 2, ingredients: [{ ...line("Olive oil", "1 bottle"), bulk: true }] },
     ]);
     expect(lines[0].display).toBe("2 bottle");
   });
@@ -222,12 +211,12 @@ describe("aggregateShoppingList", () => {
       {
         recipeId: "r15",
         factor: 1,
-        ingredients: [{ ...line("Flour", null, "1 lbs") }, { ...line("Salt", null, "1 jar"), bulk: true }],
+        ingredients: [{ ...line("Flour", "1 lbs") }, { ...line("Salt", "1 jar"), bulk: true }],
       },
       {
         recipeId: "r16",
         factor: 1,
-        ingredients: [{ ...line("Flour", null, "1 lbs") }, { ...line("Salt", null, "1 jar"), bulk: true }],
+        ingredients: [{ ...line("Flour", "1 lbs") }, { ...line("Salt", "1 jar"), bulk: true }],
       },
     ]);
     const byName = Object.fromEntries(lines.map((entry) => [entry.itemKey, entry]));

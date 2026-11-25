@@ -35,6 +35,8 @@ type MealPlanningViewProps = {
   onDeleteEntry: (entryId: string) => Promise<void>;
   onGenerate: (overrides: Omit<GenerateShoppingListRequest, "weekOf">) => Promise<void>;
   onNavigateToGroceries: (bucket: Bucket) => void;
+  /** Where a pending line's item (by its `itemKey`) is bought, or null for Kroger (Phase 4 T13). */
+  storeOfKey?: (itemKey: string) => string | null;
 };
 
 type Tab = "recipes" | "week" | "list";
@@ -53,6 +55,7 @@ export function MealPlanningView({
   onDeleteEntry,
   onGenerate,
   onNavigateToGroceries,
+  storeOfKey,
 }: MealPlanningViewProps) {
   const [tab, setTab] = useState<Tab>("recipes");
 
@@ -112,6 +115,7 @@ export function MealPlanningView({
           onToggleInclude={(entryId, include) => onUpdateEntry(entryId, { include })}
           onGenerate={onGenerate}
           onNavigateToGroceries={onNavigateToGroceries}
+          storeOfKey={storeOfKey}
         />
       ) : null}
     </section>

@@ -3,16 +3,18 @@ import type { Bucket, Todo } from "@todo-app/shared";
 import { useCanWrite } from "../hooks/useConnectivity";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
-import { EditButton, RepeatBadge } from "./TodoCardParts";
+import { EditButton, RepeatBadge, StoreLabel } from "./TodoCardParts";
 
 type DueDateBoardProps = {
   sections: Array<{ label: string; todos: Todo[] }>;
   bucketMap: Map<string, Bucket>;
   onToggleComplete: (todo: Todo) => Promise<void>;
   onEditTodo: (todo: Todo) => void;
+  /** Where a Groceries task's item is bought, for its store label (Phase 4 T13), or null for none. */
+  storeOfTodo?: (todo: Todo) => string | null;
 };
 
-export function DueDateBoard({ sections, bucketMap, onToggleComplete, onEditTodo }: DueDateBoardProps) {
+export function DueDateBoard({ sections, bucketMap, onToggleComplete, onEditTodo, storeOfTodo }: DueDateBoardProps) {
   const canWrite = useCanWrite();
   return (
     <section className="board multi-column">
@@ -47,6 +49,7 @@ export function DueDateBoard({ sections, bucketMap, onToggleComplete, onEditTodo
                     ) : null}
                     <span>{formatDueLabel(todo.dueDate)}</span>
                     <RepeatBadge todo={todo} />
+                    <StoreLabel store={storeOfTodo?.(todo)} />
                     <EditButton todo={todo} onEdit={onEditTodo} />
                   </div>
                 </article>

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as shared from "../src/index";
 import { storeNameSchema, updateItemSettingRequestSchema } from "../src/item-settings";
 import { addPurchaseRequestSchema } from "../src/purchases";
-import { isKroger, KROGER_STORE_NAMES, storeKey } from "../src/stores";
+import { isKroger, KROGER_STORE_NAMES, savedStore, storeKey } from "../src/stores";
 
 describe("storeKey", () => {
   it("compares store names without case, apostrophes or punctuation", () => {
@@ -12,6 +12,19 @@ describe("storeKey", () => {
     expect(storeKey("Pick 'n Save")).toBe("pick n save");
     expect(storeKey("Fred-Meyer")).toBe("fred meyer");
     expect(storeKey("H-E-B")).toBe("h e b");
+  });
+});
+
+describe("savedStore", () => {
+  it("is the trimmed store, or null when it's empty or Kroger by any name, as storeNameSchema saves it", () => {
+    expect(savedStore(" Costco ")).toBe("Costco");
+    expect(savedStore("Fred Meyer")).toBeNull();
+    expect(savedStore("   ")).toBeNull();
+    expect(savedStore(null)).toBeNull();
+    expect(savedStore(undefined)).toBeNull();
+    for (const name of [" Costco ", "Fred Meyer", "kroger"]) {
+      expect(storeNameSchema.parse(name)).toBe(savedStore(name));
+    }
   });
 });
 

@@ -5,7 +5,7 @@ import type { Bucket, Todo } from "@todo-app/shared";
 import { useCanWrite } from "../hooks/useConnectivity";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
-import { EditButton, RepeatBadge } from "./TodoCardParts";
+import { EditButton, RepeatBadge, StoreLabel } from "./TodoCardParts";
 
 type Direction = -1 | 1;
 
@@ -20,6 +20,8 @@ type PrioritiesBoardProps = {
   onMove: (todoId: string, direction: Direction) => boolean;
   /** A new order is showing but not saved yet. */
   isSaving: boolean;
+  /** Where a Groceries task's item is bought, for its store label (Phase 4 T13), or null for none. */
+  storeOfTodo?: (todo: Todo) => string | null;
 };
 
 export function PrioritiesBoard({
@@ -31,6 +33,7 @@ export function PrioritiesBoard({
   onDrop,
   onMove,
   isSaving,
+  storeOfTodo,
 }: PrioritiesBoardProps) {
   // The Move button last pressed, kept until its order is saved or put back.
   // A move re-renders the list in its new order, and so does a failed save
@@ -130,6 +133,7 @@ export function PrioritiesBoard({
                 ) : null}
                 <span>{formatDueLabel(todo.dueDate)}</span>
                 <RepeatBadge todo={todo} />
+                <StoreLabel store={storeOfTodo?.(todo)} />
                 <EditButton todo={todo} onEdit={onEditTodo} />
               </div>
             </div>

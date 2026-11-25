@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Bucket, MealPlanEntry, Recipe } from "@todo-app/shared";
 
 import { ShoppingListPanel } from "../src/components/ShoppingListPanel";
+import { itemStores } from "../src/lib/itemStores";
 import { expectEveryFieldNamed } from "./fields";
 
 function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
@@ -19,7 +20,6 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
         recipeId: "r1",
         name: "Chicken thighs",
         quantity: "2 lb",
-        bestStore: "Kroger",
         storeQuantity: "2 lbs",
         bulk: false,
       },
@@ -82,10 +82,31 @@ function renderPanel(overrides: Partial<React.ComponentProps<typeof ShoppingList
 }
 
 describe("ShoppingListPanel pending preview", () => {
+  it("labels a pending line whose item isn't bought at Kroger (Phase 4 T13)", () => {
+    const setting = { mergeInto: null, displayName: null, productTypeKey: null, updatedAt: "2026-06-01T00:00:00.000Z" };
+    const recipe = makeRecipe({
+      ingredients: [
+        { id: "i1", recipeId: "r1", name: "Chicken thighs", quantity: "2 lb", storeQuantity: "2 lbs", bulk: false },
+        { id: "i2", recipeId: "r1", name: "Milk", quantity: "1 cup", storeQuantity: "1 gallon", bulk: false },
+        { id: "i3", recipeId: "r1", name: "Eggs", quantity: "2", storeQuantity: "1 dozen", bulk: false },
+      ],
+    });
+    const stores = itemStores([
+      { ...setting, itemKey: "chicken thigh", store: "Costco" },
+      { ...setting, itemKey: "milk", store: "King Soopers" },
+    ]);
+    renderPanel({ recipes: [recipe], storeOfKey: stores.storeOfKey });
+
+    const rowOf = (name: string) => screen.getByRole("checkbox", { name }).closest(".pending-row") as HTMLElement;
+    expect(rowOf("Chicken thighs")).toHaveTextContent("At Costco");
+    expect(rowOf("Milk")).not.toHaveTextContent(/At /);
+    expect(rowOf("Eggs")).not.toHaveTextContent(/At /);
+  });
+
   it("scales and shows the pending line for an included meal", () => {
     renderPanel();
     // 6 planned / 4 base = 1.5x -> "2 lbs" becomes "3 lbs".
-    expect(screen.getByPlaceholderText("3 lbs · Kroger")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("3 lbs")).toBeInTheDocument();
   });
 
   it("removes a meal from the pending preview immediately on toggle, without a network call", async () => {
@@ -99,7 +120,7 @@ describe("ShoppingListPanel pending preview", () => {
 
   it("excludes a meal already marked include=false from the pending preview", () => {
     renderPanel({ entries: [makeEntry({ include: false })] });
-    expect(screen.queryByPlaceholderText("3 lbs · Kroger")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("3 lbs")).not.toBeInTheDocument();
     expect(screen.getByText("Nothing selected.")).toBeInTheDocument();
   });
 
@@ -141,7 +162,6 @@ describe("ShoppingListPanel pending preview", () => {
           recipeId: "r2",
           name: "chicken thigh",
           quantity: "1 lb",
-          bestStore: null,
           storeQuantity: "1 lbs",
           bulk: false,
         },
@@ -154,7 +174,7 @@ describe("ShoppingListPanel pending preview", () => {
 
     // 3 lbs from the bake and 1 lb from the stew, under the first spelling.
     expect(screen.getAllByRole("checkbox", { name: /chicken thigh/i })).toHaveLength(1);
-    expect(screen.getByPlaceholderText("4 lbs · Kroger")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("4 lbs")).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "Chicken thighs" }));
     await user.click(screen.getByRole("button", { name: "Generate shopping list →" }));
 
@@ -186,7 +206,6 @@ describe("ShoppingListPanel pending preview", () => {
           recipeId: "r1",
           name: "Constructor",
           quantity: "1",
-          bestStore: null,
           storeQuantity: "1",
           bulk: false,
         },

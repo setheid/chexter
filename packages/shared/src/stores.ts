@@ -65,3 +65,13 @@ export function isKroger(name: string): boolean {
   krogerKeys ??= new Set(KROGER_STORE_NAMES.map(compactKey));
   return krogerKeys.has(compactKey(name));
 }
+
+/**
+ * A store name as it is saved: trimmed, and null for none, for empty, or for
+ * Kroger under any of its names. `storeNameSchema` saves by this, and the edit
+ * dialog compares by it, so the two agree on what counts as no store.
+ */
+export function savedStore(name: string | null | undefined): string | null {
+  const trimmed = name?.trim();
+  return trimmed && !isKroger(trimmed) ? trimmed : null;
+}

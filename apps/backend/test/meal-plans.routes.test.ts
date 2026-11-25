@@ -67,7 +67,7 @@ describe("meal-plan entry CRUD", () => {
       name: "Soup",
       servings: 4,
       instructions: ["Simmer"],
-      ingredients: [{ name: "Carrot", quantity: "3 each", bestStore: null, storeQuantity: "3 each" }],
+      ingredients: [{ name: "Carrot", quantity: "3 each", storeQuantity: "3 each" }],
     });
 
     const response = await addEntry({
@@ -102,7 +102,7 @@ describe("meal-plan entry CRUD", () => {
       name: "Soup",
       servings: 4,
       instructions: ["Simmer"],
-      ingredients: [{ name: "Carrot", quantity: "3 each", bestStore: null, storeQuantity: "3 each" }],
+      ingredients: [{ name: "Carrot", quantity: "3 each", storeQuantity: "3 each" }],
     });
     const response = await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", servingsPlanned: 4 });
     expect(response.statusCode).toBe(400);
@@ -113,7 +113,7 @@ describe("meal-plan entry CRUD", () => {
       name: "Pasta",
       servings: 2,
       instructions: ["Boil"],
-      ingredients: [{ name: "Pasta", quantity: "1 box", bestStore: null, storeQuantity: "1 box" }],
+      ingredients: [{ name: "Pasta", quantity: "1 box", storeQuantity: "1 box" }],
     });
     const entry = (
       await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 })
@@ -140,7 +140,7 @@ describe("meal-plan entry CRUD", () => {
       name: "Pasta",
       servings: 2,
       instructions: ["Boil"],
-      ingredients: [{ name: "Pasta", quantity: "1 box", bestStore: null, storeQuantity: "1 box" }],
+      ingredients: [{ name: "Pasta", quantity: "1 box", storeQuantity: "1 box" }],
     });
     const entry = (
       await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 })
@@ -165,7 +165,7 @@ describe("meal-plan entry CRUD", () => {
       name: "Salad",
       servings: 1,
       instructions: ["Toss"],
-      ingredients: [{ name: "Lettuce", quantity: "1 head", bestStore: null, storeQuantity: "1 head" }],
+      ingredients: [{ name: "Lettuce", quantity: "1 head", storeQuantity: "1 head" }],
     });
     const entry = (
       await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "sunday", slot: "dinner", servingsPlanned: 1 })
@@ -189,7 +189,7 @@ describe("meal-plan entries and a deleted recipe", () => {
     name: "Soup",
     servings: 4,
     instructions: ["Simmer"],
-    ingredients: [{ name: "Carrot", quantity: "3", bestStore: null, storeQuantity: "3" }],
+    ingredients: [{ name: "Carrot", quantity: "3", storeQuantity: "3" }],
   };
 
   it("deletes a recipe's entries with it", async () => {
@@ -287,13 +287,13 @@ describe("generate shopping list", () => {
       name: "Chili",
       servings: 4,
       instructions: ["Simmer"],
-      ingredients: [{ name: "Ground beef", quantity: "1 lb", bestStore: null, storeQuantity: "1 lb" }],
+      ingredients: [{ name: "Ground beef", quantity: "1 lb", storeQuantity: "1 lb" }],
     });
     const other = await createRecipe({
       name: "Omelette",
       servings: 2,
       instructions: ["Cook"],
-      ingredients: [{ name: "Eggs", quantity: "4 each", bestStore: null, storeQuantity: "4 each" }],
+      ingredients: [{ name: "Eggs", quantity: "4 each", storeQuantity: "4 each" }],
     });
     const nextWeek = "2026-07-06T00:00:00.000Z";
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
@@ -326,7 +326,7 @@ describe("generate shopping list", () => {
       name: "Chicken bake",
       servings: 4,
       instructions: ["Bake"],
-      ingredients: [{ name: "Chicken thighs", quantity: "2 lb", bestStore: "Kroger", storeQuantity: "2 lbs" }],
+      ingredients: [{ name: "Chicken thighs", quantity: "2 lb", storeQuantity: "2 lbs" }],
     });
     // 6 planned / 4 base = 1.5x -> "2 lbs" becomes "3 lbs".
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 });
@@ -337,7 +337,41 @@ describe("generate shopping list", () => {
     expect(todos).toHaveLength(1);
     expect(todos[0].title).toBe("Chicken thighs");
     expect(todos[0].source).toBe("mealPlan");
-    expect(todos[0].notes).toBe("3 lbs · Kroger");
+    expect(todos[0].notes).toBe("3 lbs");
+  });
+
+  // Phase 4 T13: the note is the amount alone. Where the item is bought is its own setting, shown as a label.
+  it("leaves a recipe's stored best store out of the task's note", async () => {
+    const recipe = await createRecipe({
+      name: "Chicken bake",
+      servings: 4,
+      instructions: ["Bake"],
+      ingredients: [{ name: "Chicken thighs", quantity: "2 lb", storeQuantity: "2 lbs" }],
+    });
+    await recipesCollection().updateOne(
+      { _id: new ObjectId(recipe.id) },
+      { $set: { "ingredients.0.bestStore": "Aldi" } },
+    );
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+
+    const todos = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(todos.map((todo) => todo.notes)).toEqual(["2 lbs"]);
+  });
+
+  it("rewrites a note written with a store when the list is generated again", async () => {
+    const recipe = await createRecipe({
+      name: "Chicken bake",
+      servings: 4,
+      instructions: ["Bake"],
+      ingredients: [{ name: "Chicken thighs", quantity: "2 lb", storeQuantity: "2 lbs" }],
+    });
+    await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
+    const [first] = (await generate()).json<GenerateShoppingListResponse>().todos;
+    // As a list generated before T13 left it.
+    await todosCollection().updateOne({ _id: new ObjectId(first.id) }, { $set: { notes: "2 lbs · Aldi" } });
+
+    const todos = (await generate()).json<GenerateShoppingListResponse>().todos;
+    expect(todos.map((todo) => [todo.id, todo.notes])).toEqual([[first.id, "2 lbs"]]);
   });
 
   it("excludes entries with include=false from generation", async () => {
@@ -345,7 +379,7 @@ describe("generate shopping list", () => {
       name: "Chicken bake",
       servings: 4,
       instructions: ["Bake"],
-      ingredients: [{ name: "Chicken thighs", quantity: "2 lb", bestStore: "Kroger", storeQuantity: "2 lbs" }],
+      ingredients: [{ name: "Chicken thighs", quantity: "2 lb", storeQuantity: "2 lbs" }],
     });
     const entry = (
       await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 })
@@ -367,13 +401,13 @@ describe("generate shopping list", () => {
       name: "Stir fry",
       servings: 2,
       instructions: ["Fry"],
-      ingredients: [{ name: "Onion", quantity: "1 each", bestStore: "Aldi", storeQuantity: "1 each" }],
+      ingredients: [{ name: "Onion", quantity: "1 each", storeQuantity: "1 each" }],
     });
     const b = await createRecipe({
       name: "Chili",
       servings: 2,
       instructions: ["Stew"],
-      ingredients: [{ name: "onion", quantity: "2 each", bestStore: null, storeQuantity: "2 each" }],
+      ingredients: [{ name: "onion", quantity: "2 each", storeQuantity: "2 each" }],
     });
     await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 2 });
     await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
@@ -381,7 +415,7 @@ describe("generate shopping list", () => {
     const todos = (await generate()).json<GenerateShoppingListResponse>().todos;
     const onion = todos.filter((todo: { title: string }) => todo.title.toLowerCase() === "onion");
     expect(onion).toHaveLength(1);
-    expect(onion[0].notes).toBe("3 each · Aldi");
+    expect(onion[0].notes).toBe("3 each");
   });
 
   it("does not over-count whole packages split across recipes (packaging edge case)", async () => {
@@ -390,13 +424,13 @@ describe("generate shopping list", () => {
       name: "Tacos",
       servings: 4,
       instructions: ["Assemble"],
-      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", storeQuantity: "1 bag" }],
     });
     const b = await createRecipe({
       name: "Quesadillas",
       servings: 4,
       instructions: ["Grill"],
-      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", storeQuantity: "1 bag" }],
     });
     await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 2 });
     await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
@@ -413,8 +447,8 @@ describe("generate shopping list", () => {
       servings: 4,
       instructions: ["Simmer"],
       ingredients: [
-        { name: "Ground beef", quantity: "1 lb", bestStore: null, storeQuantity: "1 lb" },
-        { name: "Chili powder", quantity: "2 tbsp", bestStore: null, storeQuantity: "1 jar", bulk: true },
+        { name: "Ground beef", quantity: "1 lb", storeQuantity: "1 lb" },
+        { name: "Chili powder", quantity: "2 tbsp", storeQuantity: "1 jar", bulk: true },
       ],
     });
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
@@ -437,8 +471,8 @@ describe("generate shopping list", () => {
       servings: 4,
       instructions: ["Simmer"],
       ingredients: [
-        { name: "Ground beef", quantity: "1 lb", bestStore: null, storeQuantity: "1 lb" },
-        { name: "Chili powder", quantity: "2 tbsp", bestStore: null, storeQuantity: "1 jar", bulk: true },
+        { name: "Ground beef", quantity: "1 lb", storeQuantity: "1 lb" },
+        { name: "Chili powder", quantity: "2 tbsp", storeQuantity: "1 jar", bulk: true },
       ],
     });
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
@@ -469,9 +503,7 @@ describe("generate shopping list", () => {
       name: "Chili",
       servings: 4,
       instructions: ["Simmer"],
-      ingredients: [
-        { name: "Chili powder", quantity: "2 tbsp", bestStore: "Aldi", storeQuantity: "1 jar", bulk: true },
-      ],
+      ingredients: [{ name: "Chili powder", quantity: "2 tbsp", storeQuantity: "1 jar", bulk: true }],
     });
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
 
@@ -484,7 +516,7 @@ describe("generate shopping list", () => {
     });
 
     const todo = response.json<GenerateShoppingListResponse>().todos[0];
-    expect(todo.notes).toBe("2 jars · Aldi");
+    expect(todo.notes).toBe("2 jars");
   });
 
   it("generates for an ingredient named after an Object.prototype member", async () => {
@@ -493,9 +525,9 @@ describe("generate shopping list", () => {
       servings: 1,
       instructions: ["Mix"],
       ingredients: [
-        { name: "Constructor", quantity: "1", bestStore: null, storeQuantity: "1 box" },
-        { name: "toString", quantity: "1", bestStore: null, storeQuantity: "1 box" },
-        { name: "__proto__", quantity: "1", bestStore: null, storeQuantity: "1 box" },
+        { name: "Constructor", quantity: "1", storeQuantity: "1 box" },
+        { name: "toString", quantity: "1", storeQuantity: "1 box" },
+        { name: "__proto__", quantity: "1", storeQuantity: "1 box" },
       ],
     });
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 1 });
@@ -542,7 +574,7 @@ describe("generate shopping list", () => {
       name: "Omelette",
       servings: 2,
       instructions: ["Cook"],
-      ingredients: [{ name: "Eggs", quantity: "4 each", bestStore: null, storeQuantity: "4 each" }],
+      ingredients: [{ name: "Eggs", quantity: "4 each", storeQuantity: "4 each" }],
     });
     const entry = (
       await addEntry({
@@ -578,7 +610,7 @@ describe("structured grocery lines", () => {
     name: "Chicken bake",
     servings: 4,
     instructions: ["Bake"],
-    ingredients: [{ name: "Chicken thighs", quantity: "2 lb", bestStore: null, storeQuantity: "2 lbs" }],
+    ingredients: [{ name: "Chicken thighs", quantity: "2 lb", storeQuantity: "2 lbs" }],
   };
 
   async function storedTask(id: string) {
@@ -601,7 +633,7 @@ describe("structured grocery lines", () => {
       name: "Stew",
       servings: 2,
       instructions: ["Simmer"],
-      ingredients: [{ name: "chicken thigh", quantity: "1 lb", bestStore: null, storeQuantity: "1 lbs" }],
+      ingredients: [{ name: "chicken thigh", quantity: "1 lb", storeQuantity: "1 lbs" }],
     });
     await addEntry({ recipeId: bake.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 });
     await addEntry({ recipeId: stew.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
@@ -625,7 +657,7 @@ describe("structured grocery lines", () => {
       name: "Tacos",
       servings: 4,
       instructions: ["Assemble"],
-      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", storeQuantity: "1 bag" }],
     });
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 6 });
 
@@ -677,7 +709,7 @@ describe("structured grocery lines", () => {
       name: "Skewers",
       servings: 2,
       instructions: ["Grill"],
-      ingredients: [{ name: "Chicken thighs", quantity: "8 oz", bestStore: null, storeQuantity: "8 oz" }],
+      ingredients: [{ name: "Chicken thighs", quantity: "8 oz", storeQuantity: "8 oz" }],
     });
     await addEntry({ recipeId: a.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
     await addEntry({ recipeId: b.id, weekOf: WEEK_OF, dayOfWeek: "tuesday", slot: "dinner", servingsPlanned: 2 });
@@ -767,7 +799,7 @@ describe("structured grocery lines", () => {
       name: "Tacos",
       servings: 4,
       instructions: ["Assemble"],
-      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", storeQuantity: "1 bag" }],
     });
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
 
@@ -783,7 +815,7 @@ describe("structured grocery lines", () => {
       name: "Tacos",
       servings: 4,
       instructions: ["Assemble"],
-      ingredients: [{ name: "Tortillas", quantity: "8 each", bestStore: null, storeQuantity: "1 bag" }],
+      ingredients: [{ name: "Tortillas", quantity: "8 each", storeQuantity: "1 bag" }],
     });
     await addEntry({ recipeId: recipe.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "dinner", servingsPlanned: 4 });
     await addEntry({ recipeId: tacos.id, weekOf: WEEK_OF, dayOfWeek: "monday", slot: "lunch", servingsPlanned: 4 });
@@ -821,7 +853,7 @@ describe("structured grocery lines", () => {
       name: "Stew",
       servings: 2,
       instructions: ["Simmer"],
-      ingredients: [{ name: "chicken thigh", quantity: "1 lb", bestStore: null, storeQuantity: "1 lbs" }],
+      ingredients: [{ name: "chicken thigh", quantity: "1 lb", storeQuantity: "1 lbs" }],
     });
     const bake = await createRecipe(chickenBake);
     // Friday sorts before Monday as text, which is how the entries' index
@@ -858,8 +890,8 @@ describe("structured grocery lines", () => {
 });
 
 describe("old and malformed stored documents", () => {
-  const eggs = { name: "Eggs", quantity: "4 each", bestStore: null, storeQuantity: "4 each" };
-  const flour = { name: "Flour", quantity: "1 cup", bestStore: null, storeQuantity: "1 bag" };
+  const eggs = { name: "Eggs", quantity: "4 each", storeQuantity: "4 each" };
+  const flour = { name: "Flour", quantity: "1 cup", storeQuantity: "1 bag" };
 
   /** An entry as stored, bypassing the request schema: `fields` override what a write sets. */
   async function insertStoredEntry(recipeId: string, fields: Record<string, unknown> = {}) {

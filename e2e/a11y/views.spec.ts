@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 
 import { addDays, dayToIso, localDay } from "../../packages/shared/src/calendar";
-import { expect, openMenu, SEEDED_RECIPE, test } from "../fixtures";
+import { expect, openMenu, SEEDED_INGREDIENT, SEEDED_RECIPE, test } from "../fixtures";
 import { pretendIosSafari } from "../pwa/install";
 import { expectControlled, openWithUpdateWaiting } from "../pwa/update";
 import { expectNoA11yViolations, expectTargetSizes } from "./scan";
@@ -307,6 +307,39 @@ test("member: empty priorities and meal planning", async ({ freshMember: { page 
   await page.getByRole("button", { name: "Shopping List" }).click();
   await expect(page.getByText("No meals planned yet")).toBeVisible();
   await checkState(page, "shopping list: no meals planned");
+});
+
+test("member: where you buy it, in the edit dialog, on cards and on pending lines", async ({
+  freshMember: { page },
+}) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page);
+  await page.getByRole("button", { name: "Meal planning" }).click();
+  await page.getByRole("button", { name: "Weekly Plan" }).click();
+  await page.getByRole("button", { name: "Add a meal to Sunday Lunch" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: SEEDED_RECIPE }).click();
+  await page.getByRole("button", { name: "Shopping List" }).click();
+  await page.getByRole("button", { name: "Generate shopping list" }).click();
+  await page.getByRole("button", { name: "Go to Groceries List" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeVisible();
+
+  await page.getByRole("button", { name: `Edit ${SEEDED_INGREDIENT}` }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  await expect(dialog.getByRole("combobox", { name: "Where you buy it" })).toBeVisible();
+  await checkState(page, "edit dialog for a Groceries task");
+
+  await dialog.getByRole("combobox", { name: "Where you buy it" }).fill("Costco");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("article", { hasText: SEEDED_INGREDIENT })).toContainText("At Costco");
+  await checkState(page, "groceries cards with a store label");
+
+  await openMenu(page);
+  await page.getByRole("button", { name: "Meal planning" }).click();
+  await page.getByRole("button", { name: "Shopping List" }).click();
+  await expect(page.locator(".pending-row", { hasText: SEEDED_INGREDIENT })).toContainText("At Costco");
+  await checkState(page, "pending list with a store label");
 });
 
 test("member: preferences, with and without rules, and the rule dialog with errors", async ({

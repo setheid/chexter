@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { localDay, type Bucket, type CompleteTodoResponse, type Todo } from "@todo-app/shared";
+import type { ItemSetting } from "@todo-app/shared/item-settings";
 
 import { ANNOUNCE_DELAY_MS, LiveAnnouncer } from "../src/components/LiveAnnouncer";
 import { useAnnouncer } from "../src/hooks/useAnnouncer";
@@ -15,6 +16,8 @@ vi.mock("../src/lib/api", async (importOriginal) => {
     ...actual,
     listBuckets: vi.fn(),
     listTodos: vi.fn(),
+    listItemSettings: vi.fn(() => Promise.resolve({ settings: [] })),
+    updateItemSetting: vi.fn(),
     reorderTodos: vi.fn(),
     updateTodo: vi.fn(),
     completeTodo: vi.fn(),
@@ -704,5 +707,103 @@ describe("useTodos announcements", () => {
     expect(screen.getByTestId("announcer")).toBeEmptyDOMElement();
     expect(result.current.todos).toEqual([]);
     expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe("useTodos where items are bought (Phase 4 T13)", () => {
+  const groceries: Bucket = {
+    id: "g",
+    name: "Groceries",
+    type: "shopping",
+    color: "#22C55E",
+    sortOrder: 0,
+    archivedAt: null,
+    system: "groceries",
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  };
+  const sriracha = makeTodo("s", 4, { title: "Sriracha", bucketId: groceries.id, isFlagged: false });
+  const setting = (itemKey: string, fields: Partial<ItemSetting> = {}): ItemSetting => ({
+    itemKey,
+    store: null,
+    mergeInto: null,
+    displayName: null,
+    productTypeKey: null,
+    updatedAt: STAMP,
+    ...fields,
+  });
+
+  beforeEach(() => {
+    mocked.listBuckets.mockResolvedValue({ buckets: [groceries] });
+    mocked.listTodos.mockResolvedValue({ todos: [...initialTodos, sriracha] });
+  });
+
+  it("labels a Groceries task from the item settings loaded with the tasks, and nothing else", async () => {
+    mocked.listItemSettings.mockResolvedValueOnce({ settings: [setting("sriracha", { store: "Aldi" })] });
+    const { result } = await renderTodos();
+
+    await waitFor(() => expect(result.current.storeOfTodo(sriracha)).toBe("Aldi"));
+    // The same title outside Groceries isn't a grocery item.
+    expect(result.current.storeOfTodo({ ...sriracha, bucketId: null })).toBeNull();
+  });
+
+  it("keeps the store lookup when a refresh brings the same settings, and rebuilds it when they change", async () => {
+    const aldi = () => ({ settings: [setting("sriracha", { store: "Aldi" })] });
+    mocked.listItemSettings.mockResolvedValueOnce(aldi()).mockResolvedValueOnce(aldi());
+    const { result } = await renderTodos();
+    await waitFor(() => expect(result.current.storeOfTodo(sriracha)).toBe("Aldi"));
+    const { itemStores, storeOfTodo } = result.current;
+
+    await act(() => result.current.refresh());
+    expect(result.current.itemStores).toBe(itemStores);
+    expect(result.current.storeOfTodo).toBe(storeOfTodo);
+
+    mocked.listItemSettings.mockResolvedValueOnce({ settings: [setting("sriracha", { store: "Costco" })] });
+    await act(() => result.current.refresh());
+    expect(result.current.storeOfTodo(sriracha)).toBe("Costco");
+  });
+
+  it("still shows the tasks when the item settings can't load", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocked.listItemSettings.mockRejectedValueOnce(new api.OfflineError());
+    const { result, onError } = await renderTodos();
+
+    expect(result.current.todos).toHaveLength(5);
+    expect(result.current.storeOfTodo(sriracha)).toBeNull();
+    expect(onError).not.toHaveBeenCalledWith(expect.any(String));
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  it("saves a store under the item as the user's merges leave it, and relabels at once", async () => {
+    mocked.listItemSettings.mockResolvedValueOnce({
+      settings: [setting("sriracha", { mergeInto: "hot sauce" }), setting("hot sauce")],
+    });
+    mocked.updateItemSetting.mockResolvedValueOnce(setting("hot sauce", { store: "Costco" }));
+    const { result } = await renderTodos();
+    await waitFor(() => expect(result.current.itemStores.keyOf("Sriracha")).toBe("hot sauce"));
+
+    let saved = false;
+    await act(async () => {
+      saved = await result.current.setItemStore("Sriracha", "Costco");
+    });
+
+    expect(saved).toBe(true);
+    expect(mocked.updateItemSetting).toHaveBeenCalledExactlyOnceWith({ itemKey: "hot sauce", store: "Costco" });
+    expect(result.current.storeOfTodo(sriracha)).toBe("Costco");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sriracha: bought at Costco from now on"));
+  });
+
+  it("reports a store that couldn't be saved, and says so to the caller", async () => {
+    mocked.updateItemSetting.mockRejectedValueOnce(new Error("Server unavailable"));
+    const { result, onError } = await renderTodos();
+
+    let saved = true;
+    await act(async () => {
+      saved = await result.current.setItemStore("Sriracha", "Costco");
+    });
+
+    expect(saved).toBe(false);
+    expect(onError).toHaveBeenLastCalledWith("Server unavailable");
   });
 });
