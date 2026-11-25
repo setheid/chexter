@@ -351,7 +351,7 @@ describe("PreferencesView", () => {
     await user.click(screen.getByRole("button", { name: "Save rule" }));
 
     expect(type).toHaveFocus();
-    expect(type).toHaveAccessibleDescription(expect.stringContaining("There's already a rule for this product type"));
+    expect(type).toHaveAccessibleDescription(/There's already a rule for this product type/);
   });
 
   it("names the other rule when it's that one that can't be saved", async () => {
@@ -361,9 +361,7 @@ describe("PreferencesView", () => {
     await user.click(screen.getByRole("button", { name: "Save rule" }));
 
     expect(screen.getByText(/^The rule for Rice needs fixing first: /)).toHaveFocus();
-    expect(screen.getByRole("combobox", { name: "Product type" })).not.toHaveAccessibleDescription(
-      expect.stringContaining("already"),
-    );
+    expect(screen.getByRole("combobox", { name: "Product type" })).not.toHaveAccessibleDescription(/already/);
     expect(mocked.updateProfile).not.toHaveBeenCalled();
   });
 
