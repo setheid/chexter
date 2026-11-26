@@ -90,9 +90,12 @@ export function dayToIso(day: Day): string {
   return `${day}T00:00:00.000Z`;
 }
 
+/** Milliseconds in a (UTC) day. */
+export const DAY_MS = 86_400_000;
+
 /** Whole days from `from` to `to`: negative when `to` comes first. */
 export function daysBetween(from: Day, to: Day): number {
-  return Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / 86_400_000);
+  return Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / DAY_MS);
 }
 
 export function addDays(day: Day, n: number): Day {

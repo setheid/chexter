@@ -12,6 +12,7 @@
  */
 import { z } from "zod";
 
+import { taskTitleKey, TITLE_KEY_MAX_LENGTH } from "./cadence";
 import { normalizeItem } from "./items";
 import { PRODUCT_TYPE_KEY_MAX_LENGTH } from "./product-type-key";
 import { PRODUCT_TYPES } from "./product-types";
@@ -63,6 +64,8 @@ export const SERVINGS_MIN = 1;
 export const SERVINGS_MAX = 20;
 export const TIME_BUDGET_MIN_MINUTES = 5;
 export const TIME_BUDGET_MAX_MINUTES = 240;
+/** The most task titles a profile keeps as "don't ask again" (T10); the oldest go first. */
+export const RECURRENCE_DISMISSALS_MAX = 500;
 
 const TAGS_MAX = PRODUCT_TAGS.length;
 const BRANDS_MAX = 20;
@@ -275,8 +278,19 @@ export const profileSchema = z.object({
   /** Learned by Phase 6. Not writable through the API. */
   likes: likesSchema,
   dislikes: weightedListSchema,
+  /**
+   * The task title keys (taskTitleKey) the user said never to suggest
+   * repeating, oldest first. Not writable through PATCH: each is added by
+   * `POST /api/profile/recurrence-dismissals`.
+   */
+  recurrenceDismissals: z.array(z.string().min(1).max(TITLE_KEY_MAX_LENGTH)).max(RECURRENCE_DISMISSALS_MAX),
   /** Null until the profile is first saved. */
   updatedAt: z.string().datetime().nullable(),
+});
+
+/** "Don't ask again" for a repeat suggestion: the task's title key, normalized again here. */
+export const recurrenceDismissalRequestSchema = z.strictObject({
+  titleKey: z.string().max(TITLE_KEY_MAX_LENGTH).transform(taskTitleKey).pipe(z.string().min(1, "Name the task")),
 });
 
 /**
@@ -313,6 +327,7 @@ export function emptyProfile(): Profile {
     weeknightTimeBudgetMinutes: null,
     likes: { ingredients: [], cuisines: [], proteins: [] },
     dislikes: [],
+    recurrenceDismissals: [],
     updatedAt: null,
   };
 }

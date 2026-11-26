@@ -76,7 +76,9 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
       return reply;
     }
 
-    const result = await completeTodo(sessionUserId(request), id, body.today, effectsFailed(request, id));
+    const result = await completeTodo(sessionUserId(request), id, body.today, effectsFailed(request, id), (error) =>
+      request.log.error({ err: error, todoId: id }, "Repeat suggestion failed; the completion stands"),
+    );
     if (!result) {
       return sendNotFound(reply, "Todo not found");
     }

@@ -18,6 +18,7 @@ import { PrioritiesBoard } from "./components/PrioritiesBoard";
 import { Sidebar } from "./components/Sidebar";
 import { SignupPage } from "./components/SignupPage";
 import { TodoComposer } from "./components/TodoComposer";
+import { RepeatSuggestionBar } from "./components/RepeatSuggestionBar";
 import { UpdateBanner, useAnnounceUpdate } from "./components/UpdateBanner";
 import { useAuth } from "./hooks/useAuth";
 import { useCanWrite, useConnectivity } from "./hooks/useConnectivity";
@@ -342,6 +343,12 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
 
       <main ref={mainRef} id="main" className="content-shell" tabIndex={-1} inert={isNavOpen}>
         <UpdateBanner />
+        <RepeatSuggestionBar
+          offer={todoStore.repeatOffer}
+          onAccept={todoStore.acceptRepeatOffer}
+          onDismiss={todoStore.dismissRepeatOffer}
+          pageTitleRef={pageTitleRef}
+        />
         <DeskHeader
           title={headerTitle}
           titleRef={pageTitleRef}

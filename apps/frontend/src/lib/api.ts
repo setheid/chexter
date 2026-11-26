@@ -275,6 +275,15 @@ export async function completeTodo(id: string, input: CompleteTodoRequest): Prom
   );
 }
 
+/**
+ * Says never to suggest repeating tasks of this title again (T10). Its own
+ * call, with nothing from the profile module, which stays in the lazy
+ * Preferences chunk.
+ */
+export async function dismissRecurrence(titleKey: string): Promise<void> {
+  await requestJson("/profile/recurrence-dismissals", { method: "POST", body: JSON.stringify({ titleKey }) });
+}
+
 /** Reopens a task; a repeating one's next occurrence is taken back if it was still to do. */
 export async function reopenTodo(id: string): Promise<ReopenTodoResponse> {
   return request(`${itemPath("/todos", id)}/reopen`, { method: "POST" }, reopenTodoResponseSchema);

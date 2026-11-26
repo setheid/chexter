@@ -4,6 +4,7 @@
  * the values worked out from that history when it is read. service.ts does
  * the reads and writes around them.
  */
+import { DAY_MS } from "@todo-app/shared";
 import { productTypeKeyFor } from "@todo-app/shared/product-types";
 import {
   PURCHASE_SOURCES,
@@ -26,8 +27,6 @@ export const MONTHLY_HISTORY_MONTHS = 24;
 export const PRODUCTS_KEPT = 50;
 /** The window `last30Count` counts over. */
 export const LAST_COUNT_DAYS = 30;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Higher is stronger: a cart sent to Kroger, then a completed Groceries task, then an entry added by hand. */
 export function sourceStrength(source: PurchaseSource): number {

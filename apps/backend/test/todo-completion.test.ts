@@ -380,7 +380,7 @@ describe("a transition whose effects failed", () => {
     expect(retried.status).toBe("completed");
     expect(nextOccurrence?.dueDate).toBe(dayToIso(addDays(TODAY, 7)));
     expect((await stored(todo.id))?.effectsPendingSince).toBeNull();
-    expect(await completed(todo.id)).toEqual({ todo: retried, nextOccurrence });
+    expect(await completed(todo.id)).toEqual({ todo: retried, nextOccurrence, recurrenceSuggestion: null });
   });
 
   it("has its next occurrence taken back by a retried reopen", async () => {

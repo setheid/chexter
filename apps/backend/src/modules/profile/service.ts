@@ -1,6 +1,6 @@
 import type { ObjectId } from "mongodb";
 
-import type { Profile, ProfileUpdate } from "@todo-app/shared/profile";
+import { RECURRENCE_DISMISSALS_MAX, type Profile, type ProfileUpdate } from "@todo-app/shared/profile";
 
 import { profilesCollection } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
@@ -40,5 +40,45 @@ export async function updateProfile(userId: ObjectId, changes: ProfileUpdate, on
     // The profile exists now, so the retry updates it.
     if (!isDuplicateKeyError(error)) throw error;
     return mapProfile(await write(), onSkipped);
+  }
+}
+
+/**
+ * Adds `titleKey` to the titles never to suggest repeating (T10), creating
+ * the profile if there is none. A key already there moves to the newest end,
+ * and past the cap the oldest go. A stored list that isn't a list is
+ * replaced. Leaves `updatedAt` alone (missing on a profile this creates):
+ * that is when the user last saved their preferences, which this isn't.
+ */
+export async function dismissRecurrence(userId: ObjectId, titleKey: string): Promise<void> {
+  const now = new Date();
+  // In a pipeline a string starting with "$" is a field path or variable, so
+  // the key (a user's title: "$50 to landlord") goes in as a literal.
+  const key = { $literal: titleKey };
+  const stored = { $cond: [{ $isArray: "$recurrenceDismissals" }, "$recurrenceDismissals", []] };
+  const write = () =>
+    profilesCollection().updateOne(
+      { userId },
+      [
+        {
+          $set: {
+            recurrenceDismissals: {
+              $slice: [
+                { $concatArrays: [{ $filter: { input: stored, cond: { $ne: ["$$this", key] } } }, [key]] },
+                -RECURRENCE_DISMISSALS_MAX,
+              ],
+            },
+            createdAt: { $ifNull: ["$createdAt", now] },
+          },
+        },
+      ],
+      { upsert: true },
+    );
+  try {
+    await write();
+  } catch (error) {
+    // Two first saves at once: the profile exists now, so the retry updates it.
+    if (!isDuplicateKeyError(error)) throw error;
+    await write();
   }
 }

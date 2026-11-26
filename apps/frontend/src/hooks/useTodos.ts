@@ -4,8 +4,10 @@ import {
   deriveDueGroup,
   isGroceriesBucket,
   localDay,
+  ruleForCadence,
   type Bucket,
   type CreateTodoRequest,
+  type RecurrenceSuggestion,
   type Todo,
   type UpdateTodoRequest,
 } from "@todo-app/shared";
@@ -15,6 +17,7 @@ import * as api from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 import { formatDueLabel } from "../lib/format";
 import { itemStores } from "../lib/itemStores";
+import { describeCadence, describeRepeat } from "../lib/repeat";
 import { useAnnouncer } from "./useAnnouncer";
 import { useToday } from "./useToday";
 
@@ -81,6 +84,15 @@ function describeCompletion(todo: Todo, nextOccurrence: Todo | null): string {
     : `${todo.title} completed`;
 }
 
+/** A completed task and the offer its completion made to make it repeat (T10), until the user answers. */
+export type RepeatOffer = { todo: Todo; suggestion: RecurrenceSuggestion };
+
+/** 'You've done "Water plants" every week lately. Make it repeat weekly?' */
+export function describeOffer({ todo, suggestion }: RepeatOffer): string {
+  const rule = ruleForCadence(suggestion);
+  return `You've done "${todo.title}" ${describeCadence(rule)} lately. Make it repeat ${describeRepeat(rule).toLowerCase()}?`;
+}
+
 /** "Moved A to position 2 of 5. Moved B to position 1 of 5", with positions in `orderedIds`. */
 function describeMoves(moved: Todo[], orderedIds: string[]): string {
   return moved
@@ -115,6 +127,9 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   // session so checking one off doesn't make it vanish mid-review.
   const [sessionCompletedFlaggedIds, setSessionCompletedFlaggedIds] = useState<string[]>([]);
   const [draggedTodoId, setDraggedTodoId] = useState<string | null>(null);
+  // The latest completion's offer to make its task repeat (T10), shown in
+  // the suggestion bar until the user answers it or reopens the task.
+  const [repeatOffer, setRepeatOffer] = useState<RepeatOffer | null>(null);
   // The Priorities order the user has made but the server hasn't saved yet,
   // shown over `todos` (which only ever holds what the server has). Dropping
   // it puts the board back to the saved order without touching anything else.
@@ -147,6 +162,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       setItemSettings([]);
       setSessionCompletedFlaggedIds([]);
       setUnsavedOrder(null);
+      setRepeatOffer(null);
     }
   }
 
@@ -297,7 +313,16 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     }
   }
 
-  async function createTodo(input: CreateTodoRequest): Promise<Todo | null> {
+  function createTodo(input: CreateTodoRequest): Promise<Todo | null> {
+    return addTodo(input, (created) => `Task ${created.title} created`, "Unable to create task");
+  }
+
+  /** Creates a task and adds it to the list, read out with `describe`; null if it failed (reported as `failure`) or the session changed. */
+  async function addTodo(
+    input: CreateTodoRequest,
+    describe: (created: Todo) => string,
+    failure: string,
+  ): Promise<Todo | null> {
     const token = sessionToken.current;
     try {
       const created = await api.createTodo(input);
@@ -306,10 +331,10 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       }
       setTodos((current) => [...current, created]);
       onError(null);
-      announce(`Task ${created.title} created`);
+      announce(describe(created));
       return created;
     } catch (error) {
-      reportFor(token, toErrorMessage(error, "Unable to create task"));
+      reportFor(token, toErrorMessage(error, failure));
       return null;
     }
   }
@@ -349,7 +374,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       const since = saveCount.current;
       const result =
         todo.status === "completed"
-          ? { ...(await api.reopenTodo(todo.id)), nextOccurrence: null }
+          ? { ...(await api.reopenTodo(todo.id)), nextOccurrence: null, recurrenceSuggestion: null }
           : { ...(await api.completeTodo(todo.id, { today: localDay() })), removedOccurrenceId: null };
       if (sessionToken.current !== token) {
         return;
@@ -365,7 +390,18 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
         return added ? [...kept, added] : kept;
       });
       onError(null);
-      announce(describeCompletion(updated, added));
+      // A new offer replaces the bar's; reopening the offered task takes it
+      // away, since that completion was a mistake. Read out once, with the
+      // completion, and never focused.
+      const offer = result.recurrenceSuggestion && { todo: updated, suggestion: result.recurrenceSuggestion };
+      if (offer) {
+        setRepeatOffer(offer);
+      } else if (updated.status !== "completed") {
+        setRepeatOffer((current) => (current?.todo.id === todo.id ? null : current));
+      }
+      announce(
+        offer ? `${describeCompletion(updated, added)}. ${describeOffer(offer)}` : describeCompletion(updated, added),
+      );
 
       if (!todo.isFlagged) {
         return;
@@ -380,6 +416,61 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       });
     } catch (error) {
       reportFor(token, toErrorMessage(error, "Unable to update task"));
+    }
+  }
+
+  /**
+   * Accepts the repeat offer: the next task, a copy of the completed one
+   * (title, notes, bucket and flag) as it is now, edits since the offer
+   * included, due on the offer's date and repeating on its cadence. A bucket
+   * deleted since leaves it in none. The offer stays if it fails, to try
+   * again. False then.
+   */
+  async function acceptRepeatOffer(offer: RepeatOffer): Promise<boolean> {
+    const { suggestion } = offer;
+    const todo = todos.find(({ id }) => id === offer.todo.id) ?? offer.todo;
+    const bucketId = buckets.some(({ id }) => id === todo.bucketId) ? todo.bucketId : null;
+    const rule = ruleForCadence(suggestion);
+    const created = await addTodo(
+      {
+        title: todo.title,
+        notes: todo.notes,
+        bucketId,
+        isFlagged: todo.isFlagged,
+        dueDate: suggestion.nextDueDate,
+        recurrence: rule,
+      },
+      (added) =>
+        `${added.title} repeats ${describeRepeat(rule).toLowerCase()}. Next one due ${formatDueLabel(added.dueDate)}.`,
+      "Unable to make the task repeat",
+    );
+    if (created) {
+      setRepeatOffer((current) => (current === offer ? null : current));
+    }
+    return created !== null;
+  }
+
+  /**
+   * Closes the repeat offer: for now, or for good (`forever`), which the
+   * profile keeps so the title isn't offered again. False if saving that
+   * failed; the offer stays.
+   */
+  async function dismissRepeatOffer(offer: RepeatOffer, forever: boolean): Promise<boolean> {
+    const token = sessionToken.current;
+    try {
+      if (forever) {
+        await api.dismissRecurrence(offer.suggestion.titleKey);
+        if (sessionToken.current !== token) {
+          return false;
+        }
+        onError(null);
+        announce(`Won't suggest repeating ${offer.todo.title} again`);
+      }
+      setRepeatOffer((current) => (current === offer ? null : current));
+      return true;
+    } catch (error) {
+      reportFor(token, toErrorMessage(error, "Unable to save that"));
+      return false;
     }
   }
 
@@ -627,6 +718,9 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
     groupedByBucket,
     dueDateSections,
     isSyncing: unsavedOrder !== null,
+    repeatOffer,
+    acceptRepeatOffer,
+    dismissRepeatOffer,
     refresh,
     createTodo,
     createBucket,

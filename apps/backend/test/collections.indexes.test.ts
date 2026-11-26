@@ -17,6 +17,8 @@ import {
   purchaseItemsCollection,
   recipesCollection,
   sessionsCollection,
+  TASK_COMPLETION_TTL_SECONDS,
+  taskCompletionsCollection,
   todosCollection,
   userEmailCollation,
   usersCollection,
@@ -180,6 +182,7 @@ describe("ensureIndexes", () => {
       purchaseEventsCollection(),
       purchaseItemsCollection(),
       itemSettingsCollection(),
+      taskCompletionsCollection(),
     ];
     for (const collection of domainCollections) {
       const indexes = await collection.indexes();
@@ -331,6 +334,26 @@ describe("ensureIndexes", () => {
     await itemSettingsCollection().insertOne({ ...setting });
     await expect(itemSettingsCollection().insertOne({ ...setting })).rejects.toMatchObject({ code: DUPLICATE_KEY });
     await itemSettingsCollection().insertOne({ ...setting, userId: new ObjectId() });
+  });
+
+  it("keeps one completion per task, finds a title's recent ones, and lets them go after 180 days", async () => {
+    expect(await findIndex(taskCompletionsCollection(), { userId: 1, todoId: 1 })).toMatchObject({ unique: true });
+    expect(await findIndex(taskCompletionsCollection(), { userId: 1, titleKey: 1, completedAt: 1 })).toBeDefined();
+    expect(await findIndex(taskCompletionsCollection(), { completedAt: 1 })).toMatchObject({
+      expireAfterSeconds: TASK_COMPLETION_TTL_SECONDS,
+    });
+    expect(TASK_COMPLETION_TTL_SECONDS).toBe(180 * 24 * 60 * 60);
+
+    const userId = new ObjectId();
+    const row = {
+      userId,
+      todoId: new ObjectId(),
+      titleKey: "water plants",
+      day: "2026-11-25",
+      completedAt: new Date(),
+    };
+    await taskCompletionsCollection().insertOne({ ...row });
+    await expect(taskCompletionsCollection().insertOne({ ...row })).rejects.toMatchObject({ code: DUPLICATE_KEY });
   });
 
   it("puts no TTL on invites, so expired rows stay for the admin list", async () => {

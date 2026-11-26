@@ -1,4 +1,13 @@
-import { expect, MEMBER_PASSWORD, openMenu, pressEnterOn, tabTo, test, typeInto } from "../fixtures";
+import {
+  expect,
+  MEMBER_PASSWORD,
+  offerRepeatOnComplete,
+  openMenu,
+  pressEnterOn,
+  tabTo,
+  test,
+  typeInto,
+} from "../fixtures";
 
 /**
  * Signup and sign-in, the composer, the sidebar's bucket form and the recipe
@@ -322,6 +331,45 @@ test("purchase history: add a purchase and set where it's bought, with the keybo
   expect(await api.listItemSettings()).toContainEqual(
     expect.objectContaining({ itemKey: "oat milk", store: "Costco" }),
   );
+});
+
+test.describe(() => {
+  // The offer is added by page.route, which in WebKit misses requests from a
+  // page the service worker controls.
+  test.use({ serviceWorkers: "block" });
+
+  test("repeat suggestion: make a task repeat, with the keyboard only", async ({
+    freshMember: { page, api },
+    unique,
+  }) => {
+    const title = unique("Water plants");
+    const announcer = page.getByTestId("announcer");
+    await api.createTodo({ title, isFlagged: true });
+    await offerRepeatOnComplete(page, title);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+    const checkbox = page.locator("article", { hasText: title }).getByRole("checkbox");
+    const bar = page.getByRole("region", { name: "Repeat suggestion" });
+
+    await test.step("complete it: the offer shows, and focus stays on the task", async () => {
+      await tabTo(page, checkbox);
+      await page.keyboard.press("Space");
+      await expect(bar).toBeVisible();
+      await expect(announcer).toContainText(`Make it repeat weekly?`);
+      await expect(checkbox).toBeFocused();
+    });
+
+    await test.step("back to the bar: Make it repeat", async () => {
+      await pressEnterOn(page, bar.getByRole("button", { name: "Make it repeat" }), { shift: true });
+      await expect(bar).toBeHidden();
+      await expect(announcer).toContainText(`${title} repeats weekly.`);
+      // The bar went with the button: focus is on the page's title, not lost.
+      await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeFocused();
+    });
+
+    const repeating = (await api.listTodos()).filter((todo) => todo.title === title && todo.recurrence !== null);
+    expect(repeating).toHaveLength(1);
+  });
 });
 
 test("sidebar: a new bucket, with the keyboard only", async ({ adminPage: page, unique }) => {

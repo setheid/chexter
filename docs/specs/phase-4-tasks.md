@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 done (T6, T7 and T8 done 2026-11-24); batch 4 in progress (T13 and T9 done 2026-11-25). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 done (T6, T7 and T8 done 2026-11-24); batch 4 done (T13, T9 and T10 done 2026-11-25). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -1434,6 +1434,84 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     and `e2e/purchases.spec.ts`. The keyboard spec is "purchase history: add a purchase and set where it's bought" in
     `e2e/a11y/forms.spec.ts`. The axe states are "purchase history, empty", "add a purchase dialog, with an error",
     "purchase history with items", "purchase details dialog" and "purchase details dialog, combine warning".
+
+### From the repeat suggestion work (T10, 2026-11-25)
+
+- **Built as planned, with these decisions:**
+  - **Added: the log keeps the user's day.** Each `taskCompletions` row has `day`, the client's `today` from the
+    complete request, and the cadence counts in those days, not `completedAt`'s. A task done each evening west of
+    UTC would otherwise fall on alternate UTC days and miss a daily cadence. When the sweep runs a completion's
+    effects (its own run died), the row gets the server's date, a day out at most.
+  - A day done twice counts once: two tasks of one title completed the same day are one day's doing, and the last
+    three distinct days decide. The 120-day window can't change an outcome (three completions on any cadence span
+    66 days at most); it bounds the read, which takes up to 20 rows.
+  - `taskTitleKey` (`packages/shared/src/cadence.ts`, with `detectCadence`) applies NFKC, lowercases, collapses
+    whitespace and drops trailing `. , ; : ! ? …`. Other punctuation stays: "Pay rent (Dec.)" keeps its brackets.
+    - **Added after review: a key is cut to `TITLE_KEY_MAX_LENGTH` (240).** NFKC and lowercasing can make a
+      240-character title's key longer ("ﷺ" becomes 18 characters), which the suggestion and dismissal schemas
+      would refuse, so a completion that saved looked like an error. The cut never splits a surrogate pair, and
+      trailing punctuation is dropped after it.
+  - **Added after review: one offer a day per title.** Not now isn't kept on the server, so a second task of the
+    title completed the same day, which adds no day to the cadence, would make the same offer again. No offer is
+    made when another task of the title is already in the log for `today`.
+  - A completion stays in the log after its task is deleted. That is the log's purpose, since the purge deletes
+    completed tasks after 7 days.
+  - A repeated complete offers only when it ran effects that were still owed. An offer that fails to work out is
+    logged and left out (`recurrenceSuggestion: null`), so the completion still answers 200, as T4 decided for its
+    effects.
+  - **Dismissals:** `recurrenceDismissals` is on the profile and in `profileSchema`, so GET shows it, oldest first.
+    - Dismissing a key that's already there moves it to the newest end; past 500, the oldest go.
+    - The route normalizes the key again with `taskTitleKey`, refuses an empty one, and answers 204.
+    - It's one pipeline update with upsert, and it replaces a stored value that isn't a list. The key goes in as
+      `$literal`, since in a pipeline a string starting with `$` ("$50 to landlord") is a field path.
+    - On read, a bad stored key is left out on its own; the rest of the list stays.
+    - It leaves `updatedAt` alone, so `ProfileDocument.updatedAt` is now optional. A profile a dismissal creates
+      has none, and GET still says null until the preferences are first saved.
+- **The bar** (`components/RepeatSuggestionBar.tsx`):
+  - **Wording:** 'You've done "Water plants" every week lately. Make it repeat weekly?' The cadence reads "every
+    day", "every week", "every 2 weeks" or "every month" (`describeCadence` in `lib/repeat.ts`). The repeat is
+    `describeRepeat` lowercased: "daily", "weekly", "every 2 weeks", "monthly".
+  - **Look and placement:** white, so it never reads as the update bar. It heads `main` on the desk. In the narrow
+    layout it's pinned to the bottom, but when the update bar is showing too, it heads `main` instead, so the two
+    never cover each other. Its extra bottom padding on `main` applies only while it's pinned.
+  - **Announcement:** read out once, joined to the completion's own announcement ("Water plants completed. You've
+    done …"), so neither replaces the other.
+  - **Changed: Not now stays usable offline.** The plan disables all the bar's buttons offline. Not now writes
+    nothing, so it stays on, as Cancel does in T9's dialogs. Make it repeat and Don't ask again are off offline.
+  - **State:** the offer lives in `useTodos` (`repeatOffer`, `acceptRepeatOffer`, `dismissRepeatOffer`).
+    - A new offer replaces the old one. Reopening the offered task removes it, and signing out clears it.
+    - A failed accept or dismissal keeps the offer and shows the error banner. A second click while one answer is
+      being sent does nothing.
+  - **Focus:** the bar never takes it. When a button in the bar closes it, focus goes to the page's title
+    (`focusNearest` from the title App passes in, skipping the bar). Not from `main`: its first focusable element
+    is the update bar's Reload when that shows.
+  - **Make it repeat** creates the next task through `POST /todos` (`useTodos`' create path). It copies the title,
+    notes, bucket and flag as the task is now, not as it was when offered, so an edit since carries over and a
+    bucket deleted since leaves the new task in none. It sets `dueDate: nextDueDate` and the cadence's rule
+    (`ruleForCadence`, shared with the server: `byWeekday: null`). It announces "Water plants repeats
+    weekly. Next one due Dec 2."
+  - **Known edge, not fixed:** `POST /todos` anchors a series on its due day and takes no anchor of its own. So a
+    monthly offer accepted from a completion on the 29th–31st runs on the next month's clamped day from then on
+    (Feb 28, then Mar 28).
+- **Tests:**
+  - **Changed: the specs block service workers.** The plan said non-GETs never go through the worker, so
+    `page.route` would see the complete request. That holds in Chromium. In WebKit, once the worker controls the
+    page, `page.route` misses even the POSTs the worker passes through; this showed up as an unrouted second
+    complete.
+  - `offerRepeatOnComplete` (e2e fixtures) registers one route that adds the offer to every complete request.
+- **Found, not T10's:** in WebKit's phone emulation, Playwright's mouse click on a Priorities card's checkbox never
+  lands ("`<html>` intercepts pointer events"; the card is draggable), and neither does a click after a tap. A tap
+  works, and a tap is what a phone sends. No earlier spec ticked a Priorities card on the phone project. The new
+  `tapOrClick` fixture taps on touch projects.
+- **Bundle:** the entry chunk goes from 129.40 to 130.15 kB of 132.00 kB (+0.75 kB). That covers the bar, the offer
+  state and its wording, and the suggestion schema in the complete response; 1.85 kB is left. CSS goes from 7.43 to
+  7.52 of 7.88 kB.
+- **For T12:**
+  - The new test files are `packages/shared/test/cadence.test.ts`, `apps/backend/test/repeat-suggestions.test.ts`,
+    `apps/frontend/test/RepeatSuggestionBar.test.tsx` and `e2e/repeat-suggestions.spec.ts`.
+  - The keyboard spec is "repeat suggestion: make a task repeat, with the keyboard only" in
+    `e2e/a11y/forms.spec.ts`. The axe state is "repeat suggestion bar".
+  - There is a new collection, `taskCompletions`, with a TTL of 180 days.
 
 ## Why this order
 

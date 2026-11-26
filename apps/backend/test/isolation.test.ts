@@ -2,12 +2,14 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { ObjectId, type Collection, type Document } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type {
-  Bucket,
-  GenerateShoppingListResponse,
-  ListBucketsResponse,
-  ListTodosResponse,
-  Todo,
+import {
+  utcDay,
+  type Bucket,
+  type CompleteTodoResponse,
+  type GenerateShoppingListResponse,
+  type ListBucketsResponse,
+  type ListTodosResponse,
+  type Todo,
 } from "@todo-app/shared";
 import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
 import type { Profile } from "@todo-app/shared/profile";
@@ -20,6 +22,7 @@ import {
   profilesCollection,
   purchaseEventsCollection,
   recipesCollection,
+  taskCompletionsCollection,
   todosCollection,
 } from "../src/db/collections";
 import {
@@ -302,6 +305,54 @@ describe("profile", () => {
   it("never sends userId to the client", async () => {
     await as(alice).patch("/api/profile", { servingsDefault: 2 });
     expect((await as(alice).get("/api/profile")).body).not.toContain("userId");
+  });
+});
+
+describe("repeat suggestions", () => {
+  /** Completes a new "Water plants" task as `user`, today. */
+  async function completeWaterPlants(user: TestUserSession): Promise<CompleteTodoResponse> {
+    const todo = await createTodo(user, "Water plants");
+    const response = await as(user).post(`/api/todos/${todo.id}/complete`, { today: utcDay() });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json<CompleteTodoResponse>();
+  }
+
+  /** Logs `user`'s earlier completions of "Water plants", 14 and 7 days ago. */
+  async function doneWeekly(user: TestUserSession) {
+    const { userId } = user;
+    await taskCompletionsCollection().insertMany(
+      [14, 7].map((days) => {
+        const completedAt = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+        return { userId, todoId: new ObjectId(), titleKey: "water plants", day: utcDay(completedAt), completedAt };
+      }),
+    );
+  }
+
+  it("counts only the caller's own completions", async () => {
+    await doneWeekly(bob);
+    expect((await completeWaterPlants(alice)).recurrenceSuggestion).toBeNull();
+    expect((await completeWaterPlants(bob)).recurrenceSuggestion).toMatchObject({ freq: "weekly" });
+  });
+
+  it("dismisses a title for the caller only", async () => {
+    await doneWeekly(alice);
+    await doneWeekly(bob);
+    expect((await as(bob).post("/api/profile/recurrence-dismissals", { titleKey: "Water plants" })).statusCode).toBe(
+      204,
+    );
+
+    expect((await completeWaterPlants(alice)).recurrenceSuggestion).toMatchObject({ freq: "weekly" });
+    expect((await as(alice).get("/api/profile")).json<Profile>().recurrenceDismissals).toEqual([]);
+    expect((await completeWaterPlants(bob)).recurrenceSuggestion).toBeNull();
+  });
+
+  it("isn't held back by another user's repeating task of the same title", async () => {
+    await doneWeekly(alice);
+    await createTodo(bob, "Water plants", {
+      dueDate: "2026-12-01T00:00:00.000Z",
+      recurrence: { freq: "weekly", interval: 1, byWeekday: null },
+    });
+    expect((await completeWaterPlants(alice)).recurrenceSuggestion).toMatchObject({ freq: "weekly" });
   });
 });
 

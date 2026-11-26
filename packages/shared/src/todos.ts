@@ -1,7 +1,10 @@
 import { z } from "zod";
 
+import { TITLE_KEY_MAX_LENGTH } from "./cadence";
 import { daySchema, dueDateSchema, dueDay, localDay, type Day } from "./calendar";
-import { dueDateScopeSchema, recurrenceRuleSchema, recurrenceSchema } from "./recurrence";
+import { dueDateScopeSchema, recurrenceFreqSchema, recurrenceRuleSchema, recurrenceSchema } from "./recurrence";
+
+export const TODO_TITLE_MAX_LENGTH = 240;
 
 export const todoStatusSchema = z.enum(["active", "completed"]);
 export const dueGroupSchema = z.enum(["overdue", "today", "upcoming", "none", "completed"]);
@@ -9,7 +12,7 @@ export const todoSourceSchema = z.enum(["manual", "mealPlan"]);
 
 export const todoSchema = z.object({
   id: z.string(),
-  title: z.string().min(1).max(240),
+  title: z.string().min(1).max(TODO_TITLE_MAX_LENGTH),
   notes: z.string().max(2000).nullable(),
   bucketId: z.string().nullable(),
   status: todoStatusSchema,
@@ -29,7 +32,7 @@ export const todoSchema = z.object({
 });
 
 export const createTodoRequestSchema = z.object({
-  title: z.string().min(1).max(240),
+  title: z.string().min(1).max(TODO_TITLE_MAX_LENGTH),
   notes: z.string().max(2000).nullable().optional(),
   bucketId: z.string().nullable(),
   dueDate: dueDateSchema.nullable(),
@@ -45,7 +48,7 @@ export const createTodoRequestSchema = z.object({
  * `status` gets an error instead of silently not completing.
  */
 export const updateTodoRequestSchema = z.strictObject({
-  title: z.string().min(1).max(240).optional(),
+  title: z.string().min(1).max(TODO_TITLE_MAX_LENGTH).optional(),
   notes: z.string().max(2000).nullable().optional(),
   bucketId: z.string().nullable().optional(),
   dueDate: dueDateSchema.nullable().optional(),
@@ -74,10 +77,25 @@ export const completeTodoRequestSchema = z.object({
   today: daySchema,
 });
 
+/**
+ * An offer to make a task repeat (Phase 4 T10): it has been done on this
+ * cadence lately. Accepting creates the next task with `POST /todos`, due
+ * `nextDueDate` (the next date of the series counted from this completion's
+ * day); dismissing it for good sends `titleKey` to the profile's dismissals.
+ */
+export const recurrenceSuggestionSchema = z.object({
+  titleKey: z.string().min(1).max(TITLE_KEY_MAX_LENGTH),
+  freq: recurrenceFreqSchema,
+  interval: z.number().int().min(1).max(99),
+  nextDueDate: dueDateSchema,
+});
+
 export const completeTodoResponseSchema = z.object({
   todo: todoSchema,
   /** The repeating task's next occurrence; null when the task doesn't repeat. */
   nextOccurrence: todoSchema.nullable(),
+  /** Null unless this completion makes a regular cadence of a task that doesn't repeat. */
+  recurrenceSuggestion: recurrenceSuggestionSchema.nullable(),
 });
 
 export const reopenTodoResponseSchema = z.object({
@@ -107,6 +125,7 @@ export type CreateTodoRequest = z.infer<typeof createTodoRequestSchema>;
 export type UpdateTodoRequest = z.infer<typeof updateTodoRequestSchema>;
 export type CompleteTodoRequest = z.infer<typeof completeTodoRequestSchema>;
 export type CompleteTodoResponse = z.infer<typeof completeTodoResponseSchema>;
+export type RecurrenceSuggestion = z.infer<typeof recurrenceSuggestionSchema>;
 export type ReopenTodoResponse = z.infer<typeof reopenTodoResponseSchema>;
 export type ReorderTodosRequest = z.infer<typeof reorderTodosRequestSchema>;
 export type ListTodosResponse = z.infer<typeof listTodosResponseSchema>;

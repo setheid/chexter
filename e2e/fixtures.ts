@@ -12,7 +12,8 @@ import {
   type TestInfo,
 } from "@playwright/test";
 
-import { localDay } from "../packages/shared/src/calendar";
+import { taskTitleKey } from "../packages/shared/src/cadence";
+import { addDays, dayToIso, localDay } from "../packages/shared/src/calendar";
 import { ADMIN_STORAGE_STATE, ORIGIN } from "./env";
 
 export { expect };
@@ -216,6 +217,36 @@ export async function pressEnterOn(page: Page, target: Locator, { shift = false 
 export async function typeInto(page: Page, target: Locator, text: string): Promise<void> {
   await tabTo(page, target);
   await page.keyboard.type(text);
+}
+
+/**
+ * Adds a weekly repeat suggestion for `title` (T10) to the server's own answer
+ * to every complete request from now on, as a regular task's third weekly
+ * completion would get: the completion is real, only the offer is added.
+ * Block service workers in a spec that uses it: in WebKit the route misses
+ * requests from a page the worker controls, POSTs included.
+ */
+export async function offerRepeatOnComplete(page: Page, title: string): Promise<void> {
+  await page.route("**/api/todos/*/complete", async (route) => {
+    const response = await route.fetch();
+    const answer = (await response.json()) as Record<string, unknown>;
+    const recurrenceSuggestion = {
+      titleKey: taskTitleKey(title),
+      freq: "weekly",
+      interval: 1,
+      nextDueDate: dayToIso(addDays(localDay(), 7)),
+    };
+    await route.fulfill({ response, json: { ...answer, recurrenceSuggestion } });
+  });
+}
+
+/**
+ * Presses `target` as the project's user would: a tap on the phone, a click
+ * on the desk. In WebKit's phone emulation a mouse click on a Priorities card
+ * (draggable) never lands, nor does one after a tap; a tap does.
+ */
+export async function tapOrClick(target: Locator): Promise<void> {
+  await (test.info().project.use.hasTouch ? target.tap() : target.click());
 }
 
 /**

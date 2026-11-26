@@ -350,6 +350,36 @@ textarea {
   padding: 6px 14px;
 }
 
+/* "Make it repeat?" (RepeatSuggestionBar, Phase 4 T10): placed like the
+   update bar, white so the two never read as one. */
+.repeat-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 24px;
+  background: #fff;
+  border-bottom: 2.5px solid var(--line);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.repeat-suggestion p {
+  margin: 0;
+}
+
+.repeat-suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.repeat-suggestion-actions button {
+  margin: 0;
+  padding: 6px 14px;
+}
+
 .auth-card .update-banner {
   margin-bottom: 16px;
   padding: 10px 14px;
@@ -405,6 +435,31 @@ input:disabled {
 
   .content-shell:has(> .update-banner) {
     padding-bottom: calc(110px + var(--safe-bottom));
+  }
+
+  /* Pinned the same way. With the update bar there too, it heads main
+     instead, so the two never cover each other. */
+  .content-shell > .repeat-suggestion {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    padding: 10px max(16px, var(--safe-right)) calc(10px + var(--safe-bottom)) max(16px, var(--safe-left));
+    border-top: 2.5px solid var(--line);
+    border-bottom: 0;
+  }
+
+  .content-shell > .update-banner ~ .repeat-suggestion {
+    position: static;
+    padding: 10px 16px;
+    border-top: 0;
+    border-bottom: 2.5px solid var(--line);
+  }
+
+  /* Only while it's pinned: with the update bar there, that one's rule holds. */
+  .content-shell:has(> .repeat-suggestion):not(:has(> .update-banner)) {
+    padding-bottom: calc(150px + var(--safe-bottom));
   }
 }
 

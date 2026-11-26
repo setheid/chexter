@@ -14,9 +14,10 @@
  *   it has been completed itself (the series went on from it);
  * - completed and in the Groceries bucket: the purchase ledger has its
  *   signal (T7; an occurrence key and the task's id identify it);
- * - active: the ledger has no signal from it.
- *
- * T10 adds the completion log.
+ * - active: the ledger has no signal from it;
+ * - completed: the completion log has its row (T10; not for a meal plan's
+ *   tasks), which repeat suggestions read;
+ * - active: the log has no row for it.
  */
 import { ObjectId, type WithId } from "mongodb";
 
@@ -43,6 +44,7 @@ import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { startSweep, type SweepLogger } from "../../lib/sweep";
 import { recordTaskPurchase, withdrawTaskPurchase } from "../purchases/service";
 import { mapTodo } from "./mapper";
+import { logCompletion, suggestRecurrence, unlogCompletion } from "./repeat-suggestions";
 import { dropTodosIfBucketGone } from "./service";
 
 /** How long a transition's effects may take before the sweep runs them again. */
@@ -166,7 +168,9 @@ type EffectsResult = {
  * end in the state of whichever landed last. Idempotent.
  *
  * `todo` is the task as the caller last read it; `today` is the day the next
- * occurrence must come after (see nextOccurrenceDay).
+ * occurrence must come after (see nextOccurrenceDay), and the day the
+ * completion log records (the sweep's is the server's date, a day out at
+ * most for a completion whose own run died).
  */
 export async function runEffects(todo: StoredTodo, today: Day): Promise<EffectsResult> {
   let current = todo;
@@ -175,10 +179,12 @@ export async function runEffects(todo: StoredTodo, today: Day): Promise<EffectsR
     if (current.status === "completed") {
       const nextOccurrence = current.recurrence ? await ensureNextOccurrence(current, today) : null;
       await recordTaskPurchase(current);
+      await logCompletion(current, today);
       result = { todo: current, nextOccurrence, removedOccurrenceId: null };
     } else {
       const removedOccurrenceId = await removeNextOccurrence(current);
       await withdrawTaskPurchase(current);
+      await unlogCompletion(current);
       result = { todo: current, nextOccurrence: null, removedOccurrenceId };
     }
 
@@ -230,12 +236,18 @@ async function settleEffects(todo: StoredTodo, today: Day, onFailed: OnEffectsFa
  * and answers with the next occurrence the completion made. The answer
  * follows the task as the effects last found it, so a reopen that lands
  * meanwhile answers with the task active.
+ *
+ * A completion whose effects just ran may also offer to make the task repeat
+ * (T10). A repeated complete offers only when it ran effects still owed (the
+ * first one's failed, so it offered nothing). An offer that fails to work out
+ * is reported and left out: the completion stands either way.
  */
 export async function completeTodo(
   userId: ObjectId,
   id: ObjectId,
   clientToday: Day,
   onEffectsFailed: OnEffectsFailed,
+  onSuggestionFailed: OnEffectsFailed = onEffectsFailed,
 ): Promise<CompleteTodoResponse | null> {
   const now = new Date();
   const todo =
@@ -248,18 +260,33 @@ export async function completeTodo(
     return null;
   }
 
-  const settled = await settleEffects(todo, effectiveToday(clientToday, now), onEffectsFailed);
+  const today = effectiveToday(clientToday, now);
+  const settled = await settleEffects(todo, today, onEffectsFailed);
   if (settled) {
     if (!settled.todo) return null;
     const { nextOccurrence } = settled;
-    return { todo: mapTodo(settled.todo), nextOccurrence: nextOccurrence ? mapTodo(nextOccurrence) : null };
+    return {
+      todo: mapTodo(settled.todo),
+      nextOccurrence: nextOccurrence ? mapTodo(nextOccurrence) : null,
+      recurrenceSuggestion: await suggestionFor(settled.todo, today, onSuggestionFailed),
+    };
   }
   // Nothing ran, or it failed: the next occurrence a run made, if any. A run
   // that failed may have made it first (the purchase is recorded after), and
   // it stays, so it is answered with too.
   const next =
     todo.status === "completed" ? await todosCollection().findOne({ _id: nextOccurrenceId(todo._id), userId }) : null;
-  return { todo: mapTodo(todo), nextOccurrence: next ? mapTodo(next) : null };
+  return { todo: mapTodo(todo), nextOccurrence: next ? mapTodo(next) : null, recurrenceSuggestion: null };
+}
+
+/** The repeat offer for a task whose completion was just logged, or null (also when working it out failed). */
+async function suggestionFor(todo: StoredTodo, today: Day, onFailed: OnEffectsFailed) {
+  try {
+    return await suggestRecurrence(todo, today);
+  } catch (error) {
+    onFailed(error);
+    return null;
+  }
 }
 
 /**

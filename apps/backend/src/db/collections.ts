@@ -224,9 +224,38 @@ export type ProfileDocument = {
   /** Learned by Phase 6; nothing writes them yet. */
   likes?: Likes;
   dislikes?: Weighted[];
+  /** Task title keys never to suggest repeating (T10), oldest first, at most 500. */
+  recurrenceDismissals?: string[];
   createdAt: Date;
-  updatedAt: Date;
+  /** The last save of the preferences. Missing on a profile a repeat dismissal created. */
+  updatedAt?: Date;
 };
+
+/**
+ * One completed task, kept for repeat suggestions (Phase 4 T10): the purge
+ * deletes completed tasks before a monthly cadence could show. At most one
+ * per task (todoId unique): completing writes it and reopening deletes it, so
+ * an accidental tick never counts. Rows go 180 days after `completedAt`
+ * (TTL), since detection reads only the last 120 days. Tasks from a meal plan
+ * aren't logged.
+ */
+export type TaskCompletionDocument = {
+  _id?: ObjectId;
+  userId: ObjectId;
+  todoId: ObjectId;
+  /** taskTitleKey of the task's title when it was completed. */
+  titleKey: string;
+  /**
+   * The user's calendar day it was completed on ("YYYY-MM-DD"): the day the
+   * client sent with the complete, which the cadence counts in, so a task
+   * done each evening west of UTC isn't a day out every time.
+   */
+  day: string;
+  completedAt: Date;
+};
+
+/** How long a completion stays in the log. */
+export const TASK_COMPLETION_TTL_SECONDS = 180 * 24 * 60 * 60;
 
 /** One signal that a purchase happened, and what sent it. */
 export type PurchaseSignal = {
@@ -381,6 +410,10 @@ export function itemSettingsCollection(): Collection<ItemSettingDocument> {
   return getDb().collection<ItemSettingDocument>("itemSettings");
 }
 
+export function taskCompletionsCollection(): Collection<TaskCompletionDocument> {
+  return getDb().collection<TaskCompletionDocument>("taskCompletions");
+}
+
 type UserOwned = { _id?: ObjectId; userId: ObjectId };
 
 /**
@@ -508,5 +541,10 @@ export async function ensureIndexes(): Promise<void> {
     purchaseEventsCollection().createIndex({ projectedAt: 1 }),
     purchaseItemsCollection().createIndex({ userId: 1, itemKey: 1 }, { unique: true }),
     itemSettingsCollection().createIndex({ userId: 1, itemKey: 1 }, { unique: true }),
+    // One row per task: a repeated complete rewrites it rather than counting twice.
+    taskCompletionsCollection().createIndex({ userId: 1, todoId: 1 }, { unique: true }),
+    // A title's recent completions, newest first, for the cadence.
+    taskCompletionsCollection().createIndex({ userId: 1, titleKey: 1, completedAt: 1 }),
+    taskCompletionsCollection().createIndex({ completedAt: 1 }, { expireAfterSeconds: TASK_COMPLETION_TTL_SECONDS }),
   ]);
 }

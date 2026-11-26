@@ -2,6 +2,7 @@ import {
   emptyProfile,
   PRODUCT_TYPE_RULES_MAX,
   productTypeRuleSchema,
+  RECURRENCE_DISMISSALS_MAX,
   profileSchema,
   type Profile,
 } from "@todo-app/shared/profile";
@@ -11,6 +12,7 @@ import type { ProfileDocument } from "../../db/collections";
 import type { OnSkipped } from "../../lib/stored-documents";
 
 const fields = profileSchema.shape;
+const dismissalSchema = fields.recurrenceDismissals.element;
 
 /**
  * A stored profile as the API sends it, or all defaults when there is none.
@@ -56,6 +58,22 @@ export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped)
     }
   }
 
+  // Each dismissal on its own too: one bad key drops only itself, not every
+  // title the user said not to ask about again.
+  const dismissals: string[] = [];
+  const storedDismissals: unknown = stored.recurrenceDismissals ?? [];
+  if (!Array.isArray(storedDismissals)) {
+    skip("recurrenceDismissals", new Error("Not a list"));
+  }
+  for (const [index, key] of (Array.isArray(storedDismissals) ? storedDismissals : []).entries()) {
+    const parsed = dismissalSchema.safeParse(key);
+    if (parsed.success) {
+      dismissals.push(parsed.data);
+    } else {
+      skip(`recurrenceDismissal ${index}`, parsed.error);
+    }
+  }
+
   const storedUpdatedAt: unknown = stored.updatedAt;
   const updatedAtIsValid = storedUpdatedAt instanceof Date && !Number.isNaN(storedUpdatedAt.getTime());
   if (storedUpdatedAt !== undefined && !updatedAtIsValid) {
@@ -79,6 +97,8 @@ export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped)
     ),
     likes: field("likes", fields.likes, stored.likes, profile.likes),
     dislikes: field("dislikes", fields.dislikes, stored.dislikes, profile.dislikes),
+    // The newest, should a list somehow outgrow the cap.
+    recurrenceDismissals: dismissals.slice(-RECURRENCE_DISMISSALS_MAX),
     updatedAt: updatedAtIsValid ? storedUpdatedAt.toISOString() : null,
   };
 }

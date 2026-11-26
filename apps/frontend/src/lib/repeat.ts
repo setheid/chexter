@@ -68,6 +68,12 @@ export function ruleOf(draft: RepeatDraft): RecurrenceRule | null | undefined {
 }
 
 const UNITS = { daily: "days", weekly: "weeks", monthly: "months" };
+const UNIT = { daily: "day", weekly: "week", monthly: "month" };
+
+/** How often a task has been done lately (T10): "every week", "every 2 weeks". */
+export function describeCadence({ freq, interval }: Pick<RecurrenceRule, "freq" | "interval">): string {
+  return interval === 1 ? `every ${UNIT[freq]}` : `every ${interval} ${UNITS[freq]}`;
+}
 
 /** "Weekly", "Every 3 days", "Every 2 weeks on Mon, Thu". */
 export function describeRepeat(rule: RecurrenceRule): string {

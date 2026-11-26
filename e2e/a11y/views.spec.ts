@@ -4,7 +4,15 @@ import path from "node:path";
 import type { Page } from "@playwright/test";
 
 import { addDays, dayToIso, localDay } from "../../packages/shared/src/calendar";
-import { expect, openMenu, SEEDED_INGREDIENT, SEEDED_RECIPE, test } from "../fixtures";
+import {
+  expect,
+  offerRepeatOnComplete,
+  openMenu,
+  SEEDED_INGREDIENT,
+  SEEDED_RECIPE,
+  tapOrClick,
+  test,
+} from "../fixtures";
 import { pretendIosSafari } from "../pwa/install";
 import { expectControlled, openWithUpdateWaiting } from "../pwa/update";
 import { expectNoA11yViolations, expectTargetSizes } from "./scan";
@@ -72,7 +80,8 @@ const SIGNUP_SCREENS: Array<{ state: string; status: InviteStatus; heading: stri
 ];
 
 test.describe(() => {
-  // In Chromium, page.route doesn't see requests a service worker handles.
+  // In Chromium, page.route doesn't see requests a service worker handles; in
+  // WebKit, not even the POSTs it passes through.
   test.use({ serviceWorkers: "block" });
 
   test("signed out: signup screens", async ({ newContext }) => {
@@ -89,6 +98,16 @@ test.describe(() => {
     await page.goto("/signup");
     await expect(page.getByRole("heading", { name: "You need an invite to sign up" })).toBeVisible();
     await checkState(page, "signup: missing invite");
+  });
+
+  test("member: repeat suggestion bar", async ({ freshMember: { page, api }, unique }) => {
+    const title = unique("Water plants");
+    await api.createTodo({ title, isFlagged: true });
+    await offerRepeatOnComplete(page, title);
+    await page.goto("/");
+    await tapOrClick(page.locator("article", { hasText: title }).getByRole("checkbox"));
+    await expect(page.getByRole("region", { name: "Repeat suggestion" })).toBeVisible();
+    await checkState(page, "repeat suggestion bar");
   });
 });
 

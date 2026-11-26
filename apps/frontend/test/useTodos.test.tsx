@@ -301,6 +301,7 @@ describe("useTodos moveTodo", () => {
       Promise.resolve({
         todo: { ...initialTodos.find((todo) => todo.id === id)!, status: "completed" },
         nextOccurrence: null,
+        recurrenceSuggestion: null,
       }),
     );
     const { result } = await renderTodos();
@@ -386,7 +387,11 @@ describe("useTodos and responses racing a reorder", () => {
     await waitFor(() => expect(result.current.isSyncing).toBe(false));
 
     await act(async () => {
-      update.resolve({ todo: { ...initialTodos[0], status: "completed" }, nextOccurrence: null });
+      update.resolve({
+        todo: { ...initialTodos[0], status: "completed" },
+        nextOccurrence: null,
+        recurrenceSuggestion: null,
+      });
       await toggled;
     });
 
@@ -526,7 +531,11 @@ describe("useTodos toggleComplete", () => {
   it("completes through the complete endpoint with today's date, and adds the next occurrence", async () => {
     const { result } = await renderTodos();
     const next = makeTodo("a2", 4, { dueDate: "2026-12-01T00:00:00.000Z" });
-    mocked.completeTodo.mockResolvedValue({ todo: { ...initialTodos[0], status: "completed" }, nextOccurrence: next });
+    mocked.completeTodo.mockResolvedValue({
+      todo: { ...initialTodos[0], status: "completed" },
+      nextOccurrence: next,
+      recurrenceSuggestion: null,
+    });
 
     await act(() => result.current.toggleComplete(initialTodos[0]));
 
@@ -538,7 +547,11 @@ describe("useTodos toggleComplete", () => {
   it("keeps one copy of a next occurrence a retried complete returns again", async () => {
     const { result } = await renderTodos();
     const next = makeTodo("a2", 4, { dueDate: "2026-12-01T00:00:00.000Z" });
-    mocked.completeTodo.mockResolvedValue({ todo: { ...initialTodos[0], status: "completed" }, nextOccurrence: next });
+    mocked.completeTodo.mockResolvedValue({
+      todo: { ...initialTodos[0], status: "completed" },
+      nextOccurrence: next,
+      recurrenceSuggestion: null,
+    });
 
     await act(() => result.current.toggleComplete(initialTodos[0]));
     await act(() => result.current.toggleComplete(initialTodos[0]));
@@ -549,7 +562,11 @@ describe("useTodos toggleComplete", () => {
   it("reopens through the reopen endpoint, and drops the occurrence it took back", async () => {
     const { result } = await renderTodos();
     const next = makeTodo("a2", 4, { dueDate: "2026-12-01T00:00:00.000Z" });
-    mocked.completeTodo.mockResolvedValue({ todo: { ...initialTodos[0], status: "completed" }, nextOccurrence: next });
+    mocked.completeTodo.mockResolvedValue({
+      todo: { ...initialTodos[0], status: "completed" },
+      nextOccurrence: next,
+      recurrenceSuggestion: null,
+    });
     await act(() => result.current.toggleComplete(initialTodos[0]));
 
     mocked.reopenTodo.mockResolvedValue({ todo: initialTodos[0], removedOccurrenceId: "a2" });
@@ -578,7 +595,11 @@ describe("useTodos announcements", () => {
     const { result } = await renderTodos();
     const todo = result.current.flaggedTodos[0];
 
-    mocked.completeTodo.mockResolvedValue({ todo: { ...todo, status: "completed" }, nextOccurrence: null });
+    mocked.completeTodo.mockResolvedValue({
+      todo: { ...todo, status: "completed" },
+      nextOccurrence: null,
+      recurrenceSuggestion: null,
+    });
     await act(() => result.current.toggleComplete(todo));
     await expectAnnounced("Task a completed");
 
@@ -592,7 +613,11 @@ describe("useTodos announcements", () => {
     const todo = result.current.flaggedTodos[0];
     const next = makeTodo("a2", 4, { dueDate: "2026-12-01T00:00:00.000Z" });
 
-    mocked.completeTodo.mockResolvedValue({ todo: { ...todo, status: "completed" }, nextOccurrence: next });
+    mocked.completeTodo.mockResolvedValue({
+      todo: { ...todo, status: "completed" },
+      nextOccurrence: next,
+      recurrenceSuggestion: null,
+    });
     await act(() => result.current.toggleComplete(todo));
     await expectAnnounced(
       `Task a completed. Next one due ${new Date("2026-12-01T12:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" })}.`,
@@ -698,7 +723,7 @@ describe("useTodos announcements", () => {
     rerender({ enabled: false });
     onError.mockClear();
     await act(async () => {
-      update.resolve({ todo: { ...todo, status: "completed" }, nextOccurrence: null });
+      update.resolve({ todo: { ...todo, status: "completed" }, nextOccurrence: null, recurrenceSuggestion: null });
       failed.reject(new api.ApiError(500, "Server is down"));
       await Promise.all(requests);
     });
