@@ -28,6 +28,12 @@
 // show on first load and offline, and the edit dialog is in the entry chunk
 // by Phase 4's decision, so none of it can be a lazy chunk. The 1.74 kB left
 // is for T9's nav item and T10's suggestion bar. See T13's findings.
+//
+// "Add from a list" (Phase 4 T11) keeps its styles in the lazy Purchase
+// history chunk (AddFromListForm.css), so the entry CSS stays 7.61 kB. A
+// lazy screen's stylesheet can hold its own styles: useFocusOnChange moves
+// focus to the page title again once it has loaded, which mobile WebKit
+// needs. See T11's findings.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

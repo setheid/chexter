@@ -333,6 +333,73 @@ test("purchase history: add a purchase and set where it's bought, with the keybo
   );
 });
 
+test("purchase history: add from the common items and a pasted receipt, with the keyboard only", async ({
+  freshMember: { page, api },
+}) => {
+  const announcer = page.getByTestId("announcer");
+  const list = page.getByRole("dialog", { name: "Add from a list" });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
+  await pressEnterOn(
+    page,
+    page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Purchase history" }),
+  );
+  await expect(page.getByRole("heading", { level: 2, name: "Purchase history" })).toBeFocused();
+
+  await test.step("tick eggs with Space, give a brand, add with Enter", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Start from common items" }));
+    const eggs = list.getByRole("checkbox", { name: "Eggs", exact: true });
+    await expect(eggs).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(eggs).toBeChecked();
+    await typeInto(page, list.getByRole("textbox", { name: "Brand of Eggs (optional)" }), "Simple Truth");
+    // Enter in a text field submits the list.
+    await page.keyboard.press("Enter");
+    await expect(list).toBeHidden();
+    await expect(announcer).toHaveText("Added 1 purchase");
+  });
+
+  await test.step("from the toolbar, arrow to the receipt tab and read a pasted receipt", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Add from a list" }));
+    await expect(list.getByRole("checkbox", { name: "Eggs in your history" })).toBeFocused();
+    await tabTo(page, list.getByRole("tab", { name: "Common items" }), { shift: true });
+    await page.keyboard.press("ArrowRight");
+    await expect(list.getByRole("tab", { name: "Paste a receipt" })).toBeFocused();
+    await typeInto(
+      page,
+      list.getByRole("textbox", { name: "Receipt text" }),
+      "LEMONS 3.98\n2 @ 1.99\nKRO VITAMIN D MILK 3.79",
+    );
+    await pressEnterOn(page, list.getByRole("button", { name: "Read the receipt" }));
+    await expect(list.getByRole("textbox", { name: "Name for LEMONS 3.98" })).toBeFocused();
+  });
+
+  await test.step("fix the first name and add with Enter", async () => {
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("Meyer lemons");
+    await page.keyboard.press("Enter");
+    await expect(list).toBeHidden();
+    await expect(announcer).toHaveText("Added 2 purchases from the receipt");
+  });
+
+  await test.step("Esc closes it without adding", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Add from a list" }));
+    await expect(list).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(list).toBeHidden();
+    await expect(page.getByRole("button", { name: "Add from a list" })).toBeFocused();
+  });
+
+  expect(await api.listPurchaseItems()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ itemKey: "egg", totalPurchases: 1 }),
+      expect.objectContaining({ itemKey: "meyer lemon", displayName: "Meyer lemons", totalPurchases: 1 }),
+      expect.objectContaining({ itemKey: "whole milk", totalPurchases: 1 }),
+    ]),
+  );
+});
+
 test.describe(() => {
   // The offer is added by page.route, which in WebKit misses requests from a
   // page the service worker controls.

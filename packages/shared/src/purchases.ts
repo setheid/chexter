@@ -141,3 +141,49 @@ export const addPurchaseRequestSchema = z.strictObject({
 });
 export type AddPurchaseRequest = z.input<typeof addPurchaseRequestSchema>;
 export type AddPurchase = z.output<typeof addPurchaseRequestSchema>;
+
+/** Why a purchase's name was refused: it names no item, only an amount ("2 lbs"). */
+export const PURCHASE_NO_ITEM_MESSAGE = "Name an item, not only an amount";
+
+/** The most purchases one `POST /api/purchases/bulk` adds. */
+export const PURCHASE_BULK_MAX = 200;
+
+/**
+ * One purchase of a bulk add (T11): a common item ticked, or a pasted
+ * receipt's row. It is dated when it is saved, never back-dated.
+ */
+export const bulkPurchaseEntrySchema = z.strictObject({
+  /** The item, as the user left it; its key comes from this. */
+  name: z.string().trim().min(1).max(ITEM_DISPLAY_NAME_MAX_LENGTH),
+  brand: z.string().trim().min(1).max(PURCHASE_BRAND_MAX_LENGTH).nullable().optional(),
+  quantity: purchaseQuantitySchema.nullable().optional(),
+  /** The receipt's line ("KROGER 2% RF MILK 3.49 F"), saved as the purchase's description. */
+  rawText: z.string().trim().min(1).max(PURCHASE_DESCRIPTION_MAX_LENGTH).nullable().optional(),
+  /** The product's code, from an order receipt's "UPC:" line. */
+  upc: z
+    .string()
+    .trim()
+    .regex(/^\d{4,14}$/)
+    .nullable()
+    .optional(),
+});
+export type BulkPurchaseEntry = z.input<typeof bulkPurchaseEntrySchema>;
+
+/**
+ * `requestId` makes a retry safe. The writes aren't one transaction, so a
+ * failure can leave some entries recorded; sent again with the same id and
+ * the same entries, those are found rather than added twice. A different
+ * set of entries takes a new id.
+ */
+export const bulkPurchaseRequestSchema = z.strictObject({
+  requestId: z.uuid(),
+  entries: z.array(bulkPurchaseEntrySchema).min(1).max(PURCHASE_BULK_MAX),
+});
+export type BulkPurchaseRequest = z.input<typeof bulkPurchaseRequestSchema>;
+export type BulkPurchase = z.output<typeof bulkPurchaseRequestSchema>;
+
+/** The purchases added, in the order sent. */
+export const bulkPurchaseResponseSchema = z.object({
+  events: z.array(purchaseEventSchema),
+});
+export type BulkPurchaseResponse = z.infer<typeof bulkPurchaseResponseSchema>;

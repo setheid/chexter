@@ -1,0 +1,228 @@
+/*
+ * "Add from a list" (Phase 4 T11), in a pinned Dialog: the tabs, intro and
+ * footer stay put and only .add-list-scroll scrolls. The list and footer
+ * reach across the dialog body's padding (--dialog-pad, styles.css) to run
+ * edge to edge (the scrollbar at the dialog's edge, the rules full width).
+ *
+ * Imported by AddFromListForm, so it loads with the lazy Purchase history
+ * chunk rather than in the entry stylesheet. Mobile WebKit refuses focus
+ * while it loads; useFocusOnChange tries again once it has.
+ */
+.add-list,
+.add-list-tabpanel,
+.add-list-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 14px;
+}
+
+.add-list-panel > * {
+  flex: none;
+}
+
+.add-list-panel > .add-list-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--dialog-pad));
+  padding: 14px var(--dialog-pad);
+  border-top: 2px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.add-list-panel > .add-list-scroll.plain {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.add-list-panel > .add-list-footer {
+  display: grid;
+  gap: 8px;
+  margin: -14px calc(-1 * var(--dialog-pad)) calc(-1 * var(--dialog-pad));
+  padding: 12px var(--dialog-pad) var(--dialog-pad);
+  border-top: 2px solid var(--line);
+}
+
+.add-list-footer-message,
+.add-list-intro {
+  margin: 0;
+}
+
+/* The tabs, drawn as the sort pill is. */
+.add-list-tabs {
+  display: inline-flex;
+  flex: none;
+  align-self: flex-start;
+  padding: 3px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+}
+
+.add-list-tab {
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.add-list-tab.active {
+  background: var(--accent);
+}
+
+/* The common items. */
+.add-list-groups,
+.add-list-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.add-list-groups {
+  display: grid;
+  gap: 16px;
+}
+
+.add-list-group legend {
+  margin: 0 0 6px;
+  padding: 0;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.add-list-checklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 2px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.add-list-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 40px;
+}
+
+.add-list-check label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.add-list-bought {
+  font-size: 0.75rem;
+}
+
+.add-list-check-brand {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-width: 1.5px;
+  font-size: 0.85rem;
+}
+
+/* A receipt's rows. */
+.add-list-back {
+  align-self: flex-start;
+}
+
+.add-list-rows-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.add-list-rows-legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 700;
+}
+
+.add-list-rows {
+  margin: 0;
+  padding: 0;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  list-style: none;
+  /* A left-out row's background stays inside the rounded corners. */
+  overflow: hidden;
+}
+
+.add-list-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.add-list-row + .add-list-row {
+  border-top: 2px dashed rgba(26, 20, 16, 0.25);
+}
+
+.add-list-row > .check-box {
+  margin-top: 9px;
+}
+
+.add-list-row-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 4px 8px;
+}
+
+.add-list-row-fields input {
+  min-width: 0;
+  padding: 6px 9px;
+  border-width: 1.5px;
+}
+
+.add-list-row-name {
+  font-weight: 700;
+}
+
+.add-list-row-raw,
+.add-list-row-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.add-list-row-raw {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* A row left out: struck through, on the page's paper rather than white (no dimming, so its text keeps its contrast). */
+.add-list-row.excluded {
+  background: var(--paper);
+}
+
+.add-list-row.excluded .add-list-row-name {
+  text-decoration: line-through;
+}
+
+@media (max-width: 760px) {
+  .add-list-row-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-height: 560px) {
+  .add-list-panel > .add-list-scroll {
+    overflow: visible;
+  }
+}

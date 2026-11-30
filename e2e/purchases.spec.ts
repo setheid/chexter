@@ -12,6 +12,37 @@ import { expect, openMenu, SEEDED_INGREDIENT, SEEDED_RECIPE, test, type Api } fr
 const DAY_MS = 24 * 60 * 60 * 1000;
 const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS).toISOString();
 
+/**
+ * A copied order receipt, laid out as the receipt for a pickup order on
+ * Kroger's site reads (invented; the shared parser's ORDER_RECEIPT fixture
+ * has the full one): a title, its price, a quantity line and a UPC line.
+ */
+const ORDER_RECEIPT = [
+  "Item Details",
+  "5 Items",
+  "Kroger® 2% Reduced Fat Milk Gallon",
+  "$3.49",
+  "1 x $3.49 each",
+  "UPC: 0001111041700",
+  "Kroger® Vitamin D Whole Milk Half Gallon",
+  "$4.58",
+  "2 x $2.29 $2.49 each",
+  "Item Coupon/Sale: -$0.40",
+  "UPC: 0001111040601",
+  "Fresh Yellow Onion, 1 ct",
+  "$2.37",
+  "3 x $0.79 each",
+  "UPC: 0000000000101",
+  "Fresh Banana, 1 ct",
+  "$1.42",
+  "2.40 lbs x $0.59 each (approx.)",
+  "UPC: 0000000000102",
+  "Simple Truth Organic® Cage Free Large Brown Eggs, 12 ct",
+  "$4.99",
+  "1 x $4.99 each",
+  "UPC: 0000000000103",
+].join("\n");
+
 const row = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
 
 async function openHistory(page: Page) {
@@ -83,6 +114,53 @@ test("add a purchase by hand", async ({ freshMember: { page, api } }) => {
   expect(await api.listPurchaseItems()).toEqual([
     expect.objectContaining({ itemKey: "oat milk", displayName: "Oat milk", totalPurchases: 1 }),
   ]);
+});
+
+test("start from common items: tick three, and the history shows three", async ({ freshMember: { page, api } }) => {
+  await openWith(page, api, () => Promise.resolve());
+  await page.getByRole("button", { name: "Start from common items" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add from a list" });
+  await dialog.getByRole("checkbox", { name: "Eggs", exact: true }).check();
+  await dialog.getByRole("textbox", { name: "Brand of Eggs (optional)" }).fill("Simple Truth");
+  await dialog.getByRole("checkbox", { name: "Bananas", exact: true }).check();
+  await dialog.getByRole("checkbox", { name: "Coffee", exact: true }).check();
+  await dialog.getByRole("button", { name: "Add 3 purchases" }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("announcer")).toHaveText("Added 3 purchases");
+  await expect(page.getByText("3 items", { exact: true })).toBeVisible();
+  await expect(row(page, "Eggs")).toContainText("Bought 1× · most recently today · usually Simple Truth");
+  await expect(row(page, "Bananas")).toContainText("Bought 1× · most recently today");
+  await expect(row(page, "Coffee")).toContainText("Bought 1× · most recently today");
+});
+
+test("paste a receipt, fix a name, and add what's ticked", async ({ freshMember: { page, api } }) => {
+  await openWith(page, api, () => api.addPurchase("Milk"));
+  await page.getByRole("button", { name: "Add from a list" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add from a list" });
+  await dialog.getByRole("tab", { name: "Paste a receipt" }).click();
+  await dialog.getByRole("textbox", { name: "Receipt text" }).fill(ORDER_RECEIPT);
+  await dialog.getByRole("button", { name: "Read the receipt" }).click();
+
+  await expect(dialog.getByRole("group", { name: "Found 5 items · 5 ticked" })).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Name for Fresh Yellow Onion, 1 ct" }).fill("Onions");
+  await dialog.getByRole("checkbox", { name: "Add Cage free brown egg" }).uncheck();
+  await dialog.getByRole("button", { name: "Add 4 purchases" }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("announcer")).toHaveText("Added 4 purchases from the receipt");
+  await expect(row(page, "Onions")).toContainText("Bought 1× · most recently today");
+  await expect(row(page, "Whole milk")).toContainText("usually Kroger");
+  await expect(page.getByText("5 items", { exact: true })).toBeVisible();
+  expect(await api.listPurchaseItems()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        itemKey: "onion",
+        displayName: "Onions",
+        products: [expect.objectContaining({ upc: "0000000000101" })],
+      }),
+    ]),
+  );
 });
 
 test("where you buy it: the row says at Costco, until it's cleared", async ({ freshMember: { page, api } }) => {

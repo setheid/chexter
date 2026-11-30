@@ -384,12 +384,45 @@ test("member: preferences, with and without rules, and the rule dialog with erro
   await checkState(page, "preferences with rules");
 });
 
+/** An abbreviated paper receipt (invented): a header, item lines with prices and tax flags, a weighed item, totals. */
+const PAPER_RECEIPT = [
+  "KROGER",
+  "Store #000",
+  "123 EXAMPLE AVE",
+  "KROGER 2% RF MILK 3.49 F",
+  "KRO VITAMIN D MILK 3.79 F",
+  "SIMPLE TRUTH MILK 8.58 F",
+  "  2 @ 4.29",
+  "BANANAS",
+  "  2.31 lb @ 0.59 /lb 1.36 F",
+  "GRND BEEF 80/20 5.99 F",
+  "SUBTOTAL 23.21",
+  "TAX 0.00",
+  "VISA 23.21",
+].join("\n");
+
 test("member: purchase history, empty and with items, and its dialogs", async ({ freshMember: { page, api } }) => {
   await page.goto("/");
   await openMenu(page);
   await page.getByRole("button", { name: "Purchase history" }).click();
   await expect(page.getByRole("heading", { name: "Nothing bought yet" })).toBeVisible();
   await checkState(page, "purchase history, empty");
+
+  await page.getByRole("button", { name: "Start from common items" }).click();
+  const list = page.getByRole("dialog", { name: "Add from a list" });
+  await list.getByRole("checkbox", { name: "Eggs", exact: true }).check();
+  await list.getByRole("textbox", { name: "Brand of Eggs (optional)" }).fill("Simple Truth");
+  await list.getByRole("checkbox", { name: "Bananas", exact: true }).check();
+  await checkState(page, "add from a list, common items ticked");
+  await list.getByRole("tab", { name: "Paste a receipt" }).click();
+  await list.getByRole("textbox", { name: "Receipt text" }).fill(PAPER_RECEIPT);
+  await list.getByRole("button", { name: "Read the receipt" }).click();
+  const firstName = list.getByRole("textbox", { name: /^Name for / }).first();
+  await firstName.fill("2 lbs");
+  await list.getByRole("button", { name: /^Add \d+ purchases$/ }).click();
+  await expect(firstName).toHaveAttribute("aria-invalid", "true");
+  await checkState(page, "add from a list, receipt preview with an error");
+  await list.getByRole("button", { name: "Cancel" }).click();
 
   await page.getByRole("button", { name: "Add a purchase" }).click();
   const add = page.getByRole("dialog", { name: "Add a purchase" });

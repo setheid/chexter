@@ -1,14 +1,18 @@
+import { randomUUID } from "node:crypto";
+
 import type { FastifyInstance } from "fastify";
 import { Collection, ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { groceryOccurrenceKey, KROGER_STORE_NAMES, type Todo } from "@todo-app/shared";
 import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
-import type {
-  ListPurchaseEventsResponse,
-  ListPurchaseItemsResponse,
-  PurchaseEvent,
-  PurchaseItem,
+import {
+  PURCHASE_BULK_MAX,
+  type BulkPurchaseResponse,
+  type ListPurchaseEventsResponse,
+  type ListPurchaseItemsResponse,
+  type PurchaseEvent,
+  type PurchaseItem,
 } from "@todo-app/shared/purchases";
 
 import {
@@ -535,6 +539,162 @@ describe("adding a purchase by hand", () => {
     await added("Milk");
 
     expect(await totals()).toEqual({ milk: 2 });
+  });
+});
+
+describe("adding purchases in bulk", () => {
+  function addBulk(entries: Record<string, unknown>[], requestId: string = randomUUID()) {
+    return request("POST", "/api/purchases/bulk", { requestId, entries });
+  }
+
+  async function addedInBulk(entries: Record<string, unknown>[], requestId?: string): Promise<PurchaseEvent[]> {
+    const response = await addBulk(entries, requestId);
+    expect(response.statusCode, response.body).toBe(201);
+    return response.json<BulkPurchaseResponse>().events;
+  }
+
+  it("records each entry as its own purchase, now, and rebuilds each item once", async () => {
+    const before = Date.now();
+
+    const added = await addedInBulk([{ name: "Milk" }, { name: "Eggs" }, { name: "Whole milk" }, { name: "milk" }]);
+
+    expect(added.map((event) => event.itemKey)).toEqual(["milk", "egg", "whole milk", "milk"]);
+    expect(added.every((event) => new Date(event.at).getTime() >= before)).toBe(true);
+    expect(added.every((event) => event.strongestSource === "manualAdd")).toBe(true);
+    expect(new Set((await purchaseEventsCollection().find().toArray()).map((event) => event.occurrenceKey)).size).toBe(
+      4,
+    );
+    expect(await totals()).toEqual({ milk: 2, egg: 1, "whole milk": 1 });
+    // One rebuild an item: each write bumps the item's seq.
+    const seqs = await purchaseItemsCollection().find({ userId }).project({ itemKey: 1, seq: 1, _id: 0 }).toArray();
+    expect(seqs.sort((a, b) => String(a.itemKey).localeCompare(String(b.itemKey)))).toEqual([
+      { itemKey: "egg", seq: 1 },
+      { itemKey: "milk", seq: 1 },
+      { itemKey: "whole milk", seq: 1 },
+    ]);
+    await expectRebuiltFromScratch("milk");
+  });
+
+  it("keeps a receipt line as the purchase's description, with its brand, quantity and UPC", async () => {
+    const [event] = await addedInBulk([
+      {
+        name: "2% reduced fat milk",
+        brand: "Kroger",
+        quantity: { numeric: 2, unit: "" },
+        rawText: "KROGER 2% RF MILK 3.49 F",
+        upc: "0001111041700",
+      },
+    ]);
+
+    expect(event).toMatchObject({
+      itemKey: "2% reduced fat milk",
+      rawText: "2% reduced fat milk",
+      brand: "Kroger",
+      description: "KROGER 2% RF MILK 3.49 F",
+      quantity: { numeric: 2, unit: "" },
+      upc: "0001111041700",
+    });
+    expect(await items()).toMatchObject([
+      {
+        displayName: "2% reduced fat milk",
+        usualBrand: "Kroger",
+        products: [expect.objectContaining({ upc: "0001111041700" })],
+      },
+    ]);
+  });
+
+  it("follows the user's merges", async () => {
+    await added("Coriander");
+    await saved({ itemKey: "coriander", mergeInto: "cilantro" });
+
+    await addedInBulk([{ name: "Coriander" }, { name: "Cilantro" }]);
+
+    expect(await totals()).toEqual({ cilantro: 3 });
+  });
+
+  it(`takes up to ${PURCHASE_BULK_MAX} entries, and refuses more, none, and unknown fields`, async () => {
+    expect(await addedInBulk(Array.from({ length: PURCHASE_BULK_MAX }, () => ({ name: "Milk" })))).toHaveLength(
+      PURCHASE_BULK_MAX,
+    );
+    expect(await totals()).toEqual({ milk: PURCHASE_BULK_MAX });
+
+    expect((await addBulk(Array.from({ length: PURCHASE_BULK_MAX + 1 }, () => ({ name: "Milk" })))).statusCode).toBe(
+      400,
+    );
+    expect((await addBulk([])).statusCode).toBe(400);
+    expect((await addBulk([{ name: "Milk", at: new Date().toISOString() }])).statusCode).toBe(400);
+    expect((await addBulk([{ name: "Milk", store: "Costco" }])).statusCode).toBe(400);
+    expect(await purchaseEventsCollection().countDocuments()).toBe(PURCHASE_BULK_MAX);
+  });
+
+  it("refuses all of them when a name names no item, at that entry", async () => {
+    const response = await addBulk([{ name: "Milk" }, { name: "2 lbs" }, { name: "Eggs" }]);
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({
+      message: "Invalid request",
+      issues: [{ path: "entries.1.name", message: "Name an item, not only an amount" }],
+    });
+    expect(await purchaseEventsCollection().countDocuments()).toBe(0);
+  });
+
+  it("adds each entry once when a request that failed partway is sent again", async () => {
+    const requestId = randomUUID();
+    const entries = [{ name: "Milk" }, { name: "Eggs" }, { name: "Bread" }];
+    const original = originalCollectionMethod("insertMany");
+    const spy = vi.spyOn(Collection.prototype, "insertMany").mockImplementation(async function (
+      this: Collection,
+      documents: unknown[],
+    ) {
+      spy.mockRestore();
+      await original.call(this, documents.slice(0, 2));
+      throw new Error("The connection dropped here");
+    } as never);
+
+    expect((await addBulk(entries, requestId)).statusCode).toBe(500);
+    expect(await purchaseEventsCollection().countDocuments()).toBe(2);
+
+    const added = await addedInBulk(entries, requestId);
+
+    expect(added.map((event) => event.itemKey)).toEqual(["milk", "egg", "bread"]);
+    expect(await purchaseEventsCollection().countDocuments()).toBe(3);
+    expect(await totals()).toEqual({ milk: 1, egg: 1, bread: 1 });
+    // The same entries under a new id are new purchases.
+    await addedInBulk(entries);
+    expect(await totals()).toEqual({ milk: 2, egg: 2, bread: 2 });
+  });
+
+  it("records again, on a retry, a purchase taken back since", async () => {
+    const requestId = randomUUID();
+    const entries = [{ name: "Milk" }, { name: "Eggs" }];
+    const [milk, eggs] = await addedInBulk(entries, requestId);
+    // Milk's tombstone is gone (its rebuild deleted it); the eggs' is still waiting for its rebuild.
+    expect((await request("DELETE", `/api/purchases/events/${milk.id}`)).statusCode).toBe(204);
+    await purchaseEventsCollection().updateOne(
+      { _id: new ObjectId(eggs.id) },
+      { $set: { signals: [], projectedAt: null }, $inc: { rev: 1 } },
+    );
+
+    const again = await addedInBulk(entries, requestId);
+
+    expect(again.map((event) => event.itemKey)).toEqual(["milk", "egg"]);
+    expect(await totals()).toEqual({ milk: 1, egg: 1 });
+    expect(await purchaseEventsCollection().countDocuments()).toBe(2);
+  });
+
+  it("refuses a request with no id", async () => {
+    expect((await request("POST", "/api/purchases/bulk", { entries: [{ name: "Milk" }] })).statusCode).toBe(400);
+  });
+
+  it("records the purchases when a rebuild fails, and the sweep finishes it", async () => {
+    failNext("purchaseItems", "findOne");
+
+    expect(await addedInBulk([{ name: "Milk" }, { name: "Eggs" }])).toHaveLength(2);
+
+    expect(await purchaseEventsCollection().countDocuments({ projectedAt: null })).toBe(1);
+    await sweep();
+    expect(await totals()).toEqual({ milk: 1, egg: 1 });
+    await expectRebuiltFromScratch("milk");
   });
 });
 

@@ -18,6 +18,7 @@ vi.mock("../src/lib/purchasesApi", () => ({
   listPurchaseItems: vi.fn(),
   listPurchaseEvents: vi.fn(),
   addPurchase: vi.fn(),
+  addPurchases: vi.fn(),
   removePurchaseEvent: vi.fn(),
   removePurchaseItem: vi.fn(),
 }));
@@ -208,10 +209,12 @@ describe("PurchaseHistoryView list", () => {
     expect(screen.getByRole("region", { name: "Items" })).toHaveAttribute("aria-busy", "true");
   });
 
-  it("says what fills an empty history, and offers to add a purchase", async () => {
+  it("says what fills an empty history, and offers the common items, a receipt and a purchase", async () => {
     await renderView({ items: [] });
     expect(await screen.findByRole("heading", { name: "Nothing bought yet" })).toBeInTheDocument();
     expect(screen.getByText(/each Groceries task you check off counts as one purchase/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start from common items" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Paste a receipt" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Add a purchase" })).toBeEnabled();
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
   });
@@ -538,5 +541,221 @@ describe("PurchaseHistoryView offline", () => {
     expect(within(dialog).getByRole("button", { name: "Remove item…" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Close" })).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
+});
+
+/** A copied order receipt, laid out as Kroger's reads (invented): two items with their quantity and UPC lines, and a paper receipt's line. */
+const RECEIPT = [
+  "Item Details",
+  "3 Items",
+  "Kroger® 2% Reduced Fat Milk Gallon",
+  "$3.49",
+  "1 x $3.49 each",
+  "UPC: 0001111041700",
+  "Fresh Banana, 1 ct",
+  "$1.42",
+  "2.40 lbs x $0.59 each (approx.)",
+  "UPC: 0000000000102",
+  "KRO VITAMIN D MILK 3.79 F",
+].join("\n");
+
+describe("PurchaseHistoryView add from a list", () => {
+  // Any id: the request's own, a UUID (see bulkRequest).
+  const anyRequestId: unknown = expect.any(String);
+  const listDialog = () => screen.getByRole("dialog", { name: "Add from a list" });
+
+  async function readReceipt(user: ReturnType<typeof userEvent.setup>, text = RECEIPT) {
+    await user.click(within(listDialog()).getByRole("textbox", { name: "Receipt text" }));
+    await user.paste(text);
+    await user.click(within(listDialog()).getByRole("button", { name: "Read the receipt" }));
+  }
+
+  it("opens on the common items from the empty state, and adds what's ticked, each with its brand", async () => {
+    const { user } = await renderView({ items: [] });
+    mocked.addPurchases.mockResolvedValue([]);
+    await user.click(await screen.findByRole("button", { name: "Start from common items" }));
+
+    const dialog = listDialog();
+    expect(within(dialog).getByRole("tab", { name: "Common items" })).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByRole("checkbox", { name: "Eggs" })).toHaveFocus();
+    expect(within(dialog).getByRole("button", { name: "Add purchases" })).toBeDisabled();
+    expectEveryFieldNamed();
+
+    await user.click(within(dialog).getByRole("checkbox", { name: "Eggs" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "Brand of Eggs (optional)" }), "Simple Truth");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Bananas" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Coffee" }));
+    mocked.listPurchaseItems.mockResolvedValue([
+      item("egg", "Eggs"),
+      item("banana", "Bananas"),
+      item("coffee", "Coffee"),
+    ]);
+    await user.click(within(dialog).getByRole("button", { name: "Add 3 purchases" }));
+
+    expect(mocked.addPurchases).toHaveBeenCalledWith({
+      requestId: anyRequestId,
+      entries: [
+        { name: "Eggs", brand: "Simple Truth" },
+        { name: "Bananas", brand: null },
+        { name: "Coffee", brand: null },
+      ],
+    });
+    await expectAnnounced("Added 3 purchases");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(row("Coffee")).toBeInTheDocument();
+  });
+
+  it("marks the common items already in the history, from the toolbar", async () => {
+    const { user } = await renderView();
+    await user.click(screen.getByRole("button", { name: "Add from a list" }));
+    expect(within(listDialog()).getByRole("checkbox", { name: "Chicken thighs in your history" })).not.toBeChecked();
+    expect(within(listDialog()).getByRole("checkbox", { name: "Chicken breasts" })).toBeInTheDocument();
+  });
+
+  it("switches tabs by arrow key, keeping what's ticked", async () => {
+    const { user } = await renderView();
+    await user.click(screen.getByRole("button", { name: "Add from a list" }));
+    await user.click(within(listDialog()).getByRole("checkbox", { name: "Butter" }));
+    const common = within(listDialog()).getByRole("tab", { name: "Common items" });
+    common.focus();
+    await user.keyboard("{ArrowRight}");
+    const receipt = within(listDialog()).getByRole("tab", { name: "Paste a receipt" });
+    expect(receipt).toHaveFocus();
+    expect(receipt).toHaveAttribute("aria-selected", "true");
+    expect(within(listDialog()).getByRole("textbox", { name: "Receipt text" })).toBeInTheDocument();
+    await user.keyboard("{Home}");
+    expect(within(listDialog()).getByRole("checkbox", { name: "Butter" })).toBeChecked();
+  });
+
+  it("reads a pasted receipt into rows to correct, and adds the ones ticked", async () => {
+    const { user } = await renderView({ items: [] });
+    mocked.addPurchases.mockResolvedValue([]);
+    await user.click(await screen.findByRole("button", { name: "Paste a receipt" }));
+    expect(within(listDialog()).getByRole("textbox", { name: "Receipt text" })).toHaveFocus();
+    await readReceipt(user);
+
+    const dialog = listDialog();
+    expect(within(dialog).getByRole("group", { name: "Found 3 items · 3 ticked" })).toBeInTheDocument();
+    const firstName = within(dialog).getByRole("textbox", { name: "Name for Kroger® 2% Reduced Fat Milk Gallon" });
+    expect(firstName).toHaveFocus();
+    expect(firstName).toHaveValue("2% reduced fat milk");
+    expect(within(dialog).getByRole("textbox", { name: "Brand for Kroger® 2% Reduced Fat Milk Gallon" })).toHaveValue(
+      "Kroger",
+    );
+    expect(dialog).toHaveTextContent("Fresh Banana, 1 ct · 2.4 lb");
+    expectEveryFieldNamed();
+
+    await user.clear(firstName);
+    await user.type(firstName, "2% milk");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Add Whole milk" }));
+    expect(within(dialog).getByRole("group", { name: "Found 3 items · 2 ticked" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Add 2 purchases" }));
+
+    expect(mocked.addPurchases).toHaveBeenCalledWith({
+      requestId: anyRequestId,
+      entries: [
+        {
+          name: "2% milk",
+          brand: "Kroger",
+          quantity: { numeric: 1, unit: "" },
+          rawText: "Kroger® 2% Reduced Fat Milk Gallon",
+          upc: "0001111041700",
+        },
+        {
+          name: "Banana",
+          brand: null,
+          quantity: { numeric: 2.4, unit: "lb" },
+          rawText: "Fresh Banana, 1 ct",
+          upc: "0000000000102",
+        },
+      ],
+    });
+    await expectAnnounced("Added 2 purchases from the receipt");
+  });
+
+  it("goes back to the text, and says when it found nothing", async () => {
+    const { user } = await renderView();
+    await user.click(screen.getByRole("button", { name: "Add from a list" }));
+    await user.click(within(listDialog()).getByRole("tab", { name: "Paste a receipt" }));
+    await readReceipt(user, "SUBTOTAL 41.18\nVISA 41.18");
+    expect(within(listDialog()).getByText(/No items found in that text/)).toBeInTheDocument();
+    expect(within(listDialog()).getByRole("button", { name: "← Change the text" })).toHaveFocus();
+    await user.click(within(listDialog()).getByRole("button", { name: "← Change the text" }));
+    expect(within(listDialog()).getByRole("textbox", { name: "Receipt text" })).toHaveValue(
+      "SUBTOTAL 41.18\nVISA 41.18",
+    );
+    expect(within(listDialog()).getByRole("textbox", { name: "Receipt text" })).toHaveFocus();
+  });
+
+  it("refuses a name that names no item, at its row, until it's fixed", async () => {
+    const { user } = await renderView();
+    mocked.addPurchases.mockResolvedValue([]);
+    await user.click(screen.getByRole("button", { name: "Add from a list" }));
+    await user.click(within(listDialog()).getByRole("tab", { name: "Paste a receipt" }));
+    await readReceipt(user);
+    const banana = within(listDialog()).getByRole("textbox", { name: "Name for Fresh Banana, 1 ct" });
+    await user.clear(banana);
+    await user.type(banana, "2 lbs");
+    await user.click(within(listDialog()).getByRole("button", { name: "Add 3 purchases" }));
+
+    expect(mocked.addPurchases).not.toHaveBeenCalled();
+    expect(banana).toHaveFocus();
+    expect(banana).toHaveAttribute("aria-invalid", "true");
+    expect(banana).toHaveAccessibleDescription("Name an item, not only an amount");
+
+    await user.type(banana, " bananas");
+    expect(banana).not.toHaveAttribute("aria-invalid");
+    await user.keyboard("{Enter}");
+    const withBananas: unknown = expect.arrayContaining([expect.objectContaining({ name: "2 lbs bananas" })]);
+    expect(mocked.addPurchases).toHaveBeenCalledWith(expect.objectContaining({ entries: withBananas }));
+  });
+
+  it("keeps the dialog and what was ticked when the add fails", async () => {
+    const { user, onError } = await renderView();
+    mocked.addPurchases.mockRejectedValue(new Error("Server down"));
+    await user.click(screen.getByRole("button", { name: "Add from a list" }));
+    await user.click(within(listDialog()).getByRole("checkbox", { name: "Rice" }));
+    await user.click(within(listDialog()).getByRole("button", { name: "Add 1 purchase" }));
+
+    expect(onError).toHaveBeenCalledWith("Server down");
+    expect(within(listDialog()).getByRole("checkbox", { name: "Rice" })).toBeChecked();
+    expect(within(listDialog()).getByRole("button", { name: "Add 1 purchase" })).toBeEnabled();
+
+    // Sent again, it's the same request: the server records what the failed one did once.
+    await user.click(within(listDialog()).getByRole("button", { name: "Add 1 purchase" }));
+    const [[first], [retry]] = mocked.addPurchases.mock.calls;
+    expect(retry).toEqual(first);
+    // Other entries are a new request.
+    await user.click(within(listDialog()).getByRole("checkbox", { name: "Butter" }));
+    await user.click(within(listDialog()).getByRole("button", { name: "Add 2 purchases" }));
+    expect(mocked.addPurchases.mock.calls[2][0].requestId).not.toBe(first.requestId);
+  });
+
+  it("adds at most 200 at a time", async () => {
+    const { user } = await renderView();
+    await user.click(screen.getByRole("button", { name: "Add from a list" }));
+    await user.click(within(listDialog()).getByRole("tab", { name: "Paste a receipt" }));
+    await readReceipt(user, Array.from({ length: 201 }, (_, index) => `Item number ${index + 1}`).join("\n"));
+    expect(within(listDialog()).getByRole("status")).toHaveTextContent(
+      "You can add 200 at a time. Untick 1, then add the rest after.",
+    );
+    expect(within(listDialog()).getByRole("button", { name: "Add 201 purchases" })).toBeDisabled();
+    await user.click(within(listDialog()).getByRole("checkbox", { name: "Add Item number 1" }));
+    expect(within(listDialog()).getByRole("button", { name: "Add 200 purchases" })).toBeEnabled();
+  });
+
+  it("turns off the adding offline, leaving the tabs and Cancel", async () => {
+    const { user } = await renderView();
+    await user.click(screen.getByRole("button", { name: "Add from a list" }));
+    await user.click(within(listDialog()).getByRole("checkbox", { name: "Rice" }));
+    goOffline();
+    expect(within(listDialog()).getByRole("checkbox", { name: "Rice" })).toBeDisabled();
+    expect(within(listDialog()).getByRole("button", { name: "Add 1 purchase" })).toBeDisabled();
+    expect(within(listDialog()).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await user.click(within(listDialog()).getByRole("tab", { name: "Paste a receipt" }));
+    expect(within(listDialog()).getByRole("textbox", { name: "Receipt text" })).toBeDisabled();
+    await user.click(within(listDialog()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add from a list" })).toBeDisabled();
   });
 });

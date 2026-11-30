@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { ObjectId, type Collection, type Document } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -382,6 +384,28 @@ describe("purchases", () => {
 
     expect(await totals(alice)).toEqual({ milk: 1 });
     expect((await as(alice).delete(`/api/purchases/events/${mine.id}`)).statusCode).toBe(204);
+  });
+
+  it("adds purchases in bulk to the caller's history only, following the caller's merges", async () => {
+    await addPurchase(bob, "Coriander");
+    expect((await as(bob).patch("/api/items", { itemKey: "coriander", mergeInto: "cilantro" })).statusCode).toBe(200);
+
+    const requestId = randomUUID();
+    const response = await as(alice).post("/api/purchases/bulk", {
+      requestId,
+      entries: [{ name: "Coriander" }, { name: "Milk" }],
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.body).not.toContain("userId");
+
+    expect(await totals(alice)).toEqual({ coriander: 1, milk: 1 });
+    expect(await totals(bob)).toEqual({ cilantro: 1 });
+
+    // Alice's request id, sent by Bob, is a new request of his.
+    const bobs = await as(bob).post("/api/purchases/bulk", { requestId, entries: [{ name: "Eggs" }] });
+    expect(bobs.statusCode, bobs.body).toBe(201);
+    expect(await totals(alice)).toEqual({ coriander: 1, milk: 1 });
+    expect(await totals(bob)).toEqual({ cilantro: 1, egg: 1 });
   });
 
   it("removes an item from the caller's history only", async () => {

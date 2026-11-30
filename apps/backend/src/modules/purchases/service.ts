@@ -21,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import { ObjectId, type AnyBulkWriteOperation, type Filter, type WithId } from "mongodb";
 
 import {
+  followMerges,
   GROCERIES_BUCKET,
   groceryItemKey,
   manualOccurrenceKey,
@@ -33,6 +34,7 @@ import {
   PURCHASE_EVENTS_LIST_MAX,
   purchaseQuantitySchema,
   type AddPurchase,
+  type BulkPurchase,
   type PurchaseEvent,
   type PurchaseItem,
   type PurchaseQuantity,
@@ -49,7 +51,7 @@ import {
   type PurchaseItemDocument,
   type TodoDocument,
 } from "../../db/collections";
-import { isDuplicateKeyError } from "../../lib/mongo-errors";
+import { isDuplicateKeyError, isOnlyDuplicateKeyErrors } from "../../lib/mongo-errors";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
 import { startSweep, type SweepLogger } from "../../lib/sweep";
 import {
@@ -60,6 +62,7 @@ import {
   removeSignal,
   type EventState,
   type ProjectedItem,
+  type SignalInput,
 } from "./ledger";
 import { mapPurchaseEvent, mapPurchaseItem } from "./mapper";
 
@@ -95,6 +98,30 @@ export async function resolveItemKey(userId: ObjectId, itemKey: string): Promise
 }
 
 /**
+ * `resolveItemKey` for many keys at once: the settings are read a hop at a
+ * time, one query a hop for all the keys, rather than a query a key.
+ */
+async function resolveItemKeys(userId: ObjectId, itemKeys: Iterable<string>): Promise<Map<string, string>> {
+  const keys = [...new Set(itemKeys)];
+  const settings = new Map<string, { mergeInto?: string | null } | null>();
+  let pending = keys;
+  while (pending.length > 0) {
+    const found = await itemSettingsCollection()
+      .find({ userId, itemKey: { $in: pending } }, { projection: { itemKey: 1, mergeInto: 1 } })
+      .toArray();
+    for (const key of pending) settings.set(key, null);
+    for (const setting of found) settings.set(setting.itemKey, setting);
+    pending = [...new Set(found.map(mergeTargetOf).filter((key): key is string => key !== null && !settings.has(key)))];
+  }
+  return new Map(keys.map((key) => [key, followMerges(key, (step) => settings.get(step))]));
+}
+
+/** The event `state` starts as: its first write. */
+function newEventDocument(userId: ObjectId, state: EventState, now: Date): PurchaseEventDocument {
+  return { userId, ...state, rev: 1, updatedAt: now, projectedAt: null };
+}
+
+/**
  * Writes `next` over `existing` if it is unchanged since it was read (its
  * `rev`), or inserts it when there was none. Null when another write got
  * there first: read again.
@@ -106,7 +133,7 @@ async function writeEvent(
 ): Promise<StoredEvent | null> {
   const now = new Date();
   if (!existing) {
-    const event: PurchaseEventDocument = { userId, ...next, rev: 1, updatedAt: now, projectedAt: null };
+    const event = newEventDocument(userId, next, now);
     try {
       const { insertedId } = await purchaseEventsCollection().insertOne(event);
       return { ...event, _id: insertedId };
@@ -140,6 +167,48 @@ export type RecordSignalInput = {
   quantity?: PurchaseQuantity | null;
 };
 
+/** `input` as the ledger takes it, under `baseItemKey` and, through the user's merges, `itemKey`. */
+function signalFrom(input: RecordSignalInput, baseItemKey: string, itemKey: string): SignalInput {
+  return {
+    source: input.source,
+    ref: input.ref,
+    at: input.at,
+    occurrenceKey: input.occurrenceKey,
+    itemKey,
+    baseItemKey,
+    rawText: input.rawText,
+    upc: input.upc ?? null,
+    brand: input.brand ?? null,
+    description: input.description ?? null,
+    quantity: input.quantity ?? null,
+  };
+}
+
+/** A purchase the user added, as `ref`: the name typed is its text. */
+function manualSignal(
+  ref: string,
+  at: Date,
+  entry: {
+    name: string;
+    brand?: string | null;
+    description?: string | null;
+    quantity?: PurchaseQuantity | null;
+    upc?: string | null;
+  },
+): RecordSignalInput {
+  return {
+    source: "manualAdd",
+    ref,
+    at,
+    occurrenceKey: manualOccurrenceKey(ref),
+    rawText: entry.name,
+    upc: entry.upc ?? null,
+    brand: entry.brand ?? null,
+    description: entry.description ?? null,
+    quantity: entry.quantity ?? null,
+  };
+}
+
 /**
  * Records that a purchase happened, on the event for its occurrence, and
  * rebuilds its item. Idempotent: a signal already recorded changes nothing
@@ -153,19 +222,7 @@ export async function recordSignal(userId: ObjectId, input: RecordSignalInput): 
   }
   // Resolved here so the event is written where it counts. The rebuild checks
   // again (moveStrays), which catches a merge saved between this and the write.
-  const signal = {
-    source: input.source,
-    ref: input.ref,
-    at: input.at,
-    occurrenceKey: input.occurrenceKey,
-    itemKey: await resolveItemKey(userId, key),
-    baseItemKey: key,
-    rawText: input.rawText,
-    upc: input.upc ?? null,
-    brand: input.brand ?? null,
-    description: input.description ?? null,
-    quantity: input.quantity ?? null,
-  };
+  const signal = signalFrom(input, key, await resolveItemKey(userId, key));
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const existing = await purchaseEventsCollection().findOne({ userId, occurrenceKey: input.occurrenceKey });
@@ -466,19 +523,85 @@ export async function listPurchaseEvents(
 
 /** Records a purchase the user added by hand. Null when the name names no item ("2 lbs"). */
 export async function addManualPurchase(userId: ObjectId, input: AddPurchase): Promise<PurchaseEvent | null> {
-  const id = randomUUID();
   const event = await recordSignal(userId, {
-    source: "manualAdd",
-    ref: id,
-    at: input.at ? new Date(input.at) : new Date(),
-    occurrenceKey: manualOccurrenceKey(id),
-    rawText: input.name,
+    ...manualSignal(randomUUID(), input.at ? new Date(input.at) : new Date(), input),
     ...(input.itemKey ? { itemKey: input.itemKey } : {}),
-    brand: input.brand ?? null,
-    description: input.description ?? null,
-    quantity: input.quantity ?? null,
   });
   return event && mapPurchaseEvent(event);
+}
+
+/** How many items a bulk add rebuilds at once. */
+const BULK_REBUILD_CONCURRENCY = 8;
+
+/**
+ * Records purchases the user added in one go (T11: common items ticked, a
+ * pasted receipt's rows), each its own purchase dated now, then rebuilds
+ * each item they touch once, not once per event. Every entry's name must
+ * name an item (the route checks).
+ *
+ * Not one transaction: a failure partway through the insert leaves the
+ * entries before it recorded, unprojected, for the sweep. So entry N's
+ * ref is `<requestId>:N`, and the request sent again with the same id finds
+ * the events already written (the unique occurrence key) rather than adding
+ * them twice, then writes the rest. A retry records every entry, so one the
+ * user took back since is recorded again.
+ *
+ * A rebuild that fails is passed to `onRebuildFailed` and left for the
+ * projection sweep: the purchases are recorded either way.
+ */
+export async function addManualPurchases(
+  userId: ObjectId,
+  { requestId, entries }: BulkPurchase,
+  onRebuildFailed: (itemKey: string, error: unknown) => void,
+): Promise<PurchaseEvent[]> {
+  const at = new Date();
+  const inputs = entries.map((entry, index) =>
+    manualSignal(`${requestId}:${index}`, at, { ...entry, description: entry.rawText }),
+  );
+  const baseKeys = inputs.map((input) => normalizeItem(input.rawText));
+  const resolved = await resolveItemKeys(userId, baseKeys);
+  const documents = inputs.map((input, index) => {
+    const baseItemKey = baseKeys[index];
+    const state = applySignal(null, signalFrom(input, baseItemKey, resolved.get(baseItemKey) ?? baseItemKey));
+    if (!state) throw new Error(`A new purchase event came out empty: ${input.occurrenceKey}`);
+    return newEventDocument(userId, state, at);
+  });
+
+  try {
+    await purchaseEventsCollection().insertMany(documents, { ordered: false });
+  } catch (error) {
+    // A retry: the events the failed try wrote are there already.
+    if (!isOnlyDuplicateKeyErrors(error)) throw error;
+  }
+  const stored = new Map(
+    (
+      await purchaseEventsCollection()
+        .find({ userId, occurrenceKey: { $in: inputs.map((input) => input.occurrenceKey) } })
+        .toArray()
+    ).map((event) => [event.occurrenceKey, event]),
+  );
+  const events: StoredEvent[] = [];
+  for (const input of inputs) {
+    const event = stored.get(input.occurrenceKey);
+    // Taken back since the failed try, before its rebuild cleared it: the retry records it again.
+    const recorded = event && !isTombstone(event) ? event : await recordSignal(userId, input);
+    if (!recorded) throw new Error(`Couldn't record ${input.occurrenceKey}`);
+    events.push(recorded);
+  }
+
+  const itemKeys = [...new Set(events.map((event) => event.itemKey))];
+  for (let start = 0; start < itemKeys.length; start += BULK_REBUILD_CONCURRENCY) {
+    await Promise.all(
+      itemKeys.slice(start, start + BULK_REBUILD_CONCURRENCY).map(async (itemKey) => {
+        try {
+          await rebuildItem(userId, itemKey);
+        } catch (error) {
+          onRebuildFailed(itemKey, error);
+        }
+      }),
+    );
+  }
+  return events.map(mapPurchaseEvent);
 }
 
 /** Takes back the live events `filter` matches, with all their signals: each is left a tombstone for its rebuild. */

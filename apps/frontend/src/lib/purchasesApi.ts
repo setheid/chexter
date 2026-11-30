@@ -5,10 +5,13 @@
  */
 import {
   addPurchaseRequestSchema,
+  bulkPurchaseRequestSchema,
+  bulkPurchaseResponseSchema,
   listPurchaseEventsResponseSchema,
   listPurchaseItemsResponseSchema,
   purchaseEventSchema,
   type AddPurchaseRequest,
+  type BulkPurchaseRequest,
   type PurchaseEvent,
   type PurchaseItem,
 } from "@todo-app/shared/purchases";
@@ -32,6 +35,17 @@ export async function listPurchaseEvents(itemKey: string): Promise<PurchaseEvent
 export function addPurchase(input: AddPurchaseRequest): Promise<PurchaseEvent> {
   const body = addPurchaseRequestSchema.parse(input);
   return request("/purchases", { method: "POST", body: JSON.stringify(body) }, purchaseEventSchema);
+}
+
+/**
+ * Several purchases at once, each dated now (T11's "Add from a list"). A
+ * failure can leave some recorded: send the same request again, id and all
+ * (see `bulkRequest`), and each is recorded once.
+ */
+export async function addPurchases(input: BulkPurchaseRequest): Promise<PurchaseEvent[]> {
+  const body = bulkPurchaseRequestSchema.parse(input);
+  return (await request("/purchases/bulk", { method: "POST", body: JSON.stringify(body) }, bulkPurchaseResponseSchema))
+    .events;
 }
 
 export async function removePurchaseEvent(id: string): Promise<void> {

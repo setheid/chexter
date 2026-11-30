@@ -427,6 +427,16 @@ Weekly (or on-demand) suggestions anchored on deals, ranked by your history, imp
 - `suggestions` collection keeps drafts + validation results + feedback — doubling as the eval set for prompt
   iteration.
 
+### Receipt photos and screenshots (moved from Phase 4 T11)
+
+Purchase history's "Add from a list" reads a pasted receipt (Kroger's Purchase History → details → Receipt), but a
+paper receipt can't be pasted. With the model adapter in place, a photo of one, or a screenshot, is read into the
+same rows the paste gives (name, brand, quantity, UPC when shown) and goes through the same preview and
+`POST /api/purchases/bulk`. A good first use of the adapter: small, checkable, and behind the same flag and budget.
+Send the image only and keep none of it (receipts show the store, the card's last digits and the loyalty number).
+Upload handling: HEIC from iPhones, a size limit, several screenshots for a long order. See phase-4-tasks.md, T11's
+findings.
+
 **Done when:** weekly cards cite real deals ranked by your actual buying history, product-type rules visibly shape
 ingredient resolution (GF pasta, organic produce), and two weeks of "not for me" shifts what appears.
 

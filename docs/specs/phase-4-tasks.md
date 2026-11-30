@@ -1,6 +1,6 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 done (T6, T7 and T8 done 2026-11-24); batch 4 done (T13, T9 and T10 done 2026-11-25). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
+**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 done (T6, T7 and T8 done 2026-11-24); batch 4 done (T13, T9 and T10 done 2026-11-25); batch 5 done (T11 done 2026-11-30). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
 item) was added the same day, after review.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
@@ -1512,6 +1512,90 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   - The keyboard spec is "repeat suggestion: make a task repeat, with the keyboard only" in
     `e2e/a11y/forms.spec.ts`. The axe state is "repeat suggestion bar".
   - There is a new collection, `taskCompletions`, with a TTL of 180 days.
+
+### From the cold start work (T11, 2026-11-30)
+
+- **Built as planned, with these decisions:**
+  - **Changed: the receipt to paste is Kroger's own receipt, not the order details page.** Kroger's order details
+    page doesn't copy as a list of items (checked on a real account). The receipt does: Purchase History → a
+    purchase's details → Receipt. The help text names that path. Each item there is a title, its price, a quantity
+    line ("2 x $0.89 each", "2 x $2.71 $2.99 each" with the sale price first, "1.09 lbs x $2.99 each (approx.)")
+    and a "UPC:" line. A real 24-item order parsed to its 14 products with nothing to untick. Brands Kroger doesn't
+    mark with ® ("Traditional Medicinals …", "Siete …") stay in the name, for the user to fix.
+  - **Added: the UPC is saved.** `parseReceipt` keeps a "UPC:" or "PLU" line's code on the row above, and the bulk
+    entry takes `upc` (4–14 digits). It goes on the event, so the item's products list it. Phase 5 can match the
+    exact product with it.
+  - **Moved to Phase 6: photo and screenshot import.** Paper receipts can't be pasted. A model reading a photo or a
+    screenshot would cover them, but that needs Phase 6's model adapter, `LLM_MODE` fake for e2e, usage metering
+    and the monthly budget, plus upload handling (HEIC, size limits, several screenshots for a long order). The
+    preview and the bulk endpoint stay as they are; only where the rows come from changes. Receipts carry the
+    store, the card's last digits and the loyalty number, so Phase 6 should send only the image and keep nothing.
+  - **`parseReceipt`** (`packages/shared/src/receipts.ts`, its own subpath `@todo-app/shared/receipts`):
+    - A quantity on its own line goes to the row above when that row has none ("2 @ 4.29" under its item on paper,
+      "Qty: 2" or "2 x $0.89 each" on an order). A line with no letters left after its quantity and prices names
+      no item.
+    - "Out of stock", "Unavailable", "Refunded" and the like drop the row above.
+    - Shortened receipt words are spelled out before normalizing (`ABBREVIATIONS`: RF, LF, CHOC, BNLS, SKNLS, CHKN,
+      GRND, …), and a leading "KRO" is the brand Kroger.
+    - A row's `name` is the normalized key with a capital first letter ("2% reduced fat milk").
+    - A quantity a purchase can't take ("Qty: 0", "0 x $1.99", for an item not delivered) is dropped, not kept: the
+      row adds with no quantity. Kept, it failed the whole add on the client's schema check.
+    - The price is parsed but neither shown nor saved: the ledger has no price, and Phase 5 owns prices.
+  - **`COMMON_ITEMS`** (`@todo-app/shared/common-items`) has 38 items in five groups, each a distinct item key.
+  - **The bulk route** (`POST /api/purchases/bulk`). A name that names no item ("2 lbs") gets a 400 with the issue at
+    `entries.N.name`, and nothing is written. The client checks names the same way first, in the same words
+    (`PURCHASE_NO_ITEM_MESSAGE`), so the preview shows the error at the row without a request.
+  - **Added: `requestId`, so a retry is safe.** The writes aren't one transaction (there are none here): a failure
+    partway through the insert leaves the entries before it recorded, unprojected, and the route answers 500. So
+    the request carries a UUID, entry N's ref is `<requestId>:N`, and the insert is unordered and ignores duplicate
+    keys: the same request sent again finds what the failed one wrote and writes the rest, each once. The dialog
+    keeps the id while the entries are unchanged (`bulkRequest`); other entries are a new request. On a retry, an
+    entry the user took back since is recorded again.
+  - The bulk add looks up the merges a hop at a time for all its keys (`resolveItemKeys`), not a query per key, and
+    rebuilds its items eight at a time. It shares `signalFrom`, `manualSignal` and `newEventDocument` with
+    `recordSignal`.
+  - An entry's `rawText` (the receipt's line) is saved as the event's `description`; the event's `rawText` is the
+    name as the user left it, so the history shows "Whole milk", not "KRO VITAMIN D MILK".
+  - A rebuild that fails after the insert is logged and left for the projection sweep, and the route still answers
+    201: the purchases are recorded. The single add differs: `recordSignal` re-throws a rebuild failure, so
+    `POST /api/purchases` answers 500 though its event was written, and a retry of it adds a second purchase.
+- **The dialog** ("Add from a list", `components/AddFromListForm.tsx`), approved in a prototype:
+  - One dialog with two tabs, Common items and Paste a receipt. The empty state's "Start from common items" and
+    "Paste a receipt" open it on their tab; the toolbar's "Add from a list" opens Common items. Ticks, brands, the
+    text and the rows survive switching tabs.
+  - **Added: brand is editable in the preview.** The plan shows it; paper receipts rarely carry a brand the parser
+    finds, and it costs one field.
+  - Common items already in the history are still offered, marked "in your history"; ticking one adds a purchase.
+  - More than 200 ticked rows: Add is off, with "You can add 200 at a time. Untick N, then add the rest after."
+  - **Added: `Dialog`'s `pinned`.** The header, tabs, intro and footer stay put and only the list scrolls. A
+    sticky footer inside a scrolling dialog left a gap under the buttons at the end of the scroll. Under 560px of
+    window height (a phone's keyboard up, or landscape) the dialog scrolls as a whole again. No other dialog uses
+    it.
+  - Offline: the fields and Add are off; Cancel, ×, the tabs and "Change the text" still work.
+- **Tests:** the fixtures are invented. Besides the plan's online order and paper receipt there's an order receipt
+  in Kroger's layout (`ORDER_RECEIPT`); its two milks use the API fixtures' UPCs and the rest are made up. The e2e
+  specs carry short invented receipts of their own: `e2e/tsconfig.json` has `noUncheckedIndexedAccess`, which
+  `items.ts` and `amounts.ts` (pulled in through the fixtures' import of `receipts.ts`) don't pass.
+- **Bundle:** the entry's JS goes from 130.15 to 130.47 kB of 132.00 kB: the dialog, the parser and the common
+  items load with the lazy Purchase history chunk. The entry's CSS goes from 7.52 to 7.61 kB of 7.88 kB: the
+  dialog's styles are in `components/AddFromListForm.css`, which loads with that chunk; only `Dialog`'s `pinned`
+  and the toolbar are in `styles.css`.
+  - **Lazy stylesheets and focus:** while a lazy chunk's stylesheet is still loading, mobile WebKit refuses
+    `focus()` on the page's title, even with the drawer's `inert` already off. So the first time the screen opened
+    from the menu, focus fell to `<body>`, and T9's keyboard spec failed with T11's. `useFocusOnChange` now tries
+    again once the page's pending stylesheets have loaded, unless focus moved meanwhile. Without that, both
+    purchase history keyboard specs fail on mobile-webkit. Any lazy screen can now carry its own stylesheet.
+- **For T12:**
+  - The new test files are `packages/shared/test/receipts.test.ts` (with `test/fixtures/receipts.ts`) and
+    `apps/frontend/test/addFromList.test.ts`; the focus retry's are in `apps/frontend/test/focus.test.tsx`; the bulk
+    route's tests are in `apps/backend/test/purchases.routes.test.ts`
+    and `isolation.test.ts`, the dialog's in `apps/frontend/test/PurchaseHistoryView.test.tsx`.
+  - The e2e specs are "start from common items: tick three, and the history shows three" and "paste a receipt, fix
+    a name, and add what's ticked" in `e2e/purchases.spec.ts`. The keyboard spec is "purchase history: add from the
+    common items and a pasted receipt, with the keyboard only" in `e2e/a11y/forms.spec.ts`. The axe states are
+    "add from a list, common items ticked" and "add from a list, receipt preview with an error".
+  - The help text names Kroger's menus (Purchase History, Receipt). If Kroger renames them, the text needs
+    updating.
 
 ## Why this order
 

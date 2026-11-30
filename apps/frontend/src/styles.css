@@ -545,8 +545,10 @@ html:has(.dialog[open]) {
   overflow: hidden;
 }
 
+/* --dialog-pad is read by content that runs edge to edge across it (.add-list). */
 .dialog-body {
-  padding: 22px;
+  --dialog-pad: 22px;
+  padding: var(--dialog-pad);
 }
 
 .dialog-header {
@@ -571,6 +573,38 @@ html:has(.dialog[open]) {
   height: 16px;
   margin-right: 10px;
   vertical-align: 0.05em;
+}
+
+/*
+ * Dialog's `pinned`: the dialog doesn't scroll as a whole. The header stays
+ * put and the body is a flex column the children fill, each level with
+ * min-height: 0, so a list inside can take what's left of the max-height
+ * and scroll on its own (.add-list-scroll). A short window (a phone in
+ * landscape, or with its keyboard up) has no room for that: there the
+ * dialog scrolls as a whole again.
+ */
+.dialog-pinned[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dialog-pinned > .dialog-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.dialog-pinned .dialog-header {
+  flex: none;
+}
+
+@media (max-height: 560px) {
+  .dialog-pinned[open] {
+    display: block;
+    overflow-y: auto;
+  }
 }
 
 .modal-close-button {
@@ -1904,7 +1938,7 @@ input.check-box:checked {
   }
 
   .dialog-body {
-    padding: 18px;
+    --dialog-pad: 18px;
   }
 
   /* The ingredient row is wider than a phone's dialog: the name gets its own line and the rest wrap under it. */
@@ -2265,7 +2299,13 @@ textarea[aria-invalid="true"] {
   outline-offset: 2px;
 }
 
-.purchase-add {
+.purchase-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.purchase-toolbar .purchase-actions {
   margin-left: auto;
 }
 
@@ -2489,7 +2529,7 @@ textarea[aria-invalid="true"] {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .purchase-add {
+  .purchase-toolbar .purchase-actions {
     margin-left: 0;
   }
 

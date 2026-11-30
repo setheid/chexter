@@ -18,6 +18,12 @@ type DialogProps = {
    * prop, leaves focus where the browser put it.
    */
   returnFocus?: () => HTMLElement | null;
+  /**
+   * The header stays put and the children lay out in the space left, instead
+   * of the whole dialog scrolling: for a long list between pinned controls
+   * (the children scroll their own list; see .dialog-pinned in styles.css).
+   */
+  pinned?: boolean;
   children: ReactNode;
 };
 
@@ -49,7 +55,17 @@ type DialogProps = {
  * text in a field) and is released over the backdrop is sent to the
  * `<dialog>`, and would throw away the open form.
  */
-export function Dialog({ open, onClose, title, eyebrow, description, width, returnFocus, children }: DialogProps) {
+export function Dialog({
+  open,
+  onClose,
+  title,
+  eyebrow,
+  description,
+  width,
+  returnFocus,
+  pinned,
+  children,
+}: DialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const onCloseRef = useRef(onClose);
@@ -133,7 +149,7 @@ export function Dialog({ open, onClose, title, eyebrow, description, width, retu
   return createPortal(
     <dialog
       ref={dialogRef}
-      className="dialog card"
+      className={pinned ? "dialog card dialog-pinned" : "dialog card"}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       style={width ? ({ "--dialog-width": `${width}px` } as CSSProperties) : undefined}

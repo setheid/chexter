@@ -3,17 +3,19 @@
  * and how recently, from the purchase ledger (T7). Each item opens a dialog
  * to rename or combine it, set its product type and where it's bought, and
  * remove purchases or the item; purchases the app missed can be added by
- * hand. A lazy chunk: App loads it with React.lazy, and the ledger's schemas
+ * hand, one at a time or many from a list (the common items, or a pasted
+ * receipt: T11). A lazy chunk: App loads it with React.lazy, and the ledger's schemas
  * and the product types load with it. Offline it shows what the worker
  * cached, with every change turned off.
  */
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type { AddPurchaseRequest, PurchaseEvent, PurchaseItem } from "@todo-app/shared/purchases";
+import type { AddPurchaseRequest, BulkPurchaseRequest, PurchaseEvent, PurchaseItem } from "@todo-app/shared/purchases";
 
 import { useAnnouncer } from "../hooks/useAnnouncer";
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useToday } from "../hooks/useToday";
+import { purchaseCount } from "../lib/addFromList";
 import { updateItemSetting } from "../lib/api";
 import { onReconnect } from "../lib/connectivity";
 import { toErrorMessage } from "../lib/errors";
@@ -27,7 +29,14 @@ import {
   sortItems,
   type PurchaseSort,
 } from "../lib/purchaseSummary";
-import { addPurchase, listPurchaseItems, removePurchaseEvent, removePurchaseItem } from "../lib/purchasesApi";
+import {
+  addPurchase,
+  addPurchases,
+  listPurchaseItems,
+  removePurchaseEvent,
+  removePurchaseItem,
+} from "../lib/purchasesApi";
+import { AddFromListForm, type AddFromListTab } from "./AddFromListForm";
 import { AddPurchaseForm } from "./AddPurchaseForm";
 import { Dialog } from "./Dialog";
 import { PurchaseItemDetails, type ItemChanges } from "./PurchaseItemDetails";
@@ -84,6 +93,9 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
   const [lastOpening, setLastOpening] = useState(0);
   const [isAdding, setIsAdding] = useState(false);
   const [addOpening, setAddOpening] = useState(0);
+  // The tab "Add from a list" is open on, and a number per opening so each starts fresh.
+  const [addingFrom, setAddingFrom] = useState<AddFromListTab | null>(null);
+  const [listOpening, setListOpening] = useState(0);
   // The row focus goes to when a dialog closes and the control that opened it is gone.
   const focusAfterClose = useRef<string | null>(null);
   // Loads of the history started so far, the first and every reload. Only the
@@ -192,6 +204,14 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
     setIsAdding(true);
   }
 
+  function openList(tab: AddFromListTab) {
+    setListOpening((opening) => opening + 1);
+    setAddingFrom(tab);
+  }
+
+  const boughtKeys = new Set(items?.map((item) => item.itemKey));
+  const isBought = (name: string) => boughtKeys.has(itemStores.keyOf(name));
+
   const openedItem = opened ? (items?.find((item) => item.itemKey === opened.itemKey) ?? null) : null;
 
   async function saveItem(item: PurchaseItem, changes: ItemChanges): Promise<boolean> {
@@ -292,6 +312,20 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
     }
   }
 
+  async function addFromList(bulk: BulkPurchaseRequest, from: AddFromListTab): Promise<boolean> {
+    try {
+      await addPurchases(bulk);
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to add those purchases"));
+      return false;
+    }
+    onError(null);
+    await reloadItems();
+    setAddingFrom(null);
+    announce(`Added ${purchaseCount(bulk.entries.length)}${from === "receipt" ? " from the receipt" : ""}`);
+    return true;
+  }
+
   const toolbar = (
     <div className="purchase-toolbar">
       <div className="purchase-search">
@@ -317,9 +351,14 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
           </label>
         ))}
       </fieldset>
-      <button type="button" className="primary-button purchase-add" disabled={!canWrite} onClick={openAdd}>
-        Add a purchase
-      </button>
+      <div className="purchase-actions">
+        <button type="button" className="ghost-button" disabled={!canWrite} onClick={() => openList("common")}>
+          Add from a list
+        </button>
+        <button type="button" className="primary-button" disabled={!canWrite} onClick={openAdd}>
+          Add a purchase
+        </button>
+      </div>
       <p className="purchase-count muted">
         {items === null
           ? "Loading items…"
@@ -353,9 +392,21 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
           Your history fills in as you shop: each Groceries task you check off counts as one purchase, and so does
           anything you add here.
         </p>
-        <button type="button" className="primary-button" disabled={!canWrite} onClick={openAdd}>
-          Add a purchase
-        </button>
+        <p>
+          Starting out? Tick what you usually buy, or paste a recent receipt, and you&apos;ll have a list in a few
+          minutes.
+        </p>
+        <div className="purchase-actions">
+          <button type="button" className="primary-button" disabled={!canWrite} onClick={() => openList("common")}>
+            Start from common items
+          </button>
+          <button type="button" className="ghost-button" disabled={!canWrite} onClick={() => openList("receipt")}>
+            Paste a receipt
+          </button>
+          <button type="button" className="ghost-button" disabled={!canWrite} onClick={openAdd}>
+            Add a purchase
+          </button>
+        </div>
       </section>
     );
   } else {
@@ -461,6 +512,26 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
           onAdd={add}
           onCancel={() => setIsAdding(false)}
         />
+      </Dialog>
+
+      <Dialog
+        open={addingFrom !== null}
+        onClose={() => setAddingFrom(null)}
+        title="Add from a list"
+        description="Each item you add counts as one purchase today."
+        width={720}
+        pinned
+        returnFocus={returnFocus}
+      >
+        {addingFrom ? (
+          <AddFromListForm
+            key={listOpening}
+            initialTab={addingFrom}
+            isBought={isBought}
+            onAdd={addFromList}
+            onCancel={() => setAddingFrom(null)}
+          />
+        ) : null}
       </Dialog>
     </section>
   );

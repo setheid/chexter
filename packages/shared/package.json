@@ -52,6 +52,18 @@
       "import": "./src/purchases.ts",
       "require": "./dist/purchases.js",
       "default": "./dist/purchases.js"
+    },
+    "./receipts": {
+      "types": "./src/receipts.ts",
+      "import": "./src/receipts.ts",
+      "require": "./dist/receipts.js",
+      "default": "./dist/receipts.js"
+    },
+    "./common-items": {
+      "types": "./src/common-items.ts",
+      "import": "./src/common-items.ts",
+      "require": "./dist/common-items.js",
+      "default": "./dist/common-items.js"
     }
   },
   "scripts": {
