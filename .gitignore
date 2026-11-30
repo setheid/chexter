@@ -12,3 +12,5 @@ playwright-report
 test-results
 apps/frontend/prototypes/*
 !apps/frontend/prototypes/_shell
+# Kroger API responses saved by `pnpm kroger:probe`: real data, kept out of the repo
+apps/backend/test/fixtures/kroger/

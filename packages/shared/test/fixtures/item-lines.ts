@@ -220,8 +220,9 @@ export const NO_ITEM_LINES: readonly ItemLine[] = [
 ];
 
 /**
- * The 10 distinct product titles in apps/backend/test/fixtures/kroger
- * (products-milk-with-location.json; the other files repeat some of them).
+ * The 10 distinct product titles from a Kroger API milk search recorded by
+ * `pnpm kroger:probe` (products-milk-with-location.json, in the gitignored
+ * apps/backend/test/fixtures/kroger).
  * Brand and size are gone.
  */
 export const KROGER_PRODUCT_TITLES: readonly ItemLine[] = [

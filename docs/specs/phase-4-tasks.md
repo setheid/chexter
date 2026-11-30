@@ -136,8 +136,8 @@ are invented, never copied from a real receipt.
 - **Offline:** the service worker caches every API `GET` per user (NetworkFirst, 24 h), so new `GET` endpoints are
   cached with no worker change, and a non-GET is always network-only. Write controls are disabled offline through
   `useCanWrite()`.
-- **Kroger data:** `apps/backend/test/fixtures/kroger` holds milk searches only (10 product titles with brand and
-  categories). Product records carry `organicClaimName`, `nonGmoClaimName`, `allergens` and
+- **Kroger data:** the probe's recordings in `apps/backend/test/fixtures/kroger` (gitignored, local only) hold milk
+  searches only (10 product titles with brand and categories). Product records carry `organicClaimName`, `nonGmoClaimName`, `allergens` and
   `manufacturerDeclarations` ([deep dive](kroger-api-deep-dive.md)). T5's tag vocabulary is chosen so Phase 7 can
   match each tag against those fields.
 - **Accessibility rules** (README "Accessibility"): every modal is `Dialog`, every control is named, every async
@@ -255,8 +255,8 @@ Roadmap 4.0, minus the Claude fallback (see Decisions). Shared code and tests on
   - Every seed ingredient name (30).
   - At least 60 hand-written recipe lines covering amounts, units, packaging, prep after a comma, parentheses,
     plurals, unicode fractions and aliases.
-  - The 10 Kroger product titles from `apps/backend/test/fixtures/kroger`, copied in with a comment naming their
-    source. Brand and size must be gone, e.g. "Kroger® 2% Reduced Fat Milk Gallon" → `2% reduced fat milk`. The
+  - The 10 Kroger product titles from the probe's recordings in `apps/backend/test/fixtures/kroger` (gitignored),
+    copied in with a comment naming their source. Brand and size must be gone, e.g. "Kroger® 2% Reduced Fat Milk Gallon" → `2% reduced fat milk`. The
     full expected-key table is reviewed in the PR.
   - Pairs that must match: "chicken thighs", "Chicken Thigh" and "2 lbs boneless chicken thighs, diced".
   - Pairs that must not: diced tomato and tomato, ground turkey and turkey, red onion and onion.

@@ -2,9 +2,9 @@
  * Pasted receipts for `parseReceipt` (Phase 4 T11), with the rows each should
  * give. All three are invented, not copied from anyone's purchases.
  *
- * - The online order uses product titles from the Kroger API fixtures
- *   (apps/backend/test/fixtures/kroger) plus hand-written lines, laid out as an
- *   order page reads when copied: a title, then its quantity and price.
+ * - The online order uses product titles from a recorded Kroger API search
+ *   (see KROGER_PRODUCT_TITLES in item-lines.ts) plus hand-written lines, laid
+ *   out as an order page reads when copied: a title, then its quantity and price.
  * - The paper receipt uses those products' `receiptDescription` field ("KROGER
  *   2% RF MILK", "KRO VITAMIN D MILK", "SIMPLE TRUTH MILK"), the text Kroger
  *   prints for them. Several products share one ("KROGER MILK" is four), so a
@@ -13,7 +13,7 @@
  *   Kroger's site reads when copied: each item is a title, its price, a
  *   quantity line ("2 x $2.29 $2.49 each": sale price, then regular), an
  *   optional coupon line and a "UPC:" line. Its codes are made up, except the
- *   two milks', which are the API fixtures'.
+ *   two milks', which are from the recorded search.
  */
 import type { ReceiptRow } from "../../src/receipts";
 

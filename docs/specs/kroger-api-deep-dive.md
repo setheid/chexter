@@ -117,7 +117,8 @@ Second run, with a store (zip 45202 → nearest store `01400376`):
 - **Product metadata for preference rules (examples):** `organicClaimName: "ORGANIC CLAIM AND PRINTED ON PACKAGE"`,
   `manufacturerDeclarations: ["Organic","GMO Free","Kosher"]`, `allergens: [{levelOfContainmentName:"Contains",
   name:"Milk and its derivates"}]`. Gluten appears in the allergen list as a containment level when declared.
-- Fixtures saved to `apps/backend/test/fixtures/kroger/` for the fake adapter.
+- Responses saved to `apps/backend/test/fixtures/kroger/`, which is gitignored: recorded Kroger data stays local.
+  Fixtures for a fake adapter must be hand-written in the same shape.
 
 Third run, authorization-code + PKCE with a real Kroger account (`pnpm kroger:auth-probe`):
 

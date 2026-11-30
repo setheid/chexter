@@ -390,6 +390,7 @@ Actions workflow that runs everything.
 6. ~~Branch protection on `main` requires all of these jobs.~~ Dropped (2026-11-16): branch protection and rulesets
    aren't available for private repos on GitHub's free plan. The checks run on every PR, but nothing blocks a merge
    on red. The README says so.
+   Revisited (2026-11-30): the repo is public now, and branch protection on `main` requires these jobs.
    Secrets: none. The e2e environment is entirely in the config; `.env` is never read in CI.
 
 **Done when:** `pnpm e2e` passes locally on both projects from a clean database; the seed script's `_e2e` guard has

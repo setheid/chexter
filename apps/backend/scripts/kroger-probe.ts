@@ -7,8 +7,8 @@
  *   pnpm kroger:probe -- --zip 45202 --location 01400376   # skip store lookup, use this store
  *
  * Reads KROGER_CLIENT_ID / KROGER_CLIENT_SECRET from apps/backend/.env via process.loadEnvFile.
- * Never prints or saves credentials or tokens. Saves raw public API responses as test fixtures
- * in test/fixtures/kroger/ and prints a shape summary to stdout.
+ * Never prints or saves credentials or tokens. Saves raw public API responses to test/fixtures/kroger/
+ * (gitignored: recorded Kroger data stays out of the repo) and prints a shape summary to stdout.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

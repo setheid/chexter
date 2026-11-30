@@ -93,7 +93,8 @@ Pinned mappings should outlive refreshes: a refresh updates prices but keeps `se
 
 - Picking a store and pressing "Refresh prices" prices every library ingredient, with a visible list of matches and "couldn't price" items.
 - Correcting a match persists across refreshes.
-- Tests cover matching and unit conversion with recorded Kroger fixtures; no test calls the real API.
+- Tests cover matching and unit conversion with hand-written fixtures in the Kroger API's shape (recorded responses
+  stay out of the repo); no test calls the real API.
 
 ---
 

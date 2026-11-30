@@ -1,7 +1,8 @@
 # Chexter
 
 Chexter is a to-do and meal-planning app: todos with buckets, priorities and due dates, recipes, and weekly meal plans
-that turn into a shopping list. This repository is a pnpm workspace with:
+that turn into a shopping list. It's a personal project: the deployed app is invite-only, and the code is published to
+read (see [License](#license)). This repository is a pnpm workspace with:
 
 - `apps/frontend` - React + Vite client
 - `apps/backend` - Fastify + TypeScript API
@@ -41,7 +42,7 @@ To run it the way production does (one process serving both), build everything w
 - TypeScript uses `typescript-eslint`'s type-aware `recommendedTypeChecked` rules, checked against each package's widest tsconfig (the one that includes its tests and scripts).
 - The frontend adds `eslint-plugin-react`, `eslint-plugin-react-hooks` (including the React Compiler rules) and `eslint-plugin-jsx-a11y` with the `strict` preset.
 - No `eslint-disable` comments: fix the code, or, when a rule's own options fit the case, set them in `eslint.config.mjs` with a comment explaining why.
-- Prettier skips `docs/`, `prototype/`, Markdown and the Kroger fixtures (`.prettierignore`).
+- Prettier skips `docs/`, `prototype/`, Markdown and the local Kroger recordings (`.prettierignore`).
 - ESLint is pinned to 9 because `eslint-plugin-react` and `eslint-plugin-jsx-a11y` don't support ESLint 10 yet.
 
 ## Testing
@@ -106,7 +107,7 @@ CI enforces this through `pnpm lint` (jsx-a11y `strict`), the frontend unit test
 
 Node comes from `.nvmrc` and pnpm from `packageManager` in `package.json`. The pnpm store, the MongoDB binary used by the backend unit tests, and the Playwright browsers are cached.
 
-Nothing enforces these checks: GitHub's branch protection isn't available for private repositories on a free plan. Don't merge a PR unless every job is green.
+Branch protection on `main` requires every job to pass before a PR can merge.
 
 ## Auth model
 
@@ -139,7 +140,7 @@ The server reads `apps/backend/.env` (names in `apps/backend/.env.example`) and 
 | `SIGNUP_ENABLED` | `false` | `true` turns on `POST /api/auth/signup` and the invite admin routes. Must be exactly `true` or `false`; any other value (`1`, `TRUE`) stops the server at startup. |
 | `TRUST_PROXY_HOPS` | `0` | Reverse proxies in front of the server, used to get the client IP for rate limits. `0` locally; `1` behind Railway. Never higher than the real number of proxies: clients could then spoof their IP. A hop count is only safe where the server can't be reached except through the proxy, as on Railway. |
 
-`KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` and `KROGER_REDIRECT_URI` are read only by the `kroger:*` probe scripts in `apps/backend/scripts`; the server does not use them yet.
+`KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` and `KROGER_REDIRECT_URI` are read only by the `kroger:*` probe scripts in `apps/backend/scripts`; the server does not use them yet. `pnpm kroger:probe` saves raw API responses to `apps/backend/test/fixtures/kroger/`, which is gitignored: recorded Kroger data stays out of the repo.
 
 The frontend has no settings of its own: it calls `/api` on whatever origin it was loaded from.
 
@@ -154,7 +155,7 @@ The hostname below is a placeholder: `app.example.com` is the deployed app. The 
   - Start: `node apps/backend/dist/index.js --serve-frontend`. It runs node directly so Railway's SIGTERM reaches the graceful shutdown in `src/index.ts`. `--serve-frontend` makes the server serve the frontend from `apps/frontend/dist` (it refuses to start if that build is missing): `index.html` for every non-API path without a file extension (so `/signup` invite links work), revalidated on each load, and the hashed files in `assets/` cached for a year. A path with an extension that matches no built file (`/robots.txt`, an old bundle) is a 404. Responses are compressed (brotli or gzip) by the server.
   - Variables: `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, `FRONTEND_ORIGIN=https://app.example.com`, `MONGODB_URI`, `MONGODB_DB_NAME`, `COOKIE_SECRET`. Leave `SIGNUP_ENABLED` unset for now. `FRONTEND_ORIGIN` must be exactly the address people open: if it is wrong, pages load but every login and write is refused with 403.
   - Database: Railway's MongoDB service, added to the same project. Set `MONGODB_URI` to a reference to that service's **private** connection URL (e.g. `${{MongoDB.MONGO_URL}}`; copy the exact name from the Mongo service's Variables tab), so traffic stays on Railway's private network and the password is never copied by hand. To run the [admin commands](#admin-commands) from a laptop, use the Mongo service's **public** URL instead; the private hostname only resolves inside Railway.
-  - Deploys: every push to `main`, with **Wait for CI** on (service settings), so Railway deploys a commit only after its [CI](#ci) checks pass. Nothing else gates `main` (no branch protection on this plan), so this is the gate. Phase work merges to `main` one task PR at a time; there is no integration branch.
+  - Deploys: every push to `main`, with **Wait for CI** on (service settings), so Railway deploys a commit only after its [CI](#ci) checks pass. Branch protection keeps a failing PR out of `main`; this keeps a commit from deploying before its checks pass. Phase work merges to `main` one task PR at a time; there is no integration branch.
   - Custom domain `app.example.com`, on the port the server listens on (Railway's `PORT`). The default `*.up.railway.app` hostname also works (set `FRONTEND_ORIGIN` to it), but a domain you own keeps invite links, the installed PWA and the Kroger redirect URI stable.
 - **Cloudflare DNS:** create the record exactly as Railway shows it, with the proxy **off** (grey cloud, "DNS only"): `app` as a CNAME to the target Railway gives, plus the `_railway-verify` TXT record if Railway asks for one.
 
@@ -200,3 +201,9 @@ For what comes next, see `docs/specs/v2-roadmap.md`. `docs/specs/implementation-
 ## Credits
 
 The sidebar's view icons are [Solar](https://github.com/saoudi-h/solar-icons) icons by 480 Design, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), via `@solar-icons/react` (MIT).
+
+## License
+
+Copyright © 2026 Seth Moore. All rights reserved.
+
+The source is public so it can be read. No license is granted to use, copy, modify or distribute it.
