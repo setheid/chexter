@@ -58,7 +58,7 @@ Each package has its own vitest suite under `test/`; run one with `pnpm --filter
 - **Backend** (`apps/backend/test`): the API routes, services and admin scripts against an in-memory MongoDB (`mongodb-memory-server`), started through `test/helpers/server.ts`. `isolation.test.ts` runs every endpoint as two users and checks neither can see the other's records.
 - **Frontend** (`apps/frontend/test`): components and hooks with Testing Library on jsdom. Tests find elements by role and accessible name, so a control without a name fails them. jsdom has no `showModal`; `test/setup.ts` stubs it.
 - **Shared** (`packages/shared/test`): the Zod contracts.
-- **Root** (`pnpm test:root`, config in `e2e/vitest.config.ts`): checks of the repo as a whole that need no browser, today the stylesheet contrast check (see [Accessibility scan](#accessibility-scan)).
+- **Root** (`pnpm test:root`, config in `e2e/vitest.config.ts`): checks of the repo as a whole that need no browser, today the stylesheet contrast check (see [Accessibility scan](#accessibility-scan)) and `e2e/playwright-image.test.ts`, which fails when CI's Playwright image tag and the installed `@playwright/test` differ (bump the tag in `.github/workflows/ci.yml` with the package).
 
 ### End-to-end tests
 
@@ -104,11 +104,11 @@ CI enforces this through `pnpm lint` (jsx-a11y `strict`), the frontend unit test
 | `secrets` | gitleaks (pinned, checksum-verified) over the full git history, with the allowlist in `.gitleaks.toml` | `gitleaks git` |
 | `typecheck` | Every package's typecheck, plus the e2e code | `pnpm typecheck` |
 | `lint` | ESLint over the whole repo with zero warnings allowed, then `prettier --check` | `pnpm lint` |
-| `unit (backend / frontend / shared / root)` | Each package's vitest suite, one job per package, and `root`: the repo-level suite (`e2e/vitest.config.ts`, the contrast check). The backend job builds `packages/shared` first: its admin-scripts test runs the CLI in a subprocess that loads the built shared package | `pnpm --filter @todo-app/backend test` (or `frontend`, `shared`); build `shared` once first. `pnpm test:root` for `root` |
+| `unit (backend / frontend / shared / root)` | Each package's vitest suite, one job per package, and `root`: the repo-level suite (`e2e/vitest.config.ts`: the contrast check and the Playwright image check). The backend job builds `packages/shared` first: its admin-scripts test runs the CLI in a subprocess that loads the built shared package | `pnpm --filter @todo-app/backend test` (or `frontend`, `shared`); build `shared` once first. `pnpm test:root` for `root` |
 | `build` | `pnpm build`; uploads the three `dist` folders as the `build` artifact, then runs `pnpm size`: fails if the gzipped JS or CSS a first page load fetches is over its budget in `scripts/check-bundle-size.mts` (raise one only in a PR that says why). The check runs after the upload, so a build over budget still gets its `e2e` run | `pnpm build && pnpm size` |
-| `e2e` | Downloads `build`, starts MongoDB 7 as a service, runs `playwright test` on both projects, including the accessibility scan. Uploads the scan's screenshots as `a11y-screenshots` on every run, and `playwright-report` and `test-results` when it fails | `pnpm mongo:up && pnpm e2e` |
+| `e2e (<project> <n>/<total>)` | Four jobs: each project (`desktop-chromium`, `mobile-webkit`) split into two shards by spec file. Each job runs in Playwright's Docker image (`mcr.microsoft.com/playwright`, browsers and their system libraries preinstalled; its tag must match the locked `@playwright/test`), downloads `build`, starts its own MongoDB 7 service and runs `playwright test --project=<project> --shard=<n>/<total>`, including the accessibility scan. Each job uploads its scan's screenshots as `a11y-screenshots-<project>-<n>` on every run, and `playwright-report-<project>-<n>` (the report and `test-results`) when it fails. A last job, `e2e`, passes only if all four did: it is the check branch protection requires | `pnpm mongo:up && pnpm e2e`, or one job's share: `pnpm exec playwright test --project=mobile-webkit --shard=1/2` |
 
-Node comes from `.nvmrc` and pnpm from `packageManager` in `package.json`. The pnpm store, the MongoDB binary used by the backend unit tests, and the Playwright browsers are cached.
+Node comes from `.nvmrc` and pnpm from `packageManager` in `package.json`. The pnpm store and the MongoDB binary used by the backend unit tests are cached; the Playwright browsers come with the e2e jobs' image.
 
 Branch protection on `main` requires every job to pass before a PR can merge.
 
