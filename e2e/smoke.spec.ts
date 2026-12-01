@@ -10,7 +10,8 @@ import {
 
 /**
  * The enhancement plan's end-to-end smoke: an admin invites someone, they sign
- * up and use every feature once, and all of it survives a reload.
+ * up and use every feature once, and all of it survives a reload. Phase 4
+ * added a repeating task and Purchase history.
  */
 test("invite, sign up, and use every feature; everything survives a reload", async ({
   adminPage,
@@ -22,6 +23,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   const bucketName = unique("Bucket");
   const firstTask = unique("First task");
   const secondTask = unique("Second task");
+  const weeklyTask = unique("Weekly task");
 
   await test.step("admin creates and copies an invite link", async () => {
     await adminPage.goto("/");
@@ -77,6 +79,28 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     });
   }
 
+  const nextWeekly = page.locator("article.todo-card:not(.completed)", { hasText: weeklyTask });
+
+  await test.step("complete a weekly task, and the next one appears", async () => {
+    await page.getByRole("button", { name: "+ New to-do" }).click();
+    const composer = page.getByRole("dialog");
+    await composer.getByLabel("Task").fill(weeklyTask);
+    await composer.getByRole("combobox", { name: "Bucket" }).selectOption({ label: bucketName });
+    // Weekly sets the due date to today when there is none.
+    await composer.getByRole("combobox", { name: "Repeat" }).selectOption({ label: "Weekly" });
+    await composer.getByRole("button", { name: "Add task" }).click();
+    await expect(composer).toBeHidden();
+
+    const weekly = page.locator("article", { hasText: weeklyTask });
+    await expect(weekly).toHaveCount(1);
+    await weekly.getByRole("checkbox").click();
+    // A week on from today; the date itself is the repeating spec's to check.
+    await expect(page.getByTestId("announcer")).toHaveText(new RegExp(`^${weeklyTask} completed\\. Next one due `));
+    await expect(page.locator("article.completed", { hasText: weeklyTask }).getByRole("checkbox")).toBeChecked();
+    await expect(nextWeekly).toContainText("Weekly");
+    await expect(nextWeekly.getByRole("checkbox")).not.toBeChecked();
+  });
+
   await test.step("reorder Priorities so the second task comes first", async () => {
     await openMenu(page);
     await page.getByRole("button", { name: "Priorities" }).click();
@@ -119,6 +143,15 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(page.getByTestId("announcer")).toHaveText(`${SEEDED_INGREDIENT} completed`);
   });
 
+  await test.step("Purchase history shows the completed grocery item", async () => {
+    await openMenu(page);
+    await page.getByRole("button", { name: "Purchase history" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Purchase history" })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`^${SEEDED_INGREDIENT}`) })).toContainText(
+      "Bought 1× · most recently today",
+    );
+  });
+
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Chexter" })).toBeVisible();
 
@@ -127,7 +160,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(page.locator("article.todo-card")).toHaveText([new RegExp(secondTask), new RegExp(firstTask)]);
   });
 
-  await test.step("after reload: the bucket has both prioritized tasks", async () => {
+  await test.step("after reload: the bucket has both prioritized tasks and the weekly task's next one", async () => {
     await openMenu(page);
     await page.locator(".sidebar-bucket-row", { hasText: bucketName }).click();
     await expect(page.getByRole("heading", { level: 2, name: bucketName })).toBeVisible();
@@ -135,6 +168,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
       const card = page.locator("article", { hasText: title });
       await expect(card.getByRole("button", { name: "Unprioritize", exact: true })).toBeVisible();
     }
+    await expect(nextWeekly).toContainText("Weekly");
   });
 
   await test.step("after reload: the planned meal is still in its slot", async () => {

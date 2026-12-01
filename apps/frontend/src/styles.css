@@ -2199,19 +2199,6 @@ textarea[aria-invalid="true"] {
   font-weight: 700;
 }
 
-.pref-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-
-.pref-choices label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-}
-
 .pref-rules {
   display: grid;
   gap: 10px;

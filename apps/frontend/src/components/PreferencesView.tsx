@@ -96,7 +96,7 @@ function ShoppingDefaults({ profile, onSave }: { profile: Profile; onSave: Save 
         <fieldset className="pref-form" disabled={!canWrite}>
           <fieldset className="pref-fieldset">
             <legend>Quality tier</legend>
-            <div className="pref-choices">
+            <div className="choice-row">
               {[{ key: "" as const, label: "No preference" }, ...QUALITY_TIERS].map(({ key, label }) => (
                 <label key={key}>
                   <input type="radio" name="pref-quality-tier" checked={tier === key} onChange={() => setTier(key)} />

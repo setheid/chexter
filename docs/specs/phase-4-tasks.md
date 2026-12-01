@@ -1,7 +1,10 @@
 # Phase 4 Task Breakdown — Personalization foundation
 
-**Status:** planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and T5 done 2026-11-24); batch 3 done (T6, T7 and T8 done 2026-11-24); batch 4 done (T13, T9 and T10 done 2026-11-25); batch 5 done (T11 done 2026-11-30). Thirteen tasks in six batches, one PR per task. T13 (where you buy each
-item) was added the same day, after review.
+**Status:** done 2026-12-01. Planned 2026-11-23; batch 1 done (T1 and T2 done 2026-11-23); batch 2 done (T3, T4 and
+T5 done 2026-11-24); batch 3 done (T6, T7 and T8 done 2026-11-24); batch 4 done (T13, T9 and T10 done 2026-11-25);
+batch 5 done (T11 done 2026-11-30); batch 6 done (T12 done 2026-12-01). Thirteen tasks in six batches, one PR per
+task. T13 (where you buy each item) was added the same day, after review. The production check under T12 is
+recommended and doesn't block; its record is there.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 4). Phases 1–3 are done (Phase 3's iPhone check passed 2026-11-23).
 Written so it can be picked up with no prior conversation context.
 
@@ -808,6 +811,16 @@ sitting.
   Groceries tasks and see them in Purchase history; set one real repeating task; save one real rule. Record the date
   here.
 
+#### Production check record
+
+Not run yet. When it is, record the date and each line's result:
+
+| Line | Check | Result |
+|---|---|---|
+| 1 | Generate a real week, complete a few Groceries tasks, and they show in Purchase history | |
+| 2 | Set one real repeating task; completing it makes the next one | |
+| 3 | Save one real product-type rule; it's there after a reload | |
+
 **Done when:** the docs say what the phase built and how it departed from the roadmap; CI is green.
 
 ### Deferred (don't build now)
@@ -829,6 +842,12 @@ sitting.
 - A store control on the Shopping List panel's pending lines: the store is set on a Groceries task or in Purchase
   history. Also, a default-store setting: Kroger is everyone's default.
 - Due-date reminders and notifications (roadmap "Other useful features").
+- Added at close-out (T12), from the Findings:
+  - A monthly repeat accepted from a suggestion on the 29th–31st runs on the clamped day from then on (Feb 28, then
+    Mar 28), because `POST /todos` anchors a series on its due day (T10). The fix is an `anchor` on create.
+  - `POST /api/purchases` answers 500 when its event was written but the item's rebuild failed, and a retry adds a
+    second purchase (T11). The bulk route already answers 201 and leaves the rebuild to the sweep; the single add
+    could do the same, or take a request id as the bulk route does.
 
 ## Findings
 
@@ -849,9 +868,12 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   stubbing in the zone tests (`date.test.ts` too, which had the same restore bug).
 - **For every later e2e spec:** the e2e project can't import `@todo-app/shared` (the root package doesn't depend on
   it). Import from `packages/shared/src/<module>` by relative path, as `contrast.test.ts` and `views.spec.ts` do.
+  **Closed:** `repeating.spec.ts`, `repeat-suggestions.spec.ts`, `pwa/offline.spec.ts` and the e2e fixtures import it
+  that way.
 - **Bundle (for T6, T8, T9):** the entry chunk was already 122.47 kB gzipped on `main`, not the 119.92 kB above; that
   number predates the Phase 3 UI polish (#47). T1 makes it 122.70 kB of 127.7 kB; with the review fixes and T2, `main` plus T1 is 122.93 kB, so about
-  4.8 kB is left for the edit dialog and the normalizer, not 7.8 kB. CSS is 6.69 kB of 7.885 kB.
+  4.8 kB is left for the edit dialog and the normalizer, not 7.8 kB. CSS is 6.69 kB of 7.885 kB. **Closed by T6**,
+  which raised the budget to 130.0 kB (T13 then to 132.0 kB); T8 and T9 load lazily.
 
 ### From the item identity work (T2, 2026-11-23)
 
@@ -891,14 +913,16 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     a test checks that.
   - An unmapped item gives `null`, as "tilapia fillet" does in the fixtures. Phase 5's categories fallback covers
     those.
-  - For T5: every type key normalizes to itself, so a typed "Pastas" finds `pasta`.
+  - For T5: every type key normalizes to itself, so a typed "Pastas" finds `pasta`. **Closed by T5**, which also maps
+    each type's label to its key.
 - **For T3:** `parseLeadingAmount` is now exported from `shopping-list.ts` (T3 moved it to `amounts.ts`). `normalizeItem` returns `""` for "2 lbs",
-  "16 oz", "3" and "1 bunch".
+  "16 oz", "3" and "1 bunch". **Closed by T3**, whose `groceryItemKey` falls back to the trimmed, lowercased name.
 - **Bundle (for T6 and T13):** the entry chunk is unchanged at 122.47 kB. `items.ts` holds only literals at module
   level and builds its patterns on first use, so the app drops the module until something calls it. Its own code is
   about 2.8 kB gzipped, and the entry chunk takes that on when T13 (or T6) first imports it. (T3's pending-list
   preview was first; see T3's Findings.) The product-type module
-  is about 2.0 kB and loads with the lazy screens.
+  is about 2.0 kB and loads with the lazy screens. **Closed by T3** (the normalizer) and T8 (the product types, in
+  its lazy chunk).
 - **Review:** the expected-key table is `packages/shared/test/fixtures/item-lines.ts`. Its 203 rows are listed in the
   PR.
 
@@ -948,10 +972,12 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     "chicken thigh") are now one line. The next regenerate updates the older and deletes the newer.
 - **For T7:** regenerating still matches active generated tasks from any week, as before. A task from last week
   that is still active is updated in place for the new week: its `shopping.weekIso` and `occurrenceKey` move to the
-  new week. Its purchase is recorded when it's completed, so the event takes the week it was bought for.
+  new week. Its purchase is recorded when it's completed, so the event takes the week it was bought for. **Closed by
+  T7**: a completion reads the task's `shopping.occurrenceKey` as it is then.
 - **Bundle (for T6 and T13):** the pending-list preview now calls `normalizeItem`, so the normalizer is in the entry
   chunk from T3 on, not from T13 or T6. `main` was 122.93 kB; with T3 it is 125.30 kB of 127.7 kB (+2.37 kB). That
-  leaves about 2.4 kB for T6's edit dialog and T13's labels. CSS is unchanged at 6.69 kB.
+  leaves about 2.4 kB for T6's edit dialog and T13's labels. CSS is unchanged at 6.69 kB. **Closed by T6** (see its
+  budget note).
 
 ### From the completion and repeating-task work (T4, 2026-11-24)
 
@@ -1000,13 +1026,15 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   - Frontend: a next occurrence the list already has (a retried complete) replaces it rather than being added twice.
 - **For T6:** `Todo.recurrence` carries the rule, `anchor` and `slot`, which the badge reads. Use
   `sameRecurrenceRule` to decide whether the dialog's repeat changed, and send `recurrence` only then: a changed rule
-  re-anchors the series. The scope question only matters when the rule is unchanged.
+  re-anchors the series. The scope question only matters when the rule is unchanged. **Closed by T6.**
 - **For T7 and T10:** add each step to both branches of `runEffects`. A run can repeat after a race, so each step
-  must be idempotent and follow the task's status as `runEffects` passes it.
+  must be idempotent and follow the task's status as `runEffects` passes it. **Closed by T7** (the purchase step) and
+  **T10** (the completion log).
 - **For T12:** the new test files are `apps/backend/test/todo-completion.test.ts`, `apps/backend/test/sweep.test.ts`
-  and `packages/shared/test/recurrence.test.ts`.
+  and `packages/shared/test/recurrence.test.ts`. **Closed by T12** (README "Unit tests").
 - **Bundle (for T6 and T13):** on top of T3, the entry chunk goes from 125.30 to 125.83 kB of 127.7 kB (+0.53 kB:
   the recurrence schemas now in `todoSchema`). That leaves about 1.9 kB for T6 and T13. CSS is unchanged at 6.69 kB.
+  **Closed by T6** (see its budget note).
 
 ### From the preference profile work (T5, 2026-11-24)
 
@@ -1055,10 +1083,12 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   - Each message is on its field's path (`productTypeRules.<index>.<field>`). The "at least one thing" message is on
     the rule itself (`productTypeRules.<index>`). Run `updateProfileRequestSchema.safeParse` on the form to get them.
     The API's 400 gives the same paths and messages as `issues: [{ path, message }]`.
+  - **Closed by T8.**
 - **For T10:** `recurrenceDismissals` goes on the profile document and `profileSchema` then. `PATCH` stays strict, so
   the dismissals route is its own endpoint, as planned. Its frontend call needs nothing from the profile module.
+  **Closed by T10.**
 - **For T12:** the new test files are `packages/shared/test/profile.test.ts` and
-  `apps/backend/test/profile.routes.test.ts`.
+  `apps/backend/test/profile.routes.test.ts`. **Closed by T12.**
 
 ### From the edit dialog and repeat work (T6, 2026-11-24)
 
@@ -1114,11 +1144,11 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     the page's title. Two keyboard specs check it: the card moved to Upcoming, and the card moved out of its bucket.
   - A composer mounted already open sets itself up like any other opening.
 - **For T13:** the store field goes in `TodoComposer`'s edit mode (`todo` is set, and the task is in the Groceries
-  bucket). Its save is a separate `PATCH /api/items`, not part of `changesTo`.
+  bucket). Its save is a separate `PATCH /api/items`, not part of `changesTo`. **Closed by T13.**
 - **For T12:** the new specs are `e2e/repeating.spec.ts` and the keyboard spec "repeating task: create, edit,
   repeat and scope" and "edit dialog: a task moved out of the view" in `e2e/a11y/forms.spec.ts`. The new axe states are "edit dialog", "edit dialog with a custom
   repeat" and "edit dialog asking which occurrences move", and the cards scanned now include a repeat badge. The new
-  unit test file is `apps/frontend/test/repeat.test.ts`.
+  unit test file is `apps/frontend/test/repeat.test.ts`. **Closed by T12.**
 
 ### From the purchase ledger work (T7, 2026-11-24)
 
@@ -1218,20 +1248,23 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   - Undoing a merge is `mergeInto: null`: the item's purchases move back to it. Sending another `mergeInto` moves
     them on to that item.
   - Add a purchase sends the chosen day as `dayToIso(day)`, or leaves `at` out for now.
+  - **Closed by T9**, which sends an earlier day as local noon rather than its UTC midnight.
 - **For T11:** `recordSignal` rebuilds the item after every event. The bulk route should write its events, then
-  rebuild each distinct item once.
+  rebuild each distinct item once. **Closed by T11.**
 - **For T13:**
   - `isKroger` and `storeKey` are in the package index.
   - `PATCH /api/items` writes the key it is given. Resolve the user's `mergeInto` first (from `GET /api/items`), as
     the labels do, or the store lands on the merged key.
   - Importing `@todo-app/shared/item-settings` into `api.ts` puts its schemas in the entry chunk.
+  - **Closed by T13** (`followMerges`, and 0.21 kB of schemas in the entry chunk).
 - **For T10:** the effects runner's two branches each run the purchase step after the occurrence step. Add the
-  completion-log step beside it.
+  completion-log step beside it. **Closed by T10.**
 - **For Phase 7:** a cart line records `recordSignal({ source: "cartRunSent", ref: <line id>, occurrenceKey:
   groceryOccurrenceKey(weekIso, shopping.itemKey), itemKey: shopping.itemKey, rawText, upc, brand, description,
-  quantity })`. It lands on the same event as the week's Groceries task.
+  quantity })`. It lands on the same event as the week's Groceries task. **Carried to Phase 7** (roadmap Phase 7,
+  step 5).
 - **For T12:** the new test files are `packages/shared/test/stores.test.ts`,
-  `apps/backend/test/purchases.ledger.test.ts` and `apps/backend/test/purchases.routes.test.ts`.
+  `apps/backend/test/purchases.ledger.test.ts` and `apps/backend/test/purchases.routes.test.ts`. **Closed by T12.**
 - **Bundle:** unchanged at 125.83 kB of 127.7 kB. Nothing in the frontend imports the new modules yet.
 
 ### From the preferences screen work (T8, 2026-11-24)
@@ -1255,7 +1288,7 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     with the first lazy chunk; T9's screen won't pay for it again. (Built on T5 alone it was 125.83 to 126.97 kB.)
   - **That leaves 0.85 kB in the JS budget**, not the 2.0 kB T6 left for T13. T9 adds a nav item and a lazy route to
     the entry chunk; T13's store labels go in it too. Expect T13 to need either a lazy split or another look at the
-    budget.
+    budget. **Closed by T13**, which raised the budget to 132.0 kB.
   - **Saves run one at a time, each built on the last.** A save is a function of the profile as the last save left
     it, queued behind any save still running. Two quick removes each remove from the other's result, so a rule
     taken out first can't come back. Rules are found by their type, not their place in the list (`withRule` in
@@ -1288,16 +1321,18 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   - Offline, the defaults form is one disabled fieldset, and Add a rule, Edit and Remove are disabled. The
     dialog's Save rule is off too.
   - The screen's CSS is new `pref-` rules at the end of `styles.css`, not T6's `.choice-row`: T6 and T8 were built
-    side by side. T12 can fold the two together.
+    side by side. T12 can fold the two together. **Closed by T12:** the two rules were the same, so `pref-choices`
+    is gone and both screens use `.choice-row`.
 - **For T9:** use the same pattern: a `lazyScreen` in App shown through `ScreenLoader`, and its API calls in their
   own module through `request`. `@todo-app/shared/product-types` is already in the Preferences chunk;
-  Rollup will put it in a shared chunk once both screens import it.
+  Rollup will put it in a shared chunk once both screens import it. **Closed by T9.**
 - **For T12:**
   - The new specs are `e2e/preferences.spec.ts` and the keyboard spec "preferences: shopping defaults and a
     product rule" in `e2e/a11y/forms.spec.ts`.
   - The new axe states are "preferences with no rules", "rule dialog with errors" and "preferences with rules".
   - The new unit test files are `apps/frontend/test/PreferencesView.test.tsx` and
     `apps/frontend/test/LazyScreen.test.tsx`.
+  - **Closed by T12.**
 
 ### From the where-you-buy-it work (T13, 2026-11-25)
 
@@ -1355,12 +1390,14 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     under.
   - The labels read `useTodos`' copy of the settings. A rename, merge or store change made in Purchase history must
     reach it (refresh, or pass the saved setting back), or the cards keep the old store until the next load.
+  - **Closed by T9** (`bestStore` removed; every settings save reloads `useTodos`' settings).
 - **For T12:**
   - The new test files are `apps/frontend/test/itemStores.test.ts`, `apps/frontend/test/storeLabels.test.tsx` and
     `e2e/stores.spec.ts`. The new keyboard spec is "edit dialog: where you buy a Groceries item" in
     `e2e/a11y/forms.spec.ts`. The new axe states are "edit dialog for a Groceries task", "groceries cards with a
     store label" and "pending list with a store label".
   - `prd-spec.md` and `deals-meal-ideas-plan.md` still describe the recipe's `bestStore`.
+  - **Closed by T12:** the README names the files and states, and both older specs now say `bestStore` was removed.
 
 ### From the purchase history work (T9, 2026-11-25)
 
@@ -1426,14 +1463,16 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   schema imports the `zod` chunk, which runs the config before any of them. `output.strictExecutionOrder` fixed it too,
   but cost 2.5 kB and folded the lazy screens into the entry.
 - **For T10:** 2.60 kB of the JS budget is left. The suggestion bar sits in `main`, so either keep it small, load its
-  code lazily on the first suggestion, or raise the budget with a written reason as T13 did.
+  code lazily on the first suggestion, or raise the budget with a written reason as T13 did. **Closed by T10**,
+  which kept the bar small (+0.75 kB).
 - **For T11:** the empty state is the `.purchase-empty` card in `PurchaseHistoryView.tsx`; put "Start from common
-  items" and "Paste a receipt" beside its Add a purchase.
+  items" and "Paste a receipt" beside its Add a purchase. **Closed by T11.**
 - **For T12:**
   - The new test files are `apps/frontend/test/purchaseSummary.test.ts`, `apps/frontend/test/PurchaseHistoryView.test.tsx`
     and `e2e/purchases.spec.ts`. The keyboard spec is "purchase history: add a purchase and set where it's bought" in
     `e2e/a11y/forms.spec.ts`. The axe states are "purchase history, empty", "add a purchase dialog, with an error",
     "purchase history with items", "purchase details dialog" and "purchase details dialog, combine warning".
+  - **Closed by T12.**
 
 ### From the repeat suggestion work (T10, 2026-11-25)
 
@@ -1492,7 +1531,7 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     weekly. Next one due Dec 2."
   - **Known edge, not fixed:** `POST /todos` anchors a series on its due day and takes no anchor of its own. So a
     monthly offer accepted from a completion on the 29th–31st runs on the next month's clamped day from then on
-    (Feb 28, then Mar 28).
+    (Feb 28, then Mar 28). Moved to Deferred at close-out (T12).
 - **Tests:**
   - **Changed: the specs block service workers.** The plan said non-GETs never go through the worker, so
     `page.route` would see the complete request. That holds in Chromium. In WebKit, once the worker controls the
@@ -1512,6 +1551,7 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
   - The keyboard spec is "repeat suggestion: make a task repeat, with the keyboard only" in
     `e2e/a11y/forms.spec.ts`. The axe state is "repeat suggestion bar".
   - There is a new collection, `taskCompletions`, with a TTL of 180 days.
+  - **Closed by T12** (README, and the roadmap's collections table).
 
 ### From the cold start work (T11, 2026-11-30)
 
@@ -1558,7 +1598,8 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     name as the user left it, so the history shows "Whole milk", not "KRO VITAMIN D MILK".
   - A rebuild that fails after the insert is logged and left for the projection sweep, and the route still answers
     201: the purchases are recorded. The single add differs: `recordSignal` re-throws a rebuild failure, so
-    `POST /api/purchases` answers 500 though its event was written, and a retry of it adds a second purchase.
+    `POST /api/purchases` answers 500 though its event was written, and a retry of it adds a second purchase. Moved to
+  Deferred at close-out (T12).
 - **The dialog** ("Add from a list", `components/AddFromListForm.tsx`), approved in a prototype:
   - One dialog with two tabs, Common items and Paste a receipt. The empty state's "Start from common items" and
     "Paste a receipt" open it on their tab; the toolbar's "Add from a list" opens Common items. Ticks, brands, the
@@ -1595,7 +1636,29 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
     common items and a pasted receipt, with the keyboard only" in `e2e/a11y/forms.spec.ts`. The axe states are
     "add from a list, common items ticked" and "add from a list, receipt preview with an error".
   - The help text names Kroger's menus (Purchase History, Receipt). If Kroger renames them, the text needs
-    updating.
+    updating, and so does the README's "Purchase history", which names them too.
+  - The rest of this list is **closed by T12**.
+
+### From the close-out (T12, 2026-12-01)
+
+- **Built as planned:**
+  - README: "Current scope" names repeating tasks, purchase history and preferences. A new "Purchase history"
+    section says what feeds the ledger, how it counts, how corrections work, where each item is bought and what
+    the sweeps repair. "Unit tests" and "End-to-end tests" name the new test files and specs, and "Accessibility
+    scan" lists the new states and keyboard specs.
+  - `e2e/smoke.spec.ts` makes a weekly task in the new bucket, completes it and finds the next one, and checks it
+    again after the reload. After completing the Groceries task, it finds the purchase in Purchase history ("Bought
+    1× · most recently today").
+  - The roadmap's Phase 4 status says what landed and both sets of departures: the plan's and the build's. The
+    collections table gains `itemSettings` and `taskCompletions` (and the purchase events' added indexes), and
+    `itemAliases` moves to Phase 6. The Jobs paragraph names the sweeps, and Phase 6 gains the Claude item-key
+    fallback and learned weights with their "What Chexter has learned" section.
+  - Each Findings item above is closed with the task that handled it. The two with no task are under Deferred, and
+    one is carried to Phase 7.
+- **Done from T8's and T13's notes:** `.pref-choices` was the same rule as T6's `.choice-row`, so Preferences and the
+  rule dialog use `.choice-row` and `.pref-choices` is gone. `prd-spec.md` and `deals-meal-ideas-plan.md` say
+  `bestStore` was removed.
+- **Bundle:** the entry's JS is 130.40 kB of 132.00 kB. Its CSS is 7.59 kB of 7.88 kB, down from 7.61 kB with the fold.
 
 ## Why this order
 
@@ -1609,26 +1672,26 @@ history screen, and it's the part most likely to change once the rest is in real
 
 ## Phase 4 definition of done
 
-- [ ] Due dates show and group on their own calendar day in every zone tested, including the Chicago e2e.
-- [ ] `normalizeItem` passes its reviewed fixture table, is idempotent, and is bounded; product types map from item
+- [x] Due dates show and group on their own calendar day in every zone tested, including the Chicago e2e.
+- [x] `normalizeItem` passes its reviewed fixture table, is idempotent, and is bounded; product types map from item
       keys.
-- [ ] Generated grocery tasks carry `shopping` (item key, occurrence key, quantity, recipes); the preview and the
+- [x] Generated grocery tasks carry `shopping` (item key, occurrence key, quantity, recipes); the preview and the
       generated list agree.
-- [ ] Repeating tasks: daily, weekly, monthly and custom; completing creates exactly one next occurrence on the right
+- [x] Repeating tasks: daily, weekly, monthly and custom; completing creates exactly one next occurrence on the right
       date, under double requests, reopening and crashes; due-date edits ask "only this one" or "this and later
       ones".
-- [ ] Completing a Groceries task adds it to Purchase history and reopening takes it back; there is no double
+- [x] Completing a Groceries task adds it to Purchase history and reopening takes it back; there is no double
       counting in either signal order; the crash and concurrency tests equal a from-scratch recompute.
-- [ ] The Purchase history screen searches, shows details, removes, renames or merges, sets the product type and adds
+- [x] The Purchase history screen searches, shows details, removes, renames or merges, sets the product type and adds
       by hand; cold start offers the checklist and the receipt paste.
-- [ ] The Preferences screen round-trips product-type rules, the quality tier, servings and the time budget.
-- [ ] Each item remembers where it's bought, set on a Groceries task or in Purchase history; an item with none is
+- [x] The Preferences screen round-trips product-type rules, the quality tier, servings and the time budget.
+- [x] Each item remembers where it's bought, set on a Groceries task or in Purchase history; an item with none is
       bought at Kroger; recipes no longer carry a store; non-Kroger items are labeled on cards and the preview.
-- [ ] A repeat suggestion is offered after three regular completions, never converts by itself, and "Don't ask
+- [x] A repeat suggestion is offered after three regular completions, never converts by itself, and "Don't ask
       again" sticks.
-- [ ] Every new endpoint is in the isolation suite, and every new collection's indexes are in the index test.
-- [ ] Every new view, dialog and bar passes the strict axe scan, the target check and a keyboard-only spec. Offline,
+- [x] Every new endpoint is in the isolation suite, and every new collection's indexes are in the index test.
+- [x] Every new view, dialog and bar passes the strict axe scan, the target check and a keyboard-only spec. Offline,
       the new views read from the cache with their writes disabled.
-- [ ] The bundle budget passes, and Purchase history and Preferences are lazy chunks.
-- [ ] The README and roadmap say what the phase built and where it departed from the roadmap.
-- [ ] No `.env` values in git; no secrets in the workflow.
+- [x] The bundle budget passes, and Purchase history and Preferences are lazy chunks.
+- [x] The README and roadmap say what the phase built and where it departed from the roadmap.
+- [x] No `.env` values in git; no secrets in the workflow.

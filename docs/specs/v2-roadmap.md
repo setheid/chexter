@@ -203,9 +203,29 @@ line of the iPhone check in [phase-3-tasks.md](phase-3-tasks.md) T8 passes.
 
 Everything the recipe engine will consume, built first so it has signal on day one.
 
-**Status:** planned 2026-11-23, not started. Task breakdown: [phase-4-tasks.md](phase-4-tasks.md) (13 tasks, T1–T13,
-in six batches). The plan departs from the bullets below in these places, each explained under the task doc's
-"Decisions":
+**Status:** done 2026-12-01 ([phase-4-tasks.md](phase-4-tasks.md), 13 tasks, T1–T13, in six batches; planned
+2026-11-23). Each task shipped to production as it merged. The production check (a real week's groceries in Purchase
+history, a real repeating task, a real rule) is recommended and doesn't block; its record is under the task doc's T12.
+
+What landed:
+- Due dates are calendar dates in every zone.
+- One deterministic item identity: `normalizeItem` with a reviewed fixture table, an alias table and a product-type
+  map.
+- Generated grocery tasks carry `shopping` (item key, occurrence key, quantity, recipes).
+- Repeating tasks (daily, weekly, monthly, custom) with an edit dialog that asks "only this one" or "this and later
+  ones" when a due date moves.
+- Repeat suggestions after three regular completions, with "Don't ask again".
+- The purchase ledger, fed by completed Groceries tasks and manual adds, and a lazy Purchase history screen to
+  search, correct, combine and add, with cold start from a common-items checklist or a pasted Kroger receipt.
+- Where each item is bought, Kroger unless set, labeled on cards and the shopping list.
+- A lazy Preferences screen for product-type rules, the quality tier, servings and the time budget.
+
+Every new view, dialog and bar passes the axe scan and has a keyboard-only spec, and the smoke spec completes a
+weekly task and finds a Groceries purchase in Purchase history. The JS budget rose from 127.7 to 132.0 kB for the
+normalizer, the edit dialog and the store labels, which Phase 4 decided belong in the entry chunk (130.40 kB at
+close).
+
+The plan departs from the bullets below in these places, each explained under the task doc's "Decisions":
 - Where you buy an item is remembered per item, not per recipe (the user's decision, 2026-11-23). Recipe ingredients
   lose their free-text `bestStore`, and an item with no store set is bought at Kroger. Phase 7's cart picks its
   lines by this (T13).
@@ -220,6 +240,18 @@ in six batches). The plan departs from the bullets below in these places, each e
 - Purchase events record each signal together with what sent it, and item rebuilds are guarded against landing out
   of order.
 - There is no `jobs` collection yet: the new sweeps are interval loops like the existing ones.
+
+The build departed further in these places, each explained in the task doc's Findings:
+- A purchase taken back leaves a tombstone until its item's next rebuild, and an item with no purchases left is kept,
+  empty, rather than deleted. Deleting at once left a count a crash could never repair (T7).
+- Each event keeps its item key from before any combine (`baseItemKey`), so undoing a combine or pointing it
+  elsewhere can find the purchases to move (T7).
+- A store the user set to Kroger is kept apart from one never set, so combining items doesn't overwrite a choice
+  (T7).
+- The repeat suggestion reads its own log, `taskCompletions` (180-day TTL), which keeps the user's calendar day
+  rather than the server's (T10).
+- Cold start reads Kroger's receipt page, not the order details page, which doesn't copy as a list. Reading a photo
+  or screenshot of a receipt moved to Phase 6 (T11).
 
 ### 4.0 Item identity (decide first; everything below joins on it)
 
@@ -427,6 +459,23 @@ Weekly (or on-demand) suggestions anchored on deals, ranked by your history, imp
 - `suggestions` collection keeps drafts + validation results + feedback — doubling as the eval set for prompt
   iteration.
 
+### Item keys from Claude (moved from Phase 4, 4.0)
+
+Phase 4's `normalizeItem` is deterministic, and a per-user rename or combine on Purchase history (`itemSettings`)
+fixes the keys it gets wrong. With the model adapter here, the 4.0 fallback can be built: where the function can't
+decide (an unfamiliar ingredient, odd phrasing), Claude proposes the key once, and the result goes in a global
+`itemAliases` cache keyed by the raw text, so the same text always maps to the same key afterward. A user's own
+combine still wins over the cache. Events keep their `rawText`, so stored keys can be recomputed if the mapping
+changes (phase-4-tasks.md, Deferred).
+
+### Learned weights and their screen section (moved from Phase 4, 4c)
+
+The profile's `likes` (ingredients, cuisines, proteins) and `dislikes` exist as empty fields. This phase fills them,
+recency-decayed, from suggestion feedback (Save, More like this, Not for me with its reason) and from the history
+Phase 4 already keeps: recipes saved, meal plans, and the purchase ledger. Phase 7's brand swaps in cart review feed
+them too. Ranking (step 4 above) reads them. Preferences gains a "What Chexter has learned" section that shows each
+weight in plain language with a remove button, and the opt-in "never suggest cilantro again" list from step 6.
+
 ### Receipt photos and screenshots (moved from Phase 4 T11)
 
 Purchase history's "Add from a list" reads a pasted receipt (Kroger's Purchase History → details → Receipt), but a
@@ -560,6 +609,19 @@ A `jobs` collection + an interval loop in the backend process with lease-based l
 instances never double-run. Jobs: nightly price snapshot, weekly suggestion generation, the signup reconcile sweep (Phase 1), and the purchase
 projection repair sweep (4b). Purchase events are never pruned.
 
+Until the `jobs` collection arrives with Phase 5's nightly snapshot, the sweeps are interval loops in the server
+process, each safe to run twice on Railway's one replica. Phase 4 put the newer ones on a shared helper,
+`startSweep` (`apps/backend/src/lib/sweep.ts`), which runs each at startup and on its interval and stops it between
+items at shutdown:
+- **Completion effects** (every minute, Phase 4): reruns the effects of a completed or reopened task still marked
+  `effectsPendingSince` after a minute (the next occurrence of a repeating task, its purchase signal, its
+  completion-log row).
+- **Purchase projection repair** (every 10 minutes, Phase 4, 4b): rebuilds each item with an event left unprojected
+  for over a minute.
+- **Completed-task purge** (hourly, from before Phase 4): deletes completed tasks with a due date 7 days after
+  completion.
+- **Signup reconcile** (Phase 1) keeps its own loop.
+
 ### New collections and indexes
 
 | Collection | Key indexes |
@@ -567,11 +629,13 @@ projection repair sweep (4b). Purchase events are never pruned.
 | `users` | `email` unique |
 | `invites` | `tokenHash` unique |
 | `sessions` | `token` unique, TTL on `expiresAt` |
-| `profiles` | `userId` unique |
-| `purchaseEvents` | `(userId, occurrenceKey)` unique; `(userId, itemKey, at)`; `(projectedAt)` for the repair sweep; no TTL |
-| `purchaseItems` | `(userId, itemKey)` unique |
-| `itemAliases` | `rawText` unique |
+| `profiles` (Phase 4) | `userId` unique |
+| `purchaseEvents` (Phase 4) | `(userId, occurrenceKey)` unique; `(userId, itemKey, at)`; `(userId, signals.ref)` to find a signal's event; `(userId, baseItemKey)` for combines; `(projectedAt)` for the repair sweep; no TTL |
+| `purchaseItems` (Phase 4) | `(userId, itemKey)` unique |
+| `itemSettings` (Phase 4) | `(userId, itemKey)` unique: the user's name, product type, combine (`mergeInto`) and store for an item |
+| `taskCompletions` (Phase 4) | `(userId, todoId)` unique; `(userId, titleKey, completedAt)` for repeat suggestions; TTL 180 days on `completedAt` |
 | `priceSnapshots` | `(locationId, term, day)` unique, TTL 7 days |
+| `itemAliases` (Phase 6) | `rawText` unique |
 | `suggestions` | `(userId, weekIso)` |
 | `cartRuns` | `(userId, weekIso, status)` |
 | `krogerTokens` | `userId` unique (ciphertext fields) |
