@@ -1,0 +1,10 @@
+# gitleaks config, read by the pre-commit hook (.githooks/pre-commit) and CI's `secrets` job.
+# The default rules apply; each allowlist entry below is a known false positive, kept as narrow as possible.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake invite token in the shared auth contract tests: base64 of 'this-is-a-32-byte-token-for-tests'"
+regexTarget = "match"
+regexes = ['''dGhpcy1pcy1hLTMyLWJ5dGUtdG9rZW4tZm9yLXRlc3Rz''']

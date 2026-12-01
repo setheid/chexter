@@ -6,6 +6,12 @@ coverage
 .env
 .env.*
 !.env.example
+# Keys and database dumps: never committed (the repo is public, see CLAUDE.md)
+*.pem
+*.key
+dump/
+*.bson
+*.archive
 # Playwright
 e2e/.auth
 playwright-report
