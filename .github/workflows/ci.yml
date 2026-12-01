@@ -99,8 +99,9 @@ jobs:
   #
   # One job per project and shard. Each job is its own runner with its own MongoDB, seed and server,
   # so the shared admin's state (the reason the config runs one worker) never crosses jobs. Shards
-  # split by spec file; raise `total` and add indexes to split further.
-  e2e:
+  # split by spec file; raise `total` and add indexes to split further. The `e2e` job below gathers
+  # the shards into the one check branch protection requires.
+  e2e-shard:
     name: e2e (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.total }})
     needs: build
     runs-on: ubuntu-latest
@@ -159,3 +160,11 @@ jobs:
             playwright-report
             test-results
           retention-days: 14
+
+  # The required `e2e` check: passes only if every shard passed (a skipped or cancelled shard fails it).
+  e2e:
+    needs: e2e-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.e2e-shard.result }}" = success
