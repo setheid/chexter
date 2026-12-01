@@ -101,26 +101,29 @@ jobs:
   # so the shared admin's state (the reason the config runs one worker) never crosses jobs. Shards
   # split by spec file; raise `total` and add indexes to split further. The `e2e` job below gathers
   # the shards into the one check branch protection requires.
+  #
+  # Runs in Playwright's image, which has every browser and its system libraries installed. Installing
+  # them here (`playwright install --with-deps`) took anything from 30s to 12 minutes, at the mercy of
+  # the Ubuntu mirror. The tag must match the locked @playwright/test version: when that is bumped,
+  # bump the tag too (e2e/playwright-image.test.ts fails until they agree).
   e2e-shard:
     name: e2e (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.total }})
     needs: build
     runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-resolute
+      # The runner's user, so checkout and the caches own their files as they do outside a container.
+      options: --user 1001
     strategy:
       fail-fast: false
       matrix:
         project: [desktop-chromium, mobile-webkit]
         shard: [1, 2]
         total: [2]
-        include:
-          - project: desktop-chromium
-            browser: chromium
-          - project: mobile-webkit
-            browser: webkit
     services:
+      # Inside a container job, a service is reached by its name, not localhost.
       mongo:
         image: mongo:7
-        ports:
-          - 27017:27017
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
           --health-interval 5s
@@ -132,18 +135,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: build
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: ms-playwright-${{ matrix.browser }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: ms-playwright-${{ matrix.browser }}-${{ runner.os }}-
-      # Only this project's browser. Skips the download when the cache hit; --with-deps still
-      # installs the system libraries.
-      - run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
       # The seed (globalSetup) and the server (webServer) come from the config; no build here.
       - run: pnpm exec playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ matrix.total }}
         env:
-          E2E_MONGODB_URI: mongodb://127.0.0.1:27017
+          E2E_MONGODB_URI: mongodb://mongo:27017
       # One screenshot per scanned state, so a reviewer can see each one.
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
