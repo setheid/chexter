@@ -1,0 +1,11 @@
+#!/bin/sh
+# Scans staged changes for secrets before each commit. The repo is public: see CLAUDE.md.
+# Installed by `pnpm install` (the root `prepare` script sets core.hooksPath to .githooks).
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed, so staged changes were not scanned for secrets." >&2
+  echo "pre-commit: install it (macOS: brew install gitleaks). CI still scans every push." >&2
+  exit 0
+fi
+
+exec gitleaks git --pre-commit --staged --redact --no-banner --verbose

@@ -6,6 +6,7 @@
   "license": "UNLICENSED",
   "author": "",
   "scripts": {
+    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
     "dev": "pnpm -r --parallel --filter @todo-app/frontend --filter @todo-app/backend dev",
     "build": "pnpm -r build",
     "size": "node scripts/check-bundle-size.mts",

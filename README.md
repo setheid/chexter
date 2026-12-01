@@ -18,6 +18,8 @@ read (see [License](#license)). This repository is a pnpm workspace with:
 6. Create the first admin account with `pnpm create-admin` (prompts for email, name, and password; the new account gets the sample recipes).
 7. Open the app with `http://localhost:5173` and sign in.
 
+The repo is public: [CLAUDE.md](CLAUDE.md) lists what must never be committed. `pnpm install` points git at `.githooks/`, whose pre-commit hook runs [gitleaks](https://github.com/gitleaks/gitleaks) on staged changes (install it with `brew install gitleaks`; without it the hook warns and CI still scans).
+
 Every API route is under `/api` (`/api/todos`, `/api/auth/login`, ...); `/health` is the one exception. All other paths belong to the frontend.
 
 To run it the way production does (one process serving both), build everything with `pnpm build`, then start the backend with `NODE_ENV=production FRONTEND_ORIGIN=http://localhost:3001 pnpm --filter @todo-app/backend start` (the `start` script passes `--serve-frontend`, which is what makes the server serve the built frontend) and open `http://localhost:3001` in Chrome or Firefox (Safari drops the `Secure` session cookie on plain http).
@@ -99,6 +101,7 @@ CI enforces this through `pnpm lint` (jsx-a11y `strict`), the frontend unit test
 
 | Job | What it runs | Locally |
 |---|---|---|
+| `secrets` | gitleaks (pinned, checksum-verified) over the full git history, with the allowlist in `.gitleaks.toml` | `gitleaks git` |
 | `typecheck` | Every package's typecheck, plus the e2e code | `pnpm typecheck` |
 | `lint` | ESLint over the whole repo with zero warnings allowed, then `prettier --check` | `pnpm lint` |
 | `unit (backend / frontend / shared / root)` | Each package's vitest suite, one job per package, and `root`: the repo-level suite (`e2e/vitest.config.ts`, the contrast check). The backend job builds `packages/shared` first: its admin-scripts test runs the CLI in a subprocess that loads the built shared package | `pnpm --filter @todo-app/backend test` (or `frontend`, `shared`); build `shared` once first. `pnpm test:root` for `root` |
