@@ -49,7 +49,7 @@ type Ingredient = {
   name: string;
   quantity: number;
   unit: string;             // e.g. "cup", "oz", "each"
-  bestStore: string | null; // e.g. "Kroger", "Whole Foods", "Aldi"
+  bestStore: string | null; // e.g. "Kroger", "Whole Foods", "Aldi". Removed in Phase 4 (T13): each item remembers where it's bought, Kroger unless set
   storeQuantity: string;    // the shoppable amount, e.g. "1 bag", "2 lbs" — what actually gets added to the shopping list
 };
  
@@ -94,7 +94,7 @@ Notes:
 - **Recurring tasks**: a task with a `recurrence` rule acts as a template. When the current instance is completed, generate the next occurrence as a new `Task` item with the next `dueDate` calculated from the rule, copying `bucketId`, `title`, `isFlagged`, and `recurrence`. Keep completed past instances in history rather than mutating the same item, so completion history is preserved.
 
 ### 3.3 Meal Planning
-- **Recipes tab**: grid/list of saved recipes. CRUD for recipes — name, servings, instructions (ordered list), ingredients (with `bestStore` and `storeQuantity`).
+- **Recipes tab**: grid/list of saved recipes. CRUD for recipes — name, servings, instructions (ordered list), ingredients (with `bestStore` and `storeQuantity`; Phase 4 T13 removed `bestStore`, and where an item is bought is now remembered per item, in Purchase history and on Groceries tasks).
 - **Weekly plan view**: pick recipes for the week (e.g. assign recipes to days or just a flat weekly list — recommend starting flat, add day-assignment later if needed).
 - **Generate shopping list** action: for each ingredient across selected recipes, scale `quantity` (and proportionally `storeQuantity` where it's a parseable numeric amount, e.g. "2 lbs" scales to "3 lbs" for 1.5x servings) by `servingsPlanned / recipe.servings`, then create or increment a `Task` in the groceries bucket using the scaled amount as the task detail (e.g. "Chicken thighs — 3 lbs"). If the same ingredient appears across multiple recipes, combine into one line rather than duplicating (v1 can do simple string-match on ingredient name; smarter unit-aware merging, e.g. reconciling "oz" and "lbs" for the same ingredient, is a v2 concern). `storeQuantity` values that aren't cleanly numeric (e.g. "1 bag", "a pinch") should round up to the nearest whole unit rather than producing fractional packaging.
 - Selecting/deselecting a recipe before generating should update the pending list before it's committed to tasks — i.e. generation is a deliberate action, not live-synced per click.

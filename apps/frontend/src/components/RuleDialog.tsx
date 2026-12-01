@@ -93,7 +93,7 @@ function TagFieldset({ legend, name, tags, onChange, error, ref, children }: Tag
   return (
     <fieldset ref={ref} tabIndex={-1} className="pref-fieldset" aria-describedby={error ? errorId : undefined}>
       <legend>{legend}</legend>
-      <div className="pref-choices">
+      <div className="choice-row">
         {PRODUCT_TAGS.map(({ key, label }) => (
           <label key={key}>
             <input

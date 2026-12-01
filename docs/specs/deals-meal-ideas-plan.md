@@ -13,7 +13,7 @@ Weekly Savers is deterministic: no LLM, fully testable. Try Something New is whe
 
 ## Context: what exists today
 
-- **Recipes** ([recipes.ts](../packages/shared/src/recipes.ts)): `name`, `servings`, `instructions[]`, optional `slot` (breakfast/lunch/dinner), and `ingredients[]` with `name`, `quantity` (cooking amount), `storeQuantity` (how you buy it, e.g. "2 lbs"), free-text `bestStore`, and `bulk` (pantry staple). There are no tags, ratings, cuisines, or cook times.
+- **Recipes** ([recipes.ts](../packages/shared/src/recipes.ts)): `name`, `servings`, `instructions[]`, optional `slot` (breakfast/lunch/dinner), and `ingredients[]` with `name`, `quantity` (cooking amount), `storeQuantity` (how you buy it, e.g. "2 lbs"), free-text `bestStore` (removed in Phase 4 T13: each item now remembers where it's bought, Kroger unless set), and `bulk` (pantry staple). There are no tags, ratings, cuisines, or cook times.
 - **Meal plan history** ([meal-plans.ts](../packages/shared/src/meal-plans.ts)): every planned meal is a `mealPlans` row with `recipeId`, `weekOf`, day, slot and servings, kept across weeks. This is the best existing signal of what actually gets cooked.
 - **Shopping math** ([shopping-list.ts](../packages/shared/src/shopping-list.ts)): parses and scales `storeQuantity`, merges across recipes, and rounds packaged units up. Pricing a recipe reuses this.
 - **Per-user accounts** (email + password, invite-only signup); every domain document carries `userId` and services filter on the session's user. Fastify + Mongo backend with `modules/<name>/{routes,service,mapper}.ts`; Zod contracts in `packages/shared`.
