@@ -111,7 +111,8 @@ What that removes from the first version:
 - **No price comparison, ever.** The app keeps where each item is bought (Phase 4), but never shows another store's
   price beside Kroger's. Items bought elsewhere aren't searched at all.
 - **Nothing derived from searches is stored.** The server doesn't record which deals a user saw or what was searched.
-  Logs carry counts and timings only, never terms. The daily usage counter stores call counts per endpoint and
+  Logs carry counts, timings and route patterns only: never terms, ZIP codes or store ids, and never a raw Kroger
+  route URL (T3). The daily usage counter stores call counts per endpoint and
   nothing else.
 - **Savings show from the start; C2 can turn them off.** Wherever a deal is shown, it has the sale price and the
   regular price, both as Kroger returns them, with no computed "% off". `SHOW_SAVINGS` in shared is `true`; if C2's outcome is C, T8 sets it
@@ -411,13 +412,21 @@ Roadmap "Store selection: Locations API by zip; `krogerLocationId` saved on the 
   and to check `KROGER_STORE_NAMES`. A test checks that each chain's stores are covered by `isKroger` or are one of the
   generic banners Phase 4 left out on purpose (Phase 4 T7's findings). Store names are shown as Kroger returns them,
   never through this map.
+- **Request logs** (`app.ts`): Fastify's request logger records each request's URL. Here that would put the ZIP
+  (`?zip=`) and the store id (`/stores/:locationId`) in the logs, even though the handlers log nothing.
+  - For `/api/kroger/*` and `/api/recipe-deals`, a `req` serializer logs the route pattern
+    (`request.routeOptions.url`, such as `/api/kroger/stores/:locationId`) with no query string, in place of the URL.
+  - Error logs from `setErrorHandler` use the same serialized request.
+  - `PUT /store` carries the id in its body, and bodies aren't logged.
+  - Other routes keep logging as they do today.
 - **`features.kroger`** on `GET /api/auth/session`: `true` unless the mode is `off`. The frontend shows the store
   section (T5) and the on-sale marks (T7) by it.
 - **Tests:** ZIP validation; the fake's stores come back verbatim; the no-timezone store isn't selectable and `PUT`
   refuses it; an unknown id is a 404 on both; `PUT` then `GET /api/profile` shows the id, and `DELETE` clears it;
   `PATCH /api/profile` with `krogerLocationId` is refused; the rate limits; the budget's 503; `no-store` on the
   lookups; mode `off` 404s and sets `features.kroger` to `false`; isolation (user A's store never appears on B's
-  profile).
+  profile); a captured-log test (the logger writing to a test stream) that runs a ZIP search, a lookup by id and a
+  failing lookup, then finds neither the ZIP nor the id in any line, only the route patterns.
 
 **Done when:** the tests pass; the API finds stores by ZIP, returns one by id, and saves the chosen id on the profile
 and nothing else about it.
@@ -466,22 +475,26 @@ Everything that decides what a deal is and how it ranks, as pure functions with 
   - Every saved recipe's ingredients go through `groceryItemKey(name)`, resolved through merges.
   - Kept: those that count or are unknown, minus items bought elsewhere and duplicates.
   - Ordered by the number of recipes using them, at most `RECIPE_TERMS_MAX` (40) (open question 11).
-  - Returns the terms and, for each, the recipe ingredients (by id) it stands for.
+  - Returns the terms, and `ingredientItems`: a map from each counted ingredient's id to its resolved item key. It
+    includes ingredients whose term fell past the cap, which simply have no deals. Merges are resolved here, once,
+    and nothing after this re-derives an ingredient's item from its name.
 - **Deals per ingredient:** `ingredientDeals({ products, terms, purchaseItems, settings, profile, now, timezone })` →
   `Map<itemKey, Deal[]>`.
   - **Which products count for an item:** `matchProductToItem` gives `exact`, or `close` (which already needs the
     types to agree); `productTypeForProduct` gives a type in `DEAL_INGREDIENT_TYPES`; and `detectDeal` finds a deal.
-    A product goes to the item it matches most specifically: `exact` beats `close`, then the longer key. Each
-    product appears once.
+    A product counts for every item it matches this way, so a red onion on sale can mark both a "red onion" recipe
+    and an "onion" one. Within one item's deals, a product appears once.
   - **Left out:** products of an avoided brand or tag, and products missing a tag the item's type requires. They
     don't make an ingredient "on sale".
   - **Order within an item:**
     1. a product the user has bought before (its UPC is in the item's products), labeled "Your usual";
     2. products a rule prefers ("prefers organic produce");
-    3. the rest, by discount.
+    3. `exact` matches before `close` ones;
+    4. the rest, by discount.
   - Notes are built here, in plain language, so the screen and Phase 6's prompt read the same words.
-- **Ranking recipes:** `rankRecipesOnSale({ recipes, dealsByItem })` →
-  `[{ recipeId, onSale: [{ ingredientId, itemKey }], mainCount }]`.
+- **Ranking recipes:** `rankRecipesOnSale({ recipes, ingredientItems, dealsByItem })` →
+  `[{ recipeId, updatedAt, onSale: [{ ingredientId, itemKey }], mainCount }]`. An ingredient's item comes from
+  `ingredientItems`, so a recipe's "red onion" merged into `onion` is marked by an onion deal.
   - Only recipes with at least one ingredient on sale.
   - `mainCount` is the number of the recipe's ingredients that count, unknown ones included.
   - Ordered by the number on sale, then the share of `mainCount` on sale, then the best discount, then the name (open
@@ -503,12 +516,13 @@ Everything that decides what a deal is and how it ranks, as pure functions with 
   - **Term selection:** the cap; order by recipe count; merges resolved; items bought elsewhere left out; bad terms
     dropped; duplicates merged.
   - **Deals per ingredient:**
-    - `exact` beats `close`;
-    - a product appears once;
+    - a product matching both `red onion` and `onion` counts for both, once in each;
+    - within an item, `exact` comes before `close`;
     - avoided and rule-failing products are left out;
     - your usual comes first;
     - a cheese product matched to an unknown-type ingredient doesn't count.
-  - **Ranking:** count, then share, then discount; a recipe with nothing on sale is left out.
+  - **Ranking:** count, then share, then discount; a recipe with nothing on sale is left out; an ingredient merged
+    into another item is marked by that item's deal.
 
 **Done when:** the tests pass and the relevance table has been reviewed. No app behavior changes.
 
@@ -551,7 +565,7 @@ In the Preferences screen, so it's in that lazy chunk. Prototype it first (`ui-f
      latencies may change it). Terms not finished in time, or failed, are counted, not retried.
      - `budget` or `rateLimited`: stop searching and answer with what's done, `partial: true`.
   4. Add `productItemKey`, `productTypeForProduct` and `productTags` to each product, then `ingredientDeals` with the
-     store's time zone and the current time, then `rankRecipesOnSale`.
+     store's time zone and the current time, then `rankRecipesOnSale` with `selectRecipeTerms`' `ingredientItems`.
   5. Answer. Nothing from steps 3–4 is written anywhere.
 - **Response** (`recipeDealsResponseSchema`):
   ```ts
@@ -559,7 +573,8 @@ In the Preferences screen, so it's in that lazy chunk. Prototype it first (`ui-f
     checkedAt: string,                       // when the prices were read (the oldest cache entry used)
     partial: boolean, termsChecked: number, termsSkipped: number,
     showSavings: boolean,
-    recipes: { recipeId: string; onSale: { ingredientId: string; itemKey: string }[]; mainCount: number }[],
+    recipes: { recipeId: string; updatedAt: string;   // the recipe version these marks were computed from
+               onSale: { ingredientId: string; itemKey: string }[]; mainCount: number }[],
                                              // ranked; only recipes with something on sale
     deals: Record<string, Deal[]> }          // by itemKey; only items with a deal
   Deal = { productId, brand: string | null, description: string, size: string | null, soldBy: string | null,
@@ -598,6 +613,13 @@ appear as notes on the user's recipes, never as a list of products to browse.
   - The screen renders at once, and the marks appear when the answer arrives.
   - The answer is kept in memory for the session and replaced on the next visit. The server's cache makes a repeat
     within the hour cheap.
+  - **After a recipe is created, edited or deleted, it requests again.** Saving a recipe rebuilds its ingredients
+    with new ids (`updateRecipe` in `modules/recipes/service.ts`), even for a rename, so the old marks can't be
+    reused.
+  - **Only the newest answer applies:** each request takes a sequence number, and an answer from an older request is
+    dropped.
+  - **Marks must match the recipe's version:** a recipe's marks show only while its `updatedAt` equals the one in the
+    answer. Until the new answer arrives, an edited recipe shows no chip and no markers rather than stale ones.
   - Nothing is requested on other views, and the service worker caches nothing.
 - **Recipe cards** (Recipes tab): a chip, "2 on sale", on each recipe with on-sale ingredients. It's text, not color
   alone.
@@ -629,6 +651,9 @@ appear as notes on the user's recipes, never as a list of products to browse.
 - **Tests:**
   - **Unit:**
     - chips and the row render from a response; a recipe not in it has no chip;
+    - after an edit, the recipe's marks are hidden until a new answer arrives, and a late answer from an older
+      request is ignored;
+    - a recipe whose `updatedAt` differs from the answer's shows no marks;
     - the details mark the right ingredients by id;
     - descriptions render in full with no ellipsis style;
     - no "Regular" text when `showSavings` is false;
@@ -640,7 +665,8 @@ appear as notes on the user's recipes, never as a list of products to browse.
     3. The first recipe is in "Good this week" with "2 on sale"; the second has no chip.
     4. Its details show the chicken deal with the usual brand first. A "prefers organic produce" rule puts the
        organic onion first.
-    5. Leaving Meal planning and coming back requests again.
+    5. Leaving Meal planning and coming back requests again. Renaming the first recipe hides its chip, which comes
+       back with the next answer.
     6. Offline shows no marks.
 
     Plus a keyboard-only spec.
