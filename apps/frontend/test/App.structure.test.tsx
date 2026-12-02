@@ -218,6 +218,15 @@ describe("current view and bucket", () => {
     expect(bucketButton(/^Errands/)).not.toHaveAttribute("aria-current");
   });
 
+  it("loads Meal planning's code when it's opened, and shows the screen", async () => {
+    const user = await renderApp();
+
+    await user.click(viewButton("Meal planning"));
+    expect(await screen.findByRole("button", { name: "Weekly Plan" })).toBeInTheDocument();
+    expect(screen.getByText("No recipes yet — create one to get started.")).toBeInTheDocument();
+    expect(screen.queryByText("Loading meal planning…")).not.toBeInTheDocument();
+  });
+
   it("names the views without their icons and gives bucket counts a unit", async () => {
     await renderApp();
 

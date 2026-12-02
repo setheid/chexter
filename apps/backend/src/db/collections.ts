@@ -1,4 +1,5 @@
-import type { BucketSystemRole, Recurrence, SingleAmount, UserRole, UserStatus } from "@todo-app/shared";
+import type { BucketSystemRole, Recurrence, UserRole, UserStatus } from "@todo-app/shared";
+import type { SingleAmount } from "@todo-app/shared/shopping-list";
 import type { Likes, ProductTypeRule, QualityTier, Weighted } from "@todo-app/shared/profile";
 import type { MonthlyCount, PurchaseQuantity, PurchaseSource } from "@todo-app/shared/purchases";
 import { ObjectId, type CollationOptions, type Collection, type Filter } from "mongodb";

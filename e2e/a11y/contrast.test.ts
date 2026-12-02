@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -7,14 +8,31 @@ import { PRESET_BUCKET_COLORS } from "../../apps/frontend/src/lib/constants";
 import { GROCERIES_BUCKET } from "../../packages/shared/src/buckets";
 
 /**
- * Contrast of the stylesheet's colors, checked from source with no browser
+ * Contrast of the stylesheets' colors, checked from source with no browser
  * (SC 1.4.3 text, SC 1.4.11 focus indicator). axe only sees the pairs a
  * scanned state happens to render; this sees every token, so a token change
  * that breaks a pair no e2e state shows (an error message, a bucket color)
  * still fails. Run with `pnpm test` at the root.
  */
 
-const css = readFileSync(new URL("../../apps/frontend/src/styles.css", import.meta.url), "utf8");
+const SRC = new URL("../../apps/frontend/src/", import.meta.url);
+/** styles.css, whose :root holds the tokens. */
+const globalCss = readFileSync(new URL("styles.css", SRC), "utf8");
+/**
+ * Every stylesheet the app loads: styles.css and the ones a lazy chunk brings
+ * (components/MealPlanning.css, AddFromListForm.css), so a color in either is
+ * checked the same way.
+ */
+const STYLESHEETS = readdirSync(SRC, { recursive: true, encoding: "utf8" })
+  .filter((path) => path.endsWith(".css"))
+  // Recursive readdir gives backslash paths on Windows; URLs and the coverage
+  // check want forward slashes.
+  .map((path) => path.split(sep).join("/"))
+  .sort();
+const css = [
+  globalCss,
+  ...STYLESHEETS.filter((path) => path !== "styles.css").map((path) => readFileSync(new URL(path, SRC), "utf8")),
+].join("\n");
 
 type Rgba = { r: number; g: number; b: number; a: number };
 
@@ -55,7 +73,7 @@ function ratio(a: Rgba, b: Rgba): number {
 
 /** The custom properties declared in `:root`. */
 function rootTokens(): Map<string, string> {
-  const root = /:root\s*{([^}]*)}/.exec(css);
+  const root = /:root\s*{([^}]*)}/.exec(globalCss);
   if (!root) throw new Error("No :root block in styles.css");
   return new Map([...root[1]!.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
 }
@@ -220,7 +238,7 @@ describe("focus ring (SC 1.4.11, 3:1)", () => {
   const against: Record<string, Rgba> = { ...SURFACES, "control borders (--line)": token("--line") };
 
   it("is the outline of the global :focus-visible rule", () => {
-    expect(css).toMatch(/:focus-visible\s*{[^}]*outline:\s*3px solid var\(--accent-focus\)/);
+    expect(globalCss).toMatch(/:focus-visible\s*{[^}]*outline:\s*3px solid var\(--accent-focus\)/);
   });
 
   it.each(Object.entries(against))("against %s", (_name, bg) => {
@@ -229,6 +247,12 @@ describe("focus ring (SC 1.4.11, 3:1)", () => {
 });
 
 describe("coverage", () => {
+  it("reads every stylesheet, the lazy chunks' included", () => {
+    expect(STYLESHEETS).toEqual(
+      expect.arrayContaining(["styles.css", "components/AddFromListForm.css", "components/MealPlanning.css"]),
+    );
+  });
+
   // Values that aren't colors, or render nothing on their own.
   const IGNORED = new Set(["inherit", "transparent", "currentcolor", "none"]);
   const declarations = (property: RegExp) =>

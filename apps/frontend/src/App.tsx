@@ -12,7 +12,6 @@ import { ErrorBanner, useErrorReport } from "./components/ErrorBanner";
 import { InvitesPanel } from "./components/InvitesPanel";
 import { LiveAnnouncer } from "./components/LiveAnnouncer";
 import { lazyScreen, ScreenLoader } from "./components/LazyScreen";
-import { MealPlanningView } from "./components/MealPlanningView";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { PrioritiesBoard } from "./components/PrioritiesBoard";
 import { Sidebar } from "./components/Sidebar";
@@ -39,6 +38,7 @@ type AppProps = {
 
 // Screens that load their code when first opened (see LazyScreen). If the
 // code can't be fetched, the screen says so and can try again; the app goes on.
+const mealPlanningScreen = lazyScreen(() => import("./components/MealPlanningView"));
 const preferencesScreen = lazyScreen(() => import("./components/PreferencesView"));
 const purchasesScreen = lazyScreen(() => import("./components/PurchaseHistoryView"));
 
@@ -422,25 +422,35 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
           />
         ) : null}
 
+        {/* The screen's code loads when first opened; its data loaded at sign-in (useMealPlanning). */}
         {activeView === "meal-planning" ? (
-          <section className="board single-column meal-layout">
-            <MealPlanningView
-              weekOf={mealPlanning.weekOf}
-              entries={mealPlanning.entries}
-              recipes={mealPlanning.recipes}
-              buckets={todoStore.activeBuckets}
-              onWeekOfChange={mealPlanning.setWeekOf}
-              onCreateRecipe={mealPlanning.createRecipe}
-              onUpdateRecipe={mealPlanning.updateRecipe}
-              onDeleteRecipe={mealPlanning.deleteRecipe}
-              onAddEntry={mealPlanning.addEntry}
-              onUpdateEntry={mealPlanning.updateEntry}
-              onDeleteEntry={mealPlanning.deleteEntry}
-              onGenerate={mealPlanning.generateShoppingList}
-              onNavigateToGroceries={handleSelectBucket}
-              storeOfKey={todoStore.itemStores.storeOfKey}
-            />
-          </section>
+          <ScreenLoader
+            screen={mealPlanningScreen}
+            loadingText="Loading meal planning…"
+            onFailed={(failure) => {
+              console.error("The Meal planning screen's code failed to load", failure);
+              reportError("The Meal planning screen couldn't load. Check your connection, then try again.");
+            }}
+          >
+            {(MealPlanningView) => (
+              <MealPlanningView
+                weekOf={mealPlanning.weekOf}
+                entries={mealPlanning.entries}
+                recipes={mealPlanning.recipes}
+                buckets={todoStore.activeBuckets}
+                onWeekOfChange={mealPlanning.setWeekOf}
+                onCreateRecipe={mealPlanning.createRecipe}
+                onUpdateRecipe={mealPlanning.updateRecipe}
+                onDeleteRecipe={mealPlanning.deleteRecipe}
+                onAddEntry={mealPlanning.addEntry}
+                onUpdateEntry={mealPlanning.updateEntry}
+                onDeleteEntry={mealPlanning.deleteEntry}
+                onGenerate={mealPlanning.generateShoppingList}
+                onNavigateToGroceries={handleSelectBucket}
+                storeOfKey={todoStore.itemStores.storeOfKey}
+              />
+            )}
+          </ScreenLoader>
         ) : null}
 
         {activeView === "purchases" ? (

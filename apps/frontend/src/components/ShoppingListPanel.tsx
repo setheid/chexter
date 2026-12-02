@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 
 import {
-  aggregateShoppingList,
   compareMealPlanEntries,
   isGroceriesBucket,
   STORE_QUANTITY_MAX_LENGTH,
@@ -9,8 +8,9 @@ import {
   type GenerateShoppingListRequest,
   type MealPlanEntry,
   type Recipe,
-  type ShoppingSource,
 } from "@todo-app/shared";
+// A subpath, not the index: the index is in the entry chunk, and this is only Meal planning's (Phase 5 T0).
+import { aggregateShoppingList, type ShoppingSource } from "@todo-app/shared/shopping-list";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { dayShort, slotLabel } from "../lib/mealPlanLabels";

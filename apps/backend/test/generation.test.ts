@@ -8,7 +8,7 @@ import {
   renderQuantity,
   scaleStoreQuantity,
   type ShoppingSource,
-} from "@todo-app/shared";
+} from "@todo-app/shared/shopping-list";
 
 function line(name: string, storeQuantity: string) {
   return { name, storeQuantity };

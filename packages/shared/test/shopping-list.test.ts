@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  aggregateShoppingList,
   compareMealPlanEntries,
   groceryItemKey,
   groceryOccurrenceKey,
   manualOccurrenceKey,
+  taskOccurrenceKey,
+} from "../src";
+import {
+  aggregateShoppingList,
   parseTypedQuantity,
   renderedAmount,
   scaleStoreQuantity,
-  taskOccurrenceKey,
   type ShoppingSourceIngredient,
-} from "../src";
+} from "../src/shopping-list";
 import { KROGER_PRODUCT_TITLES, NO_ITEM_LINES, RECIPE_LINES, SEED_INGREDIENT_LINES } from "./fixtures/item-lines";
 
 function ingredient(name: string, storeQuantity: string, extra: Partial<ShoppingSourceIngredient> = {}) {
