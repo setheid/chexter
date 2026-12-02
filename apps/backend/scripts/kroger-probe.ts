@@ -57,16 +57,35 @@ function list(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
-/** The surveys' view of the API: a timed GET that keeps the body only on success, and never prints it. */
+/** A short name for a failed fetch: "TimeoutError", "ECONNRESET", … (Node wraps socket errors in `cause`). */
+function errorName(err: unknown): string {
+  const cause = (err as { cause?: { code?: unknown } } | null)?.cause;
+  if (typeof cause?.code === "string") return cause.code;
+  return err instanceof Error ? err.name : "unknown error";
+}
+
+/** How long one survey request may take, body included, before it counts as failed. */
+const SURVEY_TIMEOUT_MS = 30_000;
+
+/**
+ * The surveys' view of the API: a timed GET that keeps the body only on success, and never prints it. It never
+ * throws: a network error or timeout comes back as status 0, so one bad request doesn't lose a whole survey.
+ */
 function surveyContext(token: string): SurveyContext {
   return {
     async get<T>(path: string) {
       const started = performance.now();
-      const res = await fetch(`${BASE}${path}`, {
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-      });
+      let res: Response;
+      try {
+        res = await fetch(`${BASE}${path}`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+          signal: AbortSignal.timeout(SURVEY_TIMEOUT_MS),
+        });
+      } catch (err) {
+        return { status: 0, ms: performance.now() - started, body: null, error: errorName(err) };
+      }
       if (!res.ok) {
-        await res.body?.cancel();
+        await res.body?.cancel().catch(() => {});
         return { status: res.status, ms: performance.now() - started, body: null };
       }
       const body = (await res.json().catch(() => null)) as T | null;

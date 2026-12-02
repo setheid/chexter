@@ -5,6 +5,7 @@ import {
   idShape,
   isValidTimeZone,
   latencyStats,
+  nearestFirstCheck,
   pool,
   runCatalogSurvey,
   runLocationsSurvey,
@@ -70,10 +71,20 @@ describe("survey helpers", () => {
 
   it("buckets instants around now", () => {
     expect(ageBucket(iso(3), now)).toBe("within 7 days ahead");
+    expect(ageBucket(iso(7.5), now)).toBe("over 7 days to 2 years ahead");
     expect(ageBucket(iso(-3), now)).toBe("within 7 days ago");
     expect(ageBucket(iso(800), now)).toBe("over 2 years ahead");
     expect(ageBucket("not a date", now)).toBe("(unparseable)");
     expect(ageBucket(undefined, now)).toBe("(missing)");
+  });
+
+  it("checks nearest-first order only when a radius list is short of the limit", () => {
+    const all = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    expect(nearestFirstCheck(["b", "a"], all)).toBe(true);
+    expect(nearestFirstCheck(["a", "c"], all)).toBe(false);
+    expect(nearestFirstCheck([], all)).toBe("inconclusive: no stores in radius");
+    expect(nearestFirstCheck(null, all)).toBe("inconclusive: request failed");
+    expect(nearestFirstCheck([...all].reverse(), all)).toBe("inconclusive: radius list is full");
   });
 
   it("summarizes latencies", () => {
@@ -104,13 +115,14 @@ describe("locations survey", () => {
       store("00000002", "EXAMPLEMART", "Not/AZone"),
       store("0000000A", "OTHERCHAIN"),
     ];
+    const noId = { ...store("", "EXAMPLEMART", null), locationId: undefined };
     const ctx = fakeContext((path) => {
       if (path.includes("filter.chain=EXAMPLEMART")) return { data: near.slice(0, 2) };
-      if (path.includes("radiusInMiles=5")) return { data: near.slice(0, 1) };
-      if (path.includes("radiusInMiles=50")) return { data: near };
+      if (path.endsWith("radiusInMiles=5")) return { data: near.slice(0, 1) };
+      if (path.includes("radiusInMiles=50")) return null;
       if (path.includes("zipCode.near=00001")) return { data: near };
       if (path.includes("zipCode.near=00002"))
-        return { data: [near[0], store("00000004", "HARRIS TEETER", "America/New_York")] };
+        return { data: [near[0], store("00000004", "HARRIS TEETER", "America/New_York"), noId, noId] };
       return null;
     });
 
@@ -118,17 +130,19 @@ describe("locations survey", () => {
 
     expect(ctx.saved["survey-locations"]).toMatchObject({
       zips: 2,
-      distinctStores: 4,
-      chains: { EXAMPLEMART: 2, OTHERCHAIN: 1, "HARRIS TEETER": 1 },
-      locationIdShapes: { "8 digits": 3, "8 alnum": 1 },
-      timezone: { missing: 1, invalid: 1 },
+      distinctStores: 6,
+      recordsWithoutId: 2,
+      chains: { EXAMPLEMART: 4, OTHERCHAIN: 1, "HARRIS TEETER": 1 },
+      locationIdShapes: { "8 digits": 3, "8 alnum": 1, "(undefined)": 2 },
+      timezone: { missing: 3, invalid: 1, values: { "(null)": 2 } },
       pickupDepartments: { Pickup: 1 },
       storesWithPickupDepartment: 1,
-      withoutDepartmentsByChain: { EXAMPLEMART: 1, OTHERCHAIN: 1, "HARRIS TEETER": 1 },
+      withoutDepartmentsByChain: { EXAMPLEMART: 3, OTHERCHAIN: 1, "HARRIS TEETER": 1 },
       withDepartmentsNoPickupByChain: {},
       filters: {
         chain: { status: 200, returned: 2, allMatch: true },
-        order: { within5SameStoresAsDefault: true, within50SameStoresAsDefault: true },
+        "radiusInMiles=50": { status: 400, returned: 0 },
+        order: { within5AreDefaultsNearest: true, within50AreDefaultsNearest: "inconclusive: request failed" },
       },
       harrisTeeterSeenNear: ["00002"],
     });
@@ -184,6 +198,23 @@ describe("catalog survey", () => {
       dateKeys: { "effectiveDate.value": 3, "expirationDate.value": 3 },
       effectiveDate: { withPromo: { "within 7 days ago": 2 }, withoutPromo: { "within 7 days ago": 1 } },
       byWeightSamples: [{ soldBy: "WEIGHT", size: "about 2 lb" }],
+    });
+  });
+
+  it("counts products without ids and requests that got no reply, and still saves", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const noId = { ...product("9", [{ soldBy: "UNIT" }]), productId: undefined };
+    const ctx = fakeContext(() => ({ data: [noId, noId] }));
+    const get = ctx.get.bind(ctx);
+    ctx.get = <T>(path: string) =>
+      path.includes("dropped") ? Promise.resolve({ status: 0, ms: 10, body: null, error: "ECONNRESET" }) : get<T>(path);
+
+    await runCatalogSurvey(ctx, "00000001", ["kept", "dropped"]);
+
+    expect(ctx.saved["survey-catalog"]).toMatchObject({
+      counts: { products: 2, distinctProducts: 2, noProductId: 2 },
+      failures: { "no reply (ECONNRESET)": 1, "no reply (ECONNRESET) (concurrent pass)": 1 },
+      productIdShapes: { "(undefined)": 2 },
     });
   });
 });

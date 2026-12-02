@@ -56,10 +56,19 @@ if (!Number.isInteger(perTerm) || perTerm < 1 || perTerm > 50) {
   process.exit(1);
 }
 
-/** One CSV field: quoted when it holds a comma, quote or line break. */
+/**
+ * One CSV field: quoted when it holds a comma, quote or line break. Text that a spreadsheet would read as a
+ * formula (starting with =, +, -, @, tab or carriage return) gets a leading ' so it shows as typed.
+ */
 function csvField(value: string | number | null | undefined): string {
-  const text = value === null || value === undefined ? "" : String(value);
+  let text = value === null || value === undefined ? "" : String(value);
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** The item a row describes: the first with a price, else the first. Size and price both come from it. */
+function rowItem(p: KrogerProduct) {
+  return p.items?.find((i) => i.price) ?? p.items?.[0];
 }
 
 const SHEET_COLUMNS = [
@@ -145,8 +154,8 @@ async function main() {
     }
     const body = (await res.json()) as KrogerList<KrogerProduct>;
     for (const p of (body.data ?? []).slice(0, perTerm)) {
-      const price = p.items?.find((i) => i.price)?.price;
-      const item = p.items?.[0];
+      const item = rowItem(p);
+      const price = item?.price;
       const promo = price?.promo && price.promo > 0 ? price.promo : null;
       sheet.push(
         [
@@ -168,7 +177,7 @@ async function main() {
       );
     }
     for (const p of body.data ?? []) {
-      const item = p.items?.[0];
+      const item = rowItem(p);
       const price = item?.price;
       if (!item || !price?.promo || !price.regular || price.promo >= price.regular) continue;
       const upc = p.upc ?? "";

@@ -10,10 +10,11 @@
  */
 import type { KrogerList, KrogerLocation, KrogerPrice, KrogerProduct, KrogerProductItem } from "./kroger-types";
 
-export type SurveyResponse<T> = { status: number; ms: number; body: T | null };
+/** `status` is 0 when no reply came back (network error or timeout); `error` then names what went wrong. */
+export type SurveyResponse<T> = { status: number; ms: number; body: T | null; error?: string };
 
 export type SurveyContext = {
-  /** GET a path under the API base with the app token. `body` is null unless the reply was a 2xx. */
+  /** GET a path under the API base with the app token. `body` is null unless the reply was a 2xx. Never throws. */
   get: <T>(path: string) => Promise<SurveyResponse<T>>;
   /** Write a tally to the fixture directory; returns the file's path. */
   save: (name: string, tally: unknown) => string;
@@ -61,6 +62,28 @@ export function isValidTimeZone(zone: unknown): boolean {
   }
 }
 
+/** How a failed request is tallied. */
+function failureLabel(r: SurveyResponse<unknown>): string {
+  return r.status === 0 ? `no reply (${r.error ?? "network error"})` : `HTTP ${r.status}`;
+}
+
+/** The `filter.limit` of every Locations call. */
+const LOCATIONS_LIMIT = 10;
+
+/**
+ * Whether a radius-limited list is the default list's nearest stores. Records at the same distance come back in
+ * no fixed order, so the lists are compared as sets. This says something about order only when the radius list
+ * is non-empty and shorter than the limit: then it must equal the default list's first k as a set. A full radius
+ * list is just some ten stores within the radius, and a failed or empty one shows nothing.
+ */
+export function nearestFirstCheck(radiusIds: string[] | null, defaultIds: string[]): boolean | string {
+  if (radiusIds === null) return "inconclusive: request failed";
+  if (radiusIds.length === 0) return "inconclusive: no stores in radius";
+  if (radiusIds.length >= LOCATIONS_LIMIT) return "inconclusive: radius list is full";
+  const nearest = new Set(defaultIds.slice(0, radiusIds.length));
+  return radiusIds.every((id) => nearest.has(id));
+}
+
 const PICKUP_DEPARTMENT = /pick\s*-?\s*up|curbside|click\s*list|drive\s*-?\s*up/i;
 
 export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
@@ -71,9 +94,11 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
   const departments = new Tally();
   const pickupDepartments = new Tally();
   const missingAddressFields = new Tally();
-  const perZip: { zip: string; status: number; ms: number; stores: number; chains: string[] }[] = [];
+  const perZip: { zip: string; status: number; error?: string; ms: number; stores: number; chains: string[] }[] = [];
   const harrisTeeterZips: string[] = [];
   const seen = new Set<string>();
+  let distinctStores = 0;
+  let recordsWithoutId = 0;
   let timezoneMissing = 0;
   let timezoneInvalid = 0;
   let storesWithPickupDepartment = 0;
@@ -82,8 +107,9 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
   const idShapesWithoutDepartments = new Tally();
   const withDepartmentsNoPickupByChain = new Tally();
 
-  const listPath = (zip: string, extra = "") => `/locations?filter.zipCode.near=${zip}&filter.limit=10${extra}`;
-  const ids = (body: KrogerList<KrogerLocation> | null) => (body?.data ?? []).map((l) => l.locationId ?? "?");
+  const listPath = (zip: string, extra = "") =>
+    `/locations?filter.zipCode.near=${zip}&filter.limit=${LOCATIONS_LIMIT}${extra}`;
+  const ids = (body: KrogerList<KrogerLocation>) => (body.data ?? []).map((l) => l.locationId ?? "?");
 
   let firstZipResults: { zip: string; body: KrogerList<KrogerLocation> } | null = null;
   for (const zip of zips) {
@@ -92,16 +118,22 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
     perZip.push({
       zip,
       status: r.status,
+      ...(r.error ? { error: r.error } : {}),
       ms: r.ms,
       stores: data.length,
       chains: [...new Set(data.map((l) => l.chain ?? "?"))],
     });
     if (r.body && !firstZipResults) firstZipResults = { zip, body: r.body };
     for (const loc of data) {
-      const id = loc.locationId ?? "";
       if (/harris\s*teeter/i.test(`${loc.chain ?? ""} ${loc.name ?? ""}`)) harrisTeeterZips.push(zip);
-      if (seen.has(id)) continue;
-      seen.add(id);
+      // A record without an id can't be matched across ZIPs, so each one is tallied (and counted on its own).
+      if (loc.locationId) {
+        if (seen.has(loc.locationId)) continue;
+        seen.add(loc.locationId);
+      } else {
+        recordsWithoutId++;
+      }
+      distinctStores++;
       idShapes.add(idShape(loc.locationId));
       chains.add(loc.chain);
       const names = chainNames.get(loc.chain ?? "(missing)") ?? new Tally();
@@ -110,7 +142,7 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
       const zone = loc.hours?.timezone;
       if (zone === undefined || zone === null || zone === "") timezoneMissing++;
       else if (!isValidTimeZone(zone)) timezoneInvalid++;
-      timezones.add(typeof zone === "string" ? zone : zone === undefined ? undefined : `(${typeof zone})`);
+      timezones.add(typeof zone === "string" || zone === undefined || zone === null ? zone : `(${typeof zone})`);
       for (const field of ["addressLine1", "city", "state", "zipCode"] as const) {
         if (!loc.address?.[field]) missingAddressFields.add(field);
       }
@@ -141,31 +173,26 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
     if (chain) {
       const r = await ctx.get<KrogerList<KrogerLocation>>(listPath(zip, `&filter.chain=${encodeURIComponent(chain)}`));
       const data = r.body?.data ?? [];
-      filters.chain = { status: r.status, returned: data.length, allMatch: data.every((l) => l.chain === chain) };
+      filters.chain = {
+        status: r.status,
+        returned: data.length,
+        allMatch: data.length > 0 && data.every((l) => l.chain === chain),
+      };
     }
-    const byRadius: Record<string, string[]> = {};
+    const order: Record<string, boolean | string> = {};
     for (const radius of [5, 50]) {
       const r = await ctx.get<KrogerList<KrogerLocation>>(listPath(zip, `&filter.radiusInMiles=${radius}`));
       filters[`radiusInMiles=${radius}`] = { status: r.status, returned: r.body?.data?.length ?? 0 };
-      byRadius[radius] = ids(r.body);
+      order[`within${radius}AreDefaultsNearest`] = nearestFirstCheck(r.body ? ids(r.body) : null, defaultIds);
     }
-    // Records at the same distance come back in no fixed order, so compare the lists as sets: nearest first
-    // means a smaller radius returns the same nearest stores as a larger one.
-    const sameStores = (a: string[], b: string[]) => {
-      const n = Math.min(a.length, b.length);
-      const first = new Set(a.slice(0, n));
-      return b.slice(0, n).every((id) => first.has(id));
-    };
-    filters.order = {
-      within5SameStoresAsDefault: sameStores(byRadius[5] ?? [], defaultIds),
-      within50SameStoresAsDefault: sameStores(byRadius[50] ?? [], defaultIds),
-    };
+    filters.order = order;
   }
 
   const tally = {
     ranAt: new Date().toISOString(),
     zips: zips.length,
-    distinctStores: seen.size,
+    distinctStores,
+    recordsWithoutId,
     perZip,
     chains,
     namesByChain: Object.fromEntries([...chainNames].map(([c, t]) => [c, t])),
@@ -189,7 +216,10 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
   print("Time zones", tally.timezone);
   print("Missing address fields", missingAddressFields);
   print("Department names", departments);
-  print(`Pickup-like departments (${storesWithPickupDepartment} of ${seen.size} stores have one)`, pickupDepartments);
+  print(
+    `Pickup-like departments (${storesWithPickupDepartment} of ${distinctStores} stores have one)`,
+    pickupDepartments,
+  );
   print("Records with no departments (not stores), by chain", withoutDepartmentsByChain);
   print("locationId shapes of records with no departments", idShapesWithoutDepartments);
   print("Stores with departments but no pickup, by chain", withDepartmentsNoPickupByChain);
@@ -245,7 +275,7 @@ export function ageBucket(iso: unknown, now: number): string {
   if (Number.isNaN(t)) return "(unparseable)";
   const days = (t - now) / DAY_MS;
   if (days > 730) return "over 2 years ahead";
-  if (days > 7) return "8 days to 2 years ahead";
+  if (days > 7) return "over 7 days to 2 years ahead";
   if (days > 0) return "within 7 days ahead";
   if (days > -7) return "within 7 days ago";
   if (days > -30) return "7 to 30 days ago";
@@ -304,6 +334,7 @@ export async function runCatalogSurvey(ctx: SurveyContext, locationId: string, t
   const counts = {
     products: 0,
     distinctProducts: 0,
+    noProductId: 0,
     noBrand: 0,
     noDescription: 0,
     noPriceOnAnyItem: 0,
@@ -342,9 +373,13 @@ export async function runCatalogSurvey(ctx: SurveyContext, locationId: string, t
 
   const tallyProduct = (term: string, p: KrogerProduct) => {
     counts.products++;
-    const id = p.productId ?? "";
-    if (seen.has(id)) return;
-    seen.add(id);
+    // A product without an id can't be matched across terms, so each one is tallied (and counted on its own).
+    if (p.productId) {
+      if (seen.has(p.productId)) return;
+      seen.add(p.productId);
+    } else {
+      counts.noProductId++;
+    }
     counts.distinctProducts++;
     productIdShapes.add(idShape(p.productId));
     upcShapes.add(idShape(p.upc));
@@ -395,7 +430,7 @@ export async function runCatalogSurvey(ctx: SurveyContext, locationId: string, t
   const serialStart = performance.now();
   const serial = await pool(terms, 1, async (term) => {
     const r = await ctx.get<KrogerList<KrogerProduct>>(path(term));
-    if (!r.body) failures.add(`HTTP ${r.status}`);
+    if (!r.body) failures.add(failureLabel(r));
     for (const p of r.body?.data ?? []) tallyProduct(term, p);
     return { term, ms: r.ms, returned: r.body?.data?.length ?? 0 };
   });
@@ -404,7 +439,7 @@ export async function runCatalogSurvey(ctx: SurveyContext, locationId: string, t
   const parallelStart = performance.now();
   const parallel = await pool(terms, 4, async (term) => {
     const r = await ctx.get<KrogerList<KrogerProduct>>(path(term));
-    if (!r.body) failures.add(`HTTP ${r.status} (concurrent pass)`);
+    if (!r.body) failures.add(`${failureLabel(r)} (concurrent pass)`);
     return r.ms;
   });
   const parallelWall = performance.now() - parallelStart;
