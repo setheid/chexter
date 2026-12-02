@@ -56,6 +56,8 @@ export type KrogerLocation = {
   name?: string;
   address?: { addressLine1?: string; city?: string; state?: string; zipCode?: string };
   hours?: { timezone?: unknown; gmtOffset?: unknown };
+  /** Documented as numbers; the order check reads them only when they are. */
+  geolocation?: { latitude?: unknown; longitude?: unknown };
   departments?: KrogerDepartment[];
 };
 

@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ageBucket,
+  distanceOrder,
   idShape,
   isValidTimeZone,
   latencyStats,
+  milesBetween,
   nearestFirstCheck,
   pool,
   runCatalogSurvey,
@@ -12,13 +14,14 @@ import {
   type SurveyContext,
 } from "../scripts/kroger-survey";
 
-// Invented records in the API's documented shape; no real Kroger data.
-const store = (id: string, chain: string, timezone?: unknown, departments: string[] = []) => ({
+// Invented records in the API's documented shape; no real Kroger data. Coordinates sit at 0°N, near 0°E (open sea).
+const store = (id: string, chain: string, timezone?: unknown, departments: string[] = [], at?: [number, number]) => ({
   locationId: id,
   chain,
   name: `${chain} Example St`,
   address: { addressLine1: "1 Example St", city: "Exampleton", state: "OH", zipCode: "00001" },
   hours: timezone === undefined ? {} : { timezone },
+  ...(at ? { geolocation: { latitude: at[0], longitude: at[1] } } : {}),
   departments: departments.map((name, i) => ({ departmentId: String(i), name })),
 });
 
@@ -87,6 +90,28 @@ describe("survey helpers", () => {
     expect(nearestFirstCheck([...all].reverse(), all)).toBe("inconclusive: radius list is full");
   });
 
+  it("measures miles between points", () => {
+    expect(milesBetween({ lat: 0, lng: 0 }, { lat: 0, lng: 1 })).toBeCloseTo(69.09, 1);
+    expect(milesBetween({ lat: 0, lng: 0 }, { lat: 0, lng: 0 })).toBe(0);
+  });
+
+  it("checks order by distance, allowing ties", () => {
+    const at = (lng: number) => ({ geolocation: { latitude: 0, longitude: lng } });
+    const from = { lat: 0, lng: 0 };
+    expect(distanceOrder(from, [at(0), at(0.01), at(0.02)])).toEqual({
+      result: "nearest first",
+      largestStepBackMiles: 0,
+    });
+    // 0.0005° of longitude is about 0.03 miles: a tie.
+    expect(distanceOrder(from, [at(0), at(0.0105), at(0.01)]).result).toBe("nearest first");
+    expect(distanceOrder(from, [at(0), at(0.02), at(0.01)])).toEqual({
+      result: "out of order",
+      largestStepBackMiles: 0.69,
+    });
+    expect(distanceOrder(from, [at(0), {}]).result).toBe("inconclusive: no coordinates");
+    expect(distanceOrder(from, [at(0)]).result).toBe("inconclusive: fewer than 2 stores");
+  });
+
   it("summarizes latencies", () => {
     expect(latencyStats([30, 10, 20, 40])).toEqual({ n: 4, p50: 30, p90: 40, max: 40, mean: 25 });
     expect(latencyStats([])).toEqual({ n: 0 });
@@ -111,18 +136,21 @@ describe("locations survey", () => {
   it("tallies chains, time zones, pickup departments, filters and order", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const near = [
-      store("00000001", "EXAMPLEMART", "America/New_York", ["Pharmacy", "Pickup"]),
-      store("00000002", "EXAMPLEMART", "Not/AZone"),
-      store("0000000A", "OTHERCHAIN"),
+      store("00000001", "EXAMPLEMART", "America/New_York", ["Pharmacy", "Pickup"], [0, 0]),
+      store("00000002", "EXAMPLEMART", "Not/AZone", [], [0, 0.01]),
+      store("0000000A", "OTHERCHAIN", undefined, [], [0, 0.02]),
     ];
     const noId = { ...store("", "EXAMPLEMART", null), locationId: undefined };
+    const teeter = store("00000004", "HARRIS TEETER", "America/New_York", [], [1, 1]);
     const ctx = fakeContext((path) => {
+      // Near the first store of each ZIP: in order for the first, out of order for the second.
+      if (path.includes("latLong.near=0,0&")) return { data: near };
+      if (path.includes("latLong.near=1,1&")) return { data: [teeter, near[1], near[2]] };
       if (path.includes("filter.chain=EXAMPLEMART")) return { data: near.slice(0, 2) };
       if (path.endsWith("radiusInMiles=5")) return { data: near.slice(0, 1) };
       if (path.includes("radiusInMiles=50")) return null;
       if (path.includes("zipCode.near=00001")) return { data: near };
-      if (path.includes("zipCode.near=00002"))
-        return { data: [near[0], store("00000004", "HARRIS TEETER", "America/New_York"), noId, noId] };
+      if (path.includes("zipCode.near=00002")) return { data: [teeter, near[0], noId, noId] };
       return null;
     });
 
@@ -142,7 +170,18 @@ describe("locations survey", () => {
       filters: {
         chain: { status: 200, returned: 2, allMatch: true },
         "radiusInMiles=50": { status: 400, returned: 0 },
-        order: { within5AreDefaultsNearest: true, within50AreDefaultsNearest: "inconclusive: request failed" },
+        radiusMembership: {
+          within5AreDefaultsNearest: true,
+          within50AreDefaultsNearest: "inconclusive: request failed",
+        },
+      },
+      order: {
+        results: { "nearest first": 1, "out of order": 1 },
+        largestStepBackMiles: 0.48,
+        byZip: [
+          { zip: "00001", status: 200, result: "nearest first" },
+          { zip: "00002", status: 200, result: "out of order" },
+        ],
       },
       harrisTeeterSeenNear: ["00002"],
     });

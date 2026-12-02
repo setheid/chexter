@@ -827,12 +827,15 @@ their numbers), and where the build differs from this doc.
   A unit test (`test/kroger-survey.test.ts`) runs both surveys against an invented in-memory API, so their tallies
   are checked without a call to Kroger.
   - **Locations:** the flag is `--locations-survey --zips <zip,…>`. Per ZIP, one `/locations` call with
-    `filter.limit=10`. Then, once, on the first ZIP that answered:
-    - `filter.chain` with that ZIP's first chain;
-    - `filter.radiusInMiles` at 5 and 50. The response carries no distance, so order is checked by set: when a
-      radius list comes back non-empty and under the limit of 10, its stores must be the default list's first k.
-      A full, empty or failed radius list is reported as inconclusive, since ten stores within a radius say
-      nothing about which come first.
+    `filter.limit=10`.
+    - **Order:** the response carries no distance, and a ZIP's own center isn't known. So, per ZIP, the survey
+      searches again with `filter.latLong.near` at the first store's `geolocation` and measures each result's
+      distance from that point. Rising distances mean nearest first. A step back of up to 0.05 miles counts as a
+      tie, since coordinates are rounded and co-located records share a point.
+    - Then, once, on the first ZIP that answered: `filter.chain` with that ZIP's first chain, and
+      `filter.radiusInMiles` at 5 and 50. A radius list checks membership, not order. When it comes back
+      non-empty and under the limit of 10, its stores must be the default list's first k. A full, empty or
+      failed radius list is reported as inconclusive.
     - It also tallies `locationId` shapes ("8 digits", never the ids), missing address fields, and stores with a
       pickup-like department.
   - **Catalog:** the flag is `--catalog-survey --location <id> [--terms …]`, with 34 default terms across
@@ -846,7 +849,8 @@ their numbers), and where the build differs from this doc.
     It keeps up to 15 by-weight samples, in the local file only, so `price.regular` can be read by eye for per
     pound versus per package.
   - **C2's sheet:** `kroger:promos -- --location <id> --terms "…" --csv [--per-term 5]`. It writes
-    `c2-sheet-<store-local date>.csv` with the first results for each term, on sale or not, since a card price the
+    `c2-sheet-<location id>-<store-local date>.csv`, and refuses to overwrite one that exists, since it holds
+    hand-entered prices. The sheet has the first results for each term, on sale or not, since a card price the
     API lacks only shows up on an item the API has no promo for. Columns: term, brand, description, size, UPC, the
     API's regular, promo and last day, then empty `app_shelf_price`, `app_card_price`, `app_digital_coupon` and
     `notes`.
@@ -857,8 +861,9 @@ their numbers), and where the build differs from this doc.
 
   Before the second locations run, two checks changed. The survey now counts records with no departments. It also
   compares result lists as sets, since records at the same distance come back in no fixed order. That second run
-  is the one recorded here. After review, the order check was tightened to report a full radius list as
-  inconclusive. The run's 5-mile and 50-mile lists were both full, so it settled nothing about order.
+  is the one recorded here. After review, the set comparison turned out to say nothing about order: both radius
+  lists came back full. A third run, over the same ZIPs with the distance check added, settled the order, and
+  every other tally matched the second run's.
   `kroger:promos -- --csv` was checked with two terms, and the sheet deleted. C2's own sheet is the owner's, at
   their store.
 - **Stores (for T2 and T3):**
@@ -876,10 +881,9 @@ their numbers), and where the build differs from this doc.
   - **Time zones:** every record has a valid IANA `hours.timezone`. Five zones appeared, including `America/Phoenix`.
   - **Addresses:** no address field is ever missing.
   - **Filters:** `filter.chain` works: 10 returned, all of that chain. `filter.radiusInMiles` is accepted at 5 and 50.
-  - **Order:** results look nearest first, with ties in no fixed order, but only a spot check shows it: one ZIP's
-    distances rose from 0.3 to 1.8 miles. The survey's set comparison was inconclusive, since the 5-mile and
-    50-mile lists both came back full (10 stores). T2 and T3 shouldn't rely on the order without a ZIP whose
-    5-mile list is under the limit.
+  - **Order:** results are nearest first. At all 16 ZIPs, the distances from the search point never fell from
+    one result to the next, so the tie allowance was never used. The radius membership checks were inconclusive,
+    since the 5-mile and 50-mile lists both came back full (10 stores).
   - **For T3:** `KROGER_STORE_NAMES` lacks City Market, Food 4 Less, Metro Market and Harris Teeter. T3's chain test
     should say which are generic banners left out on purpose (Phase 4 T7) and which to add.
 - **Products (for T2, T4 and T6):**

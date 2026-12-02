@@ -158,7 +158,7 @@ ZIPs, one per banner region (144 records), and `--catalog-survey` at the downtow
     Warehouse"…), and only they had letters in their `locationId`. Real stores' ids are 8 digits.
   - **Pickup** is a department named "Pickup", listed by 119 of 138 stores.
   - Every record had a valid IANA `hours.timezone` and a full address.
-  - Results come nearest first.
+  - Results come nearest first: searched near a store's own coordinates, the distances rose at all 16 ZIPs.
   - `filter.chain` and `filter.radiusInMiles` are accepted.
 - **Products:**
   - **One item:** every product had exactly one entry in `items[]`.

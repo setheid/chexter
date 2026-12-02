@@ -71,10 +71,10 @@ function failureLabel(r: SurveyResponse<unknown>): string {
 const LOCATIONS_LIMIT = 10;
 
 /**
- * Whether a radius-limited list is the default list's nearest stores. Records at the same distance come back in
- * no fixed order, so the lists are compared as sets. This says something about order only when the radius list
- * is non-empty and shorter than the limit: then it must equal the default list's first k as a set. A full radius
- * list is just some ten stores within the radius, and a failed or empty one shows nothing.
+ * Whether a radius-limited list holds the default list's nearest stores. This checks membership, not order
+ * (`distanceOrder` checks order), and only when the radius list is non-empty and shorter than the limit: then it
+ * must equal the default list's first k as a set. A full radius list is just some ten stores within the radius,
+ * and a failed or empty one shows nothing.
  */
 export function nearestFirstCheck(radiusIds: string[] | null, defaultIds: string[]): boolean | string {
   if (radiusIds === null) return "inconclusive: request failed";
@@ -82,6 +82,51 @@ export function nearestFirstCheck(radiusIds: string[] | null, defaultIds: string
   if (radiusIds.length >= LOCATIONS_LIMIT) return "inconclusive: radius list is full";
   const nearest = new Set(defaultIds.slice(0, radiusIds.length));
   return radiusIds.every((id) => nearest.has(id));
+}
+
+export type LatLng = { lat: number; lng: number };
+
+/** A record's coordinates, or null when either is missing or not a finite number. */
+export function latLngOf(loc: KrogerLocation): LatLng | null {
+  const { latitude, longitude } = loc.geolocation ?? {};
+  if (typeof latitude !== "number" || typeof longitude !== "number") return null;
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  return { lat: latitude, lng: longitude };
+}
+
+/** Great-circle distance in miles. */
+export function milesBetween(a: LatLng, b: LatLng): number {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 3958.8 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** A step back this small counts as a tie: coordinates are rounded, and co-located records share a point. */
+export const TIE_MILES = 0.05;
+
+export type DistanceOrder = {
+  result: "nearest first" | "out of order" | "inconclusive: fewer than 2 stores" | "inconclusive: no coordinates";
+  /** The largest drop in distance from one record to the next, in miles; 0 when every step rises or ties. */
+  largestStepBackMiles: number;
+};
+
+/**
+ * Whether `stores` come back in rising distance from `from`, the point the search was made near. Ties (within
+ * TIE_MILES) may come in any order. A record without coordinates makes the check inconclusive.
+ */
+export function distanceOrder(from: LatLng, stores: KrogerLocation[]): DistanceOrder {
+  if (stores.length < 2) return { result: "inconclusive: fewer than 2 stores", largestStepBackMiles: 0 };
+  const points = stores.map(latLngOf);
+  if (points.some((p) => p === null)) return { result: "inconclusive: no coordinates", largestStepBackMiles: 0 };
+  const miles = (points as LatLng[]).map((p) => milesBetween(from, p));
+  let largestStepBackMiles = 0;
+  for (let i = 1; i < miles.length; i++) largestStepBackMiles = Math.max(largestStepBackMiles, miles[i - 1] - miles[i]);
+  return {
+    result: largestStepBackMiles > TIE_MILES ? "out of order" : "nearest first",
+    largestStepBackMiles: Math.round(largestStepBackMiles * 100) / 100,
+  };
 }
 
 const PICKUP_DEPARTMENT = /pick\s*-?\s*up|curbside|click\s*list|drive\s*-?\s*up/i;
@@ -111,6 +156,11 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
     `/locations?filter.zipCode.near=${zip}&filter.limit=${LOCATIONS_LIMIT}${extra}`;
   const ids = (body: KrogerList<KrogerLocation>) => (body.data ?? []).map((l) => l.locationId ?? "?");
 
+  // Order, checked per ZIP: search again near the first store's own coordinates, then measure from that point.
+  const orderResults = new Tally();
+  const orderByZip: { zip: string; status: number; result: string; largestStepBackMiles?: number }[] = [];
+  let largestStepBackMiles = 0;
+
   let firstZipResults: { zip: string; body: KrogerList<KrogerLocation> } | null = null;
   for (const zip of zips) {
     const r = await ctx.get<KrogerList<KrogerLocation>>(listPath(zip));
@@ -124,6 +174,22 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
       chains: [...new Set(data.map((l) => l.chain ?? "?"))],
     });
     if (r.body && !firstZipResults) firstZipResults = { zip, body: r.body };
+    const from = data[0] ? latLngOf(data[0]) : null;
+    if (from) {
+      const near = await ctx.get<KrogerList<KrogerLocation>>(
+        `/locations?filter.latLong.near=${from.lat},${from.lng}&filter.limit=${LOCATIONS_LIMIT}`,
+      );
+      const order = near.body
+        ? distanceOrder(from, near.body.data ?? [])
+        : { result: `inconclusive: ${failureLabel(near)}`, largestStepBackMiles: 0 };
+      orderResults.add(order.result);
+      orderByZip.push({ zip, status: near.status, ...order });
+      largestStepBackMiles = Math.max(largestStepBackMiles, order.largestStepBackMiles);
+    } else {
+      const result = r.body ? "inconclusive: no coordinates" : `inconclusive: ${failureLabel(r)}`;
+      orderResults.add(result);
+      orderByZip.push({ zip, status: r.status, result });
+    }
     for (const loc of data) {
       if (/harris\s*teeter/i.test(`${loc.chain ?? ""} ${loc.name ?? ""}`)) harrisTeeterZips.push(zip);
       // A record without an id can't be matched across ZIPs, so each one is tallied (and counted on its own).
@@ -179,13 +245,17 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
         allMatch: data.length > 0 && data.every((l) => l.chain === chain),
       };
     }
-    const order: Record<string, boolean | string> = {};
+    // Membership only: a short radius list should hold the default list's nearest stores. Order is checked above.
+    const radiusMembership: Record<string, boolean | string> = {};
     for (const radius of [5, 50]) {
       const r = await ctx.get<KrogerList<KrogerLocation>>(listPath(zip, `&filter.radiusInMiles=${radius}`));
       filters[`radiusInMiles=${radius}`] = { status: r.status, returned: r.body?.data?.length ?? 0 };
-      order[`within${radius}AreDefaultsNearest`] = nearestFirstCheck(r.body ? ids(r.body) : null, defaultIds);
+      radiusMembership[`within${radius}AreDefaultsNearest`] = nearestFirstCheck(
+        r.body ? ids(r.body) : null,
+        defaultIds,
+      );
     }
-    filters.order = order;
+    filters.radiusMembership = radiusMembership;
   }
 
   const tally = {
@@ -206,6 +276,7 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
     idShapesWithoutDepartments,
     withDepartmentsNoPickupByChain,
     filters,
+    order: { tieMiles: TIE_MILES, results: orderResults, largestStepBackMiles, byZip: orderByZip },
     harrisTeeterSeenNear: [...new Set(harrisTeeterZips)],
   };
 
@@ -223,7 +294,9 @@ export async function runLocationsSurvey(ctx: SurveyContext, zips: string[]) {
   print("Records with no departments (not stores), by chain", withoutDepartmentsByChain);
   print("locationId shapes of records with no departments", idShapesWithoutDepartments);
   print("Stores with departments but no pickup, by chain", withDepartmentsNoPickupByChain);
-  print("Filters and order", filters);
+  print("Filters", filters);
+  print(`Order by distance (steps back up to ${TIE_MILES} mi count as ties)`, orderResults);
+  print("Order per ZIP", orderByZip);
   print("Harris Teeter seen near", tally.harrisTeeterSeenNear);
   console.log(`\nTallies written to ${ctx.save("survey-locations", tally)}`);
 }

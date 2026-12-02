@@ -36,7 +36,8 @@ function arg(name: string) {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 const locationId = arg("location");
-if (!locationId) {
+// Letters and digits only: the id goes into a URL and the C2 sheet's file name.
+if (!locationId || !/^[0-9A-Za-z]+$/.test(locationId)) {
   console.error("Pass --location <locationId> (e.g. 01400376)");
   process.exit(1);
 }
@@ -199,8 +200,15 @@ async function main() {
     const fixtureDir = join(backendRoot, "test", "fixtures", "kroger");
     mkdirSync(fixtureDir, { recursive: true });
     const today = new Date().toLocaleDateString("en-CA", { timeZone: storeTz });
-    const file = join(fixtureDir, `c2-sheet-${today}.csv`);
-    writeFileSync(file, sheet.join("\n") + "\n");
+    const file = join(fixtureDir, `c2-sheet-${locationId}-${today}.csv`);
+    // The sheet collects hand-entered app prices, so a rerun must never overwrite one ("wx" fails if it exists).
+    try {
+      writeFileSync(file, sheet.join("\n") + "\n", { flag: "wx" });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      console.error(`${file} already exists and may hold entered prices; move or rename it to write a new sheet.`);
+      process.exit(1);
+    }
     console.log(`\nC2 sheet: ${sheet.length - 1} rows (${perTerm} per term) written to ${file}`);
     console.log("Fill the app_* columns from the Kroger app, signed in with your card, set to this store.");
     return;
