@@ -2,7 +2,9 @@
 
 **Status:** scheduled as [v2-roadmap.md](v2-roadmap.md) Phase 7. Revised 2026-11-23 to match the roadmap, the [Kroger deep dive](kroger-api-deep-dive.md)'s live probes, and the Phase 4 plan. Where this spec and the roadmap differ, the roadmap wins. The prerequisites are built in earlier phases:
 - Phase 4 ([phase-4-tasks.md](phase-4-tasks.md)): structured grocery lines, item keys, the store remembered per item, the purchase ledger, and the preference profile.
-- Phase 5: store selection, the Kroger adapter, and price snapshots.
+- Phase 5: store selection (`krogerLocationId` on the profile), the Kroger adapter with its in-memory cache, and the matching functions. There are no price snapshots: Kroger's Acceptable Use Policy rules them out.
+
+**Acceptable use (read 2026-12-01):** this spec predates Kroger's Acceptable Use Policy, which conflicts with its purchase signal from sent carts, its stored `cartRuns`, and marking sent products tried. The roadmap's Phase 7 lists the conflicts. The owner asked Kroger about them on 2026-12-02; this spec stands as written until the reply, and those parts are revisited then. The [deep dive](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01) has the policy.
 
 ## Overview
 

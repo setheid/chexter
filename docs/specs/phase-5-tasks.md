@@ -1,0 +1,748 @@
+# Phase 5 Task Breakdown — Kroger pricing foundation
+
+**Status:** planned 2026-12-01, and revised the same day after the owner read Kroger's Acceptable Use Policy (C1,
+done). Revised twice on 2026-12-02:
+- to assume Kroger answers the owner's questions favorably ([Assumed answers](#assumed-answers-2026-12-02));
+- to show sales through the user's recipes in Meal planning instead of on a Deals screen
+  ([Deals through recipes](#deals-through-recipes-2026-12-02)).
+
+Not started. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
+questions at the end each have a decided or recommended answer, and none blocks work.
+Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
+[Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
+section. Written so it can be picked up with no prior conversation context.
+
+**Goal:** a user chooses their Kroger store. When they open **Meal planning**, the server searches Kroger's products
+at that store, right then, for the main ingredients of their saved recipes, and the app marks what's on sale:
+- a chip on each recipe card ("2 on sale");
+- the on-sale ingredients in a recipe's details, each with its deal;
+- a "Good this week" row of the recipes with the most on sale.
+
+There is no list of deals to browse: a sale shows up as a reason to cook something. No LLM and no Kroger sign-in yet:
+this phase uses app credentials only. Phase 6 adds meal ideas built around sales beyond the user's recipes. Phase 7
+uses the store, the adapter and the matching to build carts.
+
+**Roadmap done-when (revised):** opening Meal planning marks which of your saved recipes' main ingredients are on sale
+at your store this week, spot-check-verified, and "Good this week" puts the recipes with the most on sale first.
+
+## Why the plan changed (C1, 2026-12-01)
+
+The first draft of this plan, and the roadmap, had a nightly job that searched 150–400 terms per store and kept the
+results for a week. Kroger's Acceptable Use Policy prohibits, for both Products and Locations, "systematically scraping
+or gathering response data to create a database", including with bots or crawlers. A nightly crawl into a snapshot
+collection is that. It also prohibits changing product data (descriptions must be shown exactly as returned),
+comparing prices with other retailers, storing data derived from customer searches, and storing data about a
+customer's location. The deep dive's [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01) section
+summarizes the policy and what it changes for each phase. The reading below is ours; the owner asked
+Kroger about the uncertain parts on 2026-12-02 (open question 6).
+
+What the redesign drops: the nightly snapshot, the `priceSnapshots`, `storeDeals` and `snapshotRuns` collections, the
+lease-based `jobs` collection (nothing in this phase needs it), the stored store records, and the Kroger-categories
+cache for item types.
+
+### Assumed answers (2026-12-02)
+
+The owner emailed Kroger's developer support on 2026-12-02 with twelve questions about the uncertain parts. Until they
+reply, this plan assumes each answer is the favorable one. The app has one user today and is a personal and portfolio
+project. What the plan assumes:
+- **A one-hour in-memory cache of search results is acceptable** (open question 4).
+- **Showing the promo price beside the regular price is acceptable**, both as returned (open question 3).
+- **`price.promo` includes loyalty-card prices.** Savings show from the start, and C2 becomes a check that can turn
+  them off rather than a gate (open question 3).
+- **Saving the user's chosen store id on the server is acceptable.** It's kept on the profile and follows the user
+  across devices (open question 5).
+- **Phase 7 may record what a user sent to their cart** (UPC and brand) and save thumbs-up products. That is the
+  roadmap's Phase 7, not this phase.
+
+What doesn't change: the nightly crawl, stored prices and price history stay out. The policy prohibits them outright,
+and they weren't among the questions. If Kroger answers no to one of the assumptions, the change is small and
+contained:
+- **The store:** move it back to the device. That touches T3's two store routes, T5's storage, and T6 reading it from
+  the profile.
+- **The savings:** set `SHOW_SAVINGS` to `false`.
+- **The cache:** set the cache lifetime to Kroger's figure.
+
+Record the reply under Findings when it comes.
+
+### Deals through recipes (2026-12-02)
+
+The first version of this plan had a **Deals** screen with three sections: your staples on sale, your recipes'
+ingredients, and up to 40 other deals marked "new for you". The owner decided against it: it made the app feel like
+shopping, when the app is for planning meals. Sales now appear only where they help decide what to cook:
+- **on the user's recipes, in Meal planning** (T7, this phase);
+- **in meal ideas built around sales**, including things not in the user's recipes (Phase 6).
+
+What the owner decided:
+- **Only main ingredients count:** produce, proteins and pasta. Pasta is bought for specific meals. Dairy and eggs
+  are on-hand items, like pantry basics: you keep them stocked rather than buy them for a recipe. An ingredient marked
+  `bulk` never counts.
+- **Meal planning loads lazily** (T0), like Purchase history and Preferences.
+- **Exploration comes with Phase 6.** Phase 6 checks a few ideas outside the user's usual meals for sales, to leave
+  room for something new. Phase 5's functions take any recipe-shaped input so those ideas can go through them (open
+  question 11).
+- **Staples on sale are dropped.** Milk or eggs on sale don't fit a meal-based view.
+- **Opening Meal planning runs the searches.**
+- **A recipe is marked only on a confident match:** `exact`, or `close` with the same product type.
+
+What that removes from the first version:
+- the Deals view and its nav item;
+- the staples and "Other deals" sections;
+- `topStaples` as a source of search terms;
+- the exploration terms, which move to Phase 6 for its meal ideas.
+
+## Decisions (made in this plan; challenge them in review, not mid-task)
+
+- **Searches happen when the user asks.** Each time the user goes to Meal planning, the app asks the server for that
+  user's recipe deals. The server searches at their store, at that moment, while the screen shows without waiting.
+  There is no background job and no bot. The number of searches per load is bounded (open question 11).
+- **Results live only in a short-lived in-memory cache.** Search results are cached in the server process by
+  `(locationId, term)` for `PRODUCT_CACHE_TTL_MS` (recommended 1 hour; open question 4), so two users at one store, or
+  a reload, don't repeat the calls. The cache is never written to Mongo or disk, and a restart empties it. API
+  responses about Kroger data are `Cache-Control: no-store`, so the service worker keeps none of it either.
+- **Kroger's data is shown exactly as returned.** Brand, description, size, store name and address are displayed
+  verbatim: never shortened (no CSS ellipsis either), reworded, re-cased or mapped to our own names. Prices are shown
+  as the numbers returned, formatted as dollars, never rounded or recomputed. Normalizing a description to match it
+  to an item is internal and never displayed. Our own labels ("On sale", "Your usual") sit beside the data, never
+  in it.
+- **The store id is saved on the profile** (assumed acceptable; open question 5). `profile.krogerLocationId` holds the
+  chosen `locationId` and nothing else about the store: its name and address are fetched through the cache when
+  shown. It's set and cleared only through T3's store routes, which check it with Kroger first. The recipe-deals request and
+  Phase 7's cart read it from there, so it follows the user across devices. The ZIP code typed into the picker is never kept.
+- **No price comparison, ever.** The app keeps where each item is bought (Phase 4), but never shows another store's
+  price beside Kroger's. Items bought elsewhere aren't searched at all.
+- **Nothing derived from searches is stored.** The server doesn't record which deals a user saw or what was searched.
+  Logs carry counts and timings only, never terms. The daily usage counter stores call counts per endpoint and
+  nothing else.
+- **Savings show from the start; C2 can turn them off.** Wherever a deal is shown, it has the sale price and the
+  regular price, both as Kroger returns them, with no computed "% off". `SHOW_SAVINGS` in shared is `true`; if C2's outcome is C, T8 sets it
+  to `false`, and the server then leaves the regular price out of the JSON. Detection and ranking use the discount
+  either way.
+- **A product is a deal on an item only by a deterministic match.** `matchProductToItem` compares the product's
+  normalized name and type with the item's (T4), backed by a reviewed fixture table. No LLM in this phase.
+- **Only a recipe's main ingredients are searched and marked.**
+  - An ingredient counts when it isn't `bulk` and its product type is in `DEAL_INGREDIENT_TYPES`: `produce`,
+    `chicken`, `beef`, `pork`, `turkey`, `seafood`, `tofu`, `pasta`.
+  - Dairy (`milk`, `cheese`, `yogurt`, `butter`, `cream`), `egg`, pantry types (spices, oils, flour, sauces, canned
+    goods), bread, rice and tortillas don't count.
+  - An ingredient with no known type is searched anyway. It counts only if Kroger's categories give its matched
+    product a listed type (T4).
+
+  `DEAL_INGREDIENT_TYPES` is one constant, so the list is easy to change.
+- **Every Kroger call goes through one adapter that counts it.** It refuses calls past a daily budget
+  (`KROGER_PRODUCTS_DAILY_BUDGET`, default 8,000 of the reported 10,000), and the recipe-deals request is rate limited per
+  user.
+- **`KROGER_MODE` is `real | fake | off`, default `off`.** Off hides the store section and every on-sale mark, and
+  404s every Kroger route. `.env.example` sets `fake` for local development. Tests and e2e use the fake adapter and its
+  invented catalog. Production can move to `real` as soon as T6 merges: nothing stored depends on it.
+- **The app's Kroger token lives in memory only.** Never stored or logged. Per-user OAuth and the cart are Phase 7.
+- **Meal planning becomes a lazy screen** (T0, owner decision 2026-12-02). Today it's in the entry chunk, which was
+  130.40 kB of 132.0 kB at Phase 4's close. T0 moves it into its own chunk, so the on-sale marks, the request and its
+  contract (`lib/recipeDealsApi.ts`) land there, not in the entry chunk. The store picker is in the lazy Preferences
+  chunk.
+
+**Rule for every task:** never read, print, or commit `.env` values; `apps/backend/.env.example` has the names. No
+real Kroger data in the repo, in tests, in CI artifacts or in this doc: no API responses, product lists with prices, or
+real store or location ids (the owner's store says where they live). Local recordings and the C2 comparison sheet
+stay in `apps/backend/test/fixtures/kroger/`, which is gitignored, and stay small. The fake catalog is invented. The
+hostname anywhere in the repo is `app.example.com`. No test and no CI job calls the real Kroger API.
+
+## What exists today (read before starting)
+
+- **Kroger code:** only the probe scripts in `apps/backend/scripts` (`kroger-probe.ts`, `kroger-auth-probe.ts`,
+  `kroger-promos.ts`, `kroger-types.ts`). They load `apps/backend/.env` with `process.loadEnvFile` and call
+  `https://api.kroger.com/v1` with `fetch`. The server reads none of the `KROGER_*` variables, and
+  [env.ts](../../apps/backend/src/config/env.ts) doesn't validate them (README "Configuration").
+- **What the live probes settled** ([deep dive](kroger-api-deep-dive.md), "Verified"):
+  - Client-credentials tokens last 30 minutes.
+  - Product search returns prices only with `filter.locationId`. `filter.limit` is 1–50, `filter.start` 1–250, and
+    `filter.term` 3–127 characters.
+  - `price = { regular, promo?, effectiveDate, expirationDate }`, and `promo` is absent when nothing is on sale.
+  - The dates are UTC instants: convert them to the store's `hours.timezone` before taking a day. Far-future
+    expirations (2099) mean "no stated end". `kroger-promos.ts` already does both.
+  - Products carry `categories`, `brand`, `upc`, `organicClaimName`, `nonGmoClaimName`, `manufacturerDeclarations`,
+    `allergens`, `receiptDescription`, and `items[]` with `size`, `soldBy`, `inventory.stockLevel` and `fulfillment`.
+  - Reported only, not verified: 10,000 Products calls a day and 1,600 Locations calls a day per endpoint.
+- **Ledger** ([ledger.ts](../../apps/backend/src/modules/purchases/ledger.ts)): `purchaseItems` per user per item,
+  with `stapleScore`, `lapsed` and `usualBrand` derived on read, and `topStaples(items, n)`. Each item keeps its 50
+  most-bought products with UPC and brand, from what the user entered. `itemSettings` holds the store (missing or
+  `null` means Kroger), a merge (`mergeInto`) and overrides; `resolveItemKey` follows merges.
+- **Item identity:** `normalizeItem`, `splitBrand` (with `KROGER_OWN_BRANDS`) and `groceryItemKey` in `items.ts`;
+  `productTypeKeyFor` in the `product-types` subpath returns `null` for unmapped items.
+- **Profile** (`@todo-app/shared/profile`): product-type rules, `effectiveRule(profile, productTypeKey)`, and
+  `PRODUCT_TAGS`, a closed list chosen so each tag can be checked against Kroger's label fields.
+- **Stores** (`stores.ts`): `KROGER_STORE_NAMES` and `isKroger`, for the store the user types on an item. Phase 4 T7
+  asked this phase to check the list against the chain names the Locations API returns.
+- **Routes:** each module registers under `/api` with `requireSession`. `@fastify/rate-limit` is configured per route.
+  Every `/api` reply is `private, no-cache` with `Vary: Cookie` unless a route sets its own `Cache-Control`.
+- **Recipes and Meal planning:** [MealPlanningView.tsx](../../apps/frontend/src/components/MealPlanningView.tsx) has
+  three tabs, and it's in the entry chunk:
+  - **Recipes** (`RecipeLibrary`): a grid of recipe cards, and a details dialog listing the ingredients.
+  - **Weekly Plan** (`MealPlanBoard`): has a recipe picker dialog.
+  - **Shopping List.**
+
+  An ingredient (`recipes.ts`) has `id`, `name`, `quantity`, `storeQuantity` and `bulk`. `bulk` marks a pantry staple,
+  which the shopping list caps rather than sums. An ingredient's item is `groceryItemKey(name)`, as in the shopping
+  list.
+- **Frontend:** no router; [views.ts](../../apps/frontend/src/lib/views.ts) holds the `View` union. Purchase history
+  and Preferences are lazy (`LazyScreen`), and their calls live in `lib/profileApi.ts` and `lib/purchasesApi.ts` so
+  their contracts stay out of the entry chunk. New UI goes through the repo's prototype-first workflow (the
+  `ui-feature` skill).
+- **Offline:** the service worker caches API `GET`s per user (NetworkFirst, 24 h) unless the reply is `no-store`.
+- **Tests:** the isolation suite runs every endpoint as two users; `collections.indexes.test.ts` checks
+  `ensureIndexes`; Playwright runs fully offline, with the axe scan and keyboard-only specs.
+
+## How the work is batched
+
+Nine tasks in five batches. **Every task is its own branch and its own PR** into `main`. Tasks in a batch touch
+mostly different files and can run at the same time. A batch starts once every PR in the previous one has merged. C2
+starts with batch 1 and takes one full Wednesday-to-Tuesday ad cycle.
+
+| Batch | Tasks (one PR each) | Needs |
+|---|---|---|
+| 1 — Groundwork | **T0** Lazy Meal planning ∥ **T1** Probes ∥ **T2** Kroger adapter; owner starts **C2** | Phase 4 |
+| 2 — Stores and math | **T3** Store lookup API ∥ **T4** Deal math | T3: T2, T1's chain names. T4: T1's vocabulary, T2's product type |
+| 3 — Pipeline | **T5** Store picker ∥ **T6** Recipe deals API | T5: T3. T6: T2, T3 (the profile field), T4 |
+| 4 — On sale in Meal planning | **T7** Recipe marks and "Good this week" | T0, T5, T6 (its prototype can start in batch 3 from T4's contract) |
+| 5 — Close-out | **T8** Docs, roadmap, smoke spec, savings decision | All, C2 |
+
+Known overlaps: T2 and T4 add subpath exports to `packages/shared/package.json` (`kroger`, `deals`). T2 adds env
+variables and `krogerUsage` to `collections.ts`. T3 adds `features.kroger` to the session response and
+`krogerLocationId` to the profile contract and mapper; T5, T6 and T7 read it. T7 touches `App.tsx`,
+`MealPlanningView.tsx`, `RecipeLibrary.tsx` and `MealPlanBoard.tsx`.
+
+**Rules for every PR** (Phase 4's, plus Kroger's). `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm e2e` are green,
+and CI is green. A new endpoint is added to the isolation suite. A new collection's indexes are in `ensureIndexes` and
+its test. A new view, dialog or state is in the axe scan, has a keyboard-only spec, and disables its writes offline.
+New colors go into the contrast test. The bundle budget passes; raise it only with a reason written into this doc.
+Nothing calls the real Kroger API outside the probe and smoke scripts. Nothing stores Kroger response data outside the
+in-memory cache. Logs never contain a token, a credential, a search term or a response body. Keep the PR to its task;
+anything found for a later task goes under Findings with that task's number, and anything built differently from this
+doc is written into the doc in the same PR.
+
+## The owner's checks
+
+### C1 — Acceptable Use Policy (done 2026-12-01)
+Read in a browser and summarized in the deep dive. It led to this revision. It states no rate limits and no cache
+lifetime for product data; open questions 4 and 6 cover those.
+
+### C2 — Loyalty-card week (deep-dive checklist item 6)
+Does the API's `promo` price match what a card holder pays? The plan assumes it does and shows savings from the start;
+this week confirms it, or turns savings off.
+- **When:** one ad cycle, Wednesday to Tuesday. Check on Wednesday, Saturday and Tuesday.
+- **How:** run `pnpm kroger:promos -- --location <your store> --terms "<about 15 items you buy>" --csv` (T1 adds `--csv`).
+  It writes a sheet to `apps/backend/test/fixtures/kroger/` (gitignored) with the API's prices and empty columns. Fill
+  them in from the Kroger app, signed in with your card, set to the same store: the shelf price, the card price, and
+  whether a digital coupon is offered. Delete the sheet once the outcome is recorded.
+- **What goes in the repo:** the dates, the number of items checked, how many API promo prices equaled the card price,
+  how many card-only or digital-coupon prices the API lacked, and the outcome. No prices, product names, or store.
+- **Outcomes**, applied by T8:
+  - **A:** the API promo equals the card price for at least 14 of 15 items: show savings.
+  - **B:** the API promo matches when present but misses digital coupons: show savings, with "Digital coupons aren't
+    included" on the screen.
+  - **C:** the API promo is the non-card price, or is often wrong: turn savings off and show sale prices only.
+
+## Batch 1 — Groundwork
+
+### T0 — Meal planning loads lazily
+Frees room in the entry chunk before T7 adds to Meal planning. No Kroger code; it can merge at any time.
+- **The screen:** `MealPlanningView` (with `RecipeLibrary`, `MealPlanBoard` and `ShoppingListPanel`) loads through
+  `lazyScreen`, as Preferences and Purchase history do. `useMealPlanning` stays in `App.tsx`: the data still loads at
+  sign-in, and only the screen's code waits.
+- **Their own modules:** anything only Meal planning uses moves into the chunk with it, such as recipe colors and
+  shopping-list helpers. Code the entry chunk still needs stays put.
+- **Tests:**
+  - the existing Meal planning e2e specs pass unchanged, with the loading state in between;
+  - the screen works offline once it has been opened online, as the other lazy screens do;
+  - the axe scan covers the loading state.
+- **Bundle:** record the entry chunk's size before and after in Findings, and lower the budget to fit with the usual
+  margin.
+
+**Done when:** Meal planning is its own chunk, the entry chunk is smaller by about its size, and the tests pass.
+
+### T1 — Probes: store chains, label and category vocabulary, prices by weight, latency
+Settles what T3 and T4 need to map and what T6 needs to size. Probe code, deep-dive updates, and Findings; no app
+behavior changes. The surveys are one-off development runs, kept small, not a crawl.
+- **`kroger:probe -- --locations-survey --zips <zip,zip,…>`:** for each ZIP (one per banner region; the person running
+  it passes them, and the script holds none), call `/locations?filter.zipCode.near=<zip>&filter.limit=10`. Tally:
+  - the distinct `chain` values, and the store `name` each comes with;
+  - how often `hours.timezone` is missing or not a valid IANA zone;
+  - the `departments` names, looking for one that means pickup;
+  - whether `filter.chain` and `filter.radiusInMiles` are accepted, and the result order (nearest first?);
+  - whether Harris Teeter stores appear.
+- **`kroger:probe -- --catalog-survey --location <id> [--terms …]`:** about 30 terms across departments. Tally:
+  - distinct `categories` values;
+  - distinct `manufacturerDeclarations`, `organicClaimName` and `nonGmoClaimName` values, and allergen names with
+    their containment levels (how gluten and wheat are named);
+  - `soldBy` values, and for by-weight items what `price.regular` is (per pound, or per package estimate), and any
+    per-unit price fields;
+  - how often a product has more than one entry in `items[]`, and whether they differ in price;
+  - whether `effectiveDate` is the promo's start or the price's, and how many promos carry a far-future expiry;
+  - **latency:** each search's time, at concurrency 1 and 4, to size T6's per-load term count and time limit.
+- Both print their tallies and write them to the gitignored directory; raw responses are not kept.
+- **`kroger:promos -- --csv`:** writes C2's comparison sheet.
+- **Deep dive:** add the findings to "Verified", and close the questions they settle.
+- **Findings for T3 and T4** (in this doc): the chain codes, the category and label vocabulary, the by-weight pricing
+  answer and the latencies. Only taxonomy strings and counts go in the repo, never products or prices (open question
+  7).
+
+**Done when:** the surveys have run, the deep dive and this doc's Findings carry the vocabulary, and C2 has its sheet.
+
+### T2 — Kroger adapter
+The testing seam the roadmap names (`KrogerClient` in `apps/backend/src/lib/adapters/`), the env, the in-memory
+cache and the usage counter. Nothing calls it until T3.
+- **Contracts** (`packages/shared/src/kroger.ts`, the subpath `@todo-app/shared/kroger`). Every string field holds
+  Kroger's value unchanged; a value that's missing is `null`, never filled in.
+  ```ts
+  krogerStoreSchema = z.object({
+    locationId: z.string().regex(/^[0-9A-Za-z]{8}$/),   // T1 confirms the pattern
+    chain: z.string(), name: z.string(),
+    address: z.object({ addressLine1: z.string(), city: z.string(), state: z.string(), zipCode: z.string() }),
+    timezone: z.string().nullable(),   // null when Kroger's is missing or not a real zone
+    pickup: z.boolean().nullable(),    // null when T1 finds no way to tell
+  });
+  krogerProductSchema = z.object({
+    productId: z.string(), upc: z.string(), brand: z.string().nullable(), description: z.string(),
+    categories: z.array(z.string()), size: z.string().nullable(), soldBy: z.string().nullable(),
+    price: z.object({ regular: z.number().positive(), promo: z.number().positive().nullable(),
+                      effectiveAt: z.string().datetime().nullable(),
+                      expiresAt: z.string().datetime().nullable() }).nullable(),
+    stockLevel: z.string().nullable(),
+    fulfillment: z.object({ curbside: z.boolean(), delivery: z.boolean(), inStore: z.boolean(),
+                            shipToHome: z.boolean() }).nullable(),
+    labels: z.object({ organicClaim: z.string().nullable(), nonGmoClaim: z.string().nullable(),
+                       declarations: z.array(z.string()),
+                       allergens: z.array(z.object({ name: z.string(), level: z.string() })) }),
+  });
+  ```
+- **Interface** (`lib/adapters/kroger/client.ts`):
+  ```ts
+  interface KrogerClient {
+    findStores(q: { zip: string; limit?: number }, signal?: AbortSignal): Promise<KrogerStore[]>;
+    getStore(locationId: string, signal?: AbortSignal): Promise<KrogerStore | null>;
+    searchProducts(q: { term: string; locationId: string; limit?: number }, signal?: AbortSignal)
+      : Promise<KrogerProduct[]>;
+    getProduct(idOrUpc: string, locationId: string, signal?: AbortSignal): Promise<KrogerProduct | null>; // Phase 7
+  }
+  class KrogerError extends Error { kind: "rateLimited" | "unavailable" | "badRequest" | "budget"; retryAfterMs? }
+  ```
+- **Parsing** (`parse.ts`): each raw record is checked on its own and mapped to the contract, leaving out the fields
+  the app doesn't use (the policy allows omitting irrelevant parts). A record that fails is skipped and counted, and
+  the call logs the count once, never the body. A product's price comes from its first item that has one (T1 says
+  whether that's enough). Dates that don't parse, and timezones `Intl.DateTimeFormat` refuses, become `null`.
+- **Real client** (`real.ts`):
+  - Base URL `https://api.kroger.com/v1`, a constant.
+  - The token: client credentials with scope `product.compact`, cached in memory, refreshed when under 5 minutes
+    remain. Single flight: callers waiting on a refresh share one request. A 401 drops the token and retries that
+    call once.
+  - Each request times out after 10 s (`AbortSignal.timeout`, combined with the caller's signal via `AbortSignal.any`).
+  - Every call is a GET: a network error, a timeout or a 5xx is retried twice with jittered backoff (about 0.5 s,
+    then 2 s), then thrown as `unavailable`. A 429 is never retried: it throws `rateLimited` with `Retry-After` when
+    given, and the client refuses further calls until then. Other 4xx throw `badRequest`.
+  - At most 4 requests in flight across the process.
+  - Logs: the endpoint name (`products`, `locations`, `token`), status and duration only.
+- **In-memory cache** (`cache.ts`): wraps any client. `searchProducts` results by `(locationId, term)` and
+  `getStore` results by `locationId`, for `PRODUCT_CACHE_TTL_MS` and `STORE_CACHE_TTL_MS` (both 1 hour, open
+  question 4), at most `CACHE_MAX_ENTRIES` (5,000, least recently used out). Concurrent misses for one key share one
+  request. Errors aren't cached. Never persisted.
+- **Usage and budget** (`usage.ts`): every request, the token's included, does `$inc` on
+  `krogerUsage { day: utcDay(), endpoint, count }` (unique `(day, endpoint)`, TTL 35 days). A Products call past
+  `KROGER_PRODUCTS_DAILY_BUDGET`, or a Locations call past `KROGER_LOCATIONS_DAILY_BUDGET`, throws `budget`. Kroger's
+  reset time is unknown, so the UTC day is a conservative stand-in. Cache hits don't count.
+- **Fake client** (`fake.ts`, `fake-catalog.ts`), served in `fake` mode and used by every test:
+  - Three invented stores: one in `America/New_York`, one in `America/Los_Angeles`, one with no time zone. ZIP codes
+    `00001`–`00003`, ids `00000001`–`00000003`, addresses on "Example St".
+  - About 60 invented products over about 20 terms, with invented brands plus "Kroger" and "Simple Truth" for
+    `splitBrand`'s own-brand rule. They cover: a promo; no promo; a promo not below regular; an expired promo; a
+    not-yet-started one (if T1 finds promos have a start); a far-future expiry; a by-weight item; an out-of-stock item;
+    gluten-free and plain pasta; an organic claim; a brand to avoid; cheese, eggs
+    and olive oil on sale (which must not count); an organic and a plain onion, both on sale; a near miss for relevance ("chicken thigh
+    seasoning"); and a second store with different promos.
+  - Promo windows are offsets from the fake's clock (`now()`, injectable), so tests and e2e never go stale. An expiry
+    lands at 23:59:59.999 store-local, as Kroger's do.
+  - Search matches the term's words against descriptions and categories, deterministically. Without a `locationId` it
+    returns no prices, like the real API. An optional delay per call, for loading states in e2e.
+  - Fault injection (`failNext({ kind })`) and a call log.
+- **Env** (`env.ts`; `.env.example` gets each with a comment):
+  - `KROGER_MODE`: `real | fake | off`, default `off`. `.env.example` sets `fake`.
+  - `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET`: required when the mode is `real`, and refused while they hold the
+    example values, as `COOKIE_SECRET` is.
+  - `KROGER_PRODUCTS_DAILY_BUDGET` (default 8,000) and `KROGER_LOCATIONS_DAILY_BUDGET` (default 1,200).
+  - `KROGER_REDIRECT_URI` stays for Phase 7.
+  - `buildApp({ kroger })` takes a client, as a test seam; otherwise the mode picks one.
+- **Live smoke** (`pnpm kroger:smoke -- --zip <zip>`): the real adapter end to end (find stores, get one, three
+  searches). Prints counts, skipped-record counts and timings only. Opt-in; never in CI.
+- **Tests** (every one with an injected `fetch`; none touches the network):
+  - Parsing: hand-written raw records in the API's shape, covering a missing price, an absent promo, bad dates, extra
+    fields, a bad timezone and a malformed record that is skipped. Strings come through unchanged.
+  - Token: single flight, refresh before expiry with an injected clock, a 401 refreshes and retries once.
+  - Retries: 5xx twice then `unavailable`; 429 not retried, carries `retryAfterMs`, and blocks calls until then; a
+    timeout.
+  - Cache: a hit makes no call and isn't counted; expiry; concurrent misses share a call; errors aren't cached; the
+    size cap.
+  - Usage: counts per endpoint; the budget refusals.
+  - Env: `real` without credentials or with the example values stops startup; `off` needs nothing.
+  - The fake: no prices without a store; promo windows follow its clock.
+  - Indexes test: `krogerUsage`.
+
+**Done when:** the tests pass; `kroger:smoke` works against the real API on the owner's machine; nothing in the app
+calls the adapter yet.
+
+## Batch 2 — Stores and math
+
+### T3 — Store lookup API
+Roadmap "Store selection: Locations API by zip; `krogerLocationId` saved on the profile" (see Decisions).
+- **Routes** (`modules/kroger/routes.ts`, under `/api/kroger`, with `requireSession`; 404 when the mode is `off`;
+  every reply `Cache-Control: no-store`):
+  - `GET /stores?zip=12345` → `{ stores: [{ ...KrogerStore, selectable, reason }] }`, at most 10, in the API's order.
+    - The ZIP must be five digits (400 "Enter a 5-digit ZIP code"). It isn't logged or stored.
+    - A store with no usable time zone isn't selectable ("Kroger doesn't list this store's time zone, so its sale
+      dates can't be shown").
+    - A chain whose cart isn't Kroger's (Harris Teeter, if T1 finds it) is left out (open question 8).
+    - Rate limit: 10 a minute per user. Past the Locations budget: 503 "Store search is busy; try again later".
+  - `GET /stores/:locationId` → `{ store }` through the cache, or 404. For showing the chosen store.
+  - `PUT /store { locationId }` → `{ store }`. Checks the id's pattern (400), gets the store through the cache (404
+    when Kroger doesn't know it), refuses one that isn't selectable (400 with its reason), then sets
+    `profile.krogerLocationId`. Rate limit: 10 a minute per user.
+  - `DELETE /store` → 204, and clears it.
+- **The profile** (`profile.ts`, the mapper): `krogerLocationId: string | null`, `null` for existing profiles. It's in
+  `profileSchema` so `GET /api/profile` returns it, but not in `updateProfileRequestSchema`: only the routes above
+  write it, so it's always an id Kroger knew. No store record is kept outside the adapter's cache.
+- **Chains** (`KROGER_CHAINS` in `kroger-vocabulary.ts`, used by `stores.ts`): the chain codes T1 found, used only to decide which stores can be chosen
+  and to check `KROGER_STORE_NAMES`. A test checks that each chain's stores are covered by `isKroger` or are one of the
+  generic banners Phase 4 left out on purpose (Phase 4 T7's findings). Store names are shown as Kroger returns them,
+  never through this map.
+- **`features.kroger`** on `GET /api/auth/session`: `true` unless the mode is `off`. The frontend shows the store
+  section (T5) and the on-sale marks (T7) by it.
+- **Tests:** ZIP validation; the fake's stores come back verbatim; the no-timezone store isn't selectable and `PUT`
+  refuses it; an unknown id is a 404 on both; `PUT` then `GET /api/profile` shows the id, and `DELETE` clears it;
+  `PATCH /api/profile` with `krogerLocationId` is refused; the rate limits; the budget's 503; `no-store` on the
+  lookups; mode `off` 404s and sets `features.kroger` to `false`; isolation (user A's store never appears on B's
+  profile).
+
+**Done when:** the tests pass; the API finds stores by ZIP, returns one by id, and saves the chosen id on the profile
+and nothing else about it.
+
+### T4 — Deal math (shared, pure)
+Everything that decides what a deal is and how it ranks, as pure functions with tables of cases, in
+`packages/shared/src/deals.ts` and `kroger-vocabulary.ts` (the subpath `@todo-app/shared/deals`).
+- **Recipe-shaped input:** the term selection and recipe ranking take `{ id, ingredients: { id, name, bulk }[] }`, not
+  only saved recipes, so Phase 6's ideas can go through them unchanged.
+- **Product labels → tags:** `productTags(product): ProductTag[]`, through `KROGER_DECLARATION_TAGS` (T1's vocabulary).
+  - `organic`: an organic claim, or an "Organic" declaration. `nonGmo`: a non-GMO claim, or a "GMO Free"-type
+    declaration. `kosher`, `vegan`, `vegetarian`, `dairyFree`, `nutFree`, `lowSodium`, `noSugarAdded`: their
+    declarations, as T1 names them.
+  - `glutenFree`: a gluten-free declaration, and no allergen that "Contains" gluten or wheat.
+  - A tag is present only on a positive label. Its absence means unknown, never "doesn't have": a rule that requires a
+    tag is met only by a product that declares it. Tags are shown as our labels beside the product ("labeled
+    gluten-free"), never written into its description (deep dive: best effort, not a medical guarantee).
+- **A product's item and type** (internal, never displayed):
+  - `productItemKey(product)`: `normalizeItem` of the description with the brand taken off (`splitBrand`, or the
+    `brand` field when it leads the description without a mark).
+  - `productTypeForProduct(itemKey, categories)`: `productTypeKeyFor(itemKey)`, else the first category in
+    `KROGER_CATEGORY_TYPES` (from T1), else `null`. Categories that span types stay unmapped. Computed per request,
+    never stored.
+- **Relevance:** `matchProductToItem(itemKey, product): "exact" | "close" | null`.
+  - `exact`: the product's item key equals the item key.
+  - `close`: the item key's words appear in order, as whole words, in the product's item key, and the two product
+    types agree. Where the item's type is unknown, the product's key must end with the item key.
+  - Fixtures (`packages/shared/test/fixtures/product-matches.ts`): at least 60 **invented** product titles in Kroger's
+    style, each against one or more item keys, with the expected result. Near misses must be `null` ("chicken thigh
+    seasoning" for `chicken thigh`, "tomato sauce" for `tomato`, "egg noodles" for `egg`). The table is reviewed in the
+    PR, as Phase 4 T2's was.
+- **Deal detection:** `detectDeal(price, { now, timezone })` → `{ discount, expiresAt, endsDay, noStatedEnd } | null`.
+  - A deal needs a promo below a positive regular price, a discount of at least `DEAL_MIN_DISCOUNT` (0.10) and an
+    amount off of at least `DEAL_MIN_AMOUNT_OFF` ($0.25) (open question 2), and a promo that hasn't ended (and has
+    started, if T1 finds `effectiveDate` is its start).
+  - `endsDay`: the expiry's calendar day in the store's time zone (a display of Kroger's date, not a change to it). An
+    expiry more than `NO_STATED_END_DAYS` out (180; T1's tally may change it) is `noStatedEnd` with no day.
+  - `calendar.ts` gains `dayInZone(instant, timezone)`.
+- **Which ingredients count:** `DEAL_INGREDIENT_TYPES` (see Decisions) and
+  `ingredientCounts(ingredient, productTypeKey)`, which returns:
+  - `false` when the ingredient is `bulk`;
+  - `true` when the type is listed;
+  - `"unknown"` when the type is `null`. Such an ingredient is searched, and each matched product's type settles it.
+- **Terms for one load:** `selectRecipeTerms({ recipes, settings })`.
+  - `searchTermFor(itemKey)`: the key when it is 3–127 characters and `normalizeItem(key) === key`, else `null`.
+  - Every saved recipe's ingredients go through `groceryItemKey(name)`, resolved through merges.
+  - Kept: those that count or are unknown, minus items bought elsewhere and duplicates.
+  - Ordered by the number of recipes using them, at most `RECIPE_TERMS_MAX` (40) (open question 11).
+  - Returns the terms and, for each, the recipe ingredients (by id) it stands for.
+- **Deals per ingredient:** `ingredientDeals({ products, terms, purchaseItems, settings, profile, now, timezone })` →
+  `Map<itemKey, Deal[]>`.
+  - **Which products count for an item:** `matchProductToItem` gives `exact`, or `close` (which already needs the
+    types to agree); `productTypeForProduct` gives a type in `DEAL_INGREDIENT_TYPES`; and `detectDeal` finds a deal.
+    A product goes to the item it matches most specifically: `exact` beats `close`, then the longer key. Each
+    product appears once.
+  - **Left out:** products of an avoided brand or tag, and products missing a tag the item's type requires. They
+    don't make an ingredient "on sale".
+  - **Order within an item:**
+    1. a product the user has bought before (its UPC is in the item's products), labeled "Your usual";
+    2. products a rule prefers ("prefers organic produce");
+    3. the rest, by discount.
+  - Notes are built here, in plain language, so the screen and Phase 6's prompt read the same words.
+- **Ranking recipes:** `rankRecipesOnSale({ recipes, dealsByItem })` →
+  `[{ recipeId, onSale: [{ ingredientId, itemKey }], mainCount }]`.
+  - Only recipes with at least one ingredient on sale.
+  - `mainCount` is the number of the recipe's ingredients that count, unknown ones included.
+  - Ordered by the number on sale, then the share of `mainCount` on sale, then the best discount, then the name (open
+    question 13).
+  - "Good this week" is the first `GOOD_THIS_WEEK_MAX` (4).
+- **Contract:** `recipeDealsResponseSchema` (T6 fills it) and `SHOW_SAVINGS = true` (C2 may turn it off).
+- **Tests:**
+  - **Tags:** the tag table.
+  - **Categories:** the category mapping.
+  - **Relevance:** the relevance table.
+  - **Detection:** the detection table:
+    - each threshold;
+    - promo absent, equal and above;
+    - expired;
+    - far-future;
+    - the zone cases: `04:59:59.999Z` is the previous day in New York, and `07:59:59Z` is Dec 1 in Los Angeles but
+      Dec 2 in New York.
+  - **Which ingredients count:** `bulk`, dairy, eggs, pantry, produce, proteins, pasta, unknown.
+  - **Term selection:** the cap; order by recipe count; merges resolved; items bought elsewhere left out; bad terms
+    dropped; duplicates merged.
+  - **Deals per ingredient:**
+    - `exact` beats `close`;
+    - a product appears once;
+    - avoided and rule-failing products are left out;
+    - your usual comes first;
+    - a cheese product matched to an unknown-type ingredient doesn't count.
+  - **Ranking:** count, then share, then discount; a recipe with nothing on sale is left out.
+
+**Done when:** the tests pass and the relevance table has been reviewed. No app behavior changes.
+
+## Batch 3 — Pipeline
+
+### T5 — Store picker (frontend)
+In the Preferences screen, so it's in that lazy chunk. Prototype it first (`ui-feature`).
+- **Saved on the profile:** the screen reads `krogerLocationId` from the profile it already loads, and writes through
+  `PUT` and `DELETE /api/kroger/store` (T3).
+- **"Your Kroger store"** section, first on the screen, shown when `features.kroger` is on:
+  - With a store: its name and address as Kroger returns them (`GET /api/kroger/stores/:id`), and "Meal planning checks this
+    store's sales for your recipes." Buttons: **Change store** and **Remove**.
+  - Without: "Choose the Kroger store you shop at to see its sales." and **Choose a store**.
+  - Offline: "Store details need a connection" without its details (the lookup is `no-store`), and the buttons
+    disabled.
+- **The dialog** (`Dialog`):
+  - A ZIP code field (`inputMode="numeric"`, `autocomplete="postal-code"`), validated as the API does, and **Search**.
+  - The results as a radio group, legend "Stores near 12345": each label is Kroger's name and address, in full (no
+    truncation; long ones wrap). A store that can't be chosen is disabled, with its reason as its description.
+  - **Use this store** saves it (`PUT /api/kroger/store`) and closes; a refusal shows in the dialog.
+  - Announced: "4 stores found", "No Kroger stores found near 12345", and the chosen store's name. Errors go to the
+    field or `ErrorBanner`, as elsewhere.
+- API calls in `lib/krogerApi.ts`, imported only by lazy chunks.
+- **Tests:**
+  - Unit: ZIP validation; results with a disabled store; a save error shows in the dialog.
+  - e2e (fake mode): search `00001`, choose a store, reload, and it's there; change it; remove it; sign out and in as
+    another user, and there's no store; sign back in as the first, and it's there. A keyboard-only spec.
+  - axe states: no store; a store chosen; the dialog empty, with results, with a ZIP error, and with no results.
+
+**Done when:** the tests pass; the section is in the Preferences chunk, and the entry chunk is unchanged.
+
+### T6 — Recipe deals API
+- **`GET /api/recipe-deals`** (`modules/kroger/recipe-deals.ts`, `requireSession`; 404 when the mode is `off`;
+  `Cache-Control: no-store`):
+  1. Read the user's `krogerLocationId`, and get the store through the cache.
+     - The id is `null`: 409 "Choose your Kroger store first".
+     - Kroger doesn't know the store, or it has no time zone: 409 "Your store is no longer listed; choose it again".
+  2. Read the user's recipes, item settings, purchase items (for "Your usual") and profile. `selectRecipeTerms`.
+  3. Search each term through the cached adapter, at most 4 at a time, within `DEALS_TIME_LIMIT_MS` (12 s; T1's
+     latencies may change it). Terms not finished in time, or failed, are counted, not retried.
+     - `budget` or `rateLimited`: stop searching and answer with what's done, `partial: true`.
+  4. Add `productItemKey`, `productTypeForProduct` and `productTags` to each product, then `ingredientDeals` with the
+     store's time zone and the current time, then `rankRecipesOnSale`.
+  5. Answer. Nothing from steps 3–4 is written anywhere.
+- **Response** (`recipeDealsResponseSchema`):
+  ```ts
+  { store: { name: string },                 // as Kroger returns it
+    checkedAt: string,                       // when the prices were read (the oldest cache entry used)
+    partial: boolean, termsChecked: number, termsSkipped: number,
+    showSavings: boolean,
+    recipes: { recipeId: string; onSale: { ingredientId: string; itemKey: string }[]; mainCount: number }[],
+                                             // ranked; only recipes with something on sale
+    deals: Record<string, Deal[]> }          // by itemKey; only items with a deal
+  Deal = { productId, brand: string | null, description: string, size: string | null, soldBy: string | null,
+           promoPrice: number, regularPrice: number | null,    // regularPrice null unless showSavings
+           endsDay: Day | null, tags: ProductTag[], notes: string[], usual: boolean, stockLevel: string | null }
+  ```
+  The response names ingredients by id, so the screen marks them without normalizing names itself. `brand`, `description`, `size` and the prices are Kroger's values unchanged. There is no
+  percentage field.
+- **Rate limit:** 20 a minute per user. A second request from the same user while one is running waits for it rather
+  than searching again.
+- **Tests:**
+  - **Ranking:** a recipe with chicken thighs and an onion on sale ranks above one with only an onion.
+  - **What never marks a recipe:** a sale on cheese, eggs or olive oil, or on a `bulk` ingredient.
+  - **Rules:** with "pasta: always gluten-free", only the gluten-free pasta's sale marks a pasta recipe.
+  - **Order within an item:** the usual brand comes first.
+  - **Kroger's data:** the fake's description and brand come through byte for byte.
+  - **Savings:** the regular price is in the JSON, and is `null` when `SHOW_SAVINGS` is false (the test flips it).
+  - **The cache:** a second request within its life makes no Kroger calls; two users at one store share it.
+  - **Partial answers:** the time limit and a `budget` stop answer `partial` with counts.
+  - **Nothing stored:** nothing is written to Mongo but the usage counter (a test lists the collections before and
+    after).
+  - **Store problems:** no store chosen, and a stored id Kroger no longer knows, are 409s.
+  - **The rest:** `no-store`; the rate limit; isolation (user B's recipes and store never change A's results).
+
+**Done when:** the tests pass; in fake mode, `GET /api/recipe-deals` ranks a seeded user's recipes by their on-sale
+main ingredients and stores nothing.
+
+## Batch 4 — On sale in Meal planning
+
+### T7 — Recipe marks and "Good this week"
+Prototype first (`ui-feature`) from T4's contract and the fake catalog; the prototype can start during batch 3. Sales
+appear as notes on the user's recipes, never as a list of products to browse.
+- **When it loads:**
+  - Each time the user goes to Meal planning (and on first load when that's the view), the app requests
+    `GET /api/recipe-deals` in the background, if `features.kroger` is on and a store is saved.
+  - The screen renders at once, and the marks appear when the answer arrives.
+  - The answer is kept in memory for the session and replaced on the next visit. The server's cache makes a repeat
+    within the hour cheap.
+  - Nothing is requested on other views, and the service worker caches nothing.
+- **Recipe cards** (Recipes tab): a chip, "2 on sale", on each recipe with on-sale ingredients. It's text, not color
+  alone.
+- **"Good this week,"** at the top of the Recipes tab:
+  - Up to 4 recipes from the top of the ranking, each with its chip and its on-sale ingredients named ("Chicken
+    thighs, onion"). Choosing one opens its details.
+  - Under the heading: "Sales at {store name} · checked 10:42 AM".
+  - Left out when nothing is on sale.
+- **Recipe details** (the existing dialog): each on-sale ingredient gets an "On sale" marker. A disclosure under it
+  ("See the deal", `aria-expanded`) shows its deals, as a lazy component. Each deal shows:
+  - brand, description and size in full, as Kroger returns them (wrapping, never truncated);
+  - "Sale $3.99 · Regular $4.29";
+  - "Sale ends Tue, Dec 8", formatted with `timeZone: "UTC"` as `formatDueLabel` does, and nothing for no stated end;
+  - our labels beside it: "Your usual", "labeled organic", low stock.
+
+  Under the deals: "Prices come from Kroger for your store. Digital coupons aren't included." Final wording in review.
+- **Weekly Plan's recipe picker:** the same chip on each row, so what's on sale shows while choosing what to cook. The
+  order doesn't change.
+- **States:**
+  - **No store saved:** in place of "Good this week", one line: "Choose your Kroger store in Preferences to see which
+    ingredients are on sale", linking there.
+  - **Loading:** no spinner over the recipes. "Checking sales at your store…" appears in the row's place, announced
+    once.
+  - **Partial:** the marks found, and "Some ingredients couldn't be checked." under the heading.
+  - **Error or offline:** no marks. An error leaves "Sales couldn't be checked right now" in the row's place; offline
+    relies on the app's offline banner.
+- **Money and announcements:** money goes through `Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })`.
+  When ready, it announces once: "3 recipes have ingredients on sale this week."
+- **Tests:**
+  - **Unit:**
+    - chips and the row render from a response; a recipe not in it has no chip;
+    - the details mark the right ingredients by id;
+    - descriptions render in full with no ellipsis style;
+    - no "Regular" text when `showSavings` is false;
+    - end days in three zones;
+    - the disclosure; each state.
+  - **e2e** (fake mode):
+    1. Save two recipes: one with chicken thighs and onion, one with cheese, eggs and olive oil.
+    2. Choose store `00000001` and open Meal planning.
+    3. The first recipe is in "Good this week" with "2 on sale"; the second has no chip.
+    4. Its details show the chicken deal with the usual brand first. A "prefers organic produce" rule puts the
+       organic onion first.
+    5. Leaving Meal planning and coming back requests again.
+    6. Offline shows no marks.
+
+    Plus a keyboard-only spec.
+  - **axe states:** no store, loading, partial, marks shown, details with a deal expanded. New colors go in the
+    contrast test.
+- **Bundle:** the additions land in Meal planning's chunk (T0); record that the entry chunk is unchanged.
+
+**Done when:** the tests pass; opening Meal planning marks a seeded user's recipes from the real API route on the
+fake adapter.
+
+## Batch 5 — Close-out
+
+### T8 — Docs, roadmap, smoke spec, savings decision
+- **Savings:** apply C2's outcome. A: nothing changes. B: add the digital-coupon line. C: `SHOW_SAVINGS = false`.
+  Record C2's counts and outcome under Findings (counts only).
+- **Kroger's reply:** if it has come, record it under Findings and undo any assumption it rejects (see
+  [Assumed answers](#assumed-answers-2026-12-02)). If not, leave the assumptions marked as such.
+- **README:**
+  - "Configuration": `KROGER_MODE` and the two budgets; the server now reads the credentials in `real` mode.
+  - A "Kroger prices and deals" section: the acceptable-use rules the app follows (searches only when asked, an
+    in-memory cache of an hour, data shown as returned, only the store id kept, no price comparison), the budget, and
+    the savings flag.
+  - "Current scope", "Testing" (the fake adapter, the new specs) and "Accessibility scan" (the new states).
+- **`e2e/smoke.spec.ts`** gains: choose a store in Preferences, then Meal planning marks a recipe's ingredient on
+  sale.
+- **`v2-roadmap.md`:**
+  - the Phase 5 status line and its departures (sales through recipes, not a Deals screen);
+  - the collections table (`krogerUsage` added; `priceSnapshots` dropped);
+  - the env list;
+  - the Jobs section;
+  - open questions 2 and 3.
+- **Cart-builder spec:** Phase 7 searches live through the cached adapter; `productTags` and `matchProductToItem` are
+  the functions to build its matcher on; the store id comes from the profile.
+- **This doc:** the status line, and each Findings item closed with the task that handled it.
+- **Production check (recommended, doesn't block):** with `KROGER_MODE=real`, choose your store, open Meal planning:
+  the marked ingredients make sense, and five of the deals agree with the Kroger app. Record the date and the counts here.
+
+**Done when:** the docs say what the phase built and how it departed from the roadmap; CI is green.
+
+## Deferred or ruled out
+
+- **Ruled out by the Acceptable Use Policy:** nightly snapshots and any stored price data; price history and
+  stock-up alerts; comparing Kroger's prices with another store's; a stored cache of Kroger categories for item types
+  (Phase 4's deferral; an item's type comes from the curated map or the user's own setting).
+- **The `jobs` collection:** nothing needs it now. Phase 6 brings it only if it gets background work the policy allows.
+- Matching pasted receipt lines to products by `receiptDescription` (Phase 4's deferral): it would need a live lookup
+  per line, not snapshots. Revisit with Phase 7's live search.
+- Pricing whole recipes and the shopping list: Phase 6 prices drafts live, and the cart builder prices lists.
+- A live product search screen, and lookup by UPC (Phase 7).
+- **A Deals screen, or any list of sales to browse** (owner decision, 2026-12-02). Sales show up only through recipes,
+  and through Phase 6's meal ideas.
+- **Staples on sale** (milk, eggs, anything bought without a recipe): dropped by the owner. If it's missed, the way
+  back is a quiet "on sale" mark on Groceries list items.
+- **Exploration** (sales outside the user's recipes): moved to Phase 6, where the model proposes a few ideas outside
+  the user's usual meals and up to 10 searches a load check them for sales (open question 11).
+
+## Open questions
+
+Each has a recommended answer that the plan assumes. **Blocks** names the task that needs the owner's answer first.
+
+1. ~~**Where do deals live?**~~ **Decided 2026-12-02:** in Meal planning, on the user's recipes, with no Deals screen
+   (see [Deals through recipes](#deals-through-recipes-2026-12-02)).
+2. **What counts as a deal?** Recommended: at least 10% off and at least $0.25 off. Constants in T4, easy to change.
+3. ~~**Before C2 is decided, what shows?**~~ **Assumed 2026-12-02:** both prices from the start, as Kroger returns
+   them; C2's outcome C turns the regular price off.
+4. ~~**How long may search results be cached?**~~ **Assumed 2026-12-02:** in memory only, one hour, gone on restart.
+   If Kroger names a different limit, change `PRODUCT_CACHE_TTL_MS`.
+5. ~~**Where does the chosen store live?**~~ **Assumed 2026-12-02:** `profile.krogerLocationId` on the server, so it
+   follows the user across devices. If Kroger says no, move it back to `localStorage` (see
+   [Assumed answers](#assumed-answers-2026-12-02)).
+6. ~~**Should we ask Kroger?**~~ **Asked 2026-12-02**: twelve questions on caching, showing prices, the store id,
+   Phase 7's purchase signal and approvals, cart limits, rate limits, loyalty prices and refresh tokens. The plan
+   assumes favorable answers until they reply.
+7. ~~**Is committing Kroger's taxonomy strings acceptable?**~~ **Decided 2026-12-02: yes**, strings only, never with
+   products or prices. To keep backing out cheap, every Kroger string lives in one file,
+   `packages/shared/src/kroger-vocabulary.ts`, which holds:
+   - `KROGER_CHAINS`;
+   - `KROGER_DECLARATION_TAGS`;
+   - `KROGER_CATEGORY_TYPES`.
+
+   Tests and the fake catalog use invented strings, except one test that checks this file's own tables. To back out:
+   - move the file out of the repo (gitignored, loaded from a local path or an env variable at startup);
+   - point that test at invented tables.
+
+   Git history keeps what was committed, unless it's rewritten.
+8. **Which stores can be chosen?** Recommended: leave out chains whose cart isn't Kroger's (Harris Teeter, if T1 finds
+   it), and list stores without pickup but say so, since Phase 7's cart is pickup only. Depends on what T1 finds.
+9. **`KROGER_MODE` in local development.** Recommended: `fake` in `.env.example`, `off` as the schema default, `real`
+   set by hand for a live check.
+10. ~~**The exploration terms.**~~ Moved to Phase 6 (2026-12-02).
+11. ~~**How many searches per load?**~~ **Decided 2026-12-02:** up to 40 for the user's recipes (`RECIPE_TERMS_MAX`),
+    the main ingredients used in the most recipes. Plus, from Phase 6, up to 10 more for exploration: a few ideas
+    outside the user's usual meals, checked for sales, shown labeled as something new. Phase 5 builds no exploration
+    of its own, since without the model there's no idea to attach a sale to; its functions take recipe-shaped input
+    so Phase 6's ideas can use them.
+12. **C2's logistics.** Which 15 items, and which Wednesday the week starts. Recommended: start the next Wednesday so
+    the result is in before T8.
+
+13. ~~**How "Good this week" ranks recipes.**~~ **Decided 2026-12-02:** the number of main ingredients on sale, then
+    the share of the recipe's main ingredients on sale, then the best discount; the top 4.
+
+## Findings
+
+Each task adds its own section here ("From the … work (Tn, date)"), as in Phase 4: what it found for later tasks (with
+their numbers), and where the build differs from this doc.

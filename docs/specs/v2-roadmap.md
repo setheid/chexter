@@ -398,11 +398,25 @@ Phase 0 of the [Weekly Savers plan](deals-meal-ideas-plan.md), scoped per user. 
 [deep dive](kroger-api-deep-dive.md), whose live probes already settled the API's shape and limits; its two open
 checklist items (loyalty-card prices, usage terms) finish inside this phase.
 
+**Status:** planned 2026-12-01, not started ([phase-5-tasks.md](phase-5-tasks.md): 8 tasks in five batches, plus the
+loyalty-card week the owner runs). Revised the same day after reading Kroger's Acceptable Use Policy (deep dive,
+[Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)). It prohibits "systematically scraping or
+gathering response data to create a database", so the nightly snapshot below is dropped. Deals are searched live when
+the user opens them, cached in memory for about an hour, and shown exactly as Kroger returns them. Revised again on
+2026-12-02: the owner emailed Kroger's developer support, and until they reply the plan assumes favorable answers, so
+the store id is saved on the profile and savings show from the start (task doc, "Assumed answers"). Also on
+2026-12-02, the owner dropped the Deals screen so the app doesn't feel like shopping. Sales show up on the user's saved
+recipes in Meal planning instead: only main ingredients (produce and proteins) count, the searches run when Meal
+planning opens, and a "Good this week" row surfaces the recipes with the most on sale (task doc, "Deals through
+recipes"). The bullets below are kept as first written; where they differ, the task doc wins.
+
 - **Kroger developer app: done.** Registered with Products, Locations and Cart access, and every probe ran against
-  the production API (`api.kroger.com`), so no separate approval step is blocking. Still to read: the Acceptable Use
-  Policy (deep-dive checklist item 7), before price data is stored at scale.
-- **Store selection:** Locations API by zip; `krogerLocationId` saved on the profile.
-- **Price snapshots:** nightly job searches Products for each user's **seed terms** — top-N staples by
+  the production API (`api.kroger.com`), so no separate approval step is blocking. The Acceptable Use Policy was read
+  on 2026-12-01 (deep-dive checklist item 7).
+- **Store selection:** Locations API by zip; `krogerLocationId` saved on the profile. _(Briefly kept on the device
+  instead; back on the profile from 2026-12-02, assuming Kroger allows it.)_
+- **Price snapshots:** _dropped by the Acceptable Use Policy; Phase 5 searches when the user opens Meal planning._ As first
+  planned: nightly job searches Products for each user's **seed terms** — top-N staples by
   `stapleScore` ∪ ingredients across saved recipes ∪ a small exploration set — at their store. ~100–200 terms/user
   fits comfortably in the reported 10k/day Products budget for a small user base (math in the deep dive). Cache
   24h; skip users with no activity that week.
@@ -414,16 +428,43 @@ checklist items (loyalty-card prices, usage terms) finish inside this phase.
 - **Loyalty-card check:** one week of manual spot-checks of API promo prices vs the Kroger app before any savings
   figure is shown in UI (deep-dive checklist item).
 - **UI:** "This week at your Kroger" panel — your-staples deals first. Useful alone, and it exercises the full
-  pipeline before any LLM enters.
+  pipeline before any LLM enters. _Revised 2026-12-02: no panel or list of deals; on-sale marks on recipe cards and
+  details, and a "Good this week" row in Meal planning._
 
-**Done when:** a nightly snapshot exists for your store and the deals panel shows spot-check-verified prices with
-your staples ranked first.
+**Done when:** ~~a nightly snapshot exists for your store and opening Deals shows your store's current sales,
+spot-check-verified, with your staples ranked first~~ opening Meal planning marks which of your saved recipes' main
+ingredients are on sale at your store this week, spot-check-verified, and "Good this week" puts the recipes with the
+most on sale first.
 
 ---
 
 ## Phase 6 — Claude recipe suggestions
 
 Weekly (or on-demand) suggestions anchored on deals, ranked by your history, improving with feedback.
+
+**Acceptable use (2026-12-01):** suggestions read deals through Phase 5's live, user-started search, so they are
+generated on demand rather than by a weekly background job. Drafts saved in `suggestions` keep the deal's item and
+product id, not Kroger's prices or descriptions, and are priced again when shown. Product data on a card is shown as
+Kroger returns it. See the deep dive's [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01).
+
+**From Phase 5's redesign (2026-12-02):** there is no Deals screen, so suggestions live in Meal planning, beside
+Phase 5's "Good this week" row. Sales are a reason to cook something, never a list to shop from.
+- **Exploration moves here.** The owner wants a little room for meals outside their usual. Each load gets up to 10
+  searches on top of Phase 5's 40, to check a few ideas outside the user's usual meals for sales. Ideas with a sale
+  show labeled as something new.
+- **How ideas meet sales: open.** There are two ways to pair them:
+  - *Sale first*: search everyday produce, proteins and pasta the user doesn't cook with, then have the model write
+    ideas around what's on sale. Every idea has a sale.
+  - *Idea first*: the model proposes a few ideas, then their main ingredients are checked. This is closer to "try a
+    recipe and see", but some ideas will have no sale.
+
+  Sale first gets more from the same 10 searches.
+- **Phase 5's functions:** its term selection and recipe ranking take recipe-shaped input, so ideas go through the
+  same matching and "Good this week" ranking as saved recipes.
+- **Main ingredients only, as in Phase 5:** produce, proteins and pasta anchor a suggestion; dairy, eggs and pantry
+  items on sale don't.
+- **Ranking:** "ranked by staple score" in step 1 below becomes ranked by recipe use and, for exploration, by
+  discount.
 
 ### Pipeline
 
@@ -494,6 +535,19 @@ ingredient resolution (GF pasta, organic produce), and two weeks of "not for me"
 ## Phase 7 — Load my Kroger cart
 
 The [cart-builder spec](agent-shopping-spec.md) executes here, per user, triggered from meal planning.
+
+**Waiting on Kroger (Acceptable Use Policy, read 2026-12-01).** The Cart section prohibits "tracking, sharing, or
+storing data derived from items added to a customer's cart", and allows only temporary storage, gone when the user
+closes the app, for showing what was added. Read strictly, three parts of the plan below conflict:
+- step 5's `cartRunSent` purchase event carrying the sent product's UPC and brand (and the brand memory it builds);
+- `cartRuns` kept as documents after the send, with each line's product and send result;
+- marking a sent product "tried" on the item's settings.
+
+Product approvals by thumbs up are the user's own statement, not cart data, but they store Kroger UPCs. The owner asked
+Kroger about the purchase signal and approvals on 2026-12-02 (Phase 5's open question 6). **Until they reply, the plan
+below stands as written,** on the assumption that recording a user's own purchases and approvals is allowed. Revisit
+these three parts when the reply comes, and before Phase 7 starts if it hasn't. The store id comes from the profile
+(Phase 5).
 
 1. **Entry:** a planned week with a generated list shows **"Build Kroger cart"** → creates a `cartRuns` doc from
    the week's Groceries tasks (structured quantities from 4d). It takes every active Groceries task whose item is
@@ -609,7 +663,10 @@ A `jobs` collection + an interval loop in the backend process with lease-based l
 instances never double-run. Jobs: nightly price snapshot, weekly suggestion generation, the signup reconcile sweep (Phase 1), and the purchase
 projection repair sweep (4b). Purchase events are never pruned.
 
-Until the `jobs` collection arrives with Phase 5's nightly snapshot, the sweeps are interval loops in the server
+_Revised 2026-12-01:_ the nightly price snapshot and the weekly suggestion run are dropped (Kroger's Acceptable Use
+Policy; see Phases 5 and 6), so nothing scheduled needs the `jobs` collection yet. It arrives when a job does.
+
+Until then, the sweeps are interval loops in the server
 process, each safe to run twice on Railway's one replica. Phase 4 put the newer ones on a shared helper,
 `startSweep` (`apps/backend/src/lib/sweep.ts`), which runs each at startup and on its interval and stops it between
 items at shutdown:
@@ -634,7 +691,8 @@ items at shutdown:
 | `purchaseItems` (Phase 4) | `(userId, itemKey)` unique |
 | `itemSettings` (Phase 4) | `(userId, itemKey)` unique: the user's name, product type, combine (`mergeInto`) and store for an item |
 | `taskCompletions` (Phase 4) | `(userId, todoId)` unique; `(userId, titleKey, completedAt)` for repeat suggestions; TTL 180 days on `completedAt` |
-| `priceSnapshots` | `(locationId, term, day)` unique, TTL 7 days |
+| ~~`priceSnapshots`~~ | dropped (Acceptable Use Policy; Phase 5 searches live, cached in memory) |
+| `krogerUsage` (Phase 5) | `(day, endpoint)` unique, TTL 35 days: call counts only |
 | `itemAliases` (Phase 6) | `rawText` unique |
 | `suggestions` | `(userId, weekIso)` |
 | `cartRuns` | `(userId, weekIso, status)` |
@@ -733,13 +791,17 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
 
 1. **Database hosting: decided (2026-11-16).** Railway's MongoDB service in the same project as the backend.
    Still open: backups have to be set up and a restore tested before real data goes in (see Deployment topology).
-2. **Loyalty-card prices:** does API `price.promo` reflect card-only deals? Phase 5 spot-check decides whether
-   savings figures are shown.
+2. **Loyalty-card prices:** does API `price.promo` reflect card-only deals? Asked of Kroger on 2026-12-02. Phase 5
+   assumes it does and shows savings; its loyalty-card week can turn them off.
 3. **Remaining Kroger unknowns** (the rest were settled by the live probes; see the
    [deep dive](kroger-api-deep-dive.md)): items per cart call, `quantity` for items sold by weight, refresh-token
-   lifetime, and whether the Acceptable Use Policy restricts storing price data or personal-use apps.
-4. **Suggestion cadence:** auto-refresh when the new ad cycle starts (Wednesdays in most Kroger regions) or
-   on-demand only? And a monthly Anthropic spend cap you're comfortable with?
+   lifetime. ~~Whether the Acceptable Use Policy restricts storing price data or personal-use apps~~: read
+   2026-12-01. It rules out a stored price database and says nothing about personal use. What it leaves unclear, plus
+   the three unknowns above and the rate limits, went to Kroger's developer support on 2026-12-02; Phase 5 assumes
+   favorable answers until they reply.
+4. **Suggestion cadence:** ~~auto-refresh when the new ad cycle starts or on-demand only?~~ On demand, since a weekly
+   background run would search Kroger without the user asking (Acceptable Use Policy). Still open: a monthly Anthropic
+   spend cap you're comfortable with?
 5. **Per-user Kroger linking** (assumed): each user OAuth-links their own Kroger account and loads their own cart.
 
 ## Other useful features (not scheduled)
@@ -747,7 +809,8 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
 - **Pantry check:** pre-cart "already have it?" sweep — the biggest waste-reducer.
 - **Recipe import from URL:** paste a link, Claude extracts structured ingredients/steps.
 - **Push notifications** (PWA): due-task reminders, "new weekly deals are in", "time to plan the week".
-- **Price history & stock-up alerts:** snapshots over time → "olive oil is at a 3-month low".
+- ~~**Price history & stock-up alerts:** snapshots over time → "olive oil is at a 3-month low".~~ Ruled out: Kroger's
+  Acceptable Use Policy prohibits building a database from API responses.
 - **Budget mode:** weekly target with a running total during planning and cart review.
 - **Leftovers-aware planning:** roast chicken Monday suggests stock/tacos Wednesday.
 - **Cook mode:** step-by-step full-screen view with screen-wake lock.

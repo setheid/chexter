@@ -60,6 +60,10 @@ These absences shape the roadmap; each has a mitigation already built into it.
 
 ## Rate-limit budget for our design
 
+_Superseded 2026-12-01: the Acceptable Use Policy rules out nightly snapshots (see
+[Acceptable use](#acceptable-use-read-2026-12-01)). Phase 5 searches when a user opens Meal planning instead; its budget is in
+[phase-5-tasks.md](phase-5-tasks.md). The table is kept for the arithmetic._
+
 Nightly snapshot cost per user ≈ number of seed terms (one search call per term per store; pagination rarely
 needed at `limit=50`).
 
@@ -153,9 +157,37 @@ lookup, cart payload) is now settled in the verified section above. What remains
   need it.
 - How many items one `PUT /cart/add` accepts, and what `quantity` means for items sold by weight.
 - Refresh-token lifetime.
-- Usage terms: the Acceptable Use Policy at
-  `developer.kroger.com/documentation/public/getting-started/acceptable-use` couldn't be fetched. Read it in a
-  browser before storing price snapshots at scale; it may restrict caching or personal-use apps.
+- Usage terms are now read (see [Acceptable use](#acceptable-use-read-2026-12-01) below). They don't state rate limits,
+  cache lifetimes for product data, or anything about personal-use apps.
+
+## Acceptable use (read 2026-12-01)
+
+The owner read the portal's "Acceptable Use of Public APIs" page in a browser on 2026-12-01. It lists what's allowed
+and what's prohibited for each API. Summarized here; the portal's wording wins.
+
+| API | Acceptable | Prohibited |
+|---|---|---|
+| Products | Display product data exactly as returned (don't shorten or alter descriptions). Leave out parts not relevant to the use case. | Comparing products or prices with other retailers. Tracking, sharing or storing data derived from customer searches or frequently viewed products. Changing any value (name, description, price). Systematically scraping or gathering response data to create a database, including with bots or crawlers. |
+| Locations | Display store, department and chain data exactly as returned. Leave out parts not relevant. | Tracking, sharing or storing data about a customer's location. Changing any value (name, address, hours). Systematically scraping or gathering response data to create a database. |
+| Cart | Add an item to the customer's cart, or raise its quantity. Temporarily store or cache data to display what was added; it must be gone when the user closes the app, site or browser. | Adding items without the customer's explicit request. Tracking, sharing or storing data derived from items added to a cart. |
+| Identity | Access and display the customer's profile id. | Using it to map or store data about the customer; sharing it with anyone else. |
+
+What it changes for the roadmap (the reading is ours, not Kroger's; see the open questions in
+[phase-5-tasks.md](phase-5-tasks.md)):
+- **No nightly snapshots.** A job that searches hundreds of terms per store each night and keeps the results is
+  "systematically … gathering response data to create a database" by a bot. Phase 5 searches when the user asks
+  (opening Meal planning), and keeps results only in a short-lived in-memory cache.
+- **No stored price history.** The roadmap's unscheduled "price history and stock-up alerts" is ruled out.
+- **Products are shown verbatim.** Brand, description, size and prices are displayed as returned, never shortened,
+  reworded or rounded. Normalizing a description to match it against an item is internal and never displayed.
+- **No price comparison with other stores.** The app records where an item is bought, but never compares prices.
+- **The user's store.** A saved store id is arguably "data about the location of a customer". Asked of Kroger on
+  2026-12-02; until they reply, Phase 5 assumes it's allowed and saves the id on the profile.
+- **Phase 7's cart.** Read strictly, writing a `cartRunSent` purchase signal with the product's UPC and brand is
+  "storing data derived from items added to a cart", and a cart run's lines must be temporary. Also asked on
+  2026-12-02; the roadmap's Phase 7 keeps its plan meanwhile and revisits it when the reply comes.
+
+The page doesn't mention local probe recordings. They stay small, local and gitignored.
 
 ## Verification checklist
 
@@ -169,8 +201,8 @@ lookup, cart payload) is now settled in the verified section above. What remains
 6. **Loyalty-card week (open):** for ~15 staple items, compare API promo prices (`pnpm kroger:promos`) against the
    Kroger app, signed in with the card attached, across one ad cycle (Wed–Tue). Decision output: show savings
    figures, or show prices only.
-7. **Acceptable Use Policy (open):** read it in a browser; note any constraint on stored price data or
-   personal-use apps.
+7. ~~**Acceptable Use Policy:** read it in a browser; note any constraint on stored price data or personal-use
+   apps.~~ **Done** 2026-12-01 (see [Acceptable use](#acceptable-use-read-2026-12-01)). It rules out stored snapshots.
 
 ## Fallback if Cart access is refused or revoked
 
