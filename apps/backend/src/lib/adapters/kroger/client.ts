@@ -1,0 +1,71 @@
+/**
+ * The one way the server reaches Kroger (Phase 5 T2). Three implementations:
+ * the real client (real.ts), the in-memory cache that wraps it (cache.ts),
+ * and the fake with its invented catalog (fake.ts), which `fake` mode serves
+ * and every test uses. `createKrogerClient` (index.ts) picks by KROGER_MODE.
+ *
+ * App credentials only: client-credentials tokens with scope
+ * `product.compact`. Per-user sign-in and the cart are Phase 7.
+ */
+import type { KrogerProduct, KrogerStore } from "@todo-app/shared/kroger";
+
+export type { KrogerProduct, KrogerStore };
+
+export type FindStoresQuery = { zip: string; limit?: number };
+export type SearchProductsQuery = { term: string; locationId: string; limit?: number };
+
+export interface KrogerClient {
+  /** Stores near a ZIP code, in Kroger's order. At most `limit` (default 10). */
+  findStores(query: FindStoresQuery, signal?: AbortSignal): Promise<KrogerStore[]>;
+  /** One store, or null when Kroger doesn't know the id. */
+  getStore(locationId: string, signal?: AbortSignal): Promise<KrogerStore | null>;
+  /**
+   * Products matching a term at one store, in Kroger's order: at most `limit`
+   * (default and cap 50). The term must be 3–127 characters after trimming.
+   * Callers treat the result as read-only: the cache hands the same array to
+   * everyone who asks.
+   */
+  searchProducts(query: SearchProductsQuery, signal?: AbortSignal): Promise<KrogerProduct[]>;
+  /** One product by id or UPC, priced at the store; null when unknown. For Phase 7. */
+  getProduct(idOrUpc: string, locationId: string, signal?: AbortSignal): Promise<KrogerProduct | null>;
+}
+
+export type KrogerErrorKind =
+  /** Kroger answered 429. Not retried; `retryAfterMs` says how long the client refuses calls. */
+  | "rateLimited"
+  /** Network failure, timeout or 5xx after the retries, or the app's token couldn't be had. */
+  | "unavailable"
+  /** Kroger refused the request as malformed (another 4xx), or it broke Kroger's limits before sending. */
+  | "badRequest"
+  /** The day's call budget for the endpoint is spent (usage.ts). */
+  | "budget";
+
+const MESSAGES: Record<KrogerErrorKind, string> = {
+  rateLimited: "Kroger is rate limiting requests",
+  unavailable: "Kroger is unavailable",
+  badRequest: "Kroger refused the request",
+  budget: "The daily Kroger call budget is spent",
+};
+
+export class KrogerError extends Error {
+  readonly kind: KrogerErrorKind;
+  readonly retryAfterMs: number | undefined;
+
+  constructor(kind: KrogerErrorKind, options: { retryAfterMs?: number; cause?: unknown } = {}) {
+    // The message names the kind only: never a URL, term or store id.
+    super(MESSAGES[kind], { cause: options.cause });
+    this.name = "KrogerError";
+    this.kind = kind;
+    this.retryAfterMs = options.retryAfterMs;
+  }
+}
+
+export function isKrogerError(error: unknown, kind?: KrogerErrorKind): error is KrogerError {
+  return error instanceof KrogerError && (kind === undefined || error.kind === kind);
+}
+
+/** What the adapter logs through: Fastify's logger fits, and tests pass a recorder. */
+export type KrogerLog = {
+  info: (fields: Record<string, unknown>, message: string) => void;
+  warn: (fields: Record<string, unknown>, message: string) => void;
+};

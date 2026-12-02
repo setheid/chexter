@@ -20,6 +20,9 @@ export default defineConfig({
       // Pinned so a developer's .env can't change it: tests set the client IP
       // with inject's remoteAddress, and check X-Forwarded-For is ignored.
       TRUST_PROXY_HOPS: "0",
+      // Pinned so a developer's .env can't turn on the real client: a test that
+      // needs Kroger passes a fake to buildApp({ kroger }).
+      KROGER_MODE: "off",
     },
   },
 });

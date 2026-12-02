@@ -9,6 +9,8 @@ import {
   ensureIndexes,
   invitesCollection,
   itemSettingsCollection,
+  KROGER_USAGE_TTL_SECONDS,
+  krogerUsageCollection,
   mealPlansCollection,
   pendingEffectsFilter,
   pendingUsersFilter,
@@ -354,6 +356,17 @@ describe("ensureIndexes", () => {
     };
     await taskCompletionsCollection().insertOne({ ...row });
     await expect(taskCompletionsCollection().insertOne({ ...row })).rejects.toMatchObject({ code: DUPLICATE_KEY });
+  });
+
+  it("keeps one Kroger usage row per day per endpoint, and lets them go after 35 days", async () => {
+    expect(await findIndex(krogerUsageCollection(), { day: 1, endpoint: 1 })).toMatchObject({ unique: true });
+    expect(await findIndex(krogerUsageCollection(), { createdAt: 1 })).toMatchObject({
+      expireAfterSeconds: KROGER_USAGE_TTL_SECONDS,
+    });
+    expect(KROGER_USAGE_TTL_SECONDS).toBe(35 * 24 * 60 * 60);
+    const row = { day: "2026-12-02", endpoint: "products" as const, count: 1, createdAt: new Date() };
+    await krogerUsageCollection().insertOne({ ...row });
+    await expect(krogerUsageCollection().insertOne({ ...row })).rejects.toMatchObject({ code: DUPLICATE_KEY });
   });
 
   it("puts no TTL on invites, so expired rows stay for the admin list", async () => {

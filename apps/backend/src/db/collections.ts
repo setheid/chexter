@@ -367,6 +367,24 @@ export type ItemSettingDocument = {
   updatedAt: Date;
 };
 
+/**
+ * Calls the server made to Kroger's API (Phase 5 T2): one row per UTC day per
+ * endpoint ("products", "locations", "token"), counted by the adapter's
+ * usage.ts. Counts only: nothing about what was asked or returned. Rows go 35
+ * days after the day's first call (TTL on `createdAt`).
+ */
+export type KrogerUsageDocument = {
+  _id?: ObjectId;
+  /** "2026-12-02": the UTC day. */
+  day: string;
+  endpoint: "products" | "locations" | "token";
+  count: number;
+  createdAt: Date;
+};
+
+/** How long a day's Kroger call counts are kept. */
+export const KROGER_USAGE_TTL_SECONDS = 35 * 24 * 60 * 60;
+
 export function sessionsCollection(): Collection<SessionDocument> {
   return getDb().collection<SessionDocument>("sessions");
 }
@@ -413,6 +431,10 @@ export function itemSettingsCollection(): Collection<ItemSettingDocument> {
 
 export function taskCompletionsCollection(): Collection<TaskCompletionDocument> {
   return getDb().collection<TaskCompletionDocument>("taskCompletions");
+}
+
+export function krogerUsageCollection(): Collection<KrogerUsageDocument> {
+  return getDb().collection<KrogerUsageDocument>("krogerUsage");
 }
 
 type UserOwned = { _id?: ObjectId; userId: ObjectId };
@@ -547,5 +569,8 @@ export async function ensureIndexes(): Promise<void> {
     // A title's recent completions, newest first, for the cadence.
     taskCompletionsCollection().createIndex({ userId: 1, titleKey: 1, completedAt: 1 }),
     taskCompletionsCollection().createIndex({ completedAt: 1 }, { expireAfterSeconds: TASK_COMPLETION_TTL_SECONDS }),
+    // One row per day per endpoint: the usage counter's budget check relies on it.
+    krogerUsageCollection().createIndex({ day: 1, endpoint: 1 }, { unique: true }),
+    krogerUsageCollection().createIndex({ createdAt: 1 }, { expireAfterSeconds: KROGER_USAGE_TTL_SECONDS }),
   ]);
 }

@@ -6,7 +6,7 @@ done). Revised twice on 2026-12-02:
 - to show sales through the user's recipes in Meal planning instead of on a Deals screen
   ([Deals through recipes](#deals-through-recipes-2026-12-02)).
 
-In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
+In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 built 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
 questions at the end each have a decided or recommended answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
 [Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
@@ -929,4 +929,81 @@ their numbers), and where the build differs from this doc.
     **For T6:** 40 terms at 4 in flight take roughly 8–15 s cold, longer at the tail. That's too long to wait on,
     so T6 should either answer with what it has at a time limit (about 8 s) and finish filling the cache behind it,
     or let the screen poll. With the hour-long cache, a second load is near-instant.
+
+### From the Kroger adapter work (T2, 2026-12-02)
+
+- **Built as planned:** the contracts (`@todo-app/shared/kroger`) and the adapter in
+  `apps/backend/src/lib/adapters/kroger`: `client.ts`, `parse.ts`, `real.ts`, `cache.ts`, `usage.ts`, `fake.ts`,
+  `fake-catalog.ts`, and `index.ts`, which picks a client by mode. Also the env settings, `krogerUsage`, and
+  `pnpm kroger:smoke`.
+  - `buildApp({ kroger })` takes a client or `null`. Otherwise the mode picks one, and the app holds it as
+    `app.kroger`. Nothing calls it yet.
+  - vitest pins `KROGER_MODE=off`, so a developer's `.env` can't switch on the real client. The e2e server runs
+    `fake`.
+- **Where it differs from this doc, or adds to it:**
+  - **`krogerUsage` rows carry `createdAt`,** the time of the day's first call. A TTL index needs a date field, and
+    `day` is a string.
+  - **The budget check:** a call counts only while the day is under budget. The upsert's filter includes
+    `count < budget`, so a refused call isn't counted, and concurrent calls stop exactly at the budget. The token
+    endpoint is counted but never refused.
+  - **A 429 without `Retry-After`** holds calls off for 60 seconds.
+  - **Validation before a call:** the real client refuses a malformed ZIP, a malformed store id, or a term outside
+    3–127 characters after trimming, as `badRequest`, without calling or counting. `getStore` returns `null` for a
+    malformed id, and on a 404.
+  - **Limits:** `searchProducts` caps `limit` at 50. `findStores` defaults to 10 and caps at 200.
+  - **A refused token request** (bad credentials) is `unavailable`, not `badRequest`. It's the server's problem, not
+    the caller's.
+  - **Parsing:**
+    - a `promo` of `0` is read as no promo;
+    - price dates come back as ISO instants (`new Date(value).toISOString()`). They aren't shown as returned, so
+      normalizing them is internal.
+    - A product's size, `soldBy`, stock level and fulfillment come from the same item as its price.
+  - **The cache:**
+    - it caches a `getStore` miss (`null`) too, so a bad id can't spend calls;
+    - `findStores` isn't cached, but the stores it returns fill `getStore`'s entries, so T3's `PUT /store` after a
+      search costs no call;
+    - the search key holds the store, the term lowercased and trimmed (assuming Kroger's search ignores case), and
+      the limit;
+    - a caller that aborts stops waiting without cancelling a request others share.
+  - **`fake` mode isn't wrapped in the cache,** so `failNext` and the call log behave the same in dev and tests. `real`
+    is.
+  - **The fake catalog** has 58 products over about 25 terms. Beyond the plan's list, it has:
+    - a promo too small to count (about 1% off);
+    - a brand to avoid that is the cheapest on sale ("Valuemax");
+    - produce with no brand (`brand: null`), a `LOW` stock level;
+    - pantry near misses under produce terms (diced tomatoes, garlic powder);
+    - rice and bread on sale.
+
+    Regular prices took effect 30 days back and expire at `9999-12-31`, as Kroger's do. One promo ends tonight, and none
+    has a future start: T1 found none, so the plan's not-yet-started case is dropped. Pickup: the New York and
+    no-time-zone stores have it, and the second store (`00000002`) doesn't. `findStores` returns the stores within 5 of
+    the ZIP read as a number, so `00001`–`00003` find all three and any other ZIP finds none. At a well-formed store id
+    it doesn't know, a search returns products with no price.
+  - **`KROGER_REDIRECT_URI`** is validated as an optional string, unused until Phase 7.
+- **`kroger:smoke`** counts calls in memory (no database), and finishes by repeating the first search to show the
+  cache answers it with no call. **Ran 2026-12-02** against the live API with a downtown ZIP:
+  - `findStores` returned 4 stores, all with a time zone, in 486 ms;
+  - `getStore` was answered by the cache;
+  - the three searches took 0.7–1.2 s, all but one product priced;
+  - the repeat came from the cache;
+  - calls: 3 Products, 1 Locations, 1 token; no record skipped.
+- **From T1's surveys:**
+  - **Store ids** are 8 digits (`KROGER_LOCATION_ID_PATTERN = /^\d{8}$/`).
+  - **`pickup`** is whether the store lists a department named "Pickup". It's `null` only when Kroger lists no
+    departments.
+  - **Facilities aren't stores.** Records with no departments are dropped by `findStores`, without counting as
+    skipped, and `getStore` returns `null` for one.
+  - **The price** still comes from the first item that has one; every product T1 saw had a single item.
+- **For T3:**
+  - routes reach Kroger through `app.kroger`, which is `null` when the mode is `off`;
+  - failures arrive as `KrogerError` with a `kind`. The plan fixes only `budget` → 503; the recommendation is
+    `rateLimited` and `unavailable` → 503 too, and `badRequest` → 400;
+  - tests pass `new FakeKrogerClient()` to `startTestServer({ kroger })`, use ZIPs `00001`–`00003`, and use
+    `00000003` as the store with no time zone and `00000002` as the one without pickup;
+  - `findStores` drops facilities after Kroger's limit is applied. In the smoke test, 10 records near a downtown ZIP
+    held 4 stores, so `GET /stores` should ask for more than it shows (say 20, then keep 10).
+- **For T4:** the fake uses invented strings. Its categories read "Example …". Its declarations are "Organic" and
+  "Gluten Free", and organic products also carry the claim "Example organic claim". Its allergens are "Example
+  Wheat", "Example Milk" and "Example Egg", each "Contains". T4's tables hold Kroger's real strings, so tests that
+  need tags from the fake either pass tables of their own or read the fake's strings.
 

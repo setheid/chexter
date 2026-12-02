@@ -11,6 +11,7 @@ import { isAppShellPath } from "@todo-app/shared/app-paths";
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
 import { env, isProduction } from "./config/env";
+import { createKrogerClient, type KrogerClient } from "./lib/adapters/kroger";
 import { registerApiCacheHeaders } from "./lib/cache-headers";
 import { decorateSessionRequest } from "./modules/auth/require-session";
 import { registerAuthRoutes } from "./modules/auth/routes";
@@ -45,7 +46,19 @@ export type BuildAppOptions = {
    * test sees the same path on any machine.
    */
   compression?: Pick<FastifyCompressOptions, "threshold" | "syncThreshold">;
+  /**
+   * The Kroger client, as a test seam: a FakeKrogerClient, or null for off.
+   * Unset, KROGER_MODE picks one (lib/adapters/kroger).
+   */
+  kroger?: KrogerClient | null;
 };
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** The one way to reach Kroger; null when KROGER_MODE is off. Nothing calls it until Phase 5 T3. */
+    kroger: KrogerClient | null;
+  }
+}
 
 /** Every API route lives under this prefix; all other paths belong to the frontend. */
 const API_PREFIX = "/api";
@@ -132,6 +145,21 @@ export function buildApp(options: BuildAppOptions = {}) {
   });
 
   decorateSessionRequest(app);
+  app.decorate(
+    "kroger",
+    options.kroger !== undefined
+      ? options.kroger
+      : createKrogerClient(
+          {
+            mode: env.KROGER_MODE,
+            clientId: env.KROGER_CLIENT_ID,
+            clientSecret: env.KROGER_CLIENT_SECRET,
+            productsDailyBudget: env.KROGER_PRODUCTS_DAILY_BUDGET,
+            locationsDailyBudget: env.KROGER_LOCATIONS_DAILY_BUDGET,
+          },
+          app.log,
+        ),
+  );
 
   // Security headers on every response: the CSP above, no framing, nosniff,
   // HSTS. The referrer policy matches index.html's: "no-referrer" (helmet's
