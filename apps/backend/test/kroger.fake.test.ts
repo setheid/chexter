@@ -86,6 +86,16 @@ describe("fake Kroger client: products", () => {
     await expect(client.searchProducts({ term: "onions", locationId: "x" })).rejects.toMatchObject({
       kind: "badRequest",
     });
+    for (const id of ["..", "", "12a"]) {
+      await expect(client.getProduct(id, "00000001")).rejects.toMatchObject({ kind: "badRequest" });
+    }
+  });
+
+  it("treats a limit that isn't a number as the default", async () => {
+    const client = fake();
+    expect(await client.findStores({ zip: "00002", limit: Number.NaN })).toHaveLength(3);
+    const all = await client.searchProducts({ term: "chicken", locationId: "00000001" });
+    expect(await client.searchProducts({ term: "chicken", locationId: "00000001", limit: Number.NaN })).toEqual(all);
   });
 
   it("sets promo windows from its clock, ending at 23:59:59.999 store-local", async () => {
@@ -165,5 +175,34 @@ describe("fake Kroger client: test controls", () => {
     const pending = client.getStore("00000001", controller.signal);
     controller.abort(new Error("left"));
     await expect(pending).rejects.toThrow("left");
+  });
+
+  it("skips the delay for a signal that has already aborted", async () => {
+    const client = new FakeKrogerClient({ delayMs: 10_000 });
+    const controller = new AbortController();
+    controller.abort(new Error("gone"));
+    const started = performance.now();
+    await expect(client.getStore("00000001", controller.signal)).rejects.toThrow("gone");
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it("leaves no abort listener behind once the delay has passed", async () => {
+    const client = new FakeKrogerClient({ delayMs: 1 });
+    const signal = new AbortController().signal;
+    const added: unknown[] = [];
+    const removed: unknown[] = [];
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = ((type: string, listener: EventListener, options?: AddEventListenerOptions) => {
+      added.push(listener);
+      add(type, listener, options);
+    }) as typeof signal.addEventListener;
+    signal.removeEventListener = ((type: string, listener: EventListener) => {
+      removed.push(listener);
+      remove(type, listener);
+    }) as typeof signal.removeEventListener;
+    await client.getStore("00000001", signal);
+    expect(added).toHaveLength(1);
+    expect(removed).toEqual(added);
   });
 });

@@ -11,22 +11,33 @@ import type { KrogerProduct, KrogerStore } from "@todo-app/shared/kroger";
 
 export type { KrogerProduct, KrogerStore };
 
+export const STORE_LIMIT_DEFAULT = 10;
+export const STORE_LIMIT_MAX = 200;
+
 export type FindStoresQuery = { zip: string; limit?: number };
 export type SearchProductsQuery = { term: string; locationId: string; limit?: number };
 
+/**
+ * Callers treat every result, and every store and product in it, as
+ * read-only: the cache hands the same objects to everyone who asks, and the
+ * stores `findStores` returns are the ones later `getStore` calls get. The
+ * Acceptable Use Policy also needs Kroger's strings shown unchanged; copy a
+ * record before adding to it.
+ */
 export interface KrogerClient {
-  /** Stores near a ZIP code, in Kroger's order. At most `limit` (default 10). */
+  /** Stores near a ZIP code, in Kroger's order. At most `limit` (default 10, cap 200; not a number means the default). */
   findStores(query: FindStoresQuery, signal?: AbortSignal): Promise<KrogerStore[]>;
   /** One store, or null when Kroger doesn't know the id. */
   getStore(locationId: string, signal?: AbortSignal): Promise<KrogerStore | null>;
   /**
    * Products matching a term at one store, in Kroger's order: at most `limit`
    * (default and cap 50). The term must be 3–127 characters after trimming.
-   * Callers treat the result as read-only: the cache hands the same array to
-   * everyone who asks.
    */
   searchProducts(query: SearchProductsQuery, signal?: AbortSignal): Promise<KrogerProduct[]>;
-  /** One product by id or UPC, priced at the store; null when unknown. For Phase 7. */
+  /**
+   * One product by id or UPC (digits only, `KROGER_PRODUCT_ID_PATTERN`), priced at the store;
+   * null when unknown. For Phase 7.
+   */
   getProduct(idOrUpc: string, locationId: string, signal?: AbortSignal): Promise<KrogerProduct | null>;
 }
 

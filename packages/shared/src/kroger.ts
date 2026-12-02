@@ -22,6 +22,13 @@ export const KROGER_LOCATION_ID_PATTERN = /^\d{8}$/;
 
 export const krogerLocationIdSchema = z.string().regex(KROGER_LOCATION_ID_PATTERN);
 
+/**
+ * What `getProduct` accepts as a product id or UPC: digits only, at most 14
+ * (Kroger's are 13; receipts carry UPCs of 4–14). Anything else is refused
+ * before it can reach the request path.
+ */
+export const KROGER_PRODUCT_ID_PATTERN = /^\d{1,14}$/;
+
 export const krogerStoreSchema = z.object({
   locationId: krogerLocationIdSchema,
   chain: z.string(),

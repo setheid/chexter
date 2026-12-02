@@ -75,6 +75,12 @@ describe("Kroger usage counter", () => {
     expect(await rows()).toEqual([{ day: "2026-12-02", endpoint: "products", count: 5 }]);
   });
 
+  it("counts every concurrent token request on a new day", async () => {
+    const usage = createMongoKrogerUsage({ products: 1, locations: 1 }, () => DAY_ONE);
+    await Promise.all(Array.from({ length: 12 }, () => usage.take("token")));
+    expect(await rows()).toEqual([{ day: "2026-12-02", endpoint: "token", count: 12 }]);
+  });
+
   it("names the day in UTC", () => {
     expect(utcDay(new Date("2026-12-02T23:59:59.999-05:00"))).toBe("2026-12-03");
   });

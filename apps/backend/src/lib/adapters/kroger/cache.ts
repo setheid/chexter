@@ -15,6 +15,7 @@
  * Both lifetimes assume Kroger accepts an hour (Phase 5 open question 4).
  */
 import type { KrogerClient, KrogerProduct, KrogerStore } from "./client";
+import { untilAborted } from "./util";
 
 export const PRODUCT_CACHE_TTL_MS = 60 * 60 * 1000;
 export const STORE_CACHE_TTL_MS = 60 * 60 * 1000;
@@ -28,18 +29,6 @@ export type KrogerCacheOptions = {
 };
 
 type Entry = { value: unknown; expiresAt: number };
-
-/** Resolve with `promise`, or reject when `signal` aborts first. */
-function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason as Error);
-  let onAbort = () => {};
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () => reject(signal.reason as Error);
-  });
-  signal.addEventListener("abort", onAbort, { once: true });
-  return Promise.race([promise, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
-}
 
 export function withKrogerCache(
   client: KrogerClient,
@@ -73,6 +62,8 @@ export function withKrogerCache(
   }
 
   function cached<T>(key: string, ttlMs: number, load: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    // A caller that has already given up gets neither a hit nor a request started on its behalf.
+    if (signal?.aborted) return Promise.reject(signal.reason as Error);
     const found = read(key);
     if (found.hit) return Promise.resolve(found.value as T);
     let pending = inFlight.get(key) as Promise<T> | undefined;

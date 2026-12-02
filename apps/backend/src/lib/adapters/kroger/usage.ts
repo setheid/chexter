@@ -24,8 +24,12 @@ export function utcDay(at: Date): string {
   return at.toISOString().slice(0, 10);
 }
 
-/** Two writers racing to create a day's row can make one fail its upsert; it then tries again. */
-const UPSERT_ATTEMPTS = 3;
+/**
+ * Two writers racing to create a day's row can make one fail its upsert; it
+ * then tries again. Past this many losses the last error is thrown as is: the
+ * real client treats it as a failed attempt, never as a spent budget.
+ */
+const UPSERT_ATTEMPTS = 5;
 
 export function createMongoKrogerUsage(budgets: KrogerBudgets, now: () => Date = () => new Date()): KrogerUsage {
   return {
@@ -34,24 +38,23 @@ export function createMongoKrogerUsage(budgets: KrogerBudgets, now: () => Date =
       const day = utcDay(at);
       const collection = krogerUsageCollection();
       const update = { $inc: { count: 1 }, $setOnInsert: { createdAt: at } };
-      if (endpoint === "token") {
-        await collection.updateOne({ day, endpoint }, update, { upsert: true });
-        return;
-      }
-      const budget = budgets[endpoint];
-      for (let attempt = 1; attempt <= UPSERT_ATTEMPTS; attempt++) {
+      const budget = endpoint === "token" ? undefined : budgets[endpoint];
+      // Counts only while under budget. At the budget the filter matches nothing, the upsert tries to
+      // insert a second row for the day, and the unique index refuses it. The token has no budget.
+      const filter = budget === undefined ? { day, endpoint } : { day, endpoint, count: { $lt: budget } };
+      for (let attempt = 1; ; attempt++) {
         try {
-          // Counts only while under budget. At the budget the filter matches nothing, the upsert tries to
-          // insert a second row for the day, and the unique index refuses it.
-          await collection.updateOne({ day, endpoint, count: { $lt: budget } }, update, { upsert: true });
+          await collection.updateOne(filter, update, { upsert: true });
           return;
         } catch (error) {
           if (!isDuplicateKeyError(error)) throw error;
-          const row = await collection.findOne({ day, endpoint }, { projection: { count: 1 } });
-          if (row && row.count >= budget) throw new KrogerError("budget");
+          if (budget !== undefined) {
+            const row = await collection.findOne({ day, endpoint }, { projection: { count: 1 } });
+            if (row && row.count >= budget) throw new KrogerError("budget");
+          }
+          if (attempt >= UPSERT_ATTEMPTS) throw error;
         }
       }
-      throw new KrogerError("budget");
     },
   };
 }

@@ -73,6 +73,18 @@ describe("Kroger cache", () => {
     expect(searches()).toBe(1);
   });
 
+  it("refuses a caller that has already aborted, on a hit or a miss, without starting a request", async () => {
+    const { cache, fake } = setup();
+    await cache.getStore(STORE);
+    const controller = new AbortController();
+    controller.abort(new Error("gone"));
+    await expect(cache.getStore(STORE, controller.signal)).rejects.toThrow("gone");
+    await expect(cache.searchProducts({ term: "onions", locationId: STORE }, controller.signal)).rejects.toThrow(
+      "gone",
+    );
+    expect(fake.calls).toHaveLength(1);
+  });
+
   it("doesn't cache errors", async () => {
     const { fake, cache, searches } = setup();
     fake.failNext({ kind: "unavailable" });

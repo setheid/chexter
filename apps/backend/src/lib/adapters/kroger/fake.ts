@@ -9,19 +9,28 @@
  *   At a store it doesn't know there are no prices, as Kroger gives none
  *   without a store.
  * - Promo windows follow `now()`, which tests can set.
- * - It refuses what the real client refuses: a malformed ZIP or store id, a
- *   term outside 3–127 characters.
+ * - It refuses what the real client refuses: a malformed ZIP, store id or
+ *   product id, a term outside 3–127 characters.
  * - `failNext` makes the next call throw; `calls` logs each call; `delayMs`
  *   holds each answer back, for loading states.
  */
 import {
   KROGER_LOCATION_ID_PATTERN,
+  KROGER_PRODUCT_ID_PATTERN,
   KROGER_PRODUCT_LIMIT_MAX,
   KROGER_TERM_MAX_LENGTH,
   KROGER_TERM_MIN_LENGTH,
 } from "@todo-app/shared/kroger";
 
-import { KrogerError, type KrogerClient, type KrogerErrorKind, type KrogerProduct, type KrogerStore } from "./client";
+import {
+  KrogerError,
+  STORE_LIMIT_DEFAULT,
+  STORE_LIMIT_MAX,
+  type KrogerClient,
+  type KrogerErrorKind,
+  type KrogerProduct,
+  type KrogerStore,
+} from "./client";
 import {
   FAKE_PRODUCTS,
   FAKE_STORE_WITH_OTHER_PROMOS,
@@ -30,6 +39,7 @@ import {
   type FakePromo,
   type FakeStoreSpec,
 } from "./fake-catalog";
+import { abortableSleep, clampLimit } from "./util";
 
 /** A far-future promo expiry, which means "no stated end". */
 const FAR_FUTURE = "2099-12-11T04:59:59.999Z";
@@ -134,32 +144,20 @@ export class FakeKrogerClient implements KrogerClient {
 
   private async begin(call: FakeKrogerCall, signal?: AbortSignal): Promise<void> {
     this.calls.push(call);
-    if (this.delayMs > 0) {
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, this.delayMs);
-        signal?.addEventListener(
-          "abort",
-          () => {
-            clearTimeout(timer);
-            reject(signal.reason as Error);
-          },
-          { once: true },
-        );
-      });
-    }
+    if (this.delayMs > 0) await abortableSleep(this.delayMs, signal);
     signal?.throwIfAborted();
     const fault = this.faults.shift();
     if (fault) throw fault;
   }
 
-  async findStores({ zip, limit = 10 }: { zip: string; limit?: number }, signal?: AbortSignal) {
+  async findStores({ zip, limit }: { zip: string; limit?: number }, signal?: AbortSignal) {
     await this.begin({ method: "findStores", zip }, signal);
     if (!/^\d{5}$/.test(zip)) throw new KrogerError("badRequest");
     const near = Number(zip);
     return FAKE_STORES.map((store) => ({ store, distance: Math.abs(Number(store.address.zipCode) - near) }))
       .filter(({ distance }) => distance <= ZIP_REACH)
       .sort((a, b) => a.distance - b.distance || a.store.locationId.localeCompare(b.store.locationId))
-      .slice(0, Math.max(1, limit))
+      .slice(0, clampLimit(limit, STORE_LIMIT_DEFAULT, STORE_LIMIT_MAX))
       .map(({ store }) => toStore(store));
   }
 
@@ -170,7 +168,7 @@ export class FakeKrogerClient implements KrogerClient {
   }
 
   async searchProducts(
-    { term, locationId, limit = KROGER_PRODUCT_LIMIT_MAX }: { term: string; locationId: string; limit?: number },
+    { term, locationId, limit }: { term: string; locationId: string; limit?: number },
     signal?: AbortSignal,
   ) {
     await this.begin({ method: "searchProducts", term, locationId }, signal);
@@ -185,12 +183,13 @@ export class FakeKrogerClient implements KrogerClient {
       const words = new Set(searchWords(`${spec.description} ${spec.categories.join(" ")}`));
       return wanted.every((word) => words.has(word));
     })
-      .slice(0, Math.min(Math.max(1, limit), KROGER_PRODUCT_LIMIT_MAX))
+      .slice(0, clampLimit(limit, KROGER_PRODUCT_LIMIT_MAX, KROGER_PRODUCT_LIMIT_MAX))
       .map((spec) => this.toProduct(spec, store));
   }
 
   async getProduct(idOrUpc: string, locationId: string, signal?: AbortSignal) {
     await this.begin({ method: "getProduct", idOrUpc, locationId }, signal);
+    if (!KROGER_PRODUCT_ID_PATTERN.test(idOrUpc)) throw new KrogerError("badRequest");
     if (!KROGER_LOCATION_ID_PATTERN.test(locationId)) throw new KrogerError("badRequest");
     const spec = FAKE_PRODUCTS.find((s) => s.upc === idOrUpc);
     const store = FAKE_STORES.find((s) => s.locationId === locationId) ?? null;

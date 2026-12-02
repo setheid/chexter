@@ -8,22 +8,29 @@
  *   retried twice with jittered backoff (about 0.5 s, then 2 s), then thrown
  *   as `unavailable`. A 429 is never retried: it throws `rateLimited`, and
  *   the client refuses calls until Retry-After has passed.
- * - At most 4 requests are in flight across the process.
- * - Every attempt, the token's included, is counted by `usage`, which can
- *   refuse it as over budget before it's sent.
+ * - At most 4 requests, the token's included, are in flight across the
+ *   process. A call waiting for a slot is checked again once it has one, so
+ *   a 429 that arrives meanwhile stops it too.
+ * - Every attempt that is sent, the token's included, is counted by `usage`,
+ *   which can refuse it as over budget. A call aborted or refused before it
+ *   is sent isn't counted.
+ * - A 200 whose body isn't JSON with a `data` field is `unavailable` (and
+ *   so never cached), and logged.
  * - Logs carry the endpoint name, status and duration only: never a URL,
  *   term, store id, token or body.
  */
 import {
   KROGER_LOCATION_ID_PATTERN,
+  KROGER_PRODUCT_ID_PATTERN,
   KROGER_PRODUCT_LIMIT_MAX,
   KROGER_TERM_MAX_LENGTH,
   KROGER_TERM_MIN_LENGTH,
 } from "@todo-app/shared/kroger";
 
-import { KrogerError, type KrogerClient, type KrogerLog } from "./client";
+import { KrogerError, STORE_LIMIT_DEFAULT, STORE_LIMIT_MAX, type KrogerClient, type KrogerLog } from "./client";
 import { isStoreRecord, parseList, parseOne, parseProduct, parseStore } from "./parse";
 import type { KrogerEndpoint, KrogerUsage } from "./usage";
+import { abortableSleep, clampLimit, untilAborted } from "./util";
 
 export const KROGER_API_BASE = "https://api.kroger.com/v1";
 const TOKEN_SCOPE = "product.compact";
@@ -34,8 +41,6 @@ const RETRY_DELAYS_MS = [500, 2000] as const;
 const MAX_IN_FLIGHT = 4;
 /** How long to hold off after a 429 that names no Retry-After. */
 const DEFAULT_RATE_LIMIT_MS = 60_000;
-const STORE_LIMIT_DEFAULT = 10;
-const STORE_LIMIT_MAX = 200;
 
 export type RealKrogerClientOptions = {
   clientId: string;
@@ -50,26 +55,9 @@ export type RealKrogerClientOptions = {
   timeoutMs?: number;
 };
 
-type Reply = { status: number; retryAfter: string | null; body: unknown };
+/** `retryAfterMs` is set on a 429 only. */
+type Reply = { status: number; retryAfterMs?: number; body: unknown };
 type Request = { url: string; init: RequestInit };
-
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason as Error);
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason as Error);
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
 
 /** A counting semaphore: `acquire` resolves with a release function once a slot is free. */
 class Slots {
@@ -139,31 +127,41 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
     if (remaining > 0) throw new KrogerError("rateLimited", { retryAfterMs: remaining });
   }
 
-  /** One HTTP attempt: counted, bounded by the slots and the timeout, and logged without its URL. */
+  /** One HTTP attempt: bounded by the slots and the timeout, counted just before it's sent, and logged without its URL. */
   async function attemptOnce(endpoint: KrogerEndpoint, request: Request, signal?: AbortSignal): Promise<Reply> {
-    await usage.take(endpoint);
-    // The token request skips the slots: API calls waiting on a token may hold every one of them.
-    const release = endpoint === "token" ? () => {} : await slots.acquire(signal);
-    const started = now();
-    const timeout = AbortSignal.timeout(timeoutMs);
+    // The token request takes a slot too. No deadlock: API calls get their token (in `makeRequest`)
+    // before they take a slot, so no slot holder is ever waiting on the token.
+    const release = await slots.acquire(signal);
     try {
-      const response = await fetchImpl(request.url, {
-        ...request.init,
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      });
-      const text = await response.text();
-      log.info({ endpoint, status: response.status, ms: now() - started }, "Kroger request");
-      let body: unknown = null;
+      // The wait for a slot may have outlasted the caller, or seen a 429 arrive.
+      signal?.throwIfAborted();
+      refuseWhileBlocked();
+      await usage.take(endpoint);
+      const started = now();
+      const timeout = AbortSignal.timeout(timeoutMs);
       try {
-        body = text ? JSON.parse(text) : null;
-      } catch {
-        body = null;
+        const response = await fetchImpl(request.url, {
+          ...request.init,
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
+        const text = await response.text();
+        log.info({ endpoint, status: response.status, ms: now() - started }, "Kroger request");
+        let body: unknown = null;
+        try {
+          body = text ? JSON.parse(text) : null;
+        } catch {
+          body = null;
+        }
+        if (response.status !== 429) return { status: response.status, body };
+        // Block before the slot is released, so the call it passes to sees the block.
+        const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"), now()) ?? DEFAULT_RATE_LIMIT_MS;
+        blockedUntil = Math.max(blockedUntil, now() + retryAfterMs);
+        return { status: response.status, retryAfterMs, body };
+      } catch (error) {
+        const status = timeout.aborted ? "timeout" : signal?.aborted ? "aborted" : "network error";
+        log.warn({ endpoint, status, ms: now() - started }, "Kroger request failed");
+        throw error;
       }
-      return { status: response.status, retryAfter: response.headers.get("retry-after"), body };
-    } catch (error) {
-      const status = timeout.aborted ? "timeout" : signal?.aborted ? "aborted" : "network error";
-      log.warn({ endpoint, status, ms: now() - started }, "Kroger request failed");
-      throw error;
     } finally {
       release();
     }
@@ -184,9 +182,7 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
         failure = error;
       }
       if (reply?.status === 429) {
-        const retryAfterMs = parseRetryAfter(reply.retryAfter, now()) ?? DEFAULT_RATE_LIMIT_MS;
-        blockedUntil = Math.max(blockedUntil, now() + retryAfterMs);
-        throw new KrogerError("rateLimited", { retryAfterMs });
+        throw new KrogerError("rateLimited", { retryAfterMs: reply.retryAfterMs });
       }
       if (reply && reply.status < 500) return reply;
       if (attempt >= RETRY_DELAYS_MS.length) {
@@ -234,7 +230,8 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
       const reply = await send(
         endpoint,
         async () => {
-          used = await currentToken();
+          // The refresh is shared and carries on without this caller; it just stops waiting.
+          used = await untilAborted(currentToken(), signal);
           return {
             url: `${KROGER_API_BASE}${path}`,
             init: { headers: { Authorization: `Bearer ${used}`, Accept: "application/json" } },
@@ -257,6 +254,19 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
     throw new KrogerError("badRequest", { cause: new Error(`HTTP ${reply.status}`) });
   }
 
+  /**
+   * A 200's `data`, which must be a list (or, for one record, an object). Anything else, such as an
+   * HTML page from a proxy, is no answer: `unavailable`, so the cache doesn't keep it as "nothing found".
+   */
+  function readable(endpoint: KrogerEndpoint, reply: Reply, shape: "list" | "one") {
+    const data = (reply.body as { data?: unknown } | null)?.data;
+    const ok = shape === "list" ? Array.isArray(data) : typeof data === "object" && data !== null;
+    if (!ok) {
+      log.warn({ endpoint }, "Kroger response unreadable");
+      throw new KrogerError("unavailable", { cause: new Error("Unreadable response body") });
+    }
+  }
+
   function checkLocationId(locationId: string) {
     if (!KROGER_LOCATION_ID_PATTERN.test(locationId)) {
       throw new KrogerError("badRequest", { cause: new Error("Malformed location id") });
@@ -264,11 +274,12 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
   }
 
   return {
-    async findStores({ zip, limit = STORE_LIMIT_DEFAULT }, signal) {
+    async findStores({ zip, limit }, signal) {
       if (!/^\d{5}$/.test(zip)) throw new KrogerError("badRequest", { cause: new Error("Malformed ZIP code") });
-      const capped = Math.min(Math.max(1, Math.trunc(limit)), STORE_LIMIT_MAX);
+      const capped = clampLimit(limit, STORE_LIMIT_DEFAULT, STORE_LIMIT_MAX);
       const reply = await get("locations", `/locations?filter.zipCode.near=${zip}&filter.limit=${capped}`, signal);
       if (reply.status !== 200) refuse(reply);
+      readable("locations", reply, "list");
       const { records, skipped } = parseList(reply.body, parseStore, isStoreRecord);
       logSkipped("locations", skipped);
       return records;
@@ -279,6 +290,7 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
       const reply = await get("locations", `/locations/${locationId}`, signal);
       if (reply.status === 404) return null;
       if (reply.status !== 200) refuse(reply);
+      readable("locations", reply, "one");
       // A facility that isn't a store is no store to choose.
       if (!isStoreRecord((reply.body as { data?: unknown } | null)?.data)) return null;
       const { record, skipped } = parseOne(reply.body, parseStore);
@@ -286,13 +298,13 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
       return record;
     },
 
-    async searchProducts({ term, locationId, limit = KROGER_PRODUCT_LIMIT_MAX }, signal) {
+    async searchProducts({ term, locationId, limit }, signal) {
       const trimmed = term.trim();
       if (trimmed.length < KROGER_TERM_MIN_LENGTH || trimmed.length > KROGER_TERM_MAX_LENGTH) {
         throw new KrogerError("badRequest", { cause: new Error("Term length out of range") });
       }
       checkLocationId(locationId);
-      const capped = Math.min(Math.max(1, Math.trunc(limit)), KROGER_PRODUCT_LIMIT_MAX);
+      const capped = clampLimit(limit, KROGER_PRODUCT_LIMIT_MAX, KROGER_PRODUCT_LIMIT_MAX);
       const query = new URLSearchParams({
         "filter.term": trimmed,
         "filter.locationId": locationId,
@@ -300,17 +312,23 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
       });
       const reply = await get("products", `/products?${query.toString()}`, signal);
       if (reply.status !== 200) refuse(reply);
+      readable("products", reply, "list");
       const { records, skipped } = parseList(reply.body, parseProduct);
       logSkipped("products", skipped);
       return records;
     },
 
     async getProduct(idOrUpc, locationId, signal) {
+      // Digits only: anything else could change the path the request goes to.
+      if (!KROGER_PRODUCT_ID_PATTERN.test(idOrUpc)) {
+        throw new KrogerError("badRequest", { cause: new Error("Malformed product id") });
+      }
       checkLocationId(locationId);
       const query = new URLSearchParams({ "filter.locationId": locationId });
-      const reply = await get("products", `/products/${encodeURIComponent(idOrUpc)}?${query.toString()}`, signal);
+      const reply = await get("products", `/products/${idOrUpc}?${query.toString()}`, signal);
       if (reply.status === 404) return null;
       if (reply.status !== 200) refuse(reply);
+      readable("products", reply, "one");
       const { record, skipped } = parseOne(reply.body, parseProduct);
       logSkipped("products", skipped);
       return record;

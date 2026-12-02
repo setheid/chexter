@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { isKrogerError, KrogerError, type KrogerLog } from "../src/lib/adapters/kroger/client";
 import { createRealKrogerClient, parseRetryAfter } from "../src/lib/adapters/kroger/real";
@@ -119,6 +119,9 @@ describe("real Kroger client: requests", () => {
     expect(await kindOf(search(h, "x".repeat(128)))).toBe("badRequest");
     expect(await kindOf(h.client.searchProducts({ term: "onions", locationId: "123" }))).toBe("badRequest");
     expect(await kindOf(h.client.findStores({ zip: "1234" }))).toBe("badRequest");
+    for (const id of ["..", "", "12a", "0".repeat(15)]) {
+      expect(await kindOf(h.client.getProduct(id, STORE))).toBe("badRequest");
+    }
     expect(h.calls).toHaveLength(0);
     expect(h.tokenCalls).toHaveLength(0);
     expect(h.usage.counts).toEqual({ products: 0, locations: 0, token: 0 });
@@ -158,6 +161,29 @@ describe("real Kroger client: requests", () => {
     expect(await h.client.getStore("00000009")).toBeNull();
     expect(await h.client.getStore("bad id")).toBeNull();
     expect(h.calls).toHaveLength(2);
+  });
+
+  it("sends the default limit when the caller's isn't a number", async () => {
+    const h = harness({ api: () => json(200, { data: [] }) });
+    await h.client.findStores({ zip: "00001", limit: Number.NaN });
+    await h.client.searchProducts({ term: "onions", locationId: STORE, limit: Number.NaN });
+    expect(h.calls.map((c) => new URL(c.url).searchParams.get("filter.limit"))).toEqual(["10", "50"]);
+  });
+
+  it("treats a 200 whose body isn't JSON with data as unavailable, and logs it", async () => {
+    const h = harness({
+      api: (call) =>
+        call.url.includes("/locations/") ? json(200, { meta: {} }) : new Response("<html>oops</html>", { status: 200 }),
+    });
+    expect(await kindOf(search(h))).toBe("unavailable");
+    expect(await kindOf(h.client.getStore(STORE))).toBe("unavailable");
+    expect(await kindOf(h.client.getProduct("0000000000001", STORE))).toBe("unavailable");
+    expect(h.calls).toHaveLength(3);
+    expect(h.logs.filter((l) => l.message === "Kroger response unreadable").map((l) => l.fields)).toEqual([
+      { endpoint: "products" },
+      { endpoint: "locations" },
+      { endpoint: "products" },
+    ]);
   });
 
   it("throws badRequest for a 4xx other than 401, 404 and 429, without retrying", async () => {
@@ -211,6 +237,25 @@ describe("real Kroger client: token", () => {
     const h = harness({ api: () => json(401, {}) });
     expect(await kindOf(search(h))).toBe("unavailable");
     expect(h.calls).toHaveLength(2);
+  });
+
+  it("stops waiting for a token when the caller aborts, and leaves the refresh to others", async () => {
+    let answer: (response: Response) => void = () => {};
+    const h = harness({
+      token: () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const controller = new AbortController();
+    const pending = h.client.findStores({ zip: "00001" }, controller.signal);
+    await vi.waitFor(() => expect(h.tokenCalls).toHaveLength(1));
+    controller.abort(new Error("caller gave up"));
+    await expect(pending).rejects.toThrow("caller gave up");
+    expect(h.calls).toHaveLength(0);
+    answer(tokenReply());
+    expect(await search(h)).toHaveLength(1);
+    expect(h.tokenCalls).toHaveLength(1);
   });
 
   it("reports refused credentials as unavailable, and tries again on the next call", async () => {
@@ -310,6 +355,65 @@ describe("real Kroger client: retries and limits", () => {
     await Promise.all(Array.from({ length: 10 }, () => search(h)));
     expect(h.calls).toHaveLength(10);
     expect(peak).toBe(4);
+  });
+
+  it("counts a token refresh among the 4 in flight", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    let held: (() => void)[] | null = null;
+    const track = async (reply: () => Response) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      if (held) await new Promise<void>((resolve) => held!.push(resolve));
+      inFlight--;
+      return reply();
+    };
+    const h = harness({ api: () => track(() => productsReply()), token: (_call, n) => track(() => tokenReply(n)) });
+    await search(h);
+    held = [];
+    const busy = Array.from({ length: 4 }, () => search(h));
+    await vi.waitFor(() => expect(inFlight).toBe(4));
+    // The token is now due for a refresh, while every slot is taken.
+    h.advance(26 * 60 * 1000);
+    const late = search(h);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(h.tokenCalls).toHaveLength(1);
+    const waiting = held;
+    held = null;
+    for (const release of waiting) release();
+    await Promise.all([...busy, late]);
+    expect(h.tokenCalls).toHaveLength(2);
+    expect(peak).toBe(4);
+  });
+
+  it("refuses calls waiting for a slot when a 429 arrives, without sending or counting them", async () => {
+    const h = harness({
+      api: async (_call, n) => {
+        await new Promise((r) => setTimeout(r, n === 1 ? 5 : 20));
+        return n === 1 ? json(429, {}, { "retry-after": "60" }) : productsReply();
+      },
+    });
+    const results = await Promise.all(Array.from({ length: 8 }, () => kindOf(search(h))));
+    expect(h.calls).toHaveLength(4);
+    expect(results.filter((r) => r === "resolved")).toHaveLength(3);
+    expect(results.filter((r) => r === "rateLimited")).toHaveLength(5);
+    expect(h.usage.counts.products).toBe(4);
+  });
+
+  it("doesn't count a call aborted while it waits for a slot", async () => {
+    const open: (() => void)[] = [];
+    const h = harness({ api: () => new Promise<Response>((resolve) => open.push(() => resolve(productsReply()))) });
+    const busy = Array.from({ length: 4 }, () => search(h));
+    await vi.waitFor(() => expect(h.calls).toHaveLength(4));
+    const controller = new AbortController();
+    const queued = h.client.searchProducts({ term: "onions", locationId: STORE }, controller.signal);
+    await new Promise((r) => setTimeout(r, 5));
+    controller.abort(new Error("navigated away"));
+    await expect(queued).rejects.toThrow("navigated away");
+    for (const release of open) release();
+    await Promise.all(busy);
+    expect(h.calls).toHaveLength(4);
+    expect(h.usage.counts.products).toBe(4);
   });
 });
 
