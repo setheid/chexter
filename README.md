@@ -166,8 +166,14 @@ The server reads `apps/backend/.env` (names in `apps/backend/.env.example`) and 
 | `SESSION_TTL_DAYS` | `14` | Session lifetime. |
 | `SIGNUP_ENABLED` | `false` | `true` turns on `POST /api/auth/signup` and the invite admin routes. Must be exactly `true` or `false`; any other value (`1`, `TRUE`) stops the server at startup. |
 | `TRUST_PROXY_HOPS` | `0` | Reverse proxies in front of the server, used to get the client IP for rate limits. `0` locally; `1` behind Railway. Never higher than the real number of proxies: clients could then spoof their IP. A hop count is only safe where the server can't be reached except through the proxy, as on Railway. |
+| `KROGER_MODE` | `off` | Which Kroger client the server uses: `real` calls Kroger's API, `fake` serves an invented catalog (three stores at ZIPs `00001`–`00003`, about 60 products), `off` hides every Kroger feature. `.env.example` sets `fake`; tests pin `off` and pass a fake, and e2e runs `fake`. |
+| `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` | | Kroger app credentials. Required when `KROGER_MODE` is `real`, and refused while they hold the `.env.example` placeholders. |
+| `KROGER_PRODUCTS_DAILY_BUDGET` | `8000` | Products calls a UTC day before the server refuses more (Kroger is reported to allow 10,000). |
+| `KROGER_LOCATIONS_DAILY_BUDGET` | `1200` | Locations calls a UTC day before the server refuses more (reported limit 1,600). |
 
-`KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` and `KROGER_REDIRECT_URI` are read only by the `kroger:*` probe scripts in `apps/backend/scripts`; the server does not use them yet. `pnpm kroger:probe` saves raw API responses to `apps/backend/test/fixtures/kroger/`, which is gitignored: recorded Kroger data stays out of the repo. Its `--locations-survey` and `--catalog-survey` modes (Phase 5 T1) save only tallies there, and `pnpm kroger:promos -- --csv` writes the loyalty-card comparison sheet (C2) there too.
+Every call to Kroger goes through one adapter, `apps/backend/src/lib/adapters/kroger` (Phase 5 T2), with the contracts in `@todo-app/shared/kroger`. In `real` mode it holds the app's token in memory, retries what can be retried, keeps at most 4 requests in flight, caches search results and stores for an hour in memory only, and counts each call per day in the `krogerUsage` collection (counts only, kept 35 days). `KROGER_REDIRECT_URI` is for Phase 7's sign-in and unused until then.
+
+The `kroger:*` scripts in `apps/backend/scripts` read the same credentials. `pnpm kroger:smoke -- --zip <zip>` runs the real adapter against the live API and prints counts and timings only; it never runs in CI. `pnpm kroger:probe` saves raw API responses to `apps/backend/test/fixtures/kroger/`, which is gitignored: recorded Kroger data stays out of the repo. Its `--locations-survey` and `--catalog-survey` modes (Phase 5 T1) save only tallies there, and `pnpm kroger:promos -- --csv` writes the loyalty-card comparison sheet (C2) there too.
 
 The frontend has no settings of its own: it calls `/api` on whatever origin it was loaded from.
 

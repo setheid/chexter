@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+
+import { withKrogerCache } from "../src/lib/adapters/kroger/cache";
+import { FakeKrogerClient } from "../src/lib/adapters/kroger/fake";
+
+const STORE = "00000001";
+
+function setup(options: { maxEntries?: number; delayMs?: number } = {}) {
+  let clock = 0;
+  const fake = new FakeKrogerClient({ delayMs: options.delayMs });
+  const cache = withKrogerCache(fake, {
+    productTtlMs: 1000,
+    storeTtlMs: 2000,
+    maxEntries: options.maxEntries,
+    now: () => clock,
+  });
+  const searches = () => fake.calls.filter((c) => c.method === "searchProducts").length;
+  return {
+    fake,
+    cache,
+    searches,
+    advance: (ms: number) => {
+      clock += ms;
+    },
+  };
+}
+
+describe("Kroger cache", () => {
+  it("serves a repeat search from memory, ignoring case and surrounding space", async () => {
+    const { cache, searches } = setup();
+    const first = await cache.searchProducts({ term: "onions", locationId: STORE });
+    const again = await cache.searchProducts({ term: " Onions ", locationId: STORE });
+    expect(again).toBe(first);
+    expect(searches()).toBe(1);
+  });
+
+  it("keys by store and limit as well as term", async () => {
+    const { cache, searches } = setup();
+    await cache.searchProducts({ term: "onions", locationId: STORE });
+    await cache.searchProducts({ term: "onions", locationId: "00000002" });
+    await cache.searchProducts({ term: "onions", locationId: STORE, limit: 5 });
+    expect(searches()).toBe(3);
+  });
+
+  it("expires entries after their lifetime", async () => {
+    const { cache, searches, advance } = setup();
+    await cache.searchProducts({ term: "onions", locationId: STORE });
+    advance(999);
+    await cache.searchProducts({ term: "onions", locationId: STORE });
+    expect(searches()).toBe(1);
+    advance(1);
+    await cache.searchProducts({ term: "onions", locationId: STORE });
+    expect(searches()).toBe(2);
+  });
+
+  it("shares one request among concurrent misses for a key", async () => {
+    const { cache, searches } = setup({ delayMs: 5 });
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => cache.searchProducts({ term: "onions", locationId: STORE })),
+    );
+    expect(searches()).toBe(1);
+    expect(new Set(results).size).toBe(1);
+  });
+
+  it("lets a caller give up without cancelling the others' shared request", async () => {
+    const { cache, searches } = setup({ delayMs: 10 });
+    const controller = new AbortController();
+    const quitter = cache.searchProducts({ term: "onions", locationId: STORE }, controller.signal);
+    const stayer = cache.searchProducts({ term: "onions", locationId: STORE });
+    controller.abort(new Error("gave up"));
+    await expect(quitter).rejects.toThrow("gave up");
+    expect((await stayer).length).toBeGreaterThan(0);
+    expect(searches()).toBe(1);
+  });
+
+  it("refuses a caller that has already aborted, on a hit or a miss, without starting a request", async () => {
+    const { cache, fake } = setup();
+    await cache.getStore(STORE);
+    const controller = new AbortController();
+    controller.abort(new Error("gone"));
+    await expect(cache.getStore(STORE, controller.signal)).rejects.toThrow("gone");
+    await expect(cache.searchProducts({ term: "onions", locationId: STORE }, controller.signal)).rejects.toThrow(
+      "gone",
+    );
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("doesn't cache errors", async () => {
+    const { fake, cache, searches } = setup();
+    fake.failNext({ kind: "unavailable" });
+    await expect(cache.searchProducts({ term: "onions", locationId: STORE })).rejects.toMatchObject({
+      kind: "unavailable",
+    });
+    expect((await cache.searchProducts({ term: "onions", locationId: STORE })).length).toBeGreaterThan(0);
+    expect(searches()).toBe(2);
+  });
+
+  it("drops the least recently used entry past the size cap", async () => {
+    const { cache, searches } = setup({ maxEntries: 2 });
+    await cache.searchProducts({ term: "onions", locationId: STORE });
+    await cache.searchProducts({ term: "garlic", locationId: STORE });
+    await cache.searchProducts({ term: "onions", locationId: STORE }); // now most recent
+    await cache.searchProducts({ term: "lemon", locationId: STORE }); // pushes out garlic
+    expect(cache.size).toBe(2);
+    expect(searches()).toBe(3);
+    await cache.searchProducts({ term: "onions", locationId: STORE });
+    expect(searches()).toBe(3);
+    await cache.searchProducts({ term: "garlic", locationId: STORE });
+    expect(searches()).toBe(4);
+  });
+
+  it("caches stores, including unknown ones, and fills them from findStores", async () => {
+    const { fake, cache } = setup();
+    const stores = await cache.findStores({ zip: "00001" });
+    expect(stores.length).toBe(3);
+    expect(await cache.getStore(STORE)).toEqual(stores[0]);
+    expect(await cache.getStore("00000009")).toBeNull();
+    expect(await cache.getStore("00000009")).toBeNull();
+    expect(fake.calls.map((c) => c.method)).toEqual(["findStores", "getStore"]);
+  });
+
+  it("passes getProduct straight through", async () => {
+    const { fake, cache } = setup();
+    await cache.getProduct("0000000000001", STORE);
+    await cache.getProduct("0000000000001", STORE);
+    expect(fake.calls.filter((c) => c.method === "getProduct")).toHaveLength(2);
+  });
+});

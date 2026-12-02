@@ -13,6 +13,7 @@
     "kroger:probe": "tsx scripts/kroger-probe.ts",
     "kroger:auth-probe": "tsx scripts/kroger-auth-probe.ts",
     "kroger:promos": "tsx scripts/kroger-promos.ts",
+    "kroger:smoke": "tsx scripts/kroger-smoke.ts",
     "create-admin": "tsx scripts/create-admin.ts",
     "reset-password": "tsx scripts/reset-password.ts",
     "e2e:seed": "tsx scripts/e2e-seed.ts"

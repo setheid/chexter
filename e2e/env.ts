@@ -28,4 +28,6 @@ export const serverEnv = {
   COOKIE_SECRET: "e2e-cookie-secret-e2e-cookie-secret",
   SIGNUP_ENABLED: "true",
   TRUST_PROXY_HOPS: "0",
+  // The invented catalog: e2e never calls Kroger.
+  KROGER_MODE: "fake",
 };

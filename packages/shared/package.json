@@ -70,6 +70,12 @@
       "import": "./src/shopping-list.ts",
       "require": "./dist/shopping-list.js",
       "default": "./dist/shopping-list.js"
+    },
+    "./kroger": {
+      "types": "./src/kroger.ts",
+      "import": "./src/kroger.ts",
+      "require": "./dist/kroger.js",
+      "default": "./dist/kroger.js"
     }
   },
   "scripts": {
