@@ -6,7 +6,7 @@ done). Revised twice on 2026-12-02:
 - to show sales through the user's recipes in Meal planning instead of on a Deals screen
   ([Deals through recipes](#deals-through-recipes-2026-12-02)).
 
-In progress: T0 built 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
+In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
 questions at the end each have a decided or recommended answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
 [Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
@@ -753,7 +753,9 @@ Each has a recommended answer that the plan assumes. **Blocks** names the task t
 
    Git history keeps what was committed, unless it's rewritten.
 8. **Which stores can be chosen?** Recommended: leave out chains whose cart isn't Kroger's (Harris Teeter, if T1 finds
-   it), and list stores without pickup but say so, since Phase 7's cart is pickup only. Depends on what T1 finds.
+   it), and list stores without pickup but say so, since Phase 7's cart is pickup only. **T1 (2026-12-02):** Harris
+   Teeter is chain `HART`; 19 of 138 stores list no "Pickup" department, all of Food 4 Less among them; and six
+   records aren't stores at all (no departments), which should never be listed. The recommendation stands.
 9. **`KROGER_MODE` in local development.** Recommended: `fake` in `.env.example`, `off` as the schema default, `real`
    set by hand for a live check.
 10. ~~**The exploration terms.**~~ Moved to Phase 6 (2026-12-02).
@@ -818,3 +820,100 @@ their numbers), and where the build differs from this doc.
   `lib/recipeDealsApi.ts` must be imported only from inside the Meal planning chunk.
 - **For T8:** the README's "Accessibility scan" gains "meal planning: loading". The README's contrast-test line is
   already updated.
+
+### From the probe work (T1, 2026-12-02)
+
+- **Built:** the two surveys (`scripts/kroger-survey.ts`, run through `kroger:probe`) and `kroger:promos -- --csv`.
+  A unit test (`test/kroger-survey.test.ts`) runs both surveys against an invented in-memory API, so their tallies
+  are checked without a call to Kroger.
+  - **Locations:** the flag is `--locations-survey --zips <zip,…>`. Per ZIP, one `/locations` call with
+    `filter.limit=10`. Then, once, on the first ZIP that answered:
+    - `filter.chain` with that ZIP's first chain;
+    - `filter.radiusInMiles` at 5 and 50. A smaller radius's list being a prefix of a larger one's is the
+      nearest-first check, since the response carries no distance.
+    - It also tallies `locationId` shapes ("8 digits", never the ids), missing address fields, and stores with a
+      pickup-like department.
+  - **Catalog:** the flag is `--catalog-survey --location <id> [--terms …]`, with 34 default terms across
+    departments. Each term is searched with `filter.limit=50`, once at concurrency 1 for the tallies and timings, then
+    again at concurrency 4 for timings only. The second pass may hit warmer caches on Kroger's side, so read its
+    latencies as a lower bound. Besides the plan's list, it tallies:
+    - every key seen on items, prices and price dates, which would show a per-unit price field if one exists;
+    - products whose price is only on a later item;
+    - `productId` and UPC shapes.
+
+    It keeps up to 15 by-weight samples, in the local file only, so `price.regular` can be read by eye for per
+    pound versus per package.
+  - **C2's sheet:** `kroger:promos -- --location <id> --terms "…" --csv [--per-term 5]`. It writes
+    `c2-sheet-<store-local date>.csv` with the first results for each term, on sale or not, since a card price the
+    API lacks only shows up on an item the API has no promo for. Columns: term, brand, description, size, UPC, the
+    API's regular, promo and last day, then empty `app_shelf_price`, `app_card_price`, `app_digital_coupon` and
+    `notes`.
+- **Ran 2026-12-02** with the app's credentials, from `apps/backend`:
+  - the locations survey over 16 public city-center ZIPs, one per banner region (144 distinct records);
+  - the catalog survey at the deep dive's downtown Cincinnati store, over the 34 default terms (1,526 distinct
+    products).
+
+  Before the second locations run, two checks changed. The survey now counts records with no departments. It also
+  compares result lists as sets, since records at the same distance come back in no fixed order. That second run
+  is the one recorded here. `kroger:promos -- --csv` was checked with two terms, and the sheet deleted. C2's own
+  sheet is the owner's, at their store.
+- **Stores (for T2 and T3):**
+  - **Chain codes:** `KROGER`, `HART`, `QFC`, `DILLONS`, `FRYS`, `KINGSOOPERS`, `MARIANOS`, `SMITHS`, `BAKERS`,
+    `FRED`, `PICK N SAVE`, `FOOD4LESS`, `CITYMARKET`, `RALPHS`, `METRO MARKET`, `GERBES`. Not seen: Jay C, Ruler,
+    Pay Less, Owen's.
+  - **Names** read "<Banner> - <store>", such as "Kroger - <neighborhood>".
+  - **Harris Teeter is `HART`**, in Charlotte and also near Cincinnati (open question 8: leave it out).
+  - **Not every record is a store.** Six of 144 have no `departments` and names like "Forecast Shed", "Spoke
+    Forecast", "Zero Warehouse" or "Unused Spoke". Those six are exactly the records whose `locationId` holds a
+    letter. Every real store's id is 8 digits.
+  - **Pickup:** 119 of the 138 stores list a department named exactly "Pickup", and no other pickup-like name
+    appears. The 19 without include all 6 Food 4 Less stores. So `pickup` can be read from the departments: `true`
+    with "Pickup", `false` without.
+  - **Time zones:** every record has a valid IANA `hours.timezone`. Five zones appeared, including `America/Phoenix`.
+  - **Addresses:** no address field is ever missing.
+  - **Filters:** `filter.chain` works: 10 returned, all of that chain. `filter.radiusInMiles` is accepted at 5 and 50.
+  - **Order:** results are nearest first, with ties in no fixed order. A spot check of one ZIP found distances
+    rising from 0.3 to 1.8 miles, and the 5-mile and 50-mile lists held the same stores as the default.
+  - **For T3:** `KROGER_STORE_NAMES` lacks City Market, Food 4 Less, Metro Market and Harris Teeter. T3's chain test
+    should say which are generic banners left out on purpose (Phase 4 T7) and which to add.
+- **Products (for T2, T4 and T6):**
+  - **Items:** every product has exactly one entry in `items[]`, so "the first item with a price" is enough.
+  - **Unpriced products:** 29 of 1,526 have no price and no `soldBy`.
+  - **Price fields:** `regular`, `promo` (on 339), `effectiveDate`, `expirationDate`, and on some by-weight items
+    `regularPerUnitEstimate` and `promoPerUnitEstimate`.
+  - **By weight:** 128 products are `soldBy: "WEIGHT"`, every sample with size "1 lb", and their `regular` is the
+    price per pound. The `…PerUnitEstimate` fields sometimes equal it and sometimes don't, so they aren't used.
+  - **Dates:** `{ value, timezone }`, with timezone `"Z"`. `effectiveDate` is on regular prices too, so it's when
+    the price took effect, not when a promo started. No promo started in the future. Regular prices expire at a
+    `9999-12-31` sentinel. Of the promos, 111 end within a week and none has a far-future end.
+  - **Promos not below regular:** 15 of 339.
+  - **Stock:** `HIGH` 944, `TEMPORARILY_OUT_OF_STOCK` 293, `LOW` 137, missing 152. Out of stock is common: about
+    one product in five.
+  - **Ids:** `productId` and `upc` are both 13 digits. `brand` is missing on 86 products.
+  - **Vocabulary** for T4's `kroger-vocabulary.ts`:
+    - **Categories** (20): Produce, Meat & Seafood, Natural & Organic, Dairy, "Pasta, Sauces, Grain", Frozen, Canned &
+      Packaged, International, Beverages, Baking Goods, Bakery, Deli, Snacks, Breakfast, Beauty, Personal Care,
+      Condiment & Sauces, Baby, Candy, Health.
+    - **`manufacturerDeclarations`** (26): GMO Free, Live Naturally, Kosher, Gluten Free, Vegan, Soy Free, Free from
+      Peanuts, Fish Free, Tree Nuts Free, Dairy Free, Egg Free, Organic, Paleo, Vegetarian, No Transfat, Low Fat,
+      Shellfish Free, Keto Friendly, Low Sodium, No Fat, No Sugar, Lactose Free, Halal, No Sodium, Plant-Based, Carbon
+      Neutral.
+    - **`organicClaimName`:** "ORGANIC CLAIM AND PRINTED ON PACKAGE", "ORGANIC CLAIM AND NOT PRINTED ON PACKAGE",
+      "NO", or missing.
+    - **`nonGmoClaimName`:** "PRODUCT LABELED WITH NON-GMO CLAIM", "PRODUCT MADE WITH 99% NON-GMO INGREDIENTS",
+      "NO NON-GMO CLAIM", "CONTACT SUPPLIER FOR ADDITIONAL INFORMATION", or missing.
+    - **Allergen levels:** Contains, May contain, Free from, Undeclared, "Not intentionally nor inherently included",
+      Derived From, Not Derived From.
+    - **Gluten-related allergen names:** "Wheat and Their Derivatives", "Cereals and Their Derivatives", "Barley  and
+      Barley Products" (with two spaces), "Oats", "Other Gluten Containing Grain And Gluten Containing Grain
+      Products.". Gluten-free tagging should rest on the "Gluten Free" declaration. Allergen absence ("Free from") is
+      too patchy: wheat is "Free from" on 181 products, while "Gluten Free" is declared on 257.
+  - **Latency** (34 searches of `filter.limit=50`):
+    - one at a time: p50 1.4 s, p90 3.1 s, max 4.8 s (57 s in all);
+    - four at a time: p50 0.8 s, p90 1.0 s, max 1.5 s (7.2 s in all). The second pass may have been helped by warm
+      caches.
+
+    **For T6:** 40 terms at 4 in flight take roughly 8–15 s cold, longer at the tail. That's too long to wait on,
+    so T6 should either answer with what it has at a time limit (about 8 s) and finish filling the cache behind it,
+    or let the screen poll. With the hour-long cache, a second load is near-instant.
+

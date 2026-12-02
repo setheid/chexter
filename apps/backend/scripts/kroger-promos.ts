@@ -3,10 +3,16 @@
  * (deep-dive checklist item 6, the loyalty-card comparison).
  *
  *   pnpm kroger:promos -- --location 01400376 [--terms "chicken thighs,eggs,pasta"]
+ *   pnpm kroger:promos -- --location <id> --terms "<about 15 items you buy>" --csv [--per-term 5]
+ *
+ * --csv writes C2's comparison sheet to test/fixtures/kroger/ (gitignored): the first results for each term,
+ * on sale or not, with the API's prices and empty columns to fill in from the Kroger app, signed in with your
+ * card at the same store. Delete the sheet once C2's outcome is recorded (Phase 5 plan, "The owner's checks").
  *
  * Client-credentials only; reads KROGER_CLIENT_ID / KROGER_CLIENT_SECRET from apps/backend/.env.
  * Prints public product data only; never prints credentials or tokens.
  */
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -43,6 +49,33 @@ const terms = (
   .filter(Boolean);
 
 const BASE = "https://api.kroger.com/v1";
+const csv = process.argv.includes("--csv");
+const perTerm = Number(arg("per-term") ?? 5);
+if (!Number.isInteger(perTerm) || perTerm < 1 || perTerm > 50) {
+  console.error("--per-term must be a whole number from 1 to 50");
+  process.exit(1);
+}
+
+/** One CSV field: quoted when it holds a comma, quote or line break. */
+function csvField(value: string | number | null | undefined): string {
+  const text = value === null || value === undefined ? "" : String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+const SHEET_COLUMNS = [
+  "term",
+  "brand",
+  "description",
+  "size",
+  "upc",
+  "api_regular",
+  "api_promo",
+  "api_last_day",
+  "app_shelf_price",
+  "app_card_price",
+  "app_digital_coupon",
+  "notes",
+];
 
 async function main() {
   const tokenRes = await fetch(`${BASE}/connect/oauth2/token`, {
@@ -97,6 +130,7 @@ async function main() {
   type Row = { term: string; brand: string; desc: string; size: string; regular: number; promo: number; ends: string };
   const rows: Row[] = [];
   const seen = new Set<string>();
+  const sheet: string[] = [SHEET_COLUMNS.join(",")];
   let calls = 0;
 
   for (const term of terms) {
@@ -110,6 +144,29 @@ async function main() {
       continue;
     }
     const body = (await res.json()) as KrogerList<KrogerProduct>;
+    for (const p of (body.data ?? []).slice(0, perTerm)) {
+      const price = p.items?.find((i) => i.price)?.price;
+      const item = p.items?.[0];
+      const promo = price?.promo && price.promo > 0 ? price.promo : null;
+      sheet.push(
+        [
+          term,
+          p.brand,
+          p.description,
+          item?.size,
+          p.upc,
+          price?.regular,
+          promo,
+          promo ? endDate(price?.expirationDate?.value) : "",
+          "",
+          "",
+          "",
+          "",
+        ]
+          .map(csvField)
+          .join(","),
+      );
+    }
     for (const p of body.data ?? []) {
       const item = p.items?.[0];
       const price = item?.price;
@@ -127,6 +184,17 @@ async function main() {
         ends: endDate(price.expirationDate?.value),
       });
     }
+  }
+
+  if (csv) {
+    const fixtureDir = join(backendRoot, "test", "fixtures", "kroger");
+    mkdirSync(fixtureDir, { recursive: true });
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: storeTz });
+    const file = join(fixtureDir, `c2-sheet-${today}.csv`);
+    writeFileSync(file, sheet.join("\n") + "\n");
+    console.log(`\nC2 sheet: ${sheet.length - 1} rows (${perTerm} per term) written to ${file}`);
+    console.log("Fill the app_* columns from the Kroger app, signed in with your card, set to this store.");
+    return;
   }
 
   rows.sort((a, b) => 1 - b.promo / b.regular - (1 - a.promo / a.regular));

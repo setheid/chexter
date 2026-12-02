@@ -1,0 +1,189 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  ageBucket,
+  idShape,
+  isValidTimeZone,
+  latencyStats,
+  pool,
+  runCatalogSurvey,
+  runLocationsSurvey,
+  type SurveyContext,
+} from "../scripts/kroger-survey";
+
+// Invented records in the API's documented shape; no real Kroger data.
+const store = (id: string, chain: string, timezone?: unknown, departments: string[] = []) => ({
+  locationId: id,
+  chain,
+  name: `${chain} Example St`,
+  address: { addressLine1: "1 Example St", city: "Exampleton", state: "OH", zipCode: "00001" },
+  hours: timezone === undefined ? {} : { timezone },
+  departments: departments.map((name, i) => ({ departmentId: String(i), name })),
+});
+
+const now = Date.now();
+const iso = (days: number) => new Date(now + days * 86_400_000).toISOString();
+
+const product = (id: string, items: object[], extra: object = {}) => ({
+  productId: id,
+  upc: id.padStart(13, "0"),
+  brand: "Examplefarm",
+  description: `Invented product ${id}`,
+  categories: ["Invented Aisle"],
+  items,
+  ...extra,
+});
+
+function fakeContext(routes: (path: string) => unknown): SurveyContext & { saved: Record<string, unknown> } {
+  const saved: Record<string, unknown> = {};
+  return {
+    saved,
+    get<T>(path: string) {
+      const body = routes(path) as T | null;
+      return Promise.resolve({ status: body ? 200 : 400, ms: 10, body });
+    },
+    save(name, tally) {
+      saved[name] = JSON.parse(JSON.stringify(tally));
+      return `/fixtures/${name}.json`;
+    },
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("survey helpers", () => {
+  it("describes ids by shape, never by value", () => {
+    expect(idShape("00000001")).toBe("8 digits");
+    expect(idShape("0000AB01")).toBe("8 alnum");
+    expect(idShape("00-1")).toBe("4 other");
+    expect(idShape(undefined)).toBe("(undefined)");
+  });
+
+  it("checks time zones with Intl", () => {
+    expect(isValidTimeZone("America/New_York")).toBe(true);
+    expect(isValidTimeZone("Mars/Olympus_Mons")).toBe(false);
+    expect(isValidTimeZone("")).toBe(false);
+    expect(isValidTimeZone(5)).toBe(false);
+  });
+
+  it("buckets instants around now", () => {
+    expect(ageBucket(iso(3), now)).toBe("within 7 days ahead");
+    expect(ageBucket(iso(-3), now)).toBe("within 7 days ago");
+    expect(ageBucket(iso(800), now)).toBe("over 2 years ahead");
+    expect(ageBucket("not a date", now)).toBe("(unparseable)");
+    expect(ageBucket(undefined, now)).toBe("(missing)");
+  });
+
+  it("summarizes latencies", () => {
+    expect(latencyStats([30, 10, 20, 40])).toEqual({ n: 4, p50: 30, p90: 40, max: 40, mean: 25 });
+    expect(latencyStats([])).toEqual({ n: 0 });
+  });
+
+  it("runs a pool with bounded concurrency, keeping input order", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const out = await pool([1, 2, 3, 4, 5, 6], 2, async (n) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      inFlight--;
+      return n * 10;
+    });
+    expect(out).toEqual([10, 20, 30, 40, 50, 60]);
+    expect(peak).toBe(2);
+  });
+});
+
+describe("locations survey", () => {
+  it("tallies chains, time zones, pickup departments, filters and order", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const near = [
+      store("00000001", "EXAMPLEMART", "America/New_York", ["Pharmacy", "Pickup"]),
+      store("00000002", "EXAMPLEMART", "Not/AZone"),
+      store("0000000A", "OTHERCHAIN"),
+    ];
+    const ctx = fakeContext((path) => {
+      if (path.includes("filter.chain=EXAMPLEMART")) return { data: near.slice(0, 2) };
+      if (path.includes("radiusInMiles=5")) return { data: near.slice(0, 1) };
+      if (path.includes("radiusInMiles=50")) return { data: near };
+      if (path.includes("zipCode.near=00001")) return { data: near };
+      if (path.includes("zipCode.near=00002"))
+        return { data: [near[0], store("00000004", "HARRIS TEETER", "America/New_York")] };
+      return null;
+    });
+
+    await runLocationsSurvey(ctx, ["00001", "00002"]);
+
+    expect(ctx.saved["survey-locations"]).toMatchObject({
+      zips: 2,
+      distinctStores: 4,
+      chains: { EXAMPLEMART: 2, OTHERCHAIN: 1, "HARRIS TEETER": 1 },
+      locationIdShapes: { "8 digits": 3, "8 alnum": 1 },
+      timezone: { missing: 1, invalid: 1 },
+      pickupDepartments: { Pickup: 1 },
+      storesWithPickupDepartment: 1,
+      withoutDepartmentsByChain: { EXAMPLEMART: 1, OTHERCHAIN: 1, "HARRIS TEETER": 1 },
+      withDepartmentsNoPickupByChain: {},
+      filters: {
+        chain: { status: 200, returned: 2, allMatch: true },
+        order: { within5SameStoresAsDefault: true, within50SameStoresAsDefault: true },
+      },
+      harrisTeeterSeenNear: ["00002"],
+    });
+  });
+});
+
+describe("catalog survey", () => {
+  it("tallies labels, soldBy, items, promo dates and latency over two passes", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const price = (regular: number, promo?: number, start = -2, end = 5) => ({
+      regular,
+      ...(promo === undefined ? {} : { promo }),
+      effectiveDate: { value: iso(start) },
+      expirationDate: { value: iso(end) },
+    });
+    const products = [
+      product("1", [{ soldBy: "UNIT", size: "1 lb", price: price(4, 3) }], {
+        manufacturerDeclarations: ["Invented Organic"],
+        organicClaimName: "INVENTED CLAIM",
+        allergens: [{ name: "Invented Grain", levelOfContainmentName: "Contains" }],
+      }),
+      product("2", [{ soldBy: "WEIGHT", size: "about 2 lb", price: price(9) }]),
+      product("3", [{ soldBy: "UNIT" }, { soldBy: "UNIT", price: price(2, 2, -1, 900) }]),
+      product("4", [{ soldBy: "UNIT" }]),
+    ];
+    const paths: string[] = [];
+    const ctx = fakeContext((path) => {
+      paths.push(path);
+      return { data: products };
+    });
+
+    await runCatalogSurvey(ctx, "00000001", ["first term", "second"]);
+
+    expect(paths).toHaveLength(4);
+    expect(paths[0]).toBe("/products?filter.term=first%20term&filter.locationId=00000001&filter.limit=50");
+    expect(ctx.saved["survey-catalog"]).toMatchObject({
+      terms: 2,
+      counts: {
+        products: 8,
+        distinctProducts: 4,
+        noPriceOnAnyItem: 1,
+        priceOnlyOnLaterItem: 1,
+        multiItem: 1,
+        multiItemPricesDiffer: 1,
+        withPromo: 2,
+        promoNotBelowRegular: 1,
+        promoFarFutureExpiry: 1,
+      },
+      latency: { concurrency1: { n: 2 }, concurrency4: { n: 2 } },
+      manufacturerDeclarations: { "Invented Organic": 1 },
+      allergens: { "Invented Grain | Contains": 1 },
+      soldBy: { UNIT: 4, WEIGHT: 1 },
+      dateKeys: { "effectiveDate.value": 3, "expirationDate.value": 3 },
+      effectiveDate: { withPromo: { "within 7 days ago": 2 }, withoutPromo: { "within 7 days ago": 1 } },
+      byWeightSamples: [{ soldBy: "WEIGHT", size: "about 2 lb" }],
+    });
+  });
+});

@@ -5,15 +5,19 @@
  *   pnpm kroger:probe                  # auth + location-less product search
  *   pnpm kroger:probe -- --zip 45202   # also finds stores and runs location-aware probes
  *   pnpm kroger:probe -- --zip 45202 --location 01400376   # skip store lookup, use this store
+ *   pnpm kroger:probe -- --locations-survey --zips <zip,zip,…>          # Phase 5 T1, see kroger-survey.ts
+ *   pnpm kroger:probe -- --catalog-survey --location <id> [--terms "a,b,…"]
  *
  * Reads KROGER_CLIENT_ID / KROGER_CLIENT_SECRET from apps/backend/.env via process.loadEnvFile.
  * Never prints or saves credentials or tokens. Saves raw public API responses to test/fixtures/kroger/
- * (gitignored: recorded Kroger data stays out of the repo) and prints a shape summary to stdout.
+ * (gitignored: recorded Kroger data stays out of the repo) and prints a shape summary to stdout. The surveys
+ * save only their tallies, never raw responses.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { DEFAULT_CATALOG_TERMS, runCatalogSurvey, runLocationsSurvey, type SurveyContext } from "./kroger-survey";
 import type { KrogerList, KrogerLocation, KrogerProduct, KrogerTokenResponse } from "./kroger-types";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -39,9 +43,37 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-function save(name: string, body: unknown) {
+function save(name: string, body: unknown): string {
   mkdirSync(fixtureDir, { recursive: true });
-  writeFileSync(join(fixtureDir, `${name}.json`), JSON.stringify(body, null, 2) + "\n");
+  const file = join(fixtureDir, `${name}.json`);
+  writeFileSync(file, JSON.stringify(body, null, 2) + "\n");
+  return file;
+}
+
+function list(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+/** The surveys' view of the API: a timed GET that keeps the body only on success, and never prints it. */
+function surveyContext(token: string): SurveyContext {
+  return {
+    async get<T>(path: string) {
+      const started = performance.now();
+      const res = await fetch(`${BASE}${path}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      });
+      if (!res.ok) {
+        await res.body?.cancel();
+        return { status: res.status, ms: performance.now() - started, body: null };
+      }
+      const body = (await res.json().catch(() => null)) as T | null;
+      return { status: res.status, ms: performance.now() - started, body };
+    },
+    save,
+  };
 }
 
 /** Describe an object's shape (keys, array lengths) without dumping values. */
@@ -100,7 +132,27 @@ async function call<T = KrogerList<KrogerProduct>>(token: string, label: string,
 }
 
 async function main() {
+  const surveys = process.argv.includes("--locations-survey") || process.argv.includes("--catalog-survey");
+  if (surveys && process.argv.includes("--locations-survey") && list(arg("zips")).length === 0) {
+    console.error("Pass --zips <zip,zip,…>: one ZIP per banner region.");
+    process.exit(1);
+  }
+  if (surveys && process.argv.includes("--catalog-survey") && !arg("location")) {
+    console.error("Pass --location <locationId> for the catalog survey.");
+    process.exit(1);
+  }
+
   const token = await getToken();
+
+  if (surveys) {
+    const ctx = surveyContext(token);
+    if (process.argv.includes("--locations-survey")) await runLocationsSurvey(ctx, list(arg("zips")));
+    if (process.argv.includes("--catalog-survey")) {
+      const terms = list(arg("terms"));
+      await runCatalogSurvey(ctx, arg("location")!, terms.length > 0 ? terms : DEFAULT_CATALOG_TERMS);
+    }
+    return;
+  }
 
   // --- Locations ---------------------------------------------------------
   let locationId = arg("location");

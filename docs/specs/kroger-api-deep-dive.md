@@ -146,6 +146,31 @@ Third run, authorization-code + PKCE with a real Kroger account (`pnpm kroger:au
   The later `--no-add` run returned the same 404 and 403.
 
 
+Fourth run, the Phase 5 T1 surveys (2026-12-02): `kroger:probe -- --locations-survey` over 16 public city-center
+ZIPs, one per banner region (144 records), and `--catalog-survey` at the downtown Cincinnati store over 34 terms
+(1,526 products). Only tallies were kept. The full vocabulary is in the
+[Phase 5 plan's T1 findings](phase-5-tasks.md#from-the-probe-work-t1-2026-12-02).
+
+- **Locations:**
+  - **Chain codes:** `KROGER`, `HART` (Harris Teeter), `QFC`, `DILLONS`, `FRYS`, `KINGSOOPERS`, `MARIANOS`, `SMITHS`,
+    `BAKERS`, `FRED`, `PICK N SAVE`, `FOOD4LESS`, `CITYMARKET`, `RALPHS`, `METRO MARKET`, `GERBES`.
+  - **Not every record is a store:** six of 144 were facilities with no `departments` ("Forecast Shed", "Zero
+    Warehouse"…), and only they had letters in their `locationId`. Real stores' ids are 8 digits.
+  - **Pickup** is a department named "Pickup", listed by 119 of 138 stores.
+  - Every record had a valid IANA `hours.timezone` and a full address.
+  - Results come nearest first.
+  - `filter.chain` and `filter.radiusInMiles` are accepted.
+- **Products:**
+  - **One item:** every product had exactly one entry in `items[]`.
+  - **By weight:** `soldBy: "WEIGHT"` items show size "1 lb", with `regular` per pound. They also carry
+    `regularPerUnitEstimate` and `promoPerUnitEstimate`, which aren't consistent with it.
+  - **Dates:** `effectiveDate` and `expirationDate` are `{ value, timezone: "Z" }` on every price, regular ones
+    included. `effectiveDate` is when the price took effect, not a promo start, and none was in the future. Regular
+    prices expire at `9999-12-31`.
+  - **Out of stock:** about one product in five was `TEMPORARILY_OUT_OF_STOCK`.
+- **Latency:** a 50-result search took p50 1.4 s and p90 3.1 s one at a time; p50 0.8 s and p90 1.0 s four at a
+  time.
+
 ## Still unverified
 
 Everything else in the earlier "unverified" list (search parameters and caps, price shape, token lifetime, UPC
