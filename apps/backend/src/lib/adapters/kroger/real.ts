@@ -144,6 +144,15 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
           ...request.init,
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         });
+        if (response.status === 429) {
+          // Act on the headers alone: a body that stalls or fails mustn't lose the pause Kroger asked for.
+          response.body?.cancel().catch(() => {});
+          log.info({ endpoint, status: response.status, ms: now() - started }, "Kroger request");
+          // Block before the slot is released, so the call it passes to sees the block.
+          const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"), now()) ?? DEFAULT_RATE_LIMIT_MS;
+          blockedUntil = Math.max(blockedUntil, now() + retryAfterMs);
+          return { status: response.status, retryAfterMs, body: null };
+        }
         const text = await response.text();
         log.info({ endpoint, status: response.status, ms: now() - started }, "Kroger request");
         let body: unknown = null;
@@ -152,11 +161,7 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
         } catch {
           body = null;
         }
-        if (response.status !== 429) return { status: response.status, body };
-        // Block before the slot is released, so the call it passes to sees the block.
-        const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"), now()) ?? DEFAULT_RATE_LIMIT_MS;
-        blockedUntil = Math.max(blockedUntil, now() + retryAfterMs);
-        return { status: response.status, retryAfterMs, body };
+        return { status: response.status, body };
       } catch (error) {
         const status = timeout.aborted ? "timeout" : signal?.aborted ? "aborted" : "network error";
         log.warn({ endpoint, status, ms: now() - started }, "Kroger request failed");
@@ -170,6 +175,8 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
   /** Attempts a request until it gets an answer worth returning: retries what can be retried, throws the rest. */
   async function send(endpoint: KrogerEndpoint, makeRequest: () => Promise<Request>, signal?: AbortSignal) {
     for (let attempt = 0; ; attempt++) {
+      // Before `makeRequest`, which may start a token refresh no one would then be waiting for.
+      signal?.throwIfAborted();
       refuseWhileBlocked();
       const request = await makeRequest();
       let reply: Reply | null = null;
@@ -260,7 +267,8 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
    */
   function readable(endpoint: KrogerEndpoint, reply: Reply, shape: "list" | "one") {
     const data = (reply.body as { data?: unknown } | null)?.data;
-    const ok = shape === "list" ? Array.isArray(data) : typeof data === "object" && data !== null;
+    const ok =
+      shape === "list" ? Array.isArray(data) : typeof data === "object" && data !== null && !Array.isArray(data);
     if (!ok) {
       log.warn({ endpoint }, "Kroger response unreadable");
       throw new KrogerError("unavailable", { cause: new Error("Unreadable response body") });

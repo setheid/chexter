@@ -186,6 +186,12 @@ describe("real Kroger client: requests", () => {
     ]);
   });
 
+  it("treats a list where one record belongs as unavailable, not as a missing store", async () => {
+    const h = harness({ api: () => json(200, { data: [] }) });
+    expect(await kindOf(h.client.getStore(STORE))).toBe("unavailable");
+    expect(await kindOf(h.client.getProduct("0000000000001", STORE))).toBe("unavailable");
+  });
+
   it("throws badRequest for a 4xx other than 401, 404 and 429, without retrying", async () => {
     const h = harness({ api: () => json(400, { errors: { code: "PRODUCT-2017" } }) });
     expect(await kindOf(search(h))).toBe("badRequest");
@@ -256,6 +262,18 @@ describe("real Kroger client: token", () => {
     answer(tokenReply());
     expect(await search(h)).toHaveLength(1);
     expect(h.tokenCalls).toHaveLength(1);
+  });
+
+  it("starts no token refresh for a caller that has already aborted", async () => {
+    const h = harness({ token: () => json(401, { error: "invalid_client" }) });
+    const controller = new AbortController();
+    controller.abort(new Error("already gone"));
+    await expect(h.client.findStores({ zip: "00001" }, controller.signal)).rejects.toThrow("already gone");
+    await expect(h.client.getProduct("0000000000001", STORE, controller.signal)).rejects.toThrow("already gone");
+    // A refresh failing with no one waiting would surface here as an unhandled rejection.
+    await new Promise((r) => setTimeout(r, 5));
+    expect(h.tokenCalls).toHaveLength(0);
+    expect(h.calls).toHaveLength(0);
   });
 
   it("reports refused credentials as unavailable, and tries again on the next call", async () => {
@@ -333,6 +351,22 @@ describe("real Kroger client: retries and limits", () => {
     h.advance(20_000);
     expect(await search(h)).toHaveLength(1);
     expect(h.calls).toHaveLength(2);
+  });
+
+  it("honors a 429 from its headers even when its body fails to arrive", async () => {
+    const brokenBody = () =>
+      new ReadableStream({
+        pull(controller) {
+          controller.error(new Error("connection reset"));
+        },
+      });
+    const h = harness({
+      api: (_call, n) =>
+        n === 1 ? new Response(brokenBody(), { status: 429, headers: { "retry-after": "30" } }) : productsReply(),
+    });
+    expect(await search(h).catch((e: unknown) => e)).toMatchObject({ kind: "rateLimited", retryAfterMs: 30_000 });
+    expect(await kindOf(search(h))).toBe("rateLimited");
+    expect(h.calls).toHaveLength(1);
   });
 
   it("holds off for a minute after a 429 without Retry-After", async () => {

@@ -21,11 +21,16 @@ export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
 
 /**
  * Resolve with `promise`, or reject when `signal` aborts first. The promise
- * itself carries on, so others waiting on it aren't affected.
+ * itself carries on, so others waiting on it aren't affected; when no one
+ * else is, its later rejection is still handled rather than left to crash
+ * the process.
  */
 export function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason as Error);
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(signal.reason as Error);
+  }
   let onAbort = () => {};
   const aborted = new Promise<never>((_resolve, reject) => {
     onAbort = () => reject(signal.reason as Error);
