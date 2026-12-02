@@ -141,6 +141,7 @@ async function main() {
   const rows: Row[] = [];
   const seen = new Set<string>();
   const sheet: string[] = [SHEET_COLUMNS.join(",")];
+  const failedTerms: string[] = [];
   let calls = 0;
 
   for (const term of terms) {
@@ -151,6 +152,7 @@ async function main() {
     calls++;
     if (!res.ok) {
       console.error(`  "${term}": HTTP ${res.status}`);
+      failedTerms.push(term);
       continue;
     }
     const body = (await res.json()) as KrogerList<KrogerProduct>;
@@ -197,6 +199,13 @@ async function main() {
   }
 
   if (csv) {
+    // A sheet missing terms would take the day's file name and block the retry, so write all terms or none.
+    if (failedTerms.length > 0) {
+      console.error(
+        `\n${failedTerms.length} of ${terms.length} term searches failed; no sheet written. Rerun to retry.`,
+      );
+      process.exit(1);
+    }
     const fixtureDir = join(backendRoot, "test", "fixtures", "kroger");
     mkdirSync(fixtureDir, { recursive: true });
     const today = new Date().toLocaleDateString("en-CA", { timeZone: storeTz });

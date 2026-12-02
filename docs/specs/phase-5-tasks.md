@@ -831,7 +831,8 @@ their numbers), and where the build differs from this doc.
     - **Order:** the response carries no distance, and a ZIP's own center isn't known. So, per ZIP, the survey
       searches again with `filter.latLong.near` at the first store's `geolocation` and measures each result's
       distance from that point. Rising distances mean nearest first. A step back of up to 0.05 miles counts as a
-      tie, since coordinates are rounded and co-located records share a point.
+      tie, since coordinates are rounded and co-located records share a point. This checks coordinate searches
+      only: a ZIP search's results can't be measured, since the point it measures from isn't known.
     - Then, once, on the first ZIP that answered: `filter.chain` with that ZIP's first chain, and
       `filter.radiusInMiles` at 5 and 50. A radius list checks membership, not order. When it comes back
       non-empty and under the limit of 10, its stores must be the default list's first k. A full, empty or
@@ -862,8 +863,8 @@ their numbers), and where the build differs from this doc.
   Before the second locations run, two checks changed. The survey now counts records with no departments. It also
   compares result lists as sets, since records at the same distance come back in no fixed order. That second run
   is the one recorded here. After review, the set comparison turned out to say nothing about order: both radius
-  lists came back full. A third run, over the same ZIPs with the distance check added, settled the order, and
-  every other tally matched the second run's.
+  lists came back full. A third run, over the same ZIPs with the distance check added, settled the order of
+  coordinate searches (not ZIP searches), and every other tally matched the second run's.
   `kroger:promos -- --csv` was checked with two terms, and the sheet deleted. C2's own sheet is the owner's, at
   their store.
 - **Stores (for T2 and T3):**
@@ -881,9 +882,11 @@ their numbers), and where the build differs from this doc.
   - **Time zones:** every record has a valid IANA `hours.timezone`. Five zones appeared, including `America/Phoenix`.
   - **Addresses:** no address field is ever missing.
   - **Filters:** `filter.chain` works: 10 returned, all of that chain. `filter.radiusInMiles` is accepted at 5 and 50.
-  - **Order:** results are nearest first. At all 16 ZIPs, the distances from the search point never fell from
-    one result to the next, so the tie allowance was never used. The radius membership checks were inconclusive,
-    since the 5-mile and 50-mile lists both came back full (10 stores).
+  - **Order:** coordinate searches (`filter.latLong.near`) come back nearest first. At all 16 ZIPs, the distances
+    from the search point never fell from one result to the next, so the tie allowance was never used. ZIP
+    searches (`filter.zipCode.near`), which T3 uses, are unverified: the point they measure from isn't known. T3
+    lists stores in the API's order, so it doesn't depend on that order being nearest first. The radius
+    membership checks were inconclusive, since the 5-mile and 50-mile lists both came back full (10 stores).
   - **For T3:** `KROGER_STORE_NAMES` lacks City Market, Food 4 Less, Metro Market and Harris Teeter. T3's chain test
     should say which are generic banners left out on purpose (Phase 4 T7) and which to add.
 - **Products (for T2, T4 and T6):**
