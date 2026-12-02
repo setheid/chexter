@@ -34,6 +34,15 @@
 // lazy screen's stylesheet can hold its own styles: useFocusOnChange moves
 // focus to the page title again once it has loaded, which mobile WebKit
 // needs. See T11's findings.
+//
+// Lowered 2026-12-02 (Phase 5 T0): JS 132,000 -> 128,000. Meal planning is
+// now a lazy chunk with its own stylesheet (components/MealPlanning.css) and
+// the shopping-list math (@todo-app/shared/shopping-list), so the entry's JS
+// went from 130.40 to 125.79 kB and its CSS from 7.59 to 6.33 kB. The JS
+// budget is the new size plus the 2 kB floor above, rounded up to the half kB
+// (plus 10% would raise it). The CSS budget stays: 6.33 kB plus 2 kB would be
+// above it. Phase 5's on-sale marks land in the Meal planning chunk, not
+// here. See docs/specs/phase-5-tasks.md, T0's findings.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +50,7 @@ import { gzipSync } from "node:zlib";
 
 import { firstLoadFiles, type Kind, type ViteManifest } from "./bundle-size.mts";
 
-const BUDGET_BYTES: Record<Kind, number> = { js: 132_000, css: 7_885 };
+const BUDGET_BYTES: Record<Kind, number> = { js: 128_000, css: 7_885 };
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), "..", "apps", "frontend", "dist");
 

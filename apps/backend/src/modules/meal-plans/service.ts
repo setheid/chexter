@@ -1,23 +1,25 @@
 import { ObjectId, type AnyBulkWriteOperation, type WithId } from "mongodb";
 
 import {
-  aggregateShoppingList,
   compareMealPlanEntries,
   dueDay,
   GROCERIES_BUCKET,
   groceryItemKey,
   groceryOccurrenceKey,
   mondayOf,
-  parseTypedQuantity,
-  renderedAmount,
   type CreateMealPlanEntryRequest,
   type GenerateShoppingListResponse,
   type IngredientQuantityOverride,
   type MealPlanEntry,
-  type ScaledQuantity,
-  type ShoppingSource,
   type UpdateMealPlanEntryRequest,
 } from "@todo-app/shared";
+import {
+  aggregateShoppingList,
+  parseTypedQuantity,
+  renderedAmount,
+  type ScaledQuantity,
+  type ShoppingSource,
+} from "@todo-app/shared/shopping-list";
 
 import {
   bucketsCollection,

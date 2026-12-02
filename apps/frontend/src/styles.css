@@ -567,14 +567,6 @@ html:has(.dialog[open]) {
   margin: 3px 0 0;
 }
 
-.dialog-title .swatch-dot {
-  display: inline-block;
-  width: 16px;
-  height: 16px;
-  margin-right: 10px;
-  vertical-align: 0.05em;
-}
-
 /*
  * Dialog's `pinned`: the dialog doesn't scroll as a whole. The header stays
  * put and the body is a flex column the children fill, each level with
@@ -1077,67 +1069,6 @@ html:has(.dialog[open]) {
   font-size: 0.8rem;
 }
 
-.meal-layout {
-  grid-template-columns: 1fr;
-}
-
-.meal-section {
-  display: grid;
-  gap: 14px;
-}
-
-.meal-section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.meal-section-header h3 {
-  margin: 0;
-}
-
-.meal-subsection {
-  display: grid;
-  gap: 10px;
-}
-
-.ingredient-grid {
-  display: grid;
-  gap: 8px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.ingredient-list,
-.recipe-list,
-.meal-entry-list {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-}
-
-.ingredient-list {
-  padding-left: 18px;
-}
-
-.recipe-card,
-.meal-entry-card {
-  border: 2px solid var(--line);
-  border-radius: 12px;
-  background: #fff;
-  padding: 10px 12px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.recipe-card p,
-.meal-entry-card p {
-  margin: 4px 0 0;
-}
-
 .flag-button {
   border: 2px solid var(--line);
   border-radius: 999px;
@@ -1295,97 +1226,13 @@ code {
   .composer-grid-modal {
     grid-template-columns: 1fr;
   }
-
-  .ingredient-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
-/* ---- Meal Planning ---- */
-
-.meal-planning {
-  display: grid;
-  gap: 0;
-  padding: 0;
-  overflow: hidden;
-}
-
-.meal-tabs {
-  display: flex;
-  gap: 8px;
-  padding: 14px 24px;
-  border-bottom: 2.5px solid var(--line);
-  background: #fff;
-}
-
-.meal-tab {
-  border: 2.5px solid transparent;
-  border-radius: 11px;
-  padding: 8px 16px;
-  background: transparent;
-  color: var(--muted);
-  font-weight: 700;
-  font-size: 0.85rem;
-}
-
-.meal-tab.active {
-  background: var(--accent);
-  border-color: var(--line);
-  color: var(--line);
-  box-shadow: 2px 2px 0 var(--line);
-}
-
-.meal-tab-panel {
-  padding: 20px 24px 28px;
-  display: grid;
-  gap: 16px;
-}
-
-.meal-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.meal-panel-header h3 {
-  font-family: "Bricolage Grotesque", sans-serif;
-}
-
-.recipe-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.recipe-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 15px;
-  background: #fff;
-  border: 2.5px solid var(--line);
-  border-radius: 16px;
-  box-shadow: 3px 3px 0 var(--line);
-  cursor: pointer;
-  min-height: 120px;
-  text-align: left;
-}
-
-.recipe-card-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.swatch-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  border: 1.5px solid var(--line);
-  flex: 0 0 auto;
-  display: inline-block;
-}
+/*
+ * ---- Shared with Meal planning ----
+ * Meal planning's own styles are in components/MealPlanning.css, which loads
+ * with its lazy chunk. These are used by it and by other screens too.
+ */
 
 .slot-tag {
   display: inline-flex;
@@ -1401,39 +1248,6 @@ code {
   color: var(--muted);
 }
 
-.servings-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--cream);
-  border: 2px solid var(--line);
-  font-weight: 800;
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-size: 0.66rem;
-  white-space: nowrap;
-}
-
-.recipe-card-name {
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-weight: 800;
-  font-size: 1rem;
-  line-height: 1.1;
-}
-
-.recipe-card-meta {
-  font-size: 0.7rem;
-  font-weight: 700;
-  color: var(--muted);
-}
-
-.recipe-card-ingredients {
-  font-size: 0.72rem;
-  color: #6b6258;
-  line-height: 1.4;
-  margin-top: auto;
-}
-
 .detail-section-label {
   font-size: 0.62rem;
   font-weight: 800;
@@ -1441,55 +1255,6 @@ code {
   text-transform: uppercase;
   color: var(--muted);
   margin: 18px 0 10px;
-}
-
-.detail-ingredient-row,
-.detail-ingredient-head {
-  display: flex;
-  gap: 8px;
-  padding: 8px 2px;
-  font-size: 0.85rem;
-}
-
-.detail-ingredient-head {
-  font-size: 0.62rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-  padding-bottom: 7px;
-}
-
-.detail-ingredient-row {
-  border-top: 1px solid rgba(26, 20, 16, 0.1);
-}
-
-.detail-step-row {
-  display: flex;
-  gap: 11px;
-  align-items: flex-start;
-  margin-bottom: 9px;
-}
-
-.step-index {
-  flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--cream);
-  border: 2px solid var(--line);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-weight: 800;
-  font-size: 0.72rem;
-}
-
-.detail-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 22px;
 }
 
 .danger-button {
@@ -1500,84 +1265,6 @@ code {
   color: var(--danger);
   font-weight: 800;
   font-size: 0.85rem;
-}
-
-.ingredient-editor-row,
-.step-editor-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.step-editor-row {
-  align-items: flex-start;
-}
-
-/* Each input sits in its field's wrapper, which carries its visually hidden label. */
-.ingredient-field input,
-.step-field textarea {
-  width: 100%;
-  min-width: 0;
-}
-
-.ingredient-name,
-.step-field {
-  flex: 1;
-  min-width: 0;
-}
-
-.ingredient-qty {
-  flex: 0 0 110px;
-}
-
-.step-field textarea {
-  resize: vertical;
-  min-height: 42px;
-}
-
-.bulk-toggle {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: 0 0 auto;
-  font-size: 0.68rem;
-  font-weight: 700;
-  color: var(--muted);
-}
-
-.step-move-col {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.mini-icon-button {
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  border-radius: 7px;
-  border: 1.5px solid var(--line);
-  background: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.7rem;
-  color: var(--line);
-}
-
-.remove-row-button {
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  border-radius: 7px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: 1.05rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .dashed-add-line {
@@ -1591,198 +1278,6 @@ code {
   background: transparent;
   opacity: 0.75;
   width: 100%;
-}
-
-.servings-stepper {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 12px;
-  border-radius: 10px;
-  border: 2.5px solid var(--line);
-  background: #fffdf8;
-}
-
-.stepper-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 5px;
-  border: 1.5px solid var(--line);
-  background: #fff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.8rem;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.stepper-num {
-  min-width: 26px;
-  text-align: center;
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-weight: 800;
-  font-size: 0.95rem;
-}
-
-.week-board {
-  display: flex;
-  gap: 13px;
-  overflow-x: auto;
-  padding-bottom: 10px;
-}
-
-.week-day-column {
-  flex: 0 0 172px;
-  width: 172px;
-  background: var(--cream);
-  border: 2.5px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 3px 3px 0 var(--line);
-  padding: 11px 10px;
-}
-
-.week-day-head {
-  text-align: center;
-  padding-bottom: 9px;
-  margin-bottom: 9px;
-  border-bottom: 2px solid var(--line);
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-weight: 800;
-  font-size: 0.85rem;
-}
-
-.week-slot {
-  margin-bottom: 9px;
-}
-
-.week-slot-label {
-  font-size: 0.6rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 5px;
-}
-
-.meal-chip {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 8px 9px;
-  background: #fff;
-  border: 2px solid var(--line);
-  border-radius: 11px;
-  box-shadow: 2px 2px 0 var(--line);
-  margin-bottom: 6px;
-}
-
-.meal-chip-stripe {
-  width: 4px;
-  align-self: stretch;
-  border-radius: 2px;
-  flex: 0 0 auto;
-}
-
-.meal-chip-name {
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-weight: 800;
-  font-size: 0.78rem;
-  line-height: 1.15;
-}
-
-.meal-chip-stepper {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 5px;
-}
-
-.meal-chip-stepper .stepper-num {
-  min-width: 20px;
-  font-size: 0.65rem;
-  font-family: inherit;
-  font-weight: 700;
-  color: var(--muted);
-}
-
-.add-slot-button {
-  padding: 6px 0;
-  text-align: center;
-  border: 2px dashed var(--line);
-  border-radius: 9px;
-  color: var(--line);
-  font-weight: 800;
-  font-size: 0.85rem;
-  background: transparent;
-  opacity: 0.65;
-  width: 100%;
-  min-height: 28px;
-}
-
-.picker-list {
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.picker-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 13px;
-  background: #fff;
-  border: 2px solid var(--line);
-  border-radius: 12px;
-}
-
-.shopping-panels {
-  display: flex;
-  gap: 22px;
-  align-items: flex-start;
-  flex-wrap: wrap;
-}
-
-.shopping-panel {
-  flex: 1;
-  min-width: 300px;
-  max-width: 430px;
-  display: grid;
-  gap: 8px;
-}
-
-.plan-select-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 10px 12px;
-  background: #fff;
-  border: 2px solid var(--line);
-  border-radius: 12px;
-  cursor: pointer;
-}
-
-.plan-select-row.excluded {
-  background: var(--cream);
-  color: var(--muted);
-}
-
-.plan-select-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.plan-select-name {
-  display: block;
-  font-weight: 700;
-  font-size: 0.85rem;
-}
-
-.plan-select-when {
-  display: block;
-  font-size: 0.68rem;
-  font-weight: 600;
 }
 
 /* A real checkbox drawn as the app's box: an accent fill and an ink check when checked. */
@@ -1808,89 +1303,6 @@ input.check-box:checked {
   background-repeat: no-repeat;
 }
 
-.pending-include {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1;
-  min-width: 0;
-  cursor: pointer;
-}
-
-.pending-name {
-  min-width: 0;
-  font-weight: 700;
-  font-size: 0.85rem;
-}
-
-.pending-box {
-  margin-top: 4px;
-  padding: 6px;
-  background: var(--cream);
-  border: 2.5px solid var(--line);
-  border-radius: 14px;
-  max-height: 240px;
-  overflow-y: auto;
-}
-
-.pending-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border-bottom: 1px solid rgba(26, 20, 16, 0.08);
-  font-size: 0.85rem;
-}
-
-.pending-row.ignored {
-  color: var(--muted);
-  text-decoration: line-through;
-}
-
-.pending-qty-input {
-  width: 100px;
-  flex: 0 0 auto;
-  padding: 6px 8px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-align: right;
-}
-
-.groceries-link-button {
-  margin-top: 10px;
-  padding: 12px 0;
-  text-align: center;
-  border-radius: 12px;
-  background: #fff;
-  color: var(--line);
-  border: 2.5px solid var(--line);
-  font-weight: 800;
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-size: 0.85rem;
-  width: 100%;
-}
-
-.generate-button {
-  margin-top: 6px;
-  padding: 13px 0;
-  text-align: center;
-  border-radius: 13px;
-  background: var(--accent);
-  color: var(--line);
-  border: 2.5px solid var(--line);
-  font-weight: 800;
-  font-family: "Bricolage Grotesque", sans-serif;
-  font-size: 0.92rem;
-  box-shadow: 3px 3px 0 var(--line);
-  width: 100%;
-}
-
-.generate-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .empty-note {
   padding: 14px;
   font-size: 0.78rem;
@@ -1898,22 +1310,6 @@ input.check-box:checked {
   font-weight: 600;
   text-align: center;
   font-style: italic;
-}
-
-@media (max-width: 1100px) {
-  .recipe-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 720px) {
-  .recipe-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .shopping-panels {
-    flex-direction: column;
-  }
 }
 
 @media (max-width: 720px) {
@@ -1939,19 +1335,6 @@ input.check-box:checked {
 
   .dialog-body {
     --dialog-pad: 18px;
-  }
-
-  /* The ingredient row is wider than a phone's dialog: the name gets its own line and the rest wrap under it. */
-  .ingredient-editor-row {
-    flex-wrap: wrap;
-  }
-
-  .ingredient-name {
-    flex: 1 1 100%;
-  }
-
-  .ingredient-qty {
-    flex: 1 1 90px;
   }
 
   .composer-actions {

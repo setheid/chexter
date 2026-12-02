@@ -6,7 +6,7 @@ done). Revised twice on 2026-12-02:
 - to show sales through the user's recipes in Meal planning instead of on a Deals screen
   ([Deals through recipes](#deals-through-recipes-2026-12-02)).
 
-Not started. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
+In progress: T0 built 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
 questions at the end each have a decided or recommended answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
 [Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
@@ -772,3 +772,49 @@ Each has a recommended answer that the plan assumes. **Blocks** names the task t
 
 Each task adds its own section here ("From the … work (Tn, date)"), as in Phase 4: what it found for later tasks (with
 their numbers), and where the build differs from this doc.
+
+### From the lazy Meal planning work (T0, 2026-12-02)
+
+- **Built as planned, with these additions:**
+  - **The screen:** `MealPlanningView` is its module's default export, loaded through `lazyScreen` and shown through
+    `ScreenLoader` as Preferences and Purchase history are.
+    - While the code loads: "Loading meal planning…". A failed load: "The Meal planning screen couldn't load. Check
+      your connection, then try again."
+    - `useMealPlanning` stays in `App.tsx`.
+    - The screen renders its own `board single-column meal-layout` section, as the other lazy screens do.
+  - **Modules:** besides the four components, the shopping-list helpers moved.
+    - `shopping-list.ts` is now the subpath `@todo-app/shared/shopping-list` and is no longer in the index. The
+      entry imports the index, and Rolldown keeps every module the index re-exports that builds something at load
+      (this one builds a `Set`), as Phase 4 T3 found. The backend, its tests and the shared tests import the subpath.
+    - `mealPlanLabels.ts` stays: `useMealPlanning` and `repeat.ts` use it from the entry.
+    - Recipe colors are stored on each recipe; there is no constant to move.
+  - **Styles:** Meal planning's rules are in `components/MealPlanning.css`, which the screen imports, so they load
+    with its chunk, as T11's `AddFromListForm.css` does.
+    - The rules it shares with other screens stay in `styles.css`: `.slot-tag`, `.detail-section-label`,
+      `.danger-button`, `.dashed-add-line`, `input.check-box` and `.empty-note`.
+    - Rules no element uses were deleted: `.meal-section` and its header, `.meal-subsection`, `.ingredient-grid`,
+      `.ingredient-list`, `.recipe-list`, `.meal-entry-list` and `.meal-entry-card`. The two `.recipe-card` rules are
+      now one, with the same values.
+    - Every Meal planning axe state was screenshotted before and after, on both projects. They match, except the
+      seeded recipes' colors, which are random per account.
+  - **The contrast test reads every stylesheet under `apps/frontend/src`**, not only `styles.css`, and fails if it
+    stops finding the lazy ones. `AddFromListForm.css` had been outside it since T11; its colors were already tested
+    pairs.
+- **Bundle** (gzipped):
+  - The entry's JS went from 130.40 to 125.79 kB (−4.61 kB): −3.96 kB for the screen, and −0.65 kB more for the
+    shopping-list subpath. The Meal planning chunk is 5.59 kB; separate files gzip less well than one, so the entry
+    saves less than the chunk weighs.
+  - The entry's CSS went from 7.59 to 6.33 kB (−1.26 kB). The chunk's stylesheet is 1.86 kB.
+  - **The JS budget is lowered from 132.0 to 128.0 kB:** the new size plus 2 kB, rounded up to the half kB. "The
+    usual margin" as Phase 3 set it (plus 10%, at least 2 kB) would raise both budgets here, so the 2 kB floor is the
+    margin. The CSS budget stays at 7.885 kB, below 6.33 + 2 kB.
+- **Tests:**
+  - The existing Meal planning e2e specs pass unchanged.
+  - `e2e/pwa/offline.spec.ts` already opens Meal planning after an offline reload, so there the chunk and its
+    stylesheet come from the worker's precache.
+  - New: the axe state "meal planning: loading" in `e2e/a11y/views.spec.ts` (the chunk's request is held, with
+    service workers blocked), and a unit test in `App.structure.test.tsx` that the screen shows once its code loads.
+- **For T7:** its styles go in `components/MealPlanning.css`, which the contrast test now covers. Its code and
+  `lib/recipeDealsApi.ts` must be imported only from inside the Meal planning chunk.
+- **For T8:** the README's "Accessibility scan" gains "meal planning: loading". The README's contrast-test line is
+  already updated.

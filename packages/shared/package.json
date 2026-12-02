@@ -64,6 +64,12 @@
       "import": "./src/common-items.ts",
       "require": "./dist/common-items.js",
       "default": "./dist/common-items.js"
+    },
+    "./shopping-list": {
+      "types": "./src/shopping-list.ts",
+      "import": "./src/shopping-list.ts",
+      "require": "./dist/shopping-list.js",
+      "default": "./dist/shopping-list.js"
     }
   },
   "scripts": {

@@ -109,6 +109,31 @@ test.describe(() => {
     await expect(page.getByRole("region", { name: "Repeat suggestion" })).toBeVisible();
     await checkState(page, "repeat suggestion bar");
   });
+
+  // Meal planning's code loads when it's first opened (Phase 5 T0). Its chunk
+  // is held until the loading note has been scanned.
+  test("member: meal planning loading", async ({ freshMember: { page } }) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/assets\/MealPlanningView-[\w-]+\.js$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+    await openMenu(page);
+    await page.getByRole("button", { name: "Meal planning" }).click();
+    try {
+      await expect(page.getByText("Loading meal planning…")).toBeVisible();
+      await checkState(page, "meal planning: loading");
+    } finally {
+      // Let the held chunk through even when the scan fails, so the route
+      // handler isn't left waiting at teardown.
+      release();
+    }
+    await expect(page.getByRole("button", { name: SEEDED_RECIPE })).toBeVisible();
+  });
 });
 
 // The update bar, reached the way a deploy reaches an open tab (see update.ts).
