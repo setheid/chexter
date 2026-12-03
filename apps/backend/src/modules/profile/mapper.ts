@@ -99,6 +99,12 @@ export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped)
     dislikes: field("dislikes", fields.dislikes, stored.dislikes, profile.dislikes),
     // The newest, should a list somehow outgrow the cap.
     recurrenceDismissals: dismissals.slice(-RECURRENCE_DISMISSALS_MAX),
+    krogerLocationId: field(
+      "krogerLocationId",
+      fields.krogerLocationId,
+      stored.krogerLocationId,
+      profile.krogerLocationId,
+    ),
     updatedAt: updatedAtIsValid ? storedUpdatedAt.toISOString() : null,
   };
 }

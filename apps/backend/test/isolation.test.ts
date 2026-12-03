@@ -27,6 +27,7 @@ import {
   taskCompletionsCollection,
   todosCollection,
 } from "../src/db/collections";
+import { FakeKrogerClient } from "../src/lib/adapters/kroger/fake";
 import {
   createUserSession,
   originHeaders,
@@ -61,6 +62,7 @@ function as(user: TestUserSession) {
       app.inject({ method: "POST", url, headers: originHeaders, cookies, payload }),
     patch: (url: string, payload: Json) =>
       app.inject({ method: "PATCH", url, headers: originHeaders, cookies, payload }),
+    put: (url: string, payload: Json) => app.inject({ method: "PUT", url, headers: originHeaders, cookies, payload }),
     delete: (url: string) => app.inject({ method: "DELETE", url, headers: originHeaders, cookies }),
   };
 }
@@ -155,7 +157,7 @@ const resources: Resource[] = [
 ];
 
 beforeAll(async () => {
-  app = await startTestServer();
+  app = await startTestServer({ kroger: new FakeKrogerClient() });
 });
 
 afterAll(async () => {
@@ -307,6 +309,28 @@ describe("profile", () => {
   it("never sends userId to the client", async () => {
     await as(alice).patch("/api/profile", { servingsDefault: 2 });
     expect((await as(alice).get("/api/profile")).body).not.toContain("userId");
+  });
+});
+
+describe("Kroger store", () => {
+  it("saves each user's store on their own profile: one's choice or removal never touches the other's", async () => {
+    expect((await as(alice).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
+    expect((await as(bob).get("/api/profile")).json<Profile>().krogerLocationId).toBeNull();
+
+    expect((await as(bob).put("/api/kroger/store", { locationId: "00000002" })).statusCode).toBe(200);
+    expect((await as(alice).get("/api/profile")).json<Profile>().krogerLocationId).toBe("00000001");
+
+    expect((await as(bob).delete("/api/kroger/store")).statusCode).toBe(204);
+    expect((await as(alice).get("/api/profile")).json<Profile>().krogerLocationId).toBe("00000001");
+    expect((await as(bob).get("/api/profile")).json<Profile>().krogerLocationId).toBeNull();
+  });
+
+  it("answers a store search and lookup the same for any user, and stores nothing for either", async () => {
+    const aliceSearch = await as(alice).get("/api/kroger/stores?zip=00001");
+    const bobSearch = await as(bob).get("/api/kroger/stores?zip=00001");
+    expect(bobSearch.json()).toEqual(aliceSearch.json());
+    expect((await as(bob).get("/api/kroger/stores/00000001")).statusCode).toBe(200);
+    expect(await profilesCollection().countDocuments()).toBe(0);
   });
 });
 

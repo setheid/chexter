@@ -13,12 +13,14 @@ import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, typ
 import { env, isProduction } from "./config/env";
 import { createKrogerClient, type KrogerClient } from "./lib/adapters/kroger";
 import { registerApiCacheHeaders } from "./lib/cache-headers";
+import { isQuietRequest, loggerOptions } from "./lib/request-log";
 import { decorateSessionRequest } from "./modules/auth/require-session";
 import { registerAuthRoutes } from "./modules/auth/routes";
 import type { SignupHooks } from "./modules/auth/service";
 import { registerBucketRoutes } from "./modules/buckets/routes";
 import { registerInviteRoutes } from "./modules/invites/routes";
 import { registerItemRoutes } from "./modules/items/routes";
+import { registerKrogerRoutes } from "./modules/kroger/routes";
 import { registerMealPlanRoutes } from "./modules/meal-plans/routes";
 import { registerProfileRoutes } from "./modules/profile/routes";
 import { registerPurchaseRoutes } from "./modules/purchases/routes";
@@ -55,7 +57,7 @@ export type BuildAppOptions = {
 
 declare module "fastify" {
   interface FastifyInstance {
-    /** The one way to reach Kroger; null when KROGER_MODE is off. Nothing calls it until Phase 5 T3. */
+    /** The one way to reach Kroger; null when KROGER_MODE is off, and every Kroger route 404s. */
     kroger: KrogerClient | null;
   }
 }
@@ -125,7 +127,9 @@ export function buildApp(options: BuildAppOptions = {}) {
   const signupEnabled = options.signupEnabled ?? env.SIGNUP_ENABLED;
 
   const app = Fastify({
-    logger: options.logger ?? env.NODE_ENV !== "test",
+    // Logs /api/kroger and /api/recipe-deals requests by route pattern, never
+    // by URL, so no ZIP code or store id reaches the logs (lib/request-log.ts).
+    logger: loggerOptions(options.logger ?? env.NODE_ENV !== "test"),
     // Behind Railway's proxy every request arrives from the proxy; trust only
     // the configured hops so request.ip is the real client and per-IP rate
     // limits don't lump every user together (or trust client-forged entries).
@@ -135,9 +139,14 @@ export function buildApp(options: BuildAppOptions = {}) {
   app.setErrorHandler((error: FastifyError, request, reply) => {
     const statusCode = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
     // A client error (bad JSON, a body over the limit) is the client's
-    // problem, not the server's: logged, but not as an error.
+    // problem, not the server's: logged, but not as an error. On the quiet
+    // routes only its code and name are, since a message may quote the
+    // request (Node's JSON.parse quotes the text around a bad token; Fastify 5
+    // replaces that message today, but a parser change shouldn't leak an id).
     if (statusCode >= 500) {
       request.log.error(error);
+    } else if (isQuietRequest(request)) {
+      request.log.info({ errCode: error.code, errName: error.name }, "Client error");
     } else {
       request.log.info({ err: error }, "Client error");
     }
@@ -219,6 +228,10 @@ export function buildApp(options: BuildAppOptions = {}) {
       api.register(registerProfileRoutes, { prefix: "/profile" });
       api.register(registerPurchaseRoutes, { prefix: "/purchases" });
       api.register(registerItemRoutes, { prefix: "/items" });
+      // Off means no Kroger route exists (404), as for invites above.
+      if (app.kroger) {
+        api.register(registerKrogerRoutes, { prefix: "/kroger", kroger: app.kroger });
+      }
     },
     { prefix: API_PREFIX },
   );

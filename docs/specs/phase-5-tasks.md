@@ -6,7 +6,7 @@ done). Revised twice on 2026-12-02:
 - to show sales through the user's recipes in Meal planning instead of on a Deals screen
   ([Deals through recipes](#deals-through-recipes-2026-12-02)).
 
-In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 built 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
+In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 built 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
 questions at the end each have a decided or recommended answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
 [Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
@@ -400,7 +400,8 @@ Roadmap "Store selection: Locations API by zip; `krogerLocationId` saved on the 
       dates can't be shown").
     - A chain whose cart isn't Kroger's (Harris Teeter, if T1 finds it) is left out (open question 8).
     - Rate limit: 10 a minute per user. Past the Locations budget: 503 "Store search is busy; try again later".
-  - `GET /stores/:locationId` → `{ store }` through the cache, or 404. For showing the chosen store.
+  - `GET /stores/:locationId` → `{ store }` through the cache, or 404. For showing the chosen store. Rate limit: 10 a
+    minute per user.
   - `PUT /store { locationId }` → `{ store }`. Checks the id's pattern (400), gets the store through the cache (404
     when Kroger doesn't know it), refuses one that isn't selectable (400 with its reason), then sets
     `profile.krogerLocationId`. Rate limit: 10 a minute per user.
@@ -1007,3 +1008,53 @@ their numbers), and where the build differs from this doc.
   Wheat", "Example Milk" and "Example Egg", each "Contains". T4's tables hold Kroger's real strings, so tests that
   need tags from the fake either pass tables of their own or read the fake's strings.
 
+### From the store lookup work (T3, 2026-12-02)
+
+- **Built as planned, with these choices the plan left open:**
+  - **Kroger failures:** a spent budget or Kroger's 429 is a 503 "Store search is busy; try again later" (a 429
+    passes Kroger's `Retry-After` on). Kroger down is a 503 "Kroger isn't answering right now; try again later", and
+    Kroger refusing a request the route had already checked is a 502 "Kroger couldn't answer that request", which
+    doesn't suggest a retry. Not a 400: Kroger answers a well-formed ZIP it doesn't know (00000, 99999) with an empty
+    list, checked against the live API on 2026-12-03, so a refusal is this server's fault, not the user's input.
+    Only the failure's kind is logged.
+  - **Search asks for 20, shows 10:** facilities and `HART` stores are dropped after Kroger's limit applies, so
+    `GET /stores` asks for twice what it shows.
+  - **Chains:** a store of a chain whose cart isn't Kroger's (`HART`) is left out of search results. `PUT` refuses one
+    with 400 "This store's chain doesn't use Kroger's cart". A chain `KROGER_CHAINS` doesn't list can be chosen, so a
+    banner Kroger adds later doesn't lock its shoppers out. `isChoosableKrogerChain` in `stores.ts` decides.
+  - **Ids:** `GET /stores/:locationId` with something that isn't eight digits is a 404 without a call to Kroger.
+  - **The profile:** `PUT` and `DELETE` leave `updatedAt` alone, as a repeat dismissal does: it means the last save
+    of the preferences. `DELETE` creates no profile when there is none. A stored id that fails the pattern reads as
+    `null` and is reported as skipped, like any other bad profile field.
+  - **`features.kroger`** is on every signed-in session response (session, login and signup), not only
+    `GET /api/auth/session`. It defaults to `false` when missing, so a session the service worker cached before this
+    change still parses offline.
+  - **Request logs:** `lib/request-log.ts` gives Fastify a `req` serializer. It matches the quiet routes on the
+    decoded, lowercased path with repeated slashes folded, so an encoded or oddly spelled URL is caught too. A quiet
+    request that matched no route (every one while the mode is `off`) is logged as `/api/(kroger route)`. The error
+    handler logs the error with the request id only, never the request. For a client error (a 4xx, such as a body
+    that isn't JSON) on a quiet route it logs only the error's code and name, since a message can quote the request.
+    The captured-log test covers a 500, a malformed body and Kroger's failures.
+  - **Rate limits** are per user: `@fastify/rate-limit` runs as a `preHandler` after `requireSession`, keyed on the
+    user id, on every route that can reach Kroger (search, lookup and `PUT`), since each new ZIP or id spends a call
+    from the shared Locations budget. T6 can reuse the pattern. They slow one user down but don't cap a day: at 10 a
+    minute, one user could still spend the 1,200-call budget in two hours.
+  - **`profile.krogerLocationId`** defaults to `null` when missing, as `features.kroger` does, so a profile the
+    service worker cached before T3 still parses offline.
+  - **Fake mode isn't cached:** `createKrogerClient` serves the fake unwrapped, so in `fake` mode each lookup reaches
+    the fake. A test wraps the fake in the cache to check that choosing a store from the search costs no call.
+- **Chains** (`KROGER_CHAINS` in `kroger-vocabulary.ts`, its own subpath `@todo-app/shared/kroger-vocabulary`): each of
+  T1's 16 codes with the banners its store names start with. Checked against `KROGER_STORE_NAMES`:
+  - added "Quality Food Center" (QFC's stores are named so, and the list had only "Quality Food Centers"), "Ralphs
+    Fresh Fare", "Fry's Mercado", "Smith's Express", "Smith's Marketplace" and "Dillons Marketplace";
+  - City Market, Metro Market and Food 4 Less stay out on purpose, as Phase 4 T7 decided. They're now a constant,
+    `KROGER_GENERIC_BANNERS`, which the chain test reads;
+  - Harris Teeter stays out of `isKroger`, since its cart isn't Kroger's.
+- **Bundle:** the entry's JS went from 125.79 to 125.86 kB (the new store names and the session field). The chain
+  table isn't in the entry: nothing there calls `isChoosableKrogerChain`.
+- **For T5:**
+  - `useAuth` keeps only the user, so `features` has to be carried through to the screens.
+  - A store whose `pickup` is `false` is selectable with a null `reason`. The picker should say so from `pickup`
+    (open question 8: list it, but say so).
+  - The dialog's "Use this store" can get a 400 with the store's reason, or a 404 if Kroger stopped listing it.
+- **For T6:** `lib/request-log.ts` already treats `/api/recipe-deals` as quiet.

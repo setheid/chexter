@@ -82,3 +82,27 @@ export async function dismissRecurrence(userId: ObjectId, titleKey: string): Pro
     await write();
   }
 }
+
+/**
+ * Saves the chosen Kroger store's id on the profile, or clears it with null
+ * (Phase 5 T3), creating the profile if there is none. The caller has checked
+ * the id with Kroger; nothing else about the store is kept. Leaves
+ * `updatedAt` alone, as `dismissRecurrence` does: that is when the user last
+ * saved their preferences.
+ */
+export async function setKrogerLocationId(userId: ObjectId, locationId: string | null): Promise<void> {
+  const write = () =>
+    profilesCollection().updateOne(
+      { userId },
+      { $set: { krogerLocationId: locationId }, $setOnInsert: { createdAt: new Date() } },
+      // Clearing a store on a profile that doesn't exist has nothing to clear.
+      { upsert: locationId !== null },
+    );
+  try {
+    await write();
+  } catch (error) {
+    // Two first saves at once: the profile exists now, so the retry updates it.
+    if (!isDuplicateKeyError(error)) throw error;
+    await write();
+  }
+}

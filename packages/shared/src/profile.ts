@@ -14,6 +14,7 @@ import { z } from "zod";
 
 import { taskTitleKey, TITLE_KEY_MAX_LENGTH } from "./cadence";
 import { normalizeItem } from "./items";
+import { krogerLocationIdSchema } from "./kroger";
 import { PRODUCT_TYPE_KEY_MAX_LENGTH } from "./product-type-key";
 import { PRODUCT_TYPES } from "./product-types";
 
@@ -284,6 +285,14 @@ export const profileSchema = z.object({
    * `POST /api/profile/recurrence-dismissals`.
    */
   recurrenceDismissals: z.array(z.string().min(1).max(TITLE_KEY_MAX_LENGTH)).max(RECURRENCE_DISMISSALS_MAX),
+  /**
+   * The Kroger store the user chose (Phase 5 T3): its `locationId` and
+   * nothing else about it. Null when none is chosen. Not writable through
+   * PATCH: only `PUT` and `DELETE /api/kroger/store` set it, after checking
+   * the id with Kroger. Defaults to null so a profile the service worker
+   * cached before this field existed still parses offline.
+   */
+  krogerLocationId: krogerLocationIdSchema.nullable().default(null),
   /** Null until the profile is first saved. */
   updatedAt: z.string().datetime().nullable(),
 });
@@ -328,6 +337,7 @@ export function emptyProfile(): Profile {
     likes: { ingredients: [], cuisines: [], proteins: [] },
     dislikes: [],
     recurrenceDismissals: [],
+    krogerLocationId: null,
     updatedAt: null,
   };
 }
