@@ -12,6 +12,7 @@ import { ALL_PRODUCTS, normalizeProductTypeKey, PRODUCT_TYPE_KEY_MAX_LENGTH } fr
 import { itemSettingsCollection, type ItemSettingDocument } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { wouldExceedLimit } from "../../lib/user-limits";
 import { rebuildItem, resolveItemKey, unprojectEvents } from "../purchases/service";
 import { emptyItemSetting, mapItemSetting } from "./mapper";
 
@@ -99,7 +100,7 @@ async function settleMerge(
 export async function updateItemSetting(
   userId: ObjectId,
   update: ItemSettingUpdate,
-): Promise<ItemSetting | ItemSettingRefusal> {
+): Promise<ItemSetting | ItemSettingRefusal | "limit-reached"> {
   const { itemKey } = update;
   const set: Partial<ItemSettingDocument> = {};
   if (update.store !== undefined) {
@@ -129,6 +130,11 @@ export async function updateItemSetting(
   if (Object.keys(set).length === 0) {
     const stored = await itemSettingsCollection().findOne({ userId, itemKey });
     return stored ? mapItemSetting(stored) : emptyItemSetting(itemKey);
+  }
+  // Only a first save adds a setting, and it is checked before anything is written.
+  const exists = (await itemSettingsCollection().countDocuments({ userId, itemKey }, { limit: 1 })) > 0;
+  if (!exists && (await wouldExceedLimit(userId, "itemSettings"))) {
+    return "limit-reached";
   }
 
   // The item's history carries its name and type, and its merge says where its

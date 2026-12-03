@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { TITLE_KEY_MAX_LENGTH } from "./cadence";
 import { daySchema, dueDateSchema, dueDay, localDay, type Day } from "./calendar";
+import { objectIdSchema } from "./ids";
 import { dueDateScopeSchema, recurrenceFreqSchema, recurrenceRuleSchema, recurrenceSchema } from "./recurrence";
 
 export const TODO_TITLE_MAX_LENGTH = 240;
@@ -34,7 +35,7 @@ export const todoSchema = z.object({
 export const createTodoRequestSchema = z.object({
   title: z.string().min(1).max(TODO_TITLE_MAX_LENGTH),
   notes: z.string().max(2000).nullable().optional(),
-  bucketId: z.string().nullable(),
+  bucketId: objectIdSchema.nullable(),
   dueDate: dueDateSchema.nullable(),
   isFlagged: z.boolean().optional(),
   source: todoSourceSchema.optional(),
@@ -50,7 +51,7 @@ export const createTodoRequestSchema = z.object({
 export const updateTodoRequestSchema = z.strictObject({
   title: z.string().min(1).max(TODO_TITLE_MAX_LENGTH).optional(),
   notes: z.string().max(2000).nullable().optional(),
-  bucketId: z.string().nullable().optional(),
+  bucketId: objectIdSchema.nullable().optional(),
   dueDate: dueDateSchema.nullable().optional(),
   isFlagged: z.boolean().optional(),
   source: todoSourceSchema.optional(),

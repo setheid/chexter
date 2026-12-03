@@ -1,6 +1,12 @@
 import { useMemo, useState } from "react";
 
-import type { MealPlanDay, MealPlanEntry, MealSlot, Recipe } from "@todo-app/shared";
+import {
+  RECIPE_SERVINGS_MAX,
+  type MealPlanDay,
+  type MealPlanEntry,
+  type MealSlot,
+  type Recipe,
+} from "@todo-app/shared";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { DAYS, SLOTS, dayShort, slotLabel } from "../lib/mealPlanLabels";
@@ -115,7 +121,11 @@ export function MealPlanBoard({
                             className="stepper-btn"
                             disabled={!canWrite}
                             aria-label={`More servings of ${recipeName} on ${where}`}
-                            onClick={() => void onUpdateEntry(entry.id, { servingsPlanned: entry.servingsPlanned + 1 })}
+                            onClick={() =>
+                              void onUpdateEntry(entry.id, {
+                                servingsPlanned: Math.min(RECIPE_SERVINGS_MAX, entry.servingsPlanned + 1),
+                              })
+                            }
                           >
                             +
                           </button>

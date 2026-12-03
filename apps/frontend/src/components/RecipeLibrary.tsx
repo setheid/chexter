@@ -1,6 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { CreateRecipeRequest, MealSlot, Recipe, UpdateRecipeRequest } from "@todo-app/shared";
+import {
+  RECIPE_SERVINGS_MAX,
+  type CreateRecipeRequest,
+  type MealSlot,
+  type Recipe,
+  type UpdateRecipeRequest,
+} from "@todo-app/shared";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
@@ -47,6 +53,11 @@ function ignoreEnter(event: React.KeyboardEvent<HTMLInputElement>) {
   if (event.key === "Enter") {
     event.preventDefault();
   }
+}
+
+/** Servings the server accepts: 1 to RECIPE_SERVINGS_MAX. */
+function clampServings(servings: number): number {
+  return Math.min(RECIPE_SERVINGS_MAX, Math.max(1, servings));
 }
 
 function emptyForm(): RecipeForm {
@@ -203,7 +214,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
       return;
     }
 
-    const servings = Math.max(1, Number.parseInt(form.servings, 10) || 1);
+    const servings = clampServings(Number.parseInt(form.servings, 10) || 1);
     const ingredients = form.ingredients
       .filter((ingredient) => ingredient.name.trim() && (ingredient.quantity.trim() || ingredient.storeQuantity.trim()))
       .map((ingredient) => ({
@@ -244,7 +255,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   function changeServings(delta: -1 | 1) {
     setForm((current) => ({
       ...current,
-      servings: String(Math.max(1, (Number.parseInt(current.servings, 10) || 1) + delta)),
+      servings: String(clampServings((Number.parseInt(current.servings, 10) || 1) + delta)),
     }));
   }
 

@@ -243,10 +243,14 @@ describe("todos", () => {
   it("refuses a todo in another user's bucket, or a bucket that doesn't exist", async () => {
     const aliceBucket = await createBucket(alice);
 
-    for (const bucketId of [aliceBucket.id, new ObjectId().toHexString(), "not-an-id"]) {
+    for (const bucketId of [aliceBucket.id, new ObjectId().toHexString()]) {
       const response = await as(bob).post("/api/todos", { title: "Sneaky", bucketId, dueDate: null });
       expect(response.statusCode, String(bucketId)).toBe(404);
     }
+    // A malformed id is refused by the request schema, on its field.
+    const malformed = await as(bob).post("/api/todos", { title: "Sneaky", bucketId: "not-an-id", dueDate: null });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json()).toMatchObject({ issues: [{ path: "bucketId", message: "Invalid id" }] });
     expect(await todosCollection().countDocuments({ userId: bob.userId })).toBe(0);
   });
 

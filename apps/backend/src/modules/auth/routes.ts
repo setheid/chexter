@@ -34,6 +34,16 @@ export type AuthRoutesOptions = {
 // TRUST_PROXY_HOPS. Each route counts separately.
 const AUTH_RATE_LIMIT = { max: 10, timeWindow: "1 minute" } as const;
 
+/**
+ * The most JSON a route anyone can reach without signing in reads. A signup,
+ * the largest, is under 1 KB; the app-wide limit (BODY_LIMIT) is sized for
+ * recipes.
+ */
+export const SIGNED_OUT_BODY_LIMIT = 16 * 1024;
+
+/** Options for each signed-out POST: login, signup and invite-status. */
+const SIGNED_OUT_ROUTE = { bodyLimit: SIGNED_OUT_BODY_LIMIT, config: { rateLimit: AUTH_RATE_LIMIT } } as const;
+
 const INVALID_LOGIN_MESSAGE = "Invalid email or password";
 
 const signupFailures: Record<SignupFailure, { status: number; message: string }> = {
@@ -74,7 +84,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     return reply.send(identity ? signedIn(identity.user, identity.session.expiresAt, features) : SIGNED_OUT);
   });
 
-  app.post("/login", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
+  app.post("/login", SIGNED_OUT_ROUTE, async (request, reply) => {
     const body = parseInput(reply, loginRequestSchema, request.body);
     if (!body) {
       return reply;
@@ -109,7 +119,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
   });
 
   if (options.signupEnabled) {
-    app.post("/signup", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
+    app.post("/signup", SIGNED_OUT_ROUTE, async (request, reply) => {
       const body = parseInput(reply, signupRequestSchema, request.body);
       if (!body) {
         return reply;
@@ -136,7 +146,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     // huge or not well-formed, gets the same 200 "unknown" as one that never
     // existed, after the same DB lookup, so neither the answer nor its timing
     // can be used to probe the token format or the invite table.
-    app.post("/invite-status", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
+    app.post("/invite-status", SIGNED_OUT_ROUTE, async (request, reply) => {
       const body = parseInput(reply, inviteStatusRequestSchema, request.body);
       if (!body) {
         return reply;

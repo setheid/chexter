@@ -56,7 +56,29 @@ export type BuildAppOptions = {
   kroger?: KrogerClient | null;
   /** Test seams for `GET /api/recipe-deals`: its time limit, clock and savings flag. */
   recipeDeals?: RecipeDealsOptions;
+  /** Test seam for the API-wide rate limit. Defaults to API_RATE_LIMITS. */
+  apiRateLimits?: ApiRateLimits;
 };
+
+/** Requests a minute, per signed-in user (or per address before sign-in), on every /api route. */
+export type ApiRateLimits = { reads: number; writes: number };
+
+/**
+ * The API-wide rate limit, against a session (or a script holding one)
+ * hammering the API. Well above what the app sends: a page load is a handful
+ * of reads, and a burst of edits a few writes a second. Routes with a limit
+ * of their own (sign-in, invites, Kroger) use theirs instead.
+ */
+export const API_RATE_LIMITS: ApiRateLimits = { reads: 600, writes: 120 };
+
+/**
+ * The most JSON any request may send. The largest real body is a recipe
+ * (100 steps of up to 2,000 characters, 100 ingredients): about 230 KB in
+ * ASCII, up to about 700 KB in other scripts. This is Fastify's default,
+ * stated so it isn't lowered below that by accident. Routes anyone can reach
+ * without signing in take far less (SIGNED_OUT_BODY_LIMIT).
+ */
+export const BODY_LIMIT = 1024 * 1024;
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -119,6 +141,23 @@ export function contentSecurityPolicy(production: boolean) {
 // Methods that never change state; everything else must come from the frontend.
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+/** Whether the router matched an API route (by its pattern, never the URL text). */
+function isApiRoute(request: FastifyRequest): boolean {
+  const pattern = request.routeOptions.url;
+  return pattern !== undefined && (pattern === API_PREFIX || pattern.startsWith(`${API_PREFIX}/`));
+}
+
+/**
+ * Who a request counts against: the signed-in user, and reads and writes
+ * separately, so a burst of edits can't lock the user out of loading the app.
+ * The limiter runs after requireSession has named the user (route hooks run
+ * after the plugin's); a route without a session counts by address.
+ */
+function apiRateLimitKey(request: FastifyRequest): string {
+  const kind = SAFE_METHODS.has(request.method) ? "read" : "write";
+  return request.userId ? `${kind}:user:${request.userId.toHexString()}` : `${kind}:ip:${request.ip}`;
+}
+
 function sendNotFound(_request: FastifyRequest, reply: FastifyReply) {
   return reply.code(404).send({ message: "Not found" });
 }
@@ -137,6 +176,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     // the configured hops so request.ip is the real client and per-IP rate
     // limits don't lump every user together (or trust client-forged entries).
     trustProxy: trustProxyHops(env.TRUST_PROXY_HOPS),
+    bodyLimit: BODY_LIMIT,
   });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
@@ -205,8 +245,19 @@ export function buildApp(options: BuildAppOptions = {}) {
     ...options.compression,
   });
   app.register(cookie, { secret: env.COOKIE_SECRET });
-  // Opt-in per route via `config.rateLimit` (login, signup, invite-status, invite creation).
-  app.register(rateLimit, { global: false });
+  // Every API route counts against API_RATE_LIMITS, except one with a
+  // `config.rateLimit` of its own (login, signup, invite-status, invite
+  // creation, Kroger), which counts against that instead. Routes outside /api
+  // (/health, the frontend's files) aren't limited. A route's own limit keeps
+  // this key unless it sets one, so it counts per user once signed in.
+  const apiRateLimits = options.apiRateLimits ?? API_RATE_LIMITS;
+  app.register(rateLimit, {
+    global: true,
+    timeWindow: "1 minute",
+    max: (_request, key) => (key.startsWith("write:") ? apiRateLimits.writes : apiRateLimits.reads),
+    keyGenerator: apiRateLimitKey,
+    allowList: (request) => !isApiRoute(request),
+  });
 
   app.get("/health", () => ({ ok: true }));
   app.register(

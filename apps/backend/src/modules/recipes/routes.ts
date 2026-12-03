@@ -4,11 +4,12 @@ import { createRecipeRequestSchema, listRecipesResponseSchema, updateRecipeReque
 
 import { type IdParams, parseInput, parseObjectId, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
+import { sendLimitReached, wouldExceedLimit } from "../../lib/user-limits";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { createRecipe, deleteRecipe, listRecipes, updateRecipe } from "./service";
 
 export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> {
-  app.addHook("preHandler", requireSession);
+  app.addHook("onRequest", requireSession);
 
   app.get("/", async (request, reply) => {
     const recipes = await listRecipes(sessionUserId(request), logSkipped(request));
@@ -21,7 +22,12 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
       return reply;
     }
 
-    return reply.code(201).send(await createRecipe(sessionUserId(request), body));
+    const userId = sessionUserId(request);
+    if (await wouldExceedLimit(userId, "recipes")) {
+      return sendLimitReached(reply, "recipes");
+    }
+
+    return reply.code(201).send(await createRecipe(userId, body));
   });
 
   app.patch<{ Params: IdParams }>("/:id", async (request, reply) => {

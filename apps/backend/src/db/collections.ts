@@ -439,7 +439,7 @@ export function krogerUsageCollection(): Collection<KrogerUsageDocument> {
   return getDb().collection<KrogerUsageDocument>("krogerUsage");
 }
 
-type UserOwned = { _id?: ObjectId; userId: ObjectId };
+export type UserOwned = { _id?: ObjectId; userId: ObjectId };
 
 /**
  * Whether `userId` owns the record with this id in `collection`. The one check

@@ -2,6 +2,13 @@ import { z } from "zod";
 
 export const INGREDIENT_NAME_MAX_LENGTH = 120;
 export const STORE_QUANTITY_MAX_LENGTH = 120;
+/**
+ * The most servings a recipe makes or a meal plan entry plans. Above the
+ * profile's default (SERVINGS_MAX) because a batch recipe can make dozens. A
+ * request limit only: stored recipes and entries are read whatever they hold.
+ */
+export const RECIPE_SERVINGS_MAX = 100;
+const servingsInputSchema = z.number().int().positive().max(RECIPE_SERVINGS_MAX);
 
 export const mealSlotSchema = z.enum(["breakfast", "lunch", "dinner"]);
 
@@ -62,7 +69,7 @@ export const recipeSchema = z.object({
 
 export const createRecipeRequestSchema = z.object({
   name: z.string().min(1).max(160),
-  servings: z.number().int().positive(),
+  servings: servingsInputSchema,
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientInputSchema).max(100),
   slot: mealSlotSchema.nullable().optional(),
@@ -70,7 +77,7 @@ export const createRecipeRequestSchema = z.object({
 
 export const updateRecipeRequestSchema = z.object({
   name: z.string().min(1).max(160).optional(),
-  servings: z.number().int().positive().optional(),
+  servings: servingsInputSchema.optional(),
   instructions: z.array(z.string().min(1).max(2000)).max(100).optional(),
   ingredients: z.array(ingredientInputSchema).max(100).optional(),
   slot: mealSlotSchema.nullable().optional(),

@@ -36,6 +36,7 @@ import {
 } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { wouldExceedLimit } from "../../lib/user-limits";
 import { mapRecipe } from "../recipes/mapper";
 import { mapTodo } from "../todos/mapper";
 import { dropTodosIfBucketGone } from "../todos/service";
@@ -254,7 +255,7 @@ export async function generateShoppingListForWeek(
   weekOfIso: string,
   excludedIngredientNames: string[] = [],
   ingredientQuantityOverrides: IngredientQuantityOverride[] = [],
-): Promise<GenerateShoppingListResponse> {
+): Promise<GenerateShoppingListResponse | "limit-reached"> {
   const weekOf = new Date(weekOfIso);
   // In the preview's order (see compareMealPlanEntries).
   const entries = mapStored(
@@ -359,6 +360,11 @@ export async function generateShoppingListForWeek(
     } else if (lineKeys.has(key)) {
       existingByKey.set(key, todo);
     }
+  }
+  // Checked before anything is written: the tasks this run adds, less the ones it removes.
+  const added = lines.filter((line) => !existingByKey.has(line.shopping.itemKey)).length;
+  if (await wouldExceedLimit(userId, "todos", added - removedIds.length)) {
+    return "limit-reached";
   }
   if (removedIds.length) {
     await todosCollection().deleteMany({ _id: { $in: removedIds }, userId });

@@ -14,6 +14,7 @@ import {
 
 import { type IdParams, type InputIssue, parseInput, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
+import { sendLimitReached, wouldExceedLimit } from "../../lib/user-limits";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import {
   addManualPurchase,
@@ -25,7 +26,7 @@ import {
 } from "./service";
 
 export async function registerPurchaseRoutes(app: FastifyInstance): Promise<void> {
-  app.addHook("preHandler", requireSession);
+  app.addHook("onRequest", requireSession);
 
   app.get("/", async (request, reply) => {
     const items = await listPurchaseItems(sessionUserId(request), logSkipped(request));
@@ -48,7 +49,12 @@ export async function registerPurchaseRoutes(app: FastifyInstance): Promise<void
       return reply;
     }
 
-    const event = await addManualPurchase(sessionUserId(request), body);
+    const userId = sessionUserId(request);
+    if (await wouldExceedLimit(userId, "purchaseEvents")) {
+      return sendLimitReached(reply, "purchaseEvents");
+    }
+
+    const event = await addManualPurchase(userId, body);
     if (!event) {
       return sendError(reply, 400, PURCHASE_NO_ITEM_MESSAGE);
     }
@@ -69,7 +75,12 @@ export async function registerPurchaseRoutes(app: FastifyInstance): Promise<void
       return reply.code(400).send({ message: "Invalid request", issues });
     }
 
-    const events = await addManualPurchases(sessionUserId(request), body, (itemKey, error) =>
+    const userId = sessionUserId(request);
+    if (await wouldExceedLimit(userId, "purchaseEvents", body.entries.length)) {
+      return sendLimitReached(reply, "purchaseEvents");
+    }
+
+    const events = await addManualPurchases(userId, body, (itemKey, error) =>
       request.log.error({ err: error, itemKey }, "Purchase item rebuild failed; left for the sweep"),
     );
     return reply.code(201).send(bulkPurchaseResponseSchema.parse({ events }));
