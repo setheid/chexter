@@ -509,6 +509,33 @@ decide (an unfamiliar ingredient, odd phrasing), Claude proposes the key once, a
 combine still wins over the cache. Events keep their `rawText`, so stored keys can be recomputed if the mapping
 changes (phase-4-tasks.md, Deferred).
 
+### Ambiguous product matches
+
+Phase 5's `matchProductToItem` answers `exact`, `close` or `null`, and `null` drops the product, so a real deal can be
+missed where code can't tell. With the model adapter here, the matcher gains a fourth answer, `ambiguous`, and a
+quick model check settles those pairs.
+- **What's ambiguous:** the item's words appear in order, as whole words, in the product's item key, but a missing
+  type leaves the check undecided. Either the item's type is unknown and the product's key doesn't end with the item
+  key, or the product's type is `null`. Everything else stays as Phase 5 decides it: `exact` and `close` count
+  without the model, and types that disagree are still `null` ("tomato sauce" for `tomato`).
+- **The check:** one call per Meal planning load, after the searches, with every ambiguous pair: the item key and the
+  product's description and categories. It uses the small extraction model with structured output validated by Zod,
+  one `{ itemKey, productId, sameItem }` per pair. A pair counts only when `sameItem` is `true`, and then as `close`.
+- **Limits and fallbacks:** at most `AMBIGUOUS_CHECK_MAX` pairs a load (recommended 60), from the items in the most
+  recipes first. The rest stay `null`. The call is metered in `llmUsage` against the monthly budget. A timeout
+  (recommended 3 seconds), an error, a refused budget or `LLM_MODE` off leaves every pair `null`, and the marks load
+  without them, exactly as in Phase 5.
+- **Nothing kept:** verdicts live only beside Phase 5's in-memory search cache and go with it. The Acceptable Use
+  Policy prohibits storing data derived from customer searches.
+- **Ask Kroger first:** sending product descriptions to Anthropic may count as "sharing data derived from customer
+  searches". It wasn't among the questions sent on 2026-12-02. Build the check behind `LLM_MODE`, but don't turn it on
+  in production until Kroger answers.
+- **Tests:** Phase 5's relevance table gains `ambiguous` rows, each with the verdict expected from the model. They are
+  the check's eval set too, and a near miss that becomes `ambiguous` must get `false`. With the fake model adapter:
+  `true` counts as `close`, and a timeout, a refused budget and `LLM_MODE` off each give Phase 5's results.
+- **Phase 7** reuses the check for the cart builder's unclear matches
+  ([agent-shopping-spec.md](agent-shopping-spec.md#where-an-llm-helps)).
+
 ### Learned weights and their screen section (moved from Phase 4, 4c)
 
 The profile's `likes` (ingredients, cuisines, proteins) and `dislikes` exist as empty fields. This phase fills them,

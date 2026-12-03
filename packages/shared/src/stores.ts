@@ -7,30 +7,39 @@
  * only what a screen calls (T13's store labels).
  */
 
+import { KROGER_CHAINS } from "./kroger-vocabulary";
+
 /**
  * Kroger and the other names its stores trade under. All of them are Kroger:
- * the same account, cart and products. Phase 5 checks this list against the
- * store names the Kroger Locations API returns.
+ * the same account, cart and products. Phase 5 T3 checked this list against
+ * the banners the Locations API's store names start with (`KROGER_CHAINS`),
+ * and added the ones it lacked.
  *
- * Banners whose names are generic enough for another store to share (City
- * Market, Metro Market, Pay Less, Food 4 Less, Foods Co) are left out, so a
- * co-op called City Market is saved as typed. Someone who shops at those
- * Kroger stores types "Kroger", or leaves the store empty.
+ * Banners whose names are generic enough for another store to share
+ * (`KROGER_GENERIC_BANNERS`) are left out, so a co-op called City Market is
+ * saved as typed. Someone who shops at those Kroger stores types "Kroger", or
+ * leaves the store empty.
  */
 export const KROGER_STORE_NAMES = [
   "Kroger",
   "Kroger Marketplace",
   "King Soopers",
   "Ralphs",
+  "Ralphs Fresh Fare",
   "Fred Meyer",
   "Fry's",
   "Fry's Food and Drug",
   "Fry's Marketplace",
+  "Fry's Mercado",
   "Smith's",
   "Smith's Food and Drug",
+  "Smith's Express",
+  "Smith's Marketplace",
   "QFC",
+  "Quality Food Center",
   "Quality Food Centers",
   "Dillons",
+  "Dillons Marketplace",
   "Baker's",
   "Gerbes",
   "Jay C",
@@ -38,6 +47,19 @@ export const KROGER_STORE_NAMES = [
   "Pick 'n Save",
   "Ruler Foods",
 ] as const;
+
+/** Kroger banners left out of `KROGER_STORE_NAMES` on purpose (Phase 4 T7): another store could share the name. */
+export const KROGER_GENERIC_BANNERS = ["City Market", "Metro Market", "Pay Less", "Food 4 Less", "Foods Co"] as const;
+
+/**
+ * Whether a store of this Locations API `chain` can be chosen as the user's
+ * Kroger store: every chain but those whose cart isn't Kroger's (Harris
+ * Teeter; Phase 5 open question 8). A chain the table doesn't know can be
+ * chosen.
+ */
+export function isChoosableKrogerChain(chain: string): boolean {
+  return KROGER_CHAINS[chain]?.krogerCart !== false;
+}
 
 /**
  * A store name as it is compared: lowercase, apostrophes dropped, other

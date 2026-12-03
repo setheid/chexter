@@ -227,6 +227,8 @@ export type ProfileDocument = {
   dislikes?: Weighted[];
   /** Task title keys never to suggest repeating (T10), oldest first, at most 500. */
   recurrenceDismissals?: string[];
+  /** The chosen Kroger store's id (Phase 5 T3); null or missing for none. Written only by the store routes. */
+  krogerLocationId?: string | null;
   createdAt: Date;
   /** The last save of the preferences. Missing on a profile a repeat dismissal created. */
   updatedAt?: Date;

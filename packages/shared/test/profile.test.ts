@@ -165,6 +165,11 @@ describe("the profile request", () => {
   it("starts empty", () => {
     expect(profileSchema.parse(emptyProfile())).toEqual(emptyProfile());
   });
+
+  it("reads a profile cached before the Kroger store existed as having none", () => {
+    const { krogerLocationId: _krogerLocationId, ...older } = emptyProfile();
+    expect(profileSchema.parse(older)).toEqual(emptyProfile());
+  });
 });
 
 describe("effectiveRule", () => {

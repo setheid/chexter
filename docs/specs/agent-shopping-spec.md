@@ -170,7 +170,8 @@ These show at the top of the review screen. They never silently drop out of the 
 ### Where an LLM helps
 
 Optional, and not in the first slice. Item keys for messy manual lines are already deterministic (Phase 4 T2), which leaves two places where code alone is weak:
-1. Choosing among candidates when relevance is unclear ("stock": broth or cattle feed?).
+1. Choosing among candidates when relevance is unclear ("stock": broth or cattle feed?). Phase 6 builds this check for
+   Meal planning's sale marks ([v2-roadmap.md](v2-roadmap.md#ambiguous-product-matches)); the cart builder reuses it.
 2. Parsing an amount out of a messy manual item ("a couple lemons, whatever's cheap").
 
 If used: Claude through Phase 6's model adapter, so `LLM_MODE`, the per-user `llmUsage` metering and the monthly budget apply. Use a small, cheap model with structured output validated by Zod, and only for items code could not resolve confidently. Scoring and package math stay in plain code so they are testable.

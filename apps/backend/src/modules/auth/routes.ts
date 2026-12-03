@@ -8,6 +8,7 @@ import {
   signupRequestSchema,
   SESSION_USER_HEADER,
   type MeResponse,
+  type SessionFeatures,
 } from "@todo-app/shared";
 
 import { PRIVATE_CACHE_CONTROL, registerNoStore } from "../../lib/cache-headers";
@@ -41,8 +42,13 @@ const signupFailures: Record<SignupFailure, { status: number; message: string }>
   "email-in-flight": { status: 409, message: "A signup for that email is in progress. Try again in a moment." },
 };
 
-function signedIn(user: Parameters<typeof mapUser>[0], expiresAt: Date): MeResponse {
-  return meResponseSchema.parse({ authenticated: true, user: mapUser(user), expiresAt: expiresAt.toISOString() });
+function signedIn(user: Parameters<typeof mapUser>[0], expiresAt: Date, features: SessionFeatures): MeResponse {
+  return meResponseSchema.parse({
+    authenticated: true,
+    user: mapUser(user),
+    expiresAt: expiresAt.toISOString(),
+    features,
+  });
 }
 
 const SIGNED_OUT: MeResponse = meResponseSchema.parse({ authenticated: false, user: null, expiresAt: null });
@@ -57,6 +63,7 @@ const SIGNED_OUT: MeResponse = meResponseSchema.parse({ authenticated: false, us
 export async function registerAuthRoutes(app: FastifyInstance, options: AuthRoutesOptions): Promise<void> {
   registerNoStore(app);
   const failedLogins = new FailedLoginThrottle();
+  const features: SessionFeatures = { kroger: app.kroger !== null };
 
   app.get("/session", async (request, reply) => {
     reply.header("cache-control", PRIVATE_CACHE_CONTROL);
@@ -64,7 +71,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     if (identity) {
       reply.header(SESSION_USER_HEADER, identity.user._id.toHexString());
     }
-    return reply.send(identity ? signedIn(identity.user, identity.session.expiresAt) : SIGNED_OUT);
+    return reply.send(identity ? signedIn(identity.user, identity.session.expiresAt, features) : SIGNED_OUT);
   });
 
   app.post("/login", { config: { rateLimit: AUTH_RATE_LIMIT } }, async (request, reply) => {
@@ -98,7 +105,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
       // checked: the password just verified is no longer the account's.
       return sendError(reply, 401, INVALID_LOGIN_MESSAGE);
     }
-    return reply.send(signedIn(user, expiresAt));
+    return reply.send(signedIn(user, expiresAt, features));
   });
 
   if (options.signupEnabled) {
@@ -120,7 +127,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
         // created. The account exists; the user just has to sign in.
         return sendError(reply, 401, "Your account was changed while signing up. Sign in to continue.");
       }
-      return reply.send(signedIn(result.user, expiresAt));
+      return reply.send(signedIn(result.user, expiresAt, features));
     });
 
     // Public: the signup page asks this before showing the form, so it can

@@ -76,6 +76,12 @@
       "import": "./src/kroger.ts",
       "require": "./dist/kroger.js",
       "default": "./dist/kroger.js"
+    },
+    "./kroger-vocabulary": {
+      "types": "./src/kroger-vocabulary.ts",
+      "import": "./src/kroger-vocabulary.ts",
+      "require": "./dist/kroger-vocabulary.js",
+      "default": "./dist/kroger-vocabulary.js"
     }
   },
   "scripts": {

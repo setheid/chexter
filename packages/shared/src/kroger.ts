@@ -88,3 +88,49 @@ export const KROGER_TERM_MIN_LENGTH = 3;
 export const KROGER_TERM_MAX_LENGTH = 127;
 /** Kroger's cap on `filter.limit` for products (`PRODUCT-2013`). */
 export const KROGER_PRODUCT_LIMIT_MAX = 50;
+
+/** A ZIP code as the store search takes it: exactly five digits (T3). */
+export const ZIP_CODE_MESSAGE = "Enter a 5-digit ZIP code";
+export const zipCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{5}$/, ZIP_CODE_MESSAGE);
+
+/** `GET /api/kroger/stores?zip=` (T3). */
+export const findStoresQuerySchema = z.object({ zip: zipCodeSchema });
+
+/** Why a store can't be chosen: Kroger lists no time zone for it, which sale dates need. */
+export const NO_TIMEZONE_REASON = "Kroger doesn't list this store's time zone, so its sale dates can't be shown";
+
+/**
+ * A store in the search results: Kroger's record, unchanged, and whether it
+ * can be chosen. `reason` says why not, and is null when it can.
+ */
+export const krogerStoreChoiceSchema = krogerStoreSchema.extend({
+  selectable: z.boolean(),
+  reason: z.string().nullable(),
+});
+
+export type KrogerStoreChoice = z.infer<typeof krogerStoreChoiceSchema>;
+
+/** At most this many stores per search. */
+export const STORE_SEARCH_LIMIT = 10;
+
+export const findStoresResponseSchema = z.object({
+  /** In Kroger's order. Chains whose cart isn't Kroger's are left out. */
+  stores: z.array(krogerStoreChoiceSchema).max(STORE_SEARCH_LIMIT),
+});
+
+export type FindStoresResponse = z.infer<typeof findStoresResponseSchema>;
+
+/** `GET` and `PUT /api/kroger/store`: the user's chosen store, as Kroger lists it. */
+export const krogerStoreResponseSchema = z.object({ store: krogerStoreSchema });
+
+export type KrogerStoreResponse = z.infer<typeof krogerStoreResponseSchema>;
+
+/** `PUT /api/kroger/store`: the store to save on the profile. */
+export const setKrogerStoreRequestSchema = z.strictObject({
+  locationId: z.string().regex(KROGER_LOCATION_ID_PATTERN, "Choose a store from the list"),
+});
+
+export type SetKrogerStoreRequest = z.infer<typeof setKrogerStoreRequestSchema>;

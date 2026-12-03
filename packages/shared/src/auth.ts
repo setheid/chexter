@@ -28,14 +28,28 @@ export const loginRequestSchema = z.object({
   password: loginPasswordSchema,
 });
 
+/**
+ * What the server has turned on, for a signed-in user. `kroger` (Phase 5 T3)
+ * is false while KROGER_MODE is off, and the screens hide the store section
+ * and every on-sale mark. A session cached before the field existed reads as
+ * all off.
+ */
+export const sessionFeaturesSchema = z.object({ kroger: z.boolean() });
+
 // Every session belongs to a user, so `user` is present exactly when
 // `authenticated` is true. Also the shape POST /auth/logout returns.
 export const meResponseSchema = z.discriminatedUnion("authenticated", [
   z.object({ authenticated: z.literal(false), user: z.null(), expiresAt: z.null() }),
-  z.object({ authenticated: z.literal(true), user: userSchema, expiresAt: z.iso.datetime() }),
+  z.object({
+    authenticated: z.literal(true),
+    user: userSchema,
+    expiresAt: z.iso.datetime(),
+    features: sessionFeaturesSchema.default({ kroger: false }),
+  }),
 ]);
 
 export type AuthErrorResponse = z.infer<typeof authErrorResponseSchema>;
 export type SignupRequest = z.infer<typeof signupRequestSchema>;
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 export type MeResponse = z.infer<typeof meResponseSchema>;
+export type SessionFeatures = z.infer<typeof sessionFeaturesSchema>;
