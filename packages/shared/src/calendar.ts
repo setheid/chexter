@@ -80,6 +80,22 @@ export function utcDay(date: Date = new Date()): Day {
   return dueDay(date.toISOString());
 }
 
+/**
+ * The calendar date an instant falls on in an IANA time zone: a sale that
+ * ends at 04:59:59.999Z ends on the previous day in New York. Throws a
+ * RangeError for a zone `Intl` doesn't know.
+ */
+export function dayInZone(instant: Date | string, timeZone: string): Day {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(instant));
+  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
+  return formatDay(part("year"), part("month") - 1, part("day"));
+}
+
 /** The calendar date it is at `date` on this machine's clock. */
 export function localDay(date: Date = new Date()): Day {
   return formatDay(date.getFullYear(), date.getMonth(), date.getDate());

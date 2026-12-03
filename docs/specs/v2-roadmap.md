@@ -465,6 +465,10 @@ Phase 5's "Good this week" row. Sales are a reason to cook something, never a li
   items on sale don't.
 - **Ranking:** "ranked by staple score" in step 1 below becomes ranked by recipe use and, for exploration, by
   discount.
+- **Stock counts (owner decision, 2026-12-02):** Phase 5 ignores an out-of-stock product on sale, since a sale the
+  user can't buy is no reason to cook. Suggestions weigh stock the same way: an idea isn't anchored on an
+  out-of-stock product, and step 3's live pricing reads each product's stock level, down-ranking a draft whose main
+  ingredients are out of stock at the user's store and saying so on the card.
 
 ### Pipeline
 

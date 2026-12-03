@@ -82,6 +82,18 @@
       "import": "./src/kroger-vocabulary.ts",
       "require": "./dist/kroger-vocabulary.js",
       "default": "./dist/kroger-vocabulary.js"
+    },
+    "./deals": {
+      "types": "./src/deals.ts",
+      "import": "./src/deals.ts",
+      "require": "./dist/deals.js",
+      "default": "./dist/deals.js"
+    },
+    "./recipe-deals": {
+      "types": "./src/recipe-deals.ts",
+      "import": "./src/recipe-deals.ts",
+      "require": "./dist/recipe-deals.js",
+      "default": "./dist/recipe-deals.js"
     }
   },
   "scripts": {

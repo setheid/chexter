@@ -6,7 +6,7 @@ done). Revised twice on 2026-12-02:
 - to show sales through the user's recipes in Meal planning instead of on a Deals screen
   ([Deals through recipes](#deals-through-recipes-2026-12-02)).
 
-In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 built 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
+In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 merged 2026-12-03. T4 built 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
 questions at the end each have a decided or recommended answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
 [Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
@@ -495,11 +495,13 @@ Everything that decides what a deal is and how it ranks, as pure functions with 
     4. the rest, by discount.
   - Notes are built here, in plain language, so the screen and Phase 6's prompt read the same words.
 - **Ranking recipes:** `rankRecipesOnSale({ recipes, ingredientItems, dealsByItem })` →
-  `[{ recipeId, updatedAt, onSale: [{ ingredientId, itemKey }], mainCount }]`. An ingredient's item comes from
-  `ingredientItems`, so a recipe's "red onion" merged into `onion` is marked by an onion deal.
+  `[{ recipeId, updatedAt, onSale: [{ ingredientId, itemKey }], onSaleCount, mainCount }]`. An ingredient's item
+  comes from `ingredientItems`, so a recipe's "red onion" merged into `onion` is marked by an onion deal.
   - Only recipes with at least one ingredient on sale.
-  - `mainCount` is the number of the recipe's ingredients that count, unknown ones included.
-  - Ordered by the number on sale, then the share of `mainCount` on sale, then the best discount, then the name (open
+  - Counts are of items, not lines. `mainCount` is the number of the recipe's items that count, unknown ones
+    included. `onSaleCount` is the number of those on sale, and is the chip's number. A recipe that lists onion on
+    two lines has one onion: `onSale` lists both lines, so each is marked, but it counts once.
+  - Ordered by `onSaleCount`, then the share of `mainCount` on sale, then the best discount, then the name (open
     question 13).
   - "Good this week" is the first `GOOD_THIS_WEEK_MAX` (4).
 - **Contract:** `recipeDealsResponseSchema` (T6 fills it) and `SHOW_SAVINGS = true` (C2 may turn it off).
@@ -576,7 +578,8 @@ In the Preferences screen, so it's in that lazy chunk. Prototype it first (`ui-f
     partial: boolean, termsChecked: number, termsSkipped: number,
     showSavings: boolean,
     recipes: { recipeId: string; updatedAt: string;   // the recipe version these marks were computed from
-               onSale: { ingredientId: string; itemKey: string }[]; mainCount: number }[],
+               onSale: { ingredientId: string; itemKey: string }[];   // every line, for marking
+               onSaleCount: number; mainCount: number }[],            // items, each once; the chip shows onSaleCount
                                              // ranked; only recipes with something on sale
     deals: Record<string, Deal[]> }          // by itemKey; only items with a deal
   Deal = { productId, brand: string | null, description: string, size: string | null, soldBy: string | null,
@@ -1068,3 +1071,104 @@ their numbers), and where the build differs from this doc.
     (open question 8: list it, but say so).
   - The dialog's "Use this store" can get a 400 with the store's reason, or a 404 if Kroger stopped listing it.
 - **For T6:** `lib/request-log.ts` already treats `/api/recipe-deals` as quiet.
+
+### From the deal math work (T4, 2026-12-02)
+
+- **Built as planned, with these additions and choices:**
+  - **Modules:**
+    - `deals.ts` (`@todo-app/shared/deals`) holds the math.
+    - The contract is its own module, `recipe-deals.ts` (`@todo-app/shared/recipe-deals`), which `deals` re-exports:
+      `dealSchema`, `recipeDealsResponseSchema`, `SHOW_SAVINGS` and `GOOD_THIS_WEEK_MAX`. That way the Meal planning
+      chunk can check an answer without loading the matcher, the item map or the profile's schemas.
+    - For the same reason, `PRODUCT_TAGS` and `productTagLabel` moved to `product-tags.ts`. `profile` re-exports
+      them, so nothing that imported them changes.
+    - `items.ts` now exports `singularize`.
+    - T4's tables join T3's `KROGER_CHAINS` in `kroger-vocabulary.ts` (`@todo-app/shared/kroger-vocabulary`), and
+      their test joins T3's in `kroger-vocabulary.test.ts`.
+  - **`toDealProduct(product)`** adds `itemKey`, `productTypeKey` and `tags` to a copy of a Kroger product (a
+    `DealProduct`). That's the shape `ingredientDeals` takes, and T6 calls it on each search result.
+  - **`productItemKey`:**
+    - Besides the brand, it takes packaging words off the end of a name: "family pack", "clamshell", "bunch",
+      "crown", "on the vine", a size or count ("1 pt"), a ratio ("93/7"), and the like (`PRODUCT_NAME_TAILS`).
+      `normalizeItem` keeps them, since in a recipe line they'd be part of the item. Without this, "Chicken Breasts
+      Family Pack" and "Baby Spinach Clamshell" had no type and never matched. Cut words at the end ("Pork Chops
+      Bone-In", "Skin-On") come off the same way. When words come off, the key is normalized again, so an alias
+      they hid applies: "Scallions Bunch" is `green onion`.
+    - A "with …" clause is cut: "Chicken Thighs with Example Glaze Red Onions" is `chicken thigh`. Without this,
+      the item map typed it by its ending, and a glazed chicken product marked onion recipes.
+    - Only a **leading** brand comes off. The text before the first ® or ™ is the brand when it's the `brand`
+      field; else the `brand` field when the description starts with it; else, with no `brand` field, one of
+      Kroger's own brands. With no field, a mark alone doesn't end a brand, since a mark further in ("… with
+      Example Rub® Seasoning") is part of the name. Brand rules read `productBrand`, which is looser: the `brand`
+      field, else the text before the first mark, else one of Kroger's own brands. A wrong guess there only fails
+      to equal a brand the user named, and an avoided brand Kroger left out of the field is still avoided.
+    - A first draft typed a product by its leading words when its full name had none. It was dropped: "chicken
+      noodle soup" came out as pasta and "apple pie" as produce.
+  - **`matchProductToItem(itemKey, product, itemTypeKey?)`:**
+    - The third argument is the item's type: the user's own for the item (`itemSettings.productTypeKey`), else
+      `productTypeKeyFor`.
+    - Words are compared singularized, so "chicken breasts …" contains `chicken breast`.
+    - **Produce must end with the item**, as an unknown type does. A grape tomato is a tomato, not a grape, while
+      meat and pasta names lead with what they are ("chicken thigh" is chicken, "penne rigate" is penne). So
+      `onion` matches "red onion" but `grape` doesn't match "grape tomato".
+    - **`DISTINCT_ITEMS`** lists items that end with or contain another item's name but are something else:
+      "green onion", "sweet potato" and "turkey bacon". A product that is one of them never matches the shorter
+      item.
+  - **The relevance table** (`test/fixtures/product-matches.ts`) has 70 invented titles and 172 item pairs, with invented brands only. It
+    covers the plan's three near misses and more: onion powder, onion rings and green onions for `onion`, apple pie
+    for `apple`, cream of mushroom soup for `mushroom`, canned tuna for `tuna`, and spaghetti squash and sauce for
+    `spaghetti`. **Review it in the PR.**
+  - **`detectDeal`:**
+    - There's no promo start to check: T1 found `effectiveDate` is when the price took effect.
+    - Amounts are compared in cents, so $0.30 − $0.05 counts as $0.25 off.
+    - A promo with no expiry, or one that doesn't parse, counts as no stated end, the same as a far-future one.
+    - The discount (0–1) is for ranking only, and is never in a `Deal`.
+  - **Tags:**
+    - `KROGER_DECLARATION_TAGS` maps each tag to alternatives, and an alternative is met only when the product
+      declares every declaration in it. `nutFree` needs both the peanut and the tree-nut declarations. `lowSodium`
+      takes "Low Sodium" or "No Sodium". `noSugarAdded` takes "No Sugar".
+    - Non-GMO counts only "PRODUCT LABELED WITH NON-GMO CLAIM", not the "99% non-GMO ingredients" one.
+    - Gluten-free fails on a "Contains" allergen of wheat, cereals, barley or other gluten grains. Oats are left
+      out, since gluten-free oats are labeled with oats.
+    - Labels compare ignoring case, runs of spaces and a final period, since Kroger writes "Barley  and Barley
+      Products" with two spaces.
+  - **Categories:** `KROGER_CATEGORY_TYPES` maps only Produce, Beverages, Snacks and Candy. Meat & Seafood, Dairy
+    and "Pasta, Sauces, Grain" each span several types. As a result, a meat ingredient the item map doesn't know
+    never counts, even though every meat type is a main-ingredient type. The user can set the item's type to fix
+    that: a product with no type of its own that matches the item `exact` takes the item's type in
+    `ingredientDeals`. A longer untyped name ("pork tenderloin rub") still doesn't count.
+  - **`selectRecipeTerms`:**
+    - A line that names no item ("2 lbs") is skipped.
+    - An item bought at another store isn't searched and isn't in `ingredientItems`, so it doesn't count toward a
+      recipe's `mainCount`.
+    - Ties in recipe count are broken by key.
+  - **`ingredientDeals`:**
+    - It returns `ItemDeal { deal, discount, match }` per item, and T6 sends only `deal`.
+    - A rule's preferred brand counts as "a rule prefers" too.
+    - A UPC is compared without leading zeros, since Kroger pads to 13 digits and entered ones may not be.
+    - The notes, in order: "Your usual"; "A brand you prefer"; each tag as "Labeled organic", with ", which you
+      prefer" or ", as your rule requires" when a rule names it; "Low stock".
+    - **Out of stock is ignored** (owner decision, 2026-12-02): a product whose `stockLevel` is
+      `TEMPORARILY_OUT_OF_STOCK` is never a deal, so it marks no ingredient and isn't listed. A sale the user can't
+      buy is no reason to cook. A product with no stock level is taken as in stock.
+    - `showSavings` defaults to `SHOW_SAVINGS`, and false sends `regularPrice: null`.
+  - **`rankRecipesOnSale`** takes recipes with `name` and `updatedAt`. Ties after the discount go by name, then id.
+- **Bundle:** T4 leaves the entry unchanged, at 125.86 kB after T3. Nothing in it imports the new modules.
+- **For T6:**
+  - Run `toDealProduct` on each product.
+  - Pass the store's time zone. T3 guarantees one, and `dayInZone` throws on a zone `Intl` refuses.
+  - `ingredientDeals` dedupes products by `productId` across searches.
+- **For Phase 6** (owner decision, 2026-12-02): meal ideas built around sales must weigh stock too. An idea that
+  leans on an out-of-stock product shouldn't be recommended for it, and Phase 6's live pricing of drafts should
+  read `stockLevel` the same way `ingredientDeals` does.
+- **For the item map (`product-types.ts`, outside this phase):**
+  - A recipe's "jalapeño pepper" types as `spice`, since a bare "pepper" is black pepper, so fresh chiles never
+    count.
+  - "Chicken breast tenderloin", "pork tenderloin" and "pork shoulder roast" have no type, so those products never
+    match.
+  - Adding them would widen what's marked.
+- **For T7:**
+  - Import the contract from `@todo-app/shared/recipe-deals`, not `deals`, to keep the matcher out of the Meal
+    planning chunk.
+  - `GOOD_THIS_WEEK_MAX` is there too.
+
