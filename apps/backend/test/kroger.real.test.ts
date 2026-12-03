@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { isKrogerError, KrogerError, type KrogerLog } from "../src/lib/adapters/kroger/client";
-import { createRealKrogerClient, parseRetryAfter } from "../src/lib/adapters/kroger/real";
+import {
+  createRealKrogerClient,
+  OUTAGE_COOLDOWN_MAX_MS,
+  OUTAGE_COOLDOWN_MS,
+  parseRetryAfter,
+} from "../src/lib/adapters/kroger/real";
 import { createMemoryKrogerUsage, type KrogerBudgets } from "../src/lib/adapters/kroger/usage";
 
 // Every test injects fetch: none touches the network. Records are invented.
@@ -448,6 +453,65 @@ describe("real Kroger client: retries and limits", () => {
     await Promise.all(busy);
     expect(h.calls).toHaveLength(4);
     expect(h.usage.counts.products).toBe(4);
+  });
+});
+
+describe("real Kroger client: outages", () => {
+  it("fails an endpoint's calls at once, unsent and uncounted, for a while after its retries are spent", async () => {
+    const h = harness({ api: (_call, n) => (n <= 3 ? json(502, {}) : productsReply()) });
+    expect(await kindOf(search(h))).toBe("unavailable");
+    expect(h.calls).toHaveLength(3);
+    expect(h.logs).toContainEqual({
+      level: "warn",
+      fields: { endpoint: "products", cooldownMs: OUTAGE_COOLDOWN_MS },
+      message: "Kroger unavailable; holding off",
+    });
+
+    h.advance(OUTAGE_COOLDOWN_MS - 1);
+    expect(await kindOf(search(h))).toBe("unavailable");
+    expect(h.calls).toHaveLength(3);
+    expect(h.usage.counts.products).toBe(3);
+
+    h.advance(1);
+    expect(await search(h)).toHaveLength(1);
+    expect(h.calls).toHaveLength(4);
+  });
+
+  it("doubles the hold for each failure in a row, up to the cap, and ends it on any answer", async () => {
+    let down = true;
+    const h = harness({ api: () => (down ? json(503, {}) : productsReply()) });
+    const holds: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      expect(await kindOf(search(h))).toBe("unavailable");
+      holds.push(
+        h.logs.filter((l) => l.message === "Kroger unavailable; holding off").at(-1)!.fields.cooldownMs as number,
+      );
+      h.advance(holds.at(-1)!);
+    }
+    expect(holds).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, OUTAGE_COOLDOWN_MAX_MS, OUTAGE_COOLDOWN_MAX_MS]);
+
+    down = false;
+    expect(await search(h)).toHaveLength(1);
+    down = true;
+    expect(await kindOf(search(h))).toBe("unavailable");
+    expect(h.logs.at(-1)?.fields.cooldownMs).toBe(OUTAGE_COOLDOWN_MS);
+  });
+
+  it("holds off only the endpoint that failed", async () => {
+    const h = harness({ api: (call) => (call.url.includes("/locations") ? json(500, {}) : productsReply()) });
+    expect(await kindOf(h.client.getStore(STORE))).toBe("unavailable");
+    expect(await search(h)).toHaveLength(1);
+  });
+
+  it("keeps one user's requests through an hour-long outage from spending the budget", async () => {
+    const h = harness({ api: () => json(502, {}) });
+    // 10 store lookups a minute, the most one user can make, for an hour.
+    for (let i = 0; i < 600; i++) {
+      await kindOf(h.client.getStore(STORE));
+      h.advance(6_000);
+    }
+    // Without the hold this would be 1,800 calls.
+    expect(h.usage.counts.locations).toBeLessThanOrEqual(30);
   });
 });
 

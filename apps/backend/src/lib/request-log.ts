@@ -13,14 +13,14 @@ const QUIET_PATH = /^\/api\/(kroger|recipe-deals)(\/|$)/;
 /** What a quiet request that matched no route is logged as. */
 export const QUIET_UNMATCHED_URL = "/api/(kroger route)";
 
+/**
+ * The path, with each ASCII escape (`%6B`) decoded on its own: the quiet
+ * prefixes are ASCII, and decoding escape by escape means one malformed
+ * escape elsewhere (`/api/%6Broger/%E0%A4%A`) can't leave the prefix encoded.
+ */
 function normalizedPath(url: string): string {
   const path = url.split("?", 1)[0] ?? "";
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(path);
-  } catch {
-    decoded = path;
-  }
+  const decoded = path.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
   return decoded.replace(/\/{2,}/g, "/").toLowerCase();
 }
 

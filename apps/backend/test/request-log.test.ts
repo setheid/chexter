@@ -24,6 +24,8 @@ describe("loggedUrl", () => {
       "/api/%6Broger/stores/00000001",
       "/api/recipe-deals?x=1",
       "/api/kroger/%E0%A4%A",
+      "/api/%6Broger/%E0%A4%A?zip=00001",
+      "/api/%6b%72oger/stores%ZZ?zip=00001",
     ]) {
       expect(loggedUrl(request(url)), url).toBe(QUIET_UNMATCHED_URL);
     }

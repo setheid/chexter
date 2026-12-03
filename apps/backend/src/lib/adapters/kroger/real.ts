@@ -41,6 +41,17 @@ const RETRY_DELAYS_MS = [500, 2000] as const;
 const MAX_IN_FLIGHT = 4;
 /** How long to hold off after a 429 that names no Retry-After. */
 const DEFAULT_RATE_LIMIT_MS = 60_000;
+/**
+ * After a call to an endpoint fails as `unavailable` with its retries spent,
+ * further calls to that endpoint fail at once, unsent and uncounted, for
+ * this long. Each failure in a row doubles it, up to the cap; any answer
+ * ends it. Every attempt counts against the daily budget, so without this a
+ * long outage would spend the budget on retries and block everyone after
+ * Kroger recovers. With the cap, a whole day down costs at most about 450
+ * calls an endpoint.
+ */
+export const OUTAGE_COOLDOWN_MS = 30_000;
+export const OUTAGE_COOLDOWN_MAX_MS = 10 * 60_000;
 
 export type RealKrogerClientOptions = {
   clientId: string;
@@ -121,10 +132,27 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
   let token: { value: string; expiresAt: number } | null = null;
   let tokenRequest: Promise<string> | null = null;
   let blockedUntil = 0;
+  const outages = new Map<KrogerEndpoint, { until: number; cooldownMs: number }>();
 
   function refuseWhileBlocked() {
     const remaining = blockedUntil - now();
     if (remaining > 0) throw new KrogerError("rateLimited", { retryAfterMs: remaining });
+  }
+
+  function refuseWhileDown(endpoint: KrogerEndpoint) {
+    const outage = outages.get(endpoint);
+    if (outage && now() < outage.until) {
+      throw new KrogerError("unavailable", { cause: new Error("Holding off after Kroger failed") });
+    }
+  }
+
+  /** Starts or lengthens the hold on an endpoint. A failure during a hold others started doesn't lengthen it. */
+  function noteOutage(endpoint: KrogerEndpoint) {
+    const previous = outages.get(endpoint);
+    if (previous && now() < previous.until) return;
+    const cooldownMs = previous ? Math.min(previous.cooldownMs * 2, OUTAGE_COOLDOWN_MAX_MS) : OUTAGE_COOLDOWN_MS;
+    outages.set(endpoint, { until: now() + cooldownMs, cooldownMs });
+    log.warn({ endpoint, cooldownMs }, "Kroger unavailable; holding off");
   }
 
   /** One HTTP attempt: bounded by the slots and the timeout, counted just before it's sent, and logged without its URL. */
@@ -136,6 +164,7 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
       // The wait for a slot may have outlasted the caller, or seen a 429 arrive.
       signal?.throwIfAborted();
       refuseWhileBlocked();
+      refuseWhileDown(endpoint);
       await usage.take(endpoint);
       const started = now();
       const timeout = AbortSignal.timeout(timeoutMs);
@@ -178,6 +207,7 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
       // Before `makeRequest`, which may start a token refresh no one would then be waiting for.
       signal?.throwIfAborted();
       refuseWhileBlocked();
+      refuseWhileDown(endpoint);
       const request = await makeRequest();
       let reply: Reply | null = null;
       let failure: unknown = null;
@@ -191,8 +221,12 @@ export function createRealKrogerClient(options: RealKrogerClientOptions): Kroger
       if (reply?.status === 429) {
         throw new KrogerError("rateLimited", { retryAfterMs: reply.retryAfterMs });
       }
-      if (reply && reply.status < 500) return reply;
+      if (reply && reply.status < 500) {
+        outages.delete(endpoint);
+        return reply;
+      }
       if (attempt >= RETRY_DELAYS_MS.length) {
+        noteOutage(endpoint);
         throw new KrogerError("unavailable", { cause: failure ?? new Error(`HTTP ${reply?.status}`) });
       }
       const base = RETRY_DELAYS_MS[attempt];

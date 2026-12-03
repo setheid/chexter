@@ -1018,6 +1018,10 @@ their numbers), and where the build differs from this doc.
     doesn't suggest a retry. Not a 400: Kroger answers a well-formed ZIP it doesn't know (00000, 99999) with an empty
     list, checked against the live API on 2026-12-03, so a refusal is this server's fault, not the user's input.
     Only the failure's kind is logged.
+  - **Outages:** every attempt counts against the budget, so the real client holds off an endpoint whose call failed
+    with its retries spent: its calls fail at once as `unavailable`, unsent and uncounted, for 30 s, doubling per
+    failure in a row up to 10 minutes, and any answer ends the hold. A day-long outage costs at most about 450 calls
+    an endpoint, not the whole budget.
   - **Search asks for 20, shows 10:** facilities and `HART` stores are dropped after Kroger's limit applies, so
     `GET /stores` asks for twice what it shows.
   - **Chains:** a store of a chain whose cart isn't Kroger's (`HART`) is left out of search results. `PUT` refuses one
@@ -1032,7 +1036,8 @@ their numbers), and where the build differs from this doc.
     `GET /api/auth/session`. It defaults to `false` when missing, so a session the service worker cached before this
     change still parses offline.
   - **Request logs:** `lib/request-log.ts` gives Fastify a `req` serializer. It matches the quiet routes on the
-    decoded, lowercased path with repeated slashes folded, so an encoded or oddly spelled URL is caught too. A quiet
+    lowercased path with repeated slashes folded and each ASCII escape decoded on its own, so an encoded or oddly
+    spelled URL is caught too, even with a malformed escape elsewhere in it. A quiet
     request that matched no route (every one while the mode is `off`) is logged as `/api/(kroger route)`. The error
     handler logs the error with the request id only, never the request. For a client error (a 4xx, such as a body
     that isn't JSON) on a quiet route it logs only the error's code and name, since a message can quote the request.
