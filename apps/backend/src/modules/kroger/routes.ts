@@ -12,24 +12,15 @@ import {
   type KrogerStoreChoice,
 } from "@todo-app/shared/kroger";
 
-import { type KrogerClient, isKrogerError } from "../../lib/adapters/kroger";
+import type { KrogerClient } from "../../lib/adapters/kroger";
 import { registerNoStore } from "../../lib/cache-headers";
 import { parseInput, sendError, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { getProfile, setKrogerLocationId } from "../profile/service";
+import { PER_USER, sendKrogerFailure as sendStoreFailure } from "./replies";
 
 export type KrogerRoutesOptions = { kroger: KrogerClient };
-
-/**
- * Per signed-in user, not per address. Runs as a preHandler, after
- * requireSession has named the user; each route counts separately. Counts
- * live in memory, so a restart starts them again.
- */
-const PER_USER = {
-  hook: "preHandler",
-  keyGenerator: (request: FastifyRequest) => `user:${sessionUserId(request).toHexString()}`,
-} as const;
 
 /**
  * Searching and saving are setup: a person searches their ZIP, perhaps a
@@ -59,8 +50,6 @@ const STORE_NOT_FOUND = "Kroger doesn't list that store";
 const NO_STORE_CHOSEN = "No Kroger store chosen";
 const NOT_KROGER_CART_REASON = "This store's chain doesn't use Kroger's cart";
 const BUSY_MESSAGE = "Store search is busy; try again later";
-const UNAVAILABLE_MESSAGE = "Kroger isn't answering right now; try again later";
-const REFUSED_MESSAGE = "Kroger couldn't answer that request";
 
 /**
  * Why a store can't be chosen, or null when it can. A chain whose cart isn't
@@ -78,30 +67,10 @@ function toChoice(store: KrogerStore): KrogerStoreChoice {
   return { ...store, selectable: reason === null, reason };
 }
 
-/**
- * A Kroger failure as a reply. Only the kind is logged: never the ZIP, the
- * store id or Kroger's answer.
- *
- * `badRequest` is a 502, not a 400: the routes check every input's shape
- * before asking, and Kroger answers a well-formed ZIP it doesn't know with an
- * empty list (checked against the live API for 00000 and 99999, 2026-12-03),
- * so a refusal means this server sent something Kroger won't take. Retrying
- * won't help, so the message doesn't suggest it.
- */
+const FAILURE_REPLIES = { logMessage: "Kroger store lookup failed", busyMessage: BUSY_MESSAGE };
+
 function sendKrogerFailure(request: FastifyRequest, reply: FastifyReply, error: unknown): FastifyReply {
-  if (!isKrogerError(error)) throw error;
-  request.log.warn({ krogerError: error.kind }, "Kroger store lookup failed");
-  switch (error.kind) {
-    case "budget":
-      return sendError(reply, 503, BUSY_MESSAGE);
-    case "rateLimited":
-      if (error.retryAfterMs !== undefined) reply.header("retry-after", Math.ceil(error.retryAfterMs / 1000));
-      return sendError(reply, 503, BUSY_MESSAGE);
-    case "unavailable":
-      return sendError(reply, 503, UNAVAILABLE_MESSAGE);
-    case "badRequest":
-      return sendError(reply, 502, REFUSED_MESSAGE);
-  }
+  return sendStoreFailure(request, reply, error, FAILURE_REPLIES);
 }
 
 /**

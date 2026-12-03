@@ -53,6 +53,26 @@ describe("Kroger cache", () => {
     expect(searches()).toBe(2);
   });
 
+  it("answers a search with when its result was read from Kroger", async () => {
+    const { cache, advance, searches } = setup({ delayMs: 5 });
+    const onions = { term: "onions", locationId: STORE };
+
+    advance(100);
+    const first = await cache.searchProductsWithTime(onions);
+    expect(first.readAt).toBe(100);
+    advance(300);
+    // A hit keeps the first read's time; case and spaces key the same entry.
+    const again = await cache.searchProductsWithTime({ term: " Onions ", locationId: STORE });
+    expect(again).toEqual({ products: first.products, readAt: 100 });
+    expect(searches()).toBe(1);
+
+    // Callers sharing one request get its time too.
+    advance(1000);
+    const shared = await Promise.all([cache.searchProductsWithTime(onions), cache.searchProductsWithTime(onions)]);
+    expect(shared.map((result) => result.readAt)).toEqual([1400, 1400]);
+    expect(searches()).toBe(2);
+  });
+
   it("shares one request among concurrent misses for a key", async () => {
     const { cache, searches } = setup({ delayMs: 5 });
     const results = await Promise.all(
@@ -83,6 +103,17 @@ describe("Kroger cache", () => {
       "gone",
     );
     expect(fake.calls).toHaveLength(1);
+  });
+
+  it("stops its shared requests when closed, and starts none after", async () => {
+    const { cache, fake, searches } = setup({ delayMs: 1000 });
+    const pending = cache.searchProducts({ term: "onions", locationId: STORE });
+    cache.close();
+    await expect(pending).rejects.toThrow("The Kroger cache is closed");
+    await expect(cache.getStore(STORE)).rejects.toThrow("The Kroger cache is closed");
+    expect(searches()).toBe(1);
+    // The fake logs a call before it looks at the signal; the store lookup never got past it.
+    expect(fake.calls.map((call) => call.method)).toEqual(["searchProducts", "getStore"]);
   });
 
   it("doesn't cache errors", async () => {

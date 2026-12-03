@@ -39,6 +39,21 @@ export interface KrogerClient {
    * null when unknown. For Phase 7.
    */
   getProduct(idOrUpc: string, locationId: string, signal?: AbortSignal): Promise<KrogerProduct | null>;
+  /**
+   * `searchProducts`, with when its result was read from Kroger (epoch ms).
+   * Only a client that keeps results has it (the cache); without it, a
+   * result is as old as its call.
+   */
+  searchProductsWithTime?(
+    query: SearchProductsQuery,
+    signal?: AbortSignal,
+  ): Promise<{ products: KrogerProduct[]; readAt: number }>;
+  /**
+   * Stops the work the client does on no one caller's behalf (the cache's
+   * shared requests), so none of it retries or counts against the budget
+   * after the server closes. Only a client that has such work has it.
+   */
+  close?(): void;
 }
 
 export type KrogerErrorKind =

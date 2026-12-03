@@ -20,6 +20,7 @@ import type { SignupHooks } from "./modules/auth/service";
 import { registerBucketRoutes } from "./modules/buckets/routes";
 import { registerInviteRoutes } from "./modules/invites/routes";
 import { registerItemRoutes } from "./modules/items/routes";
+import { registerRecipeDealsRoutes, type RecipeDealsOptions } from "./modules/kroger/recipe-deals";
 import { registerKrogerRoutes } from "./modules/kroger/routes";
 import { registerMealPlanRoutes } from "./modules/meal-plans/routes";
 import { registerProfileRoutes } from "./modules/profile/routes";
@@ -53,6 +54,8 @@ export type BuildAppOptions = {
    * Unset, KROGER_MODE picks one (lib/adapters/kroger).
    */
   kroger?: KrogerClient | null;
+  /** Test seams for `GET /api/recipe-deals`: its time limit, clock and savings flag. */
+  recipeDeals?: RecipeDealsOptions;
 };
 
 declare module "fastify" {
@@ -230,7 +233,17 @@ export function buildApp(options: BuildAppOptions = {}) {
       api.register(registerItemRoutes, { prefix: "/items" });
       // Off means no Kroger route exists (404), as for invites above.
       if (app.kroger) {
+        // Stops the cache's shared requests, so none retries or counts against the budget after Mongo closes.
+        const { kroger } = app;
+        api.addHook("onClose", () => {
+          kroger.close?.();
+        });
         api.register(registerKrogerRoutes, { prefix: "/kroger", kroger: app.kroger });
+        api.register(registerRecipeDealsRoutes, {
+          prefix: "/recipe-deals",
+          kroger: app.kroger,
+          ...options.recipeDeals,
+        });
       }
     },
     { prefix: API_PREFIX },

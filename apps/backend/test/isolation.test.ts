@@ -16,6 +16,7 @@ import {
 import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
 import type { KrogerStoreResponse } from "@todo-app/shared/kroger";
 import type { Profile } from "@todo-app/shared/profile";
+import type { RecipeDealsResponse } from "@todo-app/shared/recipe-deals";
 import type { ListPurchaseEventsResponse, ListPurchaseItemsResponse, PurchaseEvent } from "@todo-app/shared/purchases";
 
 import {
@@ -340,6 +341,59 @@ describe("Kroger store", () => {
     const bobSearch = await as(bob).get("/api/kroger/stores?zip=00001");
     expect(bobSearch.json()).toEqual(aliceSearch.json());
     expect(await profilesCollection().countDocuments()).toBe(0);
+  });
+});
+
+describe("Recipe deals", () => {
+  async function recipeWith(user: TestUserSession, name: string, ingredients: string[]): Promise<ApiRecord> {
+    return created(
+      await as(user).post("/api/recipes", {
+        name,
+        servings: 2,
+        instructions: [],
+        ingredients: ingredients.map((ingredient) => ({ name: ingredient, quantity: "1", storeQuantity: "1" })),
+      }),
+    );
+  }
+
+  async function dealsFor(user: TestUserSession): Promise<RecipeDealsResponse> {
+    const response = await as(user).get("/api/recipe-deals");
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json<RecipeDealsResponse>();
+  }
+
+  it("ranks only the caller's recipes, at the caller's store, by the caller's rules", async () => {
+    expect((await as(alice).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
+    const thighs = await recipeWith(alice, "Thighs", ["chicken thighs"]);
+    const before = await dealsFor(alice);
+
+    // Bob: another store, other recipes, a rule that would leave Alice's deals out.
+    expect((await as(bob).put("/api/kroger/store", { locationId: "00000002" })).statusCode).toBe(200);
+    const bobsSoup = await recipeWith(bob, "Onion soup", ["onion"]);
+    await recipeWith(bob, "Bob's thighs", ["chicken thighs"]);
+    expect(
+      (
+        await as(bob).patch("/api/profile", {
+          productTypeRules: [{ productTypeKey: "chicken", require: ["organic"] }],
+        })
+      ).statusCode,
+    ).toBe(200);
+
+    const after = await dealsFor(alice);
+    expect(after.recipes.map((recipe) => recipe.recipeId)).toEqual([thighs.id]);
+    expect(after.deals).toEqual(before.deals);
+    expect(after.store).toEqual(before.store);
+
+    const bobs = await dealsFor(bob);
+    expect(bobs.recipes.map((recipe) => recipe.recipeId)).not.toContain(thighs.id);
+    expect(bobs.recipes.map((recipe) => recipe.recipeId)).toContain(bobsSoup.id);
+    expect(bobs.store).not.toEqual(before.store);
+  });
+
+  it("is a 409 for a user with no store, whatever another user chose", async () => {
+    expect((await as(alice).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
+    await recipeWith(bob, "Thighs", ["chicken thighs"]);
+    expect((await as(bob).get("/api/recipe-deals")).statusCode).toBe(409);
   });
 });
 
