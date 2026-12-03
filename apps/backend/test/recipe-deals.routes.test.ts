@@ -503,6 +503,28 @@ describe("GET /api/recipe-deals", () => {
       }
     });
 
+    it("joins a run for the same terms in another order, as a recipe save can reorder them", async () => {
+      const scripted = new ScriptedFake();
+      const limited = await otherApp({ kroger: scripted, recipeDeals: { timeLimitMs: 50 } });
+      try {
+        const user = await createUserSession(limited);
+        await setKrogerLocationId(user.userId, NEW_YORK.locationId);
+        await saveRecipe(user, "Thighs and onions", ["chicken thighs", "onion"], limited);
+        scripted.held.add("onion");
+        expect(await answer(user, limited)).toMatchObject({ partial: true, termsChecked: 1 });
+        expect(searches(scripted)).toHaveLength(1);
+
+        // A second onion recipe puts onion first; the set of terms is the same.
+        await saveRecipe(user, "Onion soup", ["onion"], limited);
+        expect(await answer(user, limited)).toMatchObject({ partial: true, termsChecked: 1 });
+        expect(searches(scripted)).toHaveLength(1);
+      } finally {
+        scripted.held.clear();
+        scripted.release();
+        await limited.close();
+      }
+    });
+
     it("skips a term whose search fails, without a retry", async () => {
       await setKrogerLocationId(alice.userId, NEW_YORK.locationId);
       await saveRecipe(alice, "Thighs and onions", ["chicken thighs", "onion"]);
@@ -599,9 +621,11 @@ describe("GET /api/recipe-deals", () => {
         const output = lines.join("\n");
         expect(output).toContain('"url":"/api/recipe-deals"');
         expect(output).toContain("Recipe deals answered");
-        for (const secret of [NEW_YORK.locationId, "chicken", "onion", "Thighs"]) {
+        for (const secret of ["chicken", "onion", "Thighs"]) {
           expect(output).not.toContain(secret);
         }
+        // The store id as a whole number: its digits can turn up inside a timing, like 6.400000001.
+        expect(output).not.toMatch(new RegExp(`(?<![\\d.])${NEW_YORK.locationId}(?!\\d)`));
       } finally {
         await logged.close();
       }

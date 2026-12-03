@@ -1179,24 +1179,32 @@ their numbers), and where the build differs from this doc.
 - **Built as planned** in `modules/kroger/recipe-deals.ts`, with the searches in `modules/kroger/searches.ts`. These
   choices and departures:
   - **The time limit is 8 s, and the searches go on after it** (owner decision, 2026-12-03, from T1's latencies).
+    - It times the product searches only: it starts once the store lookup and the reads of the user's recipes,
+      rules and purchases are done. The store lookup is cached for an hour, so it's a Kroger call at most once an
+      hour per store.
     - At the limit the route answers with what's done, `partial: true`, and counts the rest as skipped.
     - The unfinished searches keep going, and the ones not yet started start, 4 at a time, so the hour-long cache
       holds every term when the user next opens Meal planning. They're the same visit's searches, for the same
       recipes, so nothing runs that a visit didn't ask for, and what they find is only cached.
-    - A spent budget or Kroger's rate limit stops the run, after the answer too. Closing the server stops it.
+    - A spent budget or Kroger's rate limit stops the run, after the answer too. Closing the server stops it, and
+      also aborts the cache's shared requests (the new optional `KrogerClient.close`), which no caller's signal
+      can, so none retries or counts against the budget after Mongo closes.
     - When they finish after the answer, the server logs one line of counts.
   - **Nothing checked is a 503, not an empty partial answer.** When there were terms and not one search finished,
     the route answers as the store routes do: "Sale checks are busy; try again later" for a spent budget or rate
     limit (with Kroger's `Retry-After` when it gave one), "Kroger isn't answering right now; try again later" for
     an outage or the time limit, and a 502 only when Kroger refused every search. A time limit passed with
-    searches still going is a 503 whatever one term met. T7 shows "Sales couldn't be checked right now" for these, not "Some ingredients
+    searches still going is a 503 whatever one term met, and when every term failed, one outage among them makes
+    it a 503 whichever failed last. T7 shows "Sales couldn't be checked right now" for these, not "Some ingredients
     couldn't be checked."
   - **A store lookup that fails** (Kroger down, or the budget spent) gets the same replies, before any search.
   - **`checkedAt`:** the adapter's cache gained `searchProductsWithTime(query)`, which answers with the result
     and when it was read from Kroger, together, so the time can't be lost if the entry expires in between.
-    `checkedAt` is the oldest of those among the searches used. A client with no cache (`fake` mode) reads at the
+    `checkedAt` is the oldest of those among the searches used. A product two terms found (an "onion" and a "red
+    onion" search) is used once, as the newer read has it, so an older cached result can't bring back a gone sale. A client with no cache (`fake` mode) reads at the
     call, and an answer with no searches says now. `searchProductsWithTime` is optional on `KrogerClient`.
-  - **"Waits for it rather than searching again"** is kept per user, store and set of terms, for as long as any
+  - **"Waits for it rather than searching again"** is kept per user, store and set of terms (in any order: a
+    recipe save can reorder the same terms, which are ranked by how many recipes use each), for as long as any
     of the run's searches is in flight, after its first answer too. A second request joins the run and takes its
     own answer: when the run is done or stopped, or at its own time limit, with whatever the run has by then. So
     one user never has more than 4 searches in flight for one set of terms. Each request reads the user's
@@ -1219,7 +1227,11 @@ their numbers), and where the build differs from this doc.
   - a failed term, skipped and not retried;
   - a budget spent before any search finishes (the 503), and a rate limit, whose 503 carries `Retry-After`;
   - a time limit passed with one term refused and the rest still searching (a 503, not a 502);
-  - two requests at once, which search once, and a request during a run that has already answered, which joins it;
+  - two requests at once, which search once, and a request during a run that has already answered, which joins it,
+    also with the same terms in another order;
+  - `test/searches.test.ts`: a product two terms found, kept as the newer read has it, and an outage among
+    failures, which wins whichever failed last;
+  - the cache's `close`, which stops its shared requests;
   - the request logs, which carry neither the store id nor a term.
 
   "Nothing stored" compares every document in every collection before and after, not only the collection names.

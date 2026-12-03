@@ -29,7 +29,11 @@ export const DEALS_TIME_LIMIT_MS = 8000;
 
 /** A run as it stood when one request took its answer. */
 export type SearchRun = {
-  /** The products found, term by term in the run's order, each term's in Kroger's order. */
+  /**
+   * The products found, term by term in the run's order, each term's in
+   * Kroger's order. A product two terms found is listed once, as the newer
+   * read has it, so an older cached result can't bring back a gone sale.
+   */
   products: KrogerProduct[];
   /** When the oldest result used was read from Kroger (epoch ms); null when none finished. */
   oldestReadAt: number | null;
@@ -38,8 +42,10 @@ export type SearchRun = {
   /** What stopped the run early, a spent budget or Kroger's rate limit, with its retry-after. */
   stoppedBy: KrogerError | null;
   /**
-   * The last failure, when every term failed: what a run with nothing checked
-   * reports. Null while any term is still searching or has yet to start.
+   * When every term failed, how: `unavailable` if any term met it (worth a
+   * retry), else the last failure, so the status doesn't hang on which
+   * search failed last. What a run with nothing checked reports. Null while
+   * any term is still searching or has yet to start.
    */
   everyTermFailedWith: KrogerErrorKind | null;
 };
@@ -80,7 +86,7 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
   const readAt: number[] = new Array<number>(terms.length);
   let next = 0;
   let stoppedBy: KrogerError | null = null;
-  let lastFailure: KrogerErrorKind | null = null;
+  let failure: KrogerErrorKind | null = null;
   let failed = 0;
   let allDone = false;
   let answeredEarly = false;
@@ -93,23 +99,27 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
 
   // The run as it stands: later results don't change an answer already given.
   function snapshot(): SearchRun {
-    const products: KrogerProduct[] = [];
+    // A Map keeps each product where it was first found; a newer read replaces its value there.
+    const newest = new Map<string, { product: KrogerProduct; readAt: number }>();
     let oldestReadAt: number | null = null;
     let termsChecked = 0;
     for (let index = 0; index < terms.length; index++) {
       const found = results[index];
       if (!found) continue;
       termsChecked++;
-      products.push(...found);
+      for (const product of found) {
+        const kept = newest.get(product.productId);
+        if (!kept || readAt[index] >= kept.readAt) newest.set(product.productId, { product, readAt: readAt[index] });
+      }
       oldestReadAt = oldestReadAt === null ? readAt[index] : Math.min(oldestReadAt, readAt[index]);
     }
     return {
-      products,
+      products: [...newest.values()].map(({ product }) => product),
       oldestReadAt,
       termsChecked,
       termsSkipped: terms.length - termsChecked,
       stoppedBy,
-      everyTermFailedWith: failed === terms.length ? lastFailure : null,
+      everyTermFailedWith: failed === terms.length ? failure : null,
     };
   }
 
@@ -118,6 +128,10 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
     if (kroger.searchProductsWithTime) return kroger.searchProductsWithTime(query, signal);
     const products = await kroger.searchProducts(query, signal);
     return { products, readAt: now() };
+  }
+
+  function noteFailure(kind: KrogerErrorKind) {
+    if (failure !== "unavailable") failure = kind;
   }
 
   async function worker() {
@@ -131,14 +145,14 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
         if (signal.aborted) return;
         failed++;
         if (isKrogerError(error)) {
-          lastFailure = error.kind;
+          noteFailure(error.kind);
           if (error.kind === "budget" || error.kind === "rateLimited") {
             stoppedBy ??= error;
             markSettled();
           }
         } else {
           // A bug, not Kroger: its name only, since a message could quote the request.
-          lastFailure = "unavailable";
+          noteFailure("unavailable");
           log.warn({ errName: error instanceof Error ? error.name : typeof error }, "Recipe deal search failed");
         }
       }

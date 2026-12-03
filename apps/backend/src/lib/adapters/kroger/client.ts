@@ -48,6 +48,12 @@ export interface KrogerClient {
     query: SearchProductsQuery,
     signal?: AbortSignal,
   ): Promise<{ products: KrogerProduct[]; readAt: number }>;
+  /**
+   * Stops the work the client does on no one caller's behalf (the cache's
+   * shared requests), so none of it retries or counts against the budget
+   * after the server closes. Only a client that has such work has it.
+   */
+  close?(): void;
 }
 
 export type KrogerErrorKind =

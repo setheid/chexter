@@ -233,6 +233,11 @@ export function buildApp(options: BuildAppOptions = {}) {
       api.register(registerItemRoutes, { prefix: "/items" });
       // Off means no Kroger route exists (404), as for invites above.
       if (app.kroger) {
+        // Stops the cache's shared requests, so none retries or counts against the budget after Mongo closes.
+        const { kroger } = app;
+        api.addHook("onClose", () => {
+          kroger.close?.();
+        });
         api.register(registerKrogerRoutes, { prefix: "/kroger", kroger: app.kroger });
         api.register(registerRecipeDealsRoutes, {
           prefix: "/recipe-deals",

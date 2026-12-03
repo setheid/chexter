@@ -105,6 +105,17 @@ describe("Kroger cache", () => {
     expect(fake.calls).toHaveLength(1);
   });
 
+  it("stops its shared requests when closed, and starts none after", async () => {
+    const { cache, fake, searches } = setup({ delayMs: 1000 });
+    const pending = cache.searchProducts({ term: "onions", locationId: STORE });
+    cache.close();
+    await expect(pending).rejects.toThrow("The Kroger cache is closed");
+    await expect(cache.getStore(STORE)).rejects.toThrow("The Kroger cache is closed");
+    expect(searches()).toBe(1);
+    // The fake logs a call before it looks at the signal; the store lookup never got past it.
+    expect(fake.calls.map((call) => call.method)).toEqual(["searchProducts", "getStore"]);
+  });
+
   it("doesn't cache errors", async () => {
     const { fake, cache, searches } = setup();
     fake.failNext({ kind: "unavailable" });

@@ -85,7 +85,8 @@ export async function registerRecipeDealsRoutes(
   });
 
   function searchesFor(request: FastifyRequest, locationId: string, terms: string[]): SearchRunHandle {
-    const key = JSON.stringify([sessionUserId(request).toHexString(), locationId, terms]);
+    // By the set of terms: a recipe save can reorder the same set, which is ranked by how many recipes use each.
+    const key = JSON.stringify([sessionUserId(request).toHexString(), locationId, [...terms].sort()]);
     let run = running.get(key);
     if (!run) {
       const stopper = new AbortController();

@@ -11,12 +11,16 @@
  * - Concurrent misses for one key share one request. A caller that gives up
  *   (its signal aborts) stops waiting without cancelling the others' request.
  * - Errors aren't cached.
+ * - `close` aborts the shared requests, which no caller's signal can, so
+ *   none retries or counts against the budget after the server closes.
  * - `searchProductsWithTime` answers with when the result was read from
  *   Kroger, for the recipe deals' `checkedAt`: the time comes with the
  *   result, so it can't be looked up after the entry has gone.
  *
  * Both lifetimes assume Kroger accepts an hour (Phase 5 open question 4).
  */
+import { setMaxListeners } from "node:events";
+
 import type { KrogerClient, KrogerProduct, KrogerStore, SearchProductsQuery } from "./client";
 import { untilAborted } from "./util";
 
@@ -37,7 +41,7 @@ type Entry = Kept & { expiresAt: number };
 export function withKrogerCache(
   client: KrogerClient,
   options: KrogerCacheOptions = {},
-): KrogerClient & { readonly size: number } & Required<Pick<KrogerClient, "searchProductsWithTime">> {
+): KrogerClient & { readonly size: number } & Required<Pick<KrogerClient, "searchProductsWithTime" | "close">> {
   const productTtlMs = options.productTtlMs ?? PRODUCT_CACHE_TTL_MS;
   const storeTtlMs = options.storeTtlMs ?? STORE_CACHE_TTL_MS;
   const maxEntries = options.maxEntries ?? CACHE_MAX_ENTRIES;
@@ -45,6 +49,10 @@ export function withKrogerCache(
   // A Map iterates in insertion order; re-inserting on each hit keeps the least recently used first.
   const entries = new Map<string, Entry>();
   const inFlight = new Map<string, Promise<Kept>>();
+  // The shared requests' own signal, for the cache's lifetime. Every request in flight listens on it, however
+  // many there are, and each stops when it's done, so the usual 10-listener warning would only be noise.
+  const lifetime = new AbortController();
+  setMaxListeners(0, lifetime.signal);
 
   function read(key: string): Kept | null {
     const entry = entries.get(key);
@@ -72,7 +80,7 @@ export function withKrogerCache(
   function cached<T>(
     key: string,
     ttlMs: number,
-    load: () => Promise<T>,
+    load: (lifetime: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ): Promise<{ value: T; storedAt: number }> {
     // A caller that has already given up gets neither a hit nor a request started on its behalf.
@@ -81,7 +89,7 @@ export function withKrogerCache(
     if (found) return Promise.resolve(found as { value: T; storedAt: number });
     let pending = inFlight.get(key);
     if (!pending) {
-      pending = load().then((value) => write(key, value, ttlMs));
+      pending = load(lifetime.signal).then((value) => write(key, value, ttlMs));
       const settled = pending.finally(() => inFlight.delete(key));
       // The cleanup's own copy of a rejection is handled here; callers get theirs from `pending`.
       settled.catch(() => {});
@@ -99,7 +107,7 @@ export function withKrogerCache(
     const { value, storedAt } = await cached<KrogerProduct[]>(
       productsKey(query),
       productTtlMs,
-      () => client.searchProducts(query),
+      (shared) => client.searchProducts(query, shared),
       signal,
     );
     return { products: value, readAt: storedAt };
@@ -120,7 +128,7 @@ export function withKrogerCache(
       const kept = cached<KrogerStore | null>(
         storeKey(locationId),
         storeTtlMs,
-        () => client.getStore(locationId),
+        (shared) => client.getStore(locationId, shared),
         signal,
       );
       return kept.then(({ value }) => value);
@@ -134,6 +142,11 @@ export function withKrogerCache(
 
     getProduct(idOrUpc, locationId, signal) {
       return client.getProduct(idOrUpc, locationId, signal);
+    },
+
+    close() {
+      lifetime.abort(new Error("The Kroger cache is closed"));
+      client.close?.();
     },
   };
 }
