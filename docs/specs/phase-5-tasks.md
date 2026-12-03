@@ -1153,7 +1153,7 @@ their numbers), and where the build differs from this doc.
       buy is no reason to cook. A product with no stock level is taken as in stock.
     - `showSavings` defaults to `SHOW_SAVINGS`, and false sends `regularPrice: null`.
   - **`rankRecipesOnSale`** takes recipes with `name` and `updatedAt`. Ties after the discount go by name, then id.
-- **Bundle:** the entry is unchanged at 125.79 kB. Nothing in it imports the new modules.
+- **Bundle:** T4 leaves the entry unchanged, at 125.86 kB after T3. Nothing in it imports the new modules.
 - **For T6:**
   - Run `toDealProduct` on each product.
   - Pass the store's time zone. T3 guarantees one, and `dayInZone` throws on a zone `Intl` refuses.
