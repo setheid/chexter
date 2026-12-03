@@ -161,7 +161,7 @@ describe("productItemKey and productTypeForProduct", () => {
         brand: "Example Farms",
         description: "Example Farms Chicken Breasts with Example Rub® Seasoning",
       }),
-    ).toBe("chicken breasts with example rub seasoning");
+    ).toBe("chicken breast");
     expect(productItemKey({ brand: "Example", description: "Example Chicken Tenders Crispy®" })).toBe(
       "chicken tenders crispy",
     );
@@ -169,8 +169,13 @@ describe("productItemKey and productTypeForProduct", () => {
     expect(productItemKey({ brand: "Example", description: "Example® Sample Rub™ Chicken Thighs" })).toBe(
       "sample rub chicken thigh",
     );
-    // With no brand field, the text before the first mark is the brand.
-    expect(productItemKey({ brand: null, description: "Example Farms® Chicken Thighs" })).toBe("chicken thigh");
+    // With no brand field, a mark alone doesn't end a brand: the name is kept whole.
+    expect(productItemKey({ brand: null, description: "Chicken Thighs with Example Glaze™ Red Onions" })).toBe(
+      "chicken thigh",
+    );
+    expect(productItemKey({ brand: null, description: "Example Farms® Chicken Thighs" })).toBe(
+      "example farms chicken thigh",
+    );
   });
 
   it("finds the brand a product is sold under: the field, else the one its description leads with", () => {
@@ -193,6 +198,9 @@ describe("productItemKey and productTypeForProduct", () => {
       ["Pork Chops Bone-In Value Pack", "pork chop"],
       ["Chicken Thighs Bone In Skin On", "chicken thigh"],
       ["Chicken Drumsticks Skin-On", "chicken drumstick"],
+      // An alias the tail hid applies once it's off.
+      ["Scallions Bunch", "green onion"],
+      ["Minced Beef Family Pack", "ground beef"],
       ["Pack", "pack"],
     ];
     for (const [description, key] of cases) expect(productItemKey({ brand: null, description }), description).toBe(key);

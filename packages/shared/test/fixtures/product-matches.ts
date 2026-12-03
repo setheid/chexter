@@ -60,7 +60,7 @@ export const PRODUCT_MATCH_CASES: ProductMatchCase[] = [
   {
     description: "Example Farms Chicken Breasts with Example Rub® Seasoning",
     brand: "Example Farms",
-    expect: { "chicken breast": null, chicken: null, seasoning: "close" },
+    expect: { "chicken breast": "exact", chicken: "close", seasoning: null },
   },
   {
     description: "Sample Valley Chicken Broth 32 oz",
@@ -170,6 +170,17 @@ export const PRODUCT_MATCH_CASES: ProductMatchCase[] = [
     brand: null,
     produce: true,
     expect: { "green onion": "exact", onion: null, scallion: null },
+  },
+  {
+    description: "Scallions Bunch",
+    brand: null,
+    produce: true,
+    expect: { "green onion": "exact", onion: null, scallion: null },
+  },
+  {
+    description: "Chicken Thighs with Example Glaze™ Red Onions",
+    brand: null,
+    expect: { "chicken thigh": "exact", chicken: "close", "red onion": null, onion: null },
   },
   {
     description: "Example Farms Onion Powder 2.6 oz",

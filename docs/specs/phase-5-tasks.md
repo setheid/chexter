@@ -1092,12 +1092,16 @@ their numbers), and where the build differs from this doc.
       "crown", "on the vine", a size or count ("1 pt"), a ratio ("93/7"), and the like (`PRODUCT_NAME_TAILS`).
       `normalizeItem` keeps them, since in a recipe line they'd be part of the item. Without this, "Chicken Breasts
       Family Pack" and "Baby Spinach Clamshell" had no type and never matched. Cut words at the end ("Pork Chops
-      Bone-In", "Skin-On") come off the same way.
-    - Only a **leading** brand comes off. The text before the first ® or ™ is the brand when it's the `brand` field
-      (or there's none); else the `brand` field when the description starts with it; else one of Kroger's own
-      brands. A mark further in ("… with Example Rub® Seasoning") is part of the name. Brand rules read
-      `productBrand`: the `brand` field, else the brand the description leads with, so an avoided brand Kroger
-      left out of the field is still avoided.
+      Bone-In", "Skin-On") come off the same way. When words come off, the key is normalized again, so an alias
+      they hid applies: "Scallions Bunch" is `green onion`.
+    - A "with …" clause is cut: "Chicken Thighs with Example Glaze Red Onions" is `chicken thigh`. Without this,
+      the item map typed it by its ending, and a glazed chicken product marked onion recipes.
+    - Only a **leading** brand comes off. The text before the first ® or ™ is the brand when it's the `brand`
+      field; else the `brand` field when the description starts with it; else, with no `brand` field, one of
+      Kroger's own brands. With no field, a mark alone doesn't end a brand, since a mark further in ("… with
+      Example Rub® Seasoning") is part of the name. Brand rules read `productBrand`, which is looser: the `brand`
+      field, else the text before the first mark, else one of Kroger's own brands. A wrong guess there only fails
+      to equal a brand the user named, and an avoided brand Kroger left out of the field is still avoided.
     - A first draft typed a product by its leading words when its full name had none. It was dropped: "chicken
       noodle soup" came out as pasta and "apple pie" as produce.
   - **`matchProductToItem(itemKey, product, itemTypeKey?)`:**
@@ -1110,7 +1114,7 @@ their numbers), and where the build differs from this doc.
     - **`DISTINCT_ITEMS`** lists items that end with or contain another item's name but are something else:
       "green onion", "sweet potato" and "turkey bacon". A product that is one of them never matches the shorter
       item.
-  - **The relevance table** (`test/fixtures/product-matches.ts`) has 68 invented titles and 165 item pairs, with invented brands only. It
+  - **The relevance table** (`test/fixtures/product-matches.ts`) has 70 invented titles and 172 item pairs, with invented brands only. It
     covers the plan's three near misses and more: onion powder, onion rings and green onions for `onion`, apple pie
     for `apple`, cream of mushroom soup for `mushroom`, canned tuna for `tuna`, and spaghetti squash and sauce for
     `spaghetti`. **Review it in the PR.**

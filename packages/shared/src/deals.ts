@@ -183,14 +183,28 @@ function stripTails(key: string): string {
 
 const MARKS = /[®™]/g;
 
+/** The text before a description's first ® or ™, and what follows it; null unless both are there. */
+function splitAtFirstMark(description: string): { leading: string; rest: string } | null {
+  const firstMark = description.search(MARKS);
+  if (firstMark <= 0) return null;
+  const leading = description.slice(0, firstMark).replace(MARKS, "").replace(/\s+/g, " ").trim();
+  const rest = description
+    .slice(firstMark + 1)
+    .replace(MARKS, "")
+    .trim();
+  return leading && rest ? { leading, rest } : null;
+}
+
 /**
  * A product's description split into the brand it leads with and the rest.
  * The brand is, in order:
- * - the text before the first ® or ™, when it's the `brand` field (or there
- *   is none) and something follows it: "Example Farms® Chicken Thighs". A
- *   mark further in names something else ("… with Example Rub® Seasoning");
+ * - the text before the first ® or ™, when it's the `brand` field:
+ *   "Example Farms® Chicken Thighs". A mark further in names something else
+ *   ("… with Example Rub® Seasoning");
  * - else the `brand` field, when the description starts with it;
- * - else one of Kroger's own brands, unmarked (`splitBrand`).
+ * - else, with no `brand` field, one of Kroger's own brands (`splitBrand`).
+ *   With no field, a mark alone isn't taken as the end of a brand:
+ *   "Chicken Thighs with Example Glaze™ Red Onions" is no red onion.
  * The rest has no marks left, so `normalizeItem` doesn't split it again.
  */
 function splitProductName(product: Pick<KrogerProduct, "brand" | "description">): {
@@ -199,15 +213,8 @@ function splitProductName(product: Pick<KrogerProduct, "brand" | "description">)
 } {
   const description = product.description.trim();
   const field = product.brand?.trim() || null;
-  const firstMark = description.search(MARKS);
-  if (firstMark > 0) {
-    const leading = description.slice(0, firstMark).replace(MARKS, "").replace(/\s+/g, " ").trim();
-    const rest = description
-      .slice(firstMark + 1)
-      .replace(MARKS, "")
-      .trim();
-    if (leading && rest && (field === null || sameBrand(leading, field))) return { brand: leading, rest };
-  }
+  const marked = splitAtFirstMark(description);
+  if (marked && field !== null && sameBrand(marked.leading, field)) return { brand: marked.leading, rest: marked.rest };
   const unmarked = description.replace(MARKS, "");
   if (
     field !== null &&
@@ -223,22 +230,34 @@ function splitProductName(product: Pick<KrogerProduct, "brand" | "description">)
   return { brand: null, rest: unmarked.trim() };
 }
 
+/** "Chicken Thighs with Example Glaze": what follows "with" is how it's prepared, not what it is. */
+const WITH_CLAUSE = /\s+with\s+.*$/iu;
+
 /**
  * The item a product is, as a recipe line would name it: `normalizeItem` of
- * its description with its leading brand taken off (`splitProductName`), and
- * packaging and cut words off the end. Internal, for matching; never shown.
+ * its description with its leading brand taken off (`splitProductName`), any
+ * "with …" clause cut, and packaging and cut words off the end. When words
+ * come off the end, the rest is normalized again, so an alias they hid
+ * applies ("Scallions Bunch" is a green onion). Internal, for matching;
+ * never shown.
  */
 export function productItemKey(product: Pick<KrogerProduct, "brand" | "description">): string {
-  return stripTails(normalizeItem(splitProductName(product).rest));
+  const normalized = normalizeItem(splitProductName(product).rest.replace(WITH_CLAUSE, ""));
+  const stripped = stripTails(normalized);
+  return stripped === normalized ? stripped : normalizeItem(stripped);
 }
 
 /**
  * The brand a product is sold under, for brand rules: Kroger's `brand` field,
- * else the brand its description leads with. Never shown: a deal shows the
- * field unchanged.
+ * else the text before its description's first ® or ™, else one of Kroger's
+ * own brands it starts with. Looser than `splitProductName`, since a wrong
+ * guess here only fails to equal a brand the user named. Never shown: a deal
+ * shows the field unchanged.
  */
 export function productBrand(product: Pick<KrogerProduct, "brand" | "description">): string | null {
-  return product.brand?.trim() || splitProductName(product).brand;
+  return (
+    product.brand?.trim() || splitAtFirstMark(product.description.trim())?.leading || splitProductName(product).brand
+  );
 }
 
 /**
