@@ -193,7 +193,12 @@ const IRREGULAR_PLURALS: Readonly<Record<string, string>> = {
 };
 const UNCHANGED = ["oats", "grits", "hummus", "asparagus", "couscous", "molasses", "swiss", "greens"];
 
-function singularize(word: string): string {
+/**
+ * One word made singular, as `normalizeItem` does the last word of a key
+ * ("tomatoes" → "tomato", "berries" → "berry"). Words that aren't plain
+ * letters ("80/20", "2%") are left as they are.
+ */
+export function singularize(word: string): string {
   if (UNCHANGED.includes(word) || !/^[\p{L}\p{M}'-]+$/u.test(word)) {
     return word;
   }

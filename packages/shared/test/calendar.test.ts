@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   addDays,
   addMonthsClamped,
+  dayInZone,
   dayToIso,
   daySchema,
   deriveDueGroup,
@@ -113,6 +114,22 @@ describe("dueDay and dayToIso", () => {
 
   it("match what the composer sent before (new Date of a date-only string)", () => {
     expect(dayToIso("2026-11-23")).toBe(new Date("2026-11-23").toISOString());
+  });
+});
+
+describe("dayInZone", () => {
+  it("takes an instant's calendar date in the zone, whatever this machine's zone", () => {
+    expect(dayInZone("2026-12-02T04:59:59.999Z", "America/New_York")).toBe("2026-12-01");
+    expect(dayInZone("2026-12-02T05:00:00.000Z", "America/New_York")).toBe("2026-12-02");
+    expect(dayInZone("2026-12-02T07:59:59Z", "America/Los_Angeles")).toBe("2026-12-01");
+    expect(dayInZone("2026-12-02T07:59:59Z", "America/New_York")).toBe("2026-12-02");
+    expect(dayInZone(new Date("2026-12-01T23:00:00Z"), "Pacific/Auckland")).toBe("2026-12-02");
+    // Summer time: New York is UTC-4 in July.
+    expect(dayInZone("2026-07-04T03:59:59.999Z", "America/New_York")).toBe("2026-07-03");
+  });
+
+  it("refuses a zone Intl doesn't know", () => {
+    expect(() => dayInZone("2026-12-02T00:00:00Z", "Example/Nowhere")).toThrow(RangeError);
   });
 });
 

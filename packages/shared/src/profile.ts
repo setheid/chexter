@@ -16,34 +16,12 @@ import { taskTitleKey, TITLE_KEY_MAX_LENGTH } from "./cadence";
 import { normalizeItem } from "./items";
 import { krogerLocationIdSchema } from "./kroger";
 import { PRODUCT_TYPE_KEY_MAX_LENGTH } from "./product-type-key";
+import { PRODUCT_TAGS, productTagLabel, type ProductTag } from "./product-tags";
 import { PRODUCT_TYPES } from "./product-types";
 
-/**
- * What a product can be labeled. Each means the product says so on its label
- * (Kroger's product data: its claims, allergens and declarations), so Phase 7
- * can check each one against a product. Closed: a tag Phase 7 can't check
- * would be a rule it can't keep.
- */
-export const PRODUCT_TAGS = [
-  { key: "glutenFree", label: "gluten-free" },
-  { key: "organic", label: "organic" },
-  { key: "nonGmo", label: "non-GMO" },
-  { key: "dairyFree", label: "dairy-free" },
-  { key: "vegan", label: "vegan" },
-  { key: "vegetarian", label: "vegetarian" },
-  { key: "nutFree", label: "nut-free" },
-  { key: "kosher", label: "kosher" },
-  { key: "lowSodium", label: "low sodium" },
-  { key: "noSugarAdded", label: "no sugar added" },
-] as const;
-
-export type ProductTag = (typeof PRODUCT_TAGS)[number]["key"];
+export { PRODUCT_TAGS, productTagLabel, type ProductTag } from "./product-tags";
 
 export const productTagSchema = z.enum(PRODUCT_TAGS.map((tag) => tag.key) as [ProductTag, ...ProductTag[]]);
-
-export function productTagLabel(tag: ProductTag): string {
-  return PRODUCT_TAGS.find((entry) => entry.key === tag)?.label ?? tag;
-}
 
 /** Which kind of product to pick when nothing else decides: null is no preference (the cheapest). */
 export const QUALITY_TIERS = [
