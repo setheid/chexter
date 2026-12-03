@@ -9,8 +9,8 @@ function request(url: string, pattern?: string) {
 describe("loggedUrl", () => {
   it("logs the Kroger and recipe-deals routes by pattern, with no query string", () => {
     expect(loggedUrl(request("/api/kroger/stores?zip=00001", "/api/kroger/stores"))).toBe("/api/kroger/stores");
-    expect(loggedUrl(request("/api/kroger/stores/00000001", "/api/kroger/stores/:locationId"))).toBe(
-      "/api/kroger/stores/:locationId",
+    expect(loggedUrl(request("/api/kroger/products/00000001", "/api/kroger/products/:id"))).toBe(
+      "/api/kroger/products/:id",
     );
     expect(loggedUrl(request("/api/recipe-deals", "/api/recipe-deals"))).toBe("/api/recipe-deals");
   });

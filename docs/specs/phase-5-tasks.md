@@ -399,12 +399,13 @@ Roadmap "Store selection: Locations API by zip; `krogerLocationId` saved on the 
     - A store with no usable time zone isn't selectable ("Kroger doesn't list this store's time zone, so its sale
       dates can't be shown").
     - A chain whose cart isn't Kroger's (Harris Teeter, if T1 finds it) is left out (open question 8).
-    - Rate limit: 10 a minute per user. Past the Locations budget: 503 "Store search is busy; try again later".
-  - `GET /stores/:locationId` → `{ store }` through the cache, or 404. For showing the chosen store. Rate limit: 10 a
-    minute per user.
+    - Rate limit: 20 a day per user. Past the Locations budget: 503 "Store search is busy; try again later".
+  - `GET /store` → `{ store }`: the user's chosen store through the cache, for showing it. 404 when none is chosen
+    (without a call) or Kroger stopped listing it. Only the user's own: no route looks a store up by id. Rate limit:
+    10 a minute per user.
   - `PUT /store { locationId }` → `{ store }`. Checks the id's pattern (400), gets the store through the cache (404
     when Kroger doesn't know it), refuses one that isn't selectable (400 with its reason), then sets
-    `profile.krogerLocationId`. Rate limit: 10 a minute per user.
+    `profile.krogerLocationId`. Rate limit: 20 a day per user.
   - `DELETE /store` → 204, and clears it.
 - **The profile** (`profile.ts`, the mapper): `krogerLocationId: string | null`, `null` for existing profiles. It's in
   `profileSchema` so `GET /api/profile` returns it, but not in `updateProfileRequestSchema`: only the routes above
@@ -414,9 +415,9 @@ Roadmap "Store selection: Locations API by zip; `krogerLocationId` saved on the 
   generic banners Phase 4 left out on purpose (Phase 4 T7's findings). Store names are shown as Kroger returns them,
   never through this map.
 - **Request logs** (`app.ts`): Fastify's request logger records each request's URL. Here that would put the ZIP
-  (`?zip=`) and the store id (`/stores/:locationId`) in the logs, even though the handlers log nothing.
+  (`?zip=`) in the logs, even though the handlers log nothing.
   - For `/api/kroger/*` and `/api/recipe-deals`, a `req` serializer logs the route pattern
-    (`request.routeOptions.url`, such as `/api/kroger/stores/:locationId`) with no query string, in place of the URL.
+    (`request.routeOptions.url`, such as `/api/kroger/stores`) with no query string, in place of the URL.
   - Error logs from `setErrorHandler` use the same serialized request.
   - `PUT /store` carries the id in its body, and bodies aren't logged.
   - Other routes keep logging as they do today.
@@ -534,7 +535,7 @@ In the Preferences screen, so it's in that lazy chunk. Prototype it first (`ui-f
 - **Saved on the profile:** the screen reads `krogerLocationId` from the profile it already loads, and writes through
   `PUT` and `DELETE /api/kroger/store` (T3).
 - **"Your Kroger store"** section, first on the screen, shown when `features.kroger` is on:
-  - With a store: its name and address as Kroger returns them (`GET /api/kroger/stores/:id`), and "Meal planning checks this
+  - With a store: its name and address as Kroger returns them (`GET /api/kroger/store`), and "Meal planning checks this
     store's sales for your recipes." Buttons: **Change store** and **Remove**.
   - Without: "Choose the Kroger store you shop at to see its sales." and **Choose a store**.
   - Offline: "Store details need a connection" without its details (the lookup is `no-store`), and the buttons
@@ -1022,7 +1023,8 @@ their numbers), and where the build differs from this doc.
   - **Chains:** a store of a chain whose cart isn't Kroger's (`HART`) is left out of search results. `PUT` refuses one
     with 400 "This store's chain doesn't use Kroger's cart". A chain `KROGER_CHAINS` doesn't list can be chosen, so a
     banner Kroger adds later doesn't lock its shoppers out. `isChoosableKrogerChain` in `stores.ts` decides.
-  - **Ids:** `GET /stores/:locationId` with something that isn't eight digits is a 404 without a call to Kroger.
+  - **No lookup by id:** the plan's `GET /stores/:locationId` became `GET /store`, the user's own store. A route that
+    took any id let one user spend the shared budget on cache misses, and the screen only shows the user's own.
   - **The profile:** `PUT` and `DELETE` leave `updatedAt` alone, as a repeat dismissal does: it means the last save
     of the preferences. `DELETE` creates no profile when there is none. A stored id that fails the pattern reads as
     `null` and is reported as skipped, like any other bad profile field.
@@ -1036,9 +1038,12 @@ their numbers), and where the build differs from this doc.
     that isn't JSON) on a quiet route it logs only the error's code and name, since a message can quote the request.
     The captured-log test covers a 500, a malformed body and Kroger's failures.
   - **Rate limits** are per user: `@fastify/rate-limit` runs as a `preHandler` after `requireSession`, keyed on the
-    user id, on every route that can reach Kroger (search, lookup and `PUT`), since each new ZIP or id spends a call
-    from the shared Locations budget. T6 can reuse the pattern. They slow one user down but don't cap a day: at 10 a
-    minute, one user could still spend the 1,200-call budget in two hours.
+    user id. T6 can reuse the pattern. They're sized to real use, since each new ZIP or id spends a call from the
+    Locations budget every user shares (1,200 a day):
+    - search and `PUT` are setup, done a few times at most, so 20 a day each;
+    - `GET /store` runs on every Preferences visit, so 10 a minute; the cache keeps the store an hour, so it costs at
+      most 24 calls a day;
+    - one user can spend at most about 64 calls a day. Counts are in memory, so a restart starts them again.
   - **`profile.krogerLocationId`** defaults to `null` when missing, as `features.kroger` does, so a profile the
     service worker cached before T3 still parses offline.
   - **Fake mode isn't cached:** `createKrogerClient` serves the fake unwrapped, so in `fake` mode each lookup reaches

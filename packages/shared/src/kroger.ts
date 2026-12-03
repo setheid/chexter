@@ -123,7 +123,7 @@ export const findStoresResponseSchema = z.object({
 
 export type FindStoresResponse = z.infer<typeof findStoresResponseSchema>;
 
-/** `GET /api/kroger/stores/:locationId` and `PUT /api/kroger/store`. */
+/** `GET` and `PUT /api/kroger/store`: the user's chosen store, as Kroger lists it. */
 export const krogerStoreResponseSchema = z.object({ store: krogerStoreSchema });
 
 export type KrogerStoreResponse = z.infer<typeof krogerStoreResponseSchema>;

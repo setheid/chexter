@@ -1,12 +1,12 @@
 import type { FastifyRequest, FastifyServerOptions } from "fastify";
 
 /**
- * Routes whose URLs say where a user shops: the store search's `?zip=`, a
- * store's id in `/api/kroger/stores/:locationId`, and Phase 5 T6's recipe
- * deals. Kroger's Acceptable Use Policy forbids storing data about a
- * customer's location, so their request logs name the route pattern instead
- * of the URL. Matched on the decoded path, in any case, with repeated slashes
- * folded, so `/API//%6Broger/…` is caught too.
+ * Routes whose URLs can say where a user shops: the store search's `?zip=`,
+ * a store id in any later route, and Phase 5 T6's recipe deals. Kroger's
+ * Acceptable Use Policy forbids storing data about a customer's location, so
+ * their request logs name the route pattern instead of the URL. Matched on
+ * the decoded path, in any case, with repeated slashes folded, so
+ * `/API//%6Broger/…` is caught too.
  */
 const QUIET_PATH = /^\/api\/(kroger|recipe-deals)(\/|$)/;
 
@@ -34,7 +34,7 @@ export function isQuietRequest(request: LoggedRequest): boolean {
 
 /**
  * The URL a request is logged under: the route pattern for the quiet routes
- * above (`/api/kroger/stores/:locationId`, never a query string), and the URL
+ * above (`/api/kroger/stores`, never a query string), and the URL
  * itself for every other route, as Fastify logs it by default.
  */
 export function loggedUrl(request: LoggedRequest): string {

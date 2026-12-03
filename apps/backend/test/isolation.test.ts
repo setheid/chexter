@@ -14,6 +14,7 @@ import {
   type Todo,
 } from "@todo-app/shared";
 import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
+import type { KrogerStoreResponse } from "@todo-app/shared/kroger";
 import type { Profile } from "@todo-app/shared/profile";
 import type { ListPurchaseEventsResponse, ListPurchaseItemsResponse, PurchaseEvent } from "@todo-app/shared/purchases";
 
@@ -325,11 +326,19 @@ describe("Kroger store", () => {
     expect((await as(bob).get("/api/profile")).json<Profile>().krogerLocationId).toBeNull();
   });
 
-  it("answers a store search and lookup the same for any user, and stores nothing for either", async () => {
+  it("shows each user only their own store", async () => {
+    expect((await as(alice).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
+    expect((await as(bob).get("/api/kroger/store")).statusCode).toBe(404);
+
+    expect((await as(bob).put("/api/kroger/store", { locationId: "00000002" })).statusCode).toBe(200);
+    expect((await as(alice).get("/api/kroger/store")).json<KrogerStoreResponse>().store.locationId).toBe("00000001");
+    expect((await as(bob).get("/api/kroger/store")).json<KrogerStoreResponse>().store.locationId).toBe("00000002");
+  });
+
+  it("answers a store search the same for any user, and stores nothing for either", async () => {
     const aliceSearch = await as(alice).get("/api/kroger/stores?zip=00001");
     const bobSearch = await as(bob).get("/api/kroger/stores?zip=00001");
     expect(bobSearch.json()).toEqual(aliceSearch.json());
-    expect((await as(bob).get("/api/kroger/stores/00000001")).statusCode).toBe(200);
     expect(await profilesCollection().countDocuments()).toBe(0);
   });
 });

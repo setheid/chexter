@@ -4,7 +4,6 @@ import { isChoosableKrogerChain } from "@todo-app/shared";
 import {
   findStoresQuerySchema,
   findStoresResponseSchema,
-  KROGER_LOCATION_ID_PATTERN,
   krogerStoreResponseSchema,
   NO_TIMEZONE_REASON,
   setKrogerStoreRequestSchema,
@@ -16,21 +15,36 @@ import {
 import { type KrogerClient, isKrogerError } from "../../lib/adapters/kroger";
 import { registerNoStore } from "../../lib/cache-headers";
 import { parseInput, sendError, sendNotFound } from "../../lib/http";
+import { logSkipped } from "../../lib/stored-documents";
 import { requireSession, sessionUserId } from "../auth/require-session";
-import { setKrogerLocationId } from "../profile/service";
+import { getProfile, setKrogerLocationId } from "../profile/service";
 
 export type KrogerRoutesOptions = { kroger: KrogerClient };
 
 /**
  * Per signed-in user, not per address. Runs as a preHandler, after
- * requireSession has named the user; each route counts separately.
+ * requireSession has named the user; each route counts separately. Counts
+ * live in memory, so a restart starts them again.
  */
-const PER_USER_RATE_LIMIT = {
-  max: 10,
-  timeWindow: "1 minute",
+const PER_USER = {
   hook: "preHandler",
   keyGenerator: (request: FastifyRequest) => `user:${sessionUserId(request).toHexString()}`,
 } as const;
+
+/**
+ * Searching and saving are setup: a person searches their ZIP, perhaps a
+ * neighbor's, and saves a store, a few times at most. 20 a day each is
+ * plenty for that, and caps what one user can spend from the Locations
+ * budget every user shares (1,200 a day by default).
+ */
+const SETUP_DAILY_LIMIT = { ...PER_USER, max: 20, timeWindow: "1 day" } as const;
+
+/**
+ * Showing the user's own store happens on every Preferences visit, so it's
+ * limited only against hammering. The cache keeps the store an hour, so it
+ * costs at most 24 Locations calls a user a day however often it's asked.
+ */
+const VIEW_RATE_LIMIT = { ...PER_USER, max: 10, timeWindow: "1 minute" } as const;
 
 /**
  * How many records `GET /stores` asks Kroger for. The adapter drops
@@ -42,6 +56,7 @@ const PER_USER_RATE_LIMIT = {
 const STORE_SEARCH_FETCH_LIMIT = 2 * STORE_SEARCH_LIMIT;
 
 const STORE_NOT_FOUND = "Kroger doesn't list that store";
+const NO_STORE_CHOSEN = "No Kroger store chosen";
 const NOT_KROGER_CART_REASON = "This store's chain doesn't use Kroger's cart";
 const BUSY_MESSAGE = "Store search is busy; try again later";
 const UNAVAILABLE_MESSAGE = "Kroger isn't answering right now; try again later";
@@ -98,14 +113,14 @@ function sendKrogerFailure(request: FastifyRequest, reply: FastifyReply, error: 
  * shown. Every reply is no-store, so neither the browser nor the service
  * worker keeps Kroger's data. The ZIP and the store id are never logged: the
  * handlers log only failure kinds, and app.ts logs these routes by pattern,
- * not URL.
+ * not URL. No URL carries a store id: `GET /store` reads it from the profile.
  */
 export async function registerKrogerRoutes(app: FastifyInstance, options: KrogerRoutesOptions): Promise<void> {
   const { kroger } = options;
   registerNoStore(app);
   app.addHook("preHandler", requireSession);
 
-  app.get("/stores", { config: { rateLimit: PER_USER_RATE_LIMIT } }, async (request, reply) => {
+  app.get("/stores", { config: { rateLimit: SETUP_DAILY_LIMIT } }, async (request, reply) => {
     const query = parseInput(reply, findStoresQuerySchema, request.query);
     if (!query) {
       return reply;
@@ -124,31 +139,27 @@ export async function registerKrogerRoutes(app: FastifyInstance, options: Kroger
     return reply.send(findStoresResponseSchema.parse({ stores: choices }));
   });
 
-  // Rate limited like the others: each new well-formed id misses the cache
-  // and spends a call from the Locations budget every user shares.
-  app.get<{ Params: { locationId: string } }>(
-    "/stores/:locationId",
-    { config: { rateLimit: PER_USER_RATE_LIMIT } },
-    async (request, reply) => {
-      const { locationId } = request.params;
-      if (!KROGER_LOCATION_ID_PATTERN.test(locationId)) {
-        return sendNotFound(reply, STORE_NOT_FOUND);
-      }
+  // The user's own store, for showing it. Only that one: a route that took
+  // any id would let one user spend the shared budget on cache misses.
+  app.get("/store", { config: { rateLimit: VIEW_RATE_LIMIT } }, async (request, reply) => {
+    const { krogerLocationId } = await getProfile(sessionUserId(request), logSkipped(request));
+    if (krogerLocationId === null) {
+      return sendNotFound(reply, NO_STORE_CHOSEN);
+    }
 
-      let store: KrogerStore | null;
-      try {
-        store = await kroger.getStore(locationId);
-      } catch (error) {
-        return sendKrogerFailure(request, reply, error);
-      }
-      if (!store) {
-        return sendNotFound(reply, STORE_NOT_FOUND);
-      }
-      return reply.send(krogerStoreResponseSchema.parse({ store }));
-    },
-  );
+    let store: KrogerStore | null;
+    try {
+      store = await kroger.getStore(krogerLocationId);
+    } catch (error) {
+      return sendKrogerFailure(request, reply, error);
+    }
+    if (!store) {
+      return sendNotFound(reply, STORE_NOT_FOUND);
+    }
+    return reply.send(krogerStoreResponseSchema.parse({ store }));
+  });
 
-  app.put("/store", { config: { rateLimit: PER_USER_RATE_LIMIT } }, async (request, reply) => {
+  app.put("/store", { config: { rateLimit: SETUP_DAILY_LIMIT } }, async (request, reply) => {
     const body = parseInput(reply, setKrogerStoreRequestSchema, request.body);
     if (!body) {
       return reply;

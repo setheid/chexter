@@ -18,7 +18,7 @@ import { profilesCollection } from "../src/db/collections";
 import { withKrogerCache } from "../src/lib/adapters/kroger/cache";
 import { FAKE_STORES } from "../src/lib/adapters/kroger/fake-catalog";
 import { FakeKrogerClient } from "../src/lib/adapters/kroger/fake";
-import { getProfile } from "../src/modules/profile/service";
+import { getProfile, setKrogerLocationId } from "../src/modules/profile/service";
 import {
   createUserSession,
   originHeaders,
@@ -182,51 +182,63 @@ describe("GET /api/kroger/stores", () => {
     }
   });
 
-  it("allows 10 searches a minute per user", async () => {
-    for (let i = 0; i < 10; i++) {
+  it("allows 20 searches a day per user", async () => {
+    for (let i = 0; i < 20; i++) {
       expect((await as(alice).get("/api/kroger/stores?zip=00001")).statusCode).toBe(200);
     }
     const refused = await as(alice).get("/api/kroger/stores?zip=00001");
     expect(refused.statusCode).toBe(429);
     expect(refused.headers["cache-control"]).toBe("no-store");
+    expect(Number(refused.headers["retry-after"])).toBeGreaterThan(23 * 60 * 60);
     // Counted per user, not per address: Bob still has his.
     expect((await as(bob).get("/api/kroger/stores?zip=00001")).statusCode).toBe(200);
   });
 });
 
-describe("GET /api/kroger/stores/:locationId", () => {
-  it("returns one store as Kroger has it", async () => {
-    const response = await as(alice).get(`/api/kroger/stores/${NEW_YORK.locationId}`);
+describe("GET /api/kroger/store", () => {
+  it("returns the user's chosen store as Kroger has it", async () => {
+    await setKrogerLocationId(alice.userId, NEW_YORK.locationId);
+    const response = await as(alice).get("/api/kroger/store");
 
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
-    expect(response.json<KrogerStoreResponse>()).toEqual({ store: await new FakeKrogerClient().getStore("00000001") });
+    expect(response.json<KrogerStoreResponse>()).toEqual({
+      store: await new FakeKrogerClient().getStore(NEW_YORK.locationId),
+    });
   });
 
-  it("is a 404 for an id Kroger doesn't know, and for one that isn't an id, which never reaches Kroger", async () => {
-    expect((await as(alice).get("/api/kroger/stores/00000099")).statusCode).toBe(404);
-    expect(fake.calls).toEqual([{ method: "getStore", locationId: "00000099" }]);
-    for (const id of ["0000001", "0000000A", "..%2F..%2Fx"]) {
-      const response = await as(alice).get(`/api/kroger/stores/${id}`);
-      expect(response.statusCode, id).toBe(404);
-      expect(response.headers["cache-control"]).toBe("no-store");
-    }
-    expect(fake.calls).toHaveLength(1);
+  it("is a 404 with no store chosen, which never reaches Kroger, and when Kroger stopped listing it", async () => {
+    const none = await as(alice).get("/api/kroger/store");
+    expect(none.statusCode).toBe(404);
+    expect(none.json()).toEqual({ message: "No Kroger store chosen" });
+    expect(none.headers["cache-control"]).toBe("no-store");
+    expect(fake.calls).toEqual([]);
+
+    await setKrogerLocationId(alice.userId, "00000099");
+    const gone = await as(alice).get("/api/kroger/store");
+    expect(gone.statusCode).toBe(404);
+    expect(gone.json()).toEqual({ message: "Kroger doesn't list that store" });
+  });
+
+  it("looks up no store by id: only the user's own", async () => {
+    expect((await as(alice).get(`/api/kroger/stores/${NEW_YORK.locationId}`)).statusCode).toBe(404);
+    expect(fake.calls).toEqual([]);
   });
 
   it("answers 503 when Kroger can't be reached", async () => {
+    await setKrogerLocationId(alice.userId, NEW_YORK.locationId);
     fake.failNext({ kind: "unavailable" });
-    expect((await as(alice).get("/api/kroger/stores/00000001")).statusCode).toBe(503);
+    expect((await as(alice).get("/api/kroger/store")).statusCode).toBe(503);
   });
 
-  it("allows 10 lookups a minute per user, since each new id spends a call from the shared budget", async () => {
+  it("allows 10 a minute per user", async () => {
     for (let i = 0; i < 10; i++) {
-      expect((await as(alice).get(`/api/kroger/stores/${String(100 + i).padStart(8, "0")}`)).statusCode).toBe(404);
+      expect((await as(alice).get("/api/kroger/store")).statusCode).toBe(404);
     }
-    const refused = await as(alice).get("/api/kroger/stores/00000200");
+    const refused = await as(alice).get("/api/kroger/store");
     expect(refused.statusCode).toBe(429);
-    expect(fake.calls).toHaveLength(10);
-    expect((await as(bob).get(`/api/kroger/stores/${NEW_YORK.locationId}`)).statusCode).toBe(200);
+    expect(Number(refused.headers["retry-after"])).toBeLessThanOrEqual(60);
+    expect((await as(bob).get("/api/kroger/store")).statusCode).toBe(404);
   });
 });
 
@@ -294,18 +306,20 @@ describe("PUT and DELETE /api/kroger/store", () => {
 
       expect((await send("GET", "/api/kroger/stores?zip=00001")).statusCode).toBe(200);
       expect((await send("PUT", "/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
-      expect((await send("GET", "/api/kroger/stores/00000001")).statusCode).toBe(200);
+      expect((await send("GET", "/api/kroger/store")).statusCode).toBe(200);
       expect(counted.calls).toEqual([{ method: "findStores", zip: "00001" }]);
     } finally {
       await cachedApp.close();
     }
   });
 
-  it("allows 10 saves a minute per user", async () => {
-    for (let i = 0; i < 10; i++) {
+  it("allows 20 saves a day per user", async () => {
+    for (let i = 0; i < 20; i++) {
       expect((await as(alice).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
     }
-    expect((await as(alice).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(429);
+    const refused = await as(alice).put("/api/kroger/store", { locationId: "00000001" });
+    expect(refused.statusCode).toBe(429);
+    expect(Number(refused.headers["retry-after"])).toBeGreaterThan(23 * 60 * 60);
     expect((await as(bob).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
   });
 
@@ -341,7 +355,7 @@ describe("KROGER_MODE", () => {
         off.inject({ method, url, cookies: user.cookies, headers: originHeaders, payload });
 
       expect((await send("GET", "/api/kroger/stores?zip=00001")).statusCode).toBe(404);
-      expect((await send("GET", "/api/kroger/stores/00000001")).statusCode).toBe(404);
+      expect((await send("GET", "/api/kroger/store")).statusCode).toBe(404);
       expect((await send("PUT", "/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(404);
       expect((await send("DELETE", "/api/kroger/store")).statusCode).toBe(404);
       expect((await send("GET", "/api/auth/session")).json<MeResponse>()).toMatchObject({
@@ -386,10 +400,11 @@ describe("request logs", () => {
         logged.inject({ method, url, cookies: user.cookies, headers: originHeaders, payload });
 
       expect((await send("GET", "/api/kroger/stores?zip=00004")).statusCode).toBe(200);
-      expect((await send("GET", "/api/kroger/stores/00000001")).statusCode).toBe(200);
+      expect((await send("PUT", "/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
+      expect((await send("GET", "/api/kroger/store")).statusCode).toBe(200);
       logFake.failNext({ kind: "unavailable" });
-      expect((await send("GET", "/api/kroger/stores/00000002")).statusCode).toBe(503);
-      expect((await send("GET", "/api/kroger/stores/00000098")).statusCode).toBe(404);
+      expect((await send("GET", "/api/kroger/store")).statusCode).toBe(503);
+      expect((await send("PUT", "/api/kroger/store", { locationId: "00000098" })).statusCode).toBe(404);
       expect((await send("PUT", "/api/kroger/store", { locationId: "00000003" })).statusCode).toBe(400);
       // A body that isn't JSON goes through the app's error handler, which logs only the error's code here.
       const malformed = await logged.inject({
@@ -402,16 +417,15 @@ describe("request logs", () => {
       expect(malformed.statusCode).toBe(400);
       // An error that isn't Kroger's goes through the app's error handler.
       logFake.getStore = () => Promise.reject(new Error("boom"));
-      expect((await send("GET", "/api/kroger/stores/00000002")).statusCode).toBe(500);
+      expect((await send("GET", "/api/kroger/store")).statusCode).toBe(500);
 
       const output = logLines(lines).join("\n");
       expect(output).toContain('"url":"/api/kroger/stores"');
-      expect(output).toContain('"url":"/api/kroger/stores/:locationId"');
       expect(output).toContain('"url":"/api/kroger/store"');
       expect(output).toContain("Kroger store lookup failed");
       expect(output).toContain("boom");
       expect(output).toContain('"errCode":"FST_ERR_CTP_INVALID_JSON_BODY"');
-      for (const secret of ["00004", "00000001", "00000002", "00000003", "00000004", "00000098", "zip="]) {
+      for (const secret of ["00004", "00000001", "00000003", "00000004", "00000098", "zip="]) {
         expect(output).not.toContain(secret);
       }
     } finally {
