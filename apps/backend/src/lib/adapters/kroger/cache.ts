@@ -11,10 +11,13 @@
  * - Concurrent misses for one key share one request. A caller that gives up
  *   (its signal aborts) stops waiting without cancelling the others' request.
  * - Errors aren't cached.
+ * - `searchProductsWithTime` answers with when the result was read from
+ *   Kroger, for the recipe deals' `checkedAt`: the time comes with the
+ *   result, so it can't be looked up after the entry has gone.
  *
  * Both lifetimes assume Kroger accepts an hour (Phase 5 open question 4).
  */
-import type { KrogerClient, KrogerProduct, KrogerStore } from "./client";
+import type { KrogerClient, KrogerProduct, KrogerStore, SearchProductsQuery } from "./client";
 import { untilAborted } from "./util";
 
 export const PRODUCT_CACHE_TTL_MS = 60 * 60 * 1000;
@@ -28,59 +31,79 @@ export type KrogerCacheOptions = {
   now?: () => number;
 };
 
-type Entry = { value: unknown; expiresAt: number };
+type Kept = { value: unknown; storedAt: number };
+type Entry = Kept & { expiresAt: number };
 
 export function withKrogerCache(
   client: KrogerClient,
   options: KrogerCacheOptions = {},
-): KrogerClient & { readonly size: number } {
+): KrogerClient & { readonly size: number } & Required<Pick<KrogerClient, "searchProductsWithTime">> {
   const productTtlMs = options.productTtlMs ?? PRODUCT_CACHE_TTL_MS;
   const storeTtlMs = options.storeTtlMs ?? STORE_CACHE_TTL_MS;
   const maxEntries = options.maxEntries ?? CACHE_MAX_ENTRIES;
   const now = options.now ?? Date.now;
   // A Map iterates in insertion order; re-inserting on each hit keeps the least recently used first.
   const entries = new Map<string, Entry>();
-  const inFlight = new Map<string, Promise<unknown>>();
+  const inFlight = new Map<string, Promise<Kept>>();
 
-  function read(key: string): { hit: true; value: unknown } | { hit: false } {
+  function read(key: string): Kept | null {
     const entry = entries.get(key);
-    if (!entry) return { hit: false };
+    if (!entry) return null;
     entries.delete(key);
-    if (entry.expiresAt <= now()) return { hit: false };
+    if (entry.expiresAt <= now()) return null;
     entries.set(key, entry);
-    return { hit: true, value: entry.value };
+    return entry;
   }
 
-  function write(key: string, value: unknown, ttlMs: number) {
+  function write(key: string, value: unknown, ttlMs: number): Kept {
     entries.delete(key);
-    entries.set(key, { value, expiresAt: now() + ttlMs });
+    const storedAt = now();
+    const entry = { value, storedAt, expiresAt: storedAt + ttlMs };
+    entries.set(key, entry);
     while (entries.size > maxEntries) {
       const oldest = entries.keys().next().value;
       if (oldest === undefined) break;
       entries.delete(oldest);
     }
+    return entry;
   }
 
-  function cached<T>(key: string, ttlMs: number, load: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  /** The kept value and when it was stored: what a hit, a shared request or a new one answers with. */
+  function cached<T>(
+    key: string,
+    ttlMs: number,
+    load: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<{ value: T; storedAt: number }> {
     // A caller that has already given up gets neither a hit nor a request started on its behalf.
     if (signal?.aborted) return Promise.reject(signal.reason as Error);
     const found = read(key);
-    if (found.hit) return Promise.resolve(found.value as T);
-    let pending = inFlight.get(key) as Promise<T> | undefined;
+    if (found) return Promise.resolve(found as { value: T; storedAt: number });
+    let pending = inFlight.get(key);
     if (!pending) {
-      pending = load().then((value) => {
-        write(key, value, ttlMs);
-        return value;
-      });
+      pending = load().then((value) => write(key, value, ttlMs));
       const settled = pending.finally(() => inFlight.delete(key));
       // The cleanup's own copy of a rejection is handled here; callers get theirs from `pending`.
       settled.catch(() => {});
       inFlight.set(key, pending);
     }
-    return untilAborted(pending, signal);
+    return untilAborted(pending as Promise<{ value: T; storedAt: number }>, signal);
   }
 
   const storeKey = (locationId: string) => JSON.stringify(["store", locationId]);
+  // Assumes Kroger's search ignores case, as it appears to; the real client trims the term itself.
+  const productsKey = (query: SearchProductsQuery) =>
+    JSON.stringify(["products", query.locationId, query.term.trim().toLowerCase(), query.limit ?? null]);
+
+  async function searchProductsWithTime(query: SearchProductsQuery, signal?: AbortSignal) {
+    const { value, storedAt } = await cached<KrogerProduct[]>(
+      productsKey(query),
+      productTtlMs,
+      () => client.searchProducts(query),
+      signal,
+    );
+    return { products: value, readAt: storedAt };
+  }
 
   return {
     get size() {
@@ -94,15 +117,20 @@ export function withKrogerCache(
     },
 
     getStore(locationId, signal) {
-      return cached<KrogerStore | null>(storeKey(locationId), storeTtlMs, () => client.getStore(locationId), signal);
+      const kept = cached<KrogerStore | null>(
+        storeKey(locationId),
+        storeTtlMs,
+        () => client.getStore(locationId),
+        signal,
+      );
+      return kept.then(({ value }) => value);
     },
 
     searchProducts(query, signal) {
-      // Assumes Kroger's search ignores case, as it appears to; the real client trims the term itself.
-      const term = query.term.trim().toLowerCase();
-      const key = JSON.stringify(["products", query.locationId, term, query.limit ?? null]);
-      return cached<KrogerProduct[]>(key, productTtlMs, () => client.searchProducts(query), signal);
+      return searchProductsWithTime(query, signal).then(({ products }) => products);
     },
+
+    searchProductsWithTime,
 
     getProduct(idOrUpc, locationId, signal) {
       return client.getProduct(idOrUpc, locationId, signal);

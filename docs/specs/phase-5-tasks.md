@@ -6,7 +6,7 @@ done). Revised twice on 2026-12-02:
 - to show sales through the user's recipes in Meal planning instead of on a Deals screen
   ([Deals through recipes](#deals-through-recipes-2026-12-02)).
 
-In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 merged 2026-12-03. T4 built 2026-12-02. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
+In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 and T4 merged 2026-12-03. T6 built 2026-12-03. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
 questions at the end each have a decided or recommended answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
 [Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
@@ -565,8 +565,10 @@ In the Preferences screen, so it's in that lazy chunk. Prototype it first (`ui-f
      - The id is `null`: 409 "Choose your Kroger store first".
      - Kroger doesn't know the store, or it has no time zone: 409 "Your store is no longer listed; choose it again".
   2. Read the user's recipes, item settings, purchase items (for "Your usual") and profile. `selectRecipeTerms`.
-  3. Search each term through the cached adapter, at most 4 at a time, within `DEALS_TIME_LIMIT_MS` (12 s; T1's
-     latencies may change it). Terms not finished in time, or failed, are counted, not retried.
+  3. Search each term through the cached adapter, at most 4 at a time, and answer within `DEALS_TIME_LIMIT_MS`
+     (8 s, from T1's latencies; owner decision 2026-12-03). Terms not finished in time are counted as skipped, and
+     their searches carry on after the answer, so the cache holds every term for the next visit. A failed term is
+     counted, not retried.
      - `budget` or `rateLimited`: stop searching and answer with what's done, `partial: true`.
   4. Add `productItemKey`, `productTypeForProduct` and `productTags` to each product, then `ingredientDeals` with the
      store's time zone and the current time, then `rankRecipesOnSale` with `selectRecipeTerms`' `ingredientItems`.
@@ -1171,4 +1173,63 @@ their numbers), and where the build differs from this doc.
   - Import the contract from `@todo-app/shared/recipe-deals`, not `deals`, to keep the matcher out of the Meal
     planning chunk.
   - `GOOD_THIS_WEEK_MAX` is there too.
+
+### From the recipe deals work (T6, 2026-12-03)
+
+- **Built as planned** in `modules/kroger/recipe-deals.ts`, with the searches in `modules/kroger/searches.ts`. These
+  choices and departures:
+  - **The time limit is 8 s, and the searches go on after it** (owner decision, 2026-12-03, from T1's latencies).
+    - At the limit the route answers with what's done, `partial: true`, and counts the rest as skipped.
+    - The unfinished searches keep going, and the ones not yet started start, 4 at a time, so the hour-long cache
+      holds every term when the user next opens Meal planning. They're the same visit's searches, for the same
+      recipes, so nothing runs that a visit didn't ask for, and what they find is only cached.
+    - A spent budget or Kroger's rate limit stops the run, after the answer too. Closing the server stops it.
+    - When they finish after the answer, the server logs one line of counts.
+  - **Nothing checked is a 503, not an empty partial answer.** When there were terms and not one search finished,
+    the route answers as the store routes do: "Sale checks are busy; try again later" for a spent budget or rate
+    limit (with Kroger's `Retry-After` when it gave one), "Kroger isn't answering right now; try again later" for
+    an outage or the time limit, and a 502 only when Kroger refused every search. A time limit passed with
+    searches still going is a 503 whatever one term met. T7 shows "Sales couldn't be checked right now" for these, not "Some ingredients
+    couldn't be checked."
+  - **A store lookup that fails** (Kroger down, or the budget spent) gets the same replies, before any search.
+  - **`checkedAt`:** the adapter's cache gained `searchProductsWithTime(query)`, which answers with the result
+    and when it was read from Kroger, together, so the time can't be lost if the entry expires in between.
+    `checkedAt` is the oldest of those among the searches used. A client with no cache (`fake` mode) reads at the
+    call, and an answer with no searches says now. `searchProductsWithTime` is optional on `KrogerClient`.
+  - **"Waits for it rather than searching again"** is kept per user, store and set of terms, for as long as any
+    of the run's searches is in flight, after its first answer too. A second request joins the run and takes its
+    own answer: when the run is done or stopped, or at its own time limit, with whatever the run has by then. So
+    one user never has more than 4 searches in flight for one set of terms. Each request reads the user's
+    recipes, rules and purchases itself and does its own math, so a recipe saved in between is ranked by its new
+    version. In `real` mode the cache already shares a search two requests make at once; this also covers `fake`
+    mode, which isn't cached.
+  - **Each run has its own abort signal**, which closing the server aborts, so no one signal collects a listener
+    for every search in flight on the server.
+  - **Shared replies:** `PER_USER` and `sendKrogerFailure` moved from the store routes to `modules/kroger/replies.ts`,
+    and both routes use them.
+  - **Test seams:** `buildApp({ recipeDeals: { timeLimitMs, now, showSavings } })`. The savings test builds an app
+    with `showSavings: false` rather than editing the constant.
+  - **Logs:** one line per answer with `termsChecked`, `termsSkipped` and `recipesOnSale`. A search that fails for
+    a reason other than Kroger's logs the error's name only.
+  - The rate limit is 20 a minute per user.
+- **Tests** (`test/recipe-deals.routes.test.ts`, the isolation suite, and the cache's `searchProductsWithTime`): every case in
+  the plan, plus:
+  - a store lookup that fails;
+  - a user with no recipes, or none with a main ingredient;
+  - a failed term, skipped and not retried;
+  - a budget spent before any search finishes (the 503), and a rate limit, whose 503 carries `Retry-After`;
+  - a time limit passed with one term refused and the rest still searching (a 503, not a 502);
+  - two requests at once, which search once, and a request during a run that has already answered, which joins it;
+  - the request logs, which carry neither the store id nor a term.
+
+  "Nothing stored" compares every document in every collection before and after, not only the collection names.
+- **For T7:**
+  - A 409 means no store, or a store that's gone. Its message says which.
+  - A 503 or 502 means sales couldn't be checked: show "Sales couldn't be checked right now".
+  - After a `partial` answer, the next visit's request comes back fuller, since the searches went on after the
+    answer.
+  - `checkedAt` can be up to an hour old (the cache's life). "checked 10:42 AM" is when Kroger was asked, not when
+    the screen asked.
+- **For T8:** the README's "Kroger prices and deals" section should say that a visit's searches can go on after
+  its answer, to fill the cache, and never past the visit's own terms.
 

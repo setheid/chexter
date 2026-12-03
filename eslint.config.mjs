@@ -57,7 +57,12 @@ export default tseslint.config(
   // until FST_ERR_PLUGIN_TIMEOUT. An async plugin rejects `ready()` with the
   // real error. Scoped to the files that define plugins.
   {
-    files: ["apps/backend/src/app.ts", "apps/backend/src/modules/*/routes.ts", "apps/backend/test/auth.routes.test.ts"],
+    files: [
+      "apps/backend/src/app.ts",
+      "apps/backend/src/modules/*/routes.ts",
+      "apps/backend/src/modules/kroger/recipe-deals.ts",
+      "apps/backend/test/auth.routes.test.ts",
+    ],
     rules: { "@typescript-eslint/require-await": "off" },
   },
 
