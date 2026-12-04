@@ -8,9 +8,9 @@ import {
   updateMealPlanEntryRequestSchema,
 } from "@todo-app/shared";
 
-import { type IdParams, parseInput, parseObjectId, sendNotFound } from "../../lib/http";
+import { type IdParams, parseInput, parseObjectId, sendFieldRefusal, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
-import { sendLimitReached, wouldExceedLimit } from "../../lib/user-limits";
+import { sendLimitReached } from "../../lib/user-limits";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import {
   createMealPlanEntry,
@@ -37,14 +37,15 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
       return reply;
     }
 
-    const userId = sessionUserId(request);
-    if (await wouldExceedLimit(userId, "mealPlanEntries")) {
-      return sendLimitReached(reply, "mealPlanEntries");
-    }
-
-    const created = await createMealPlanEntry(userId, body);
+    const created = await createMealPlanEntry(sessionUserId(request), body);
     if (created === "recipe-not-found") {
       return sendNotFound(reply, "Recipe not found");
+    }
+    if (created === "limit-reached") {
+      return sendLimitReached(reply, "mealPlanEntries");
+    }
+    if ("error" in created) {
+      return sendFieldRefusal(reply, created);
     }
 
     return reply.code(201).send(created);
@@ -63,6 +64,9 @@ export async function registerMealPlanRoutes(app: FastifyInstance): Promise<void
     }
     if (updated === "recipe-not-found") {
       return sendNotFound(reply, "Recipe not found");
+    }
+    if ("error" in updated) {
+      return sendFieldRefusal(reply, updated);
     }
 
     return reply.send(updated);

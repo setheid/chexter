@@ -22,6 +22,18 @@ import { sendError } from "./http";
  * occurrence, a purchase recorded when a Groceries task is done) are never
  * refused.
  *
+ * Checked in the service that writes, not the route, because only it knows
+ * what a request will insert:
+ * - After every check that could refuse the request for another reason (a
+ *   name that names no item, a missing recipe or bucket, a taken name), so a
+ *   user at the limit gets the error that is theirs to fix.
+ * - Before anything is written, so a refused request writes nothing.
+ * - Counting only the records the request will insert: none for an entry a
+ *   retry already wrote, one more for a record a write makes as a side effect
+ *   (a merge target's item setting).
+ * A service that can be refused returns "limit-reached", and its route
+ * replies with sendLimitReached.
+ *
  * A soft cap: the count and the insert are two steps, so requests racing
  * each other can each pass at the edge. The per-user write rate limit
  * (app.ts) keeps that to a handful.

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import {
-  RECIPE_SERVINGS_MAX,
+  servingsCeiling,
   type CreateRecipeRequest,
   type MealSlot,
   type Recipe,
@@ -53,11 +53,6 @@ function ignoreEnter(event: React.KeyboardEvent<HTMLInputElement>) {
   if (event.key === "Enter") {
     event.preventDefault();
   }
-}
-
-/** Servings the server accepts: 1 to RECIPE_SERVINGS_MAX. */
-function clampServings(servings: number): number {
-  return Math.min(RECIPE_SERVINGS_MAX, Math.max(1, servings));
 }
 
 function emptyForm(): RecipeForm {
@@ -117,6 +112,10 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   const { errors, showErrors, clearErrors } = useFormErrors(FOCUS_ORDER, { name: nameRef });
 
   const viewingRecipe = recipes.find((recipe) => recipe.id === viewingId) ?? null;
+  // The most servings this form may save: the cap, or what the recipe being
+  // edited already makes if that is more (it can keep or lower it).
+  const maxServings = servingsCeiling(recipes.find((recipe) => recipe.id === editingId)?.servings);
+  const servingsCount = Number.parseInt(form.servings, 10) || 1;
   const isViewing = viewingRecipe !== null;
   const newRecipeButtonRef = useRef<HTMLButtonElement>(null);
   const refocusAfterDelete = useRef(false);
@@ -214,7 +213,6 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
       return;
     }
 
-    const servings = clampServings(Number.parseInt(form.servings, 10) || 1);
     const ingredients = form.ingredients
       .filter((ingredient) => ingredient.name.trim() && (ingredient.quantity.trim() || ingredient.storeQuantity.trim()))
       .map((ingredient) => ({
@@ -224,7 +222,8 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
         ...(ingredient.bulk ? { bulk: true } : {}),
       }));
     const instructions = form.steps.map((step) => step.trim()).filter(Boolean);
-    const payload = { name, servings, instructions, ingredients, slot: form.slot || null };
+    // The stepper keeps servings from 1 to maxServings.
+    const payload = { name, servings: servingsCount, instructions, ingredients, slot: form.slot || null };
 
     clearErrors();
     setIsSaving(true);
@@ -253,10 +252,10 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   }
 
   function changeServings(delta: -1 | 1) {
-    setForm((current) => ({
-      ...current,
-      servings: String(clampServings((Number.parseInt(current.servings, 10) || 1) + delta)),
-    }));
+    setForm((current) => {
+      const next = (Number.parseInt(current.servings, 10) || 1) + delta;
+      return next < 1 || (delta > 0 && next > maxServings) ? current : { ...current, servings: String(next) };
+    });
   }
 
   return (
@@ -383,10 +382,12 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
             <div className="field-stack" role="group" aria-labelledby={`${fieldId}-serves`}>
               <span id={`${fieldId}-serves`}>Serves</span>
               <div className="servings-stepper">
+                {/* At a bound a button is aria-disabled, not disabled, so keyboard focus stays on it. */}
                 <button
                   type="button"
                   className="stepper-btn"
                   aria-label="Fewer servings"
+                  aria-disabled={servingsCount <= 1}
                   onClick={() => changeServings(-1)}
                 >
                   −
@@ -397,6 +398,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
                   type="button"
                   className="stepper-btn"
                   aria-label="More servings"
+                  aria-disabled={servingsCount >= maxServings}
                   onClick={() => changeServings(1)}
                 >
                   +

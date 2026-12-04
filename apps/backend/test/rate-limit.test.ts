@@ -95,18 +95,80 @@ describe("API-wide rate limit", () => {
     expect((await session("10.9.1.2")).statusCode).toBe(200);
   });
 
-  it("leaves a route with its own limit on that limit", async () => {
-    // Login allows 10 a minute, more than LIMITS.writes.
-    for (let index = 0; index < LIMITS.writes + 2; index++) {
-      const response = await app.inject({
+  it("counts a route with a limit of its own against the API-wide limit too", async () => {
+    // Login allows 10 a minute (auth.routes.test.ts), more than LIMITS.writes.
+    const login = () =>
+      app.inject({
         method: "POST",
         url: "/api/auth/login",
         headers: originHeaders,
         remoteAddress: "10.9.2.1",
         payload: { email: "nobody@example.com", password: "wrong password" },
       });
-      expect(response.statusCode).toBe(401);
+    for (let index = 0; index < LIMITS.writes; index++) {
+      expect((await login()).statusCode).toBe(401);
     }
+    expect((await login()).statusCode).toBe(429);
+  });
+
+  it("counts signed-out requests to a route that needs a session", async () => {
+    const send = () =>
+      app.inject({
+        method: "POST",
+        url: "/api/todos",
+        headers: originHeaders,
+        remoteAddress: "10.9.5.1",
+        payload: { title: "x", bucketId: null, dueDate: null },
+      });
+    for (let index = 0; index < LIMITS.writes; index++) {
+      expect((await send()).statusCode).toBe(401);
+    }
+    expect((await send()).statusCode).toBe(429);
+  });
+
+  it("counts a signed-in user's session checks against them, not their address", async () => {
+    // Two people behind one address: each has their own budget.
+    const alice = await createUserSession(app);
+    const bob = await createUserSession(app);
+    const session = (cookies: Record<string, string>) =>
+      app.inject({ method: "GET", url: "/api/auth/session", cookies, remoteAddress: "10.9.6.1" });
+
+    for (let index = 0; index < LIMITS.reads; index++) {
+      expect((await session(alice.cookies)).statusCode).toBe(200);
+    }
+    expect((await session(alice.cookies)).statusCode).toBe(429);
+    expect((await session(bob.cookies)).statusCode).toBe(200);
+    // Their address's signed-out budget is untouched.
+    const signedOut = await app.inject({ method: "GET", url: "/api/auth/session", remoteAddress: "10.9.6.1" });
+    expect(signedOut.statusCode).toBe(200);
+  });
+
+  it("counts an IPv6 client's whole /64 as one address", async () => {
+    // One client holds a /64 and can send from any address in it.
+    const session = (remoteAddress: string) => app.inject({ method: "GET", url: "/api/auth/session", remoteAddress });
+
+    for (let index = 0; index < LIMITS.reads; index++) {
+      expect((await session(`2001:db8:9:1::${index + 1}`)).statusCode).toBe(200);
+    }
+    expect((await session("2001:db8:9:1:ffff::1")).statusCode).toBe(429);
+    expect((await session("2001:db8:9:2::1")).statusCode).toBe(200);
+  });
+
+  it("counts an IPv4-mapped IPv6 address as its IPv4 address", async () => {
+    const session = (remoteAddress: string) => app.inject({ method: "GET", url: "/api/auth/session", remoteAddress });
+
+    for (let index = 0; index < LIMITS.reads; index++) {
+      expect((await session("10.9.7.1")).statusCode).toBe(200);
+    }
+    expect((await session("::ffff:10.9.7.1")).statusCode).toBe(429);
+  });
+
+  it("counts an /api path that matches no route", async () => {
+    const send = () => app.inject({ method: "GET", url: "/api/nope", remoteAddress: "10.9.8.1" });
+    for (let index = 0; index < LIMITS.reads; index++) {
+      expect((await send()).statusCode).toBe(404);
+    }
+    expect((await send()).statusCode).toBe(429);
   });
 
   it("doesn't limit routes outside /api", async () => {
@@ -130,6 +192,20 @@ describe("request bodies", () => {
     // Not JSON, and over the body limit: either would be a 400 or 413 once read.
     expect((await send("{not json")).statusCode).toBe(401);
     expect((await send(JSON.stringify({ title: "x".repeat(BODY_LIMIT) }))).statusCode).toBe(401);
+  });
+
+  it("refuses an /api path that matches no route before reading its body", async () => {
+    const send = (payload: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/nope",
+        headers: { ...originHeaders, "content-type": "application/json" },
+        remoteAddress: "10.9.4.2",
+        payload,
+      });
+
+    expect((await send("{not json")).statusCode).toBe(404);
+    expect((await send(JSON.stringify({ title: "x".repeat(BODY_LIMIT) }))).statusCode).toBe(404);
   });
 
   it("refuses a signed-in body over the limit", async () => {

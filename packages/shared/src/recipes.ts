@@ -3,12 +3,29 @@ import { z } from "zod";
 export const INGREDIENT_NAME_MAX_LENGTH = 120;
 export const STORE_QUANTITY_MAX_LENGTH = 120;
 /**
- * The most servings a recipe makes or a meal plan entry plans. Above the
- * profile's default (SERVINGS_MAX) because a batch recipe can make dozens. A
- * request limit only: stored recipes and entries are read whatever they hold.
+ * The most servings a new recipe makes. Above the profile's default
+ * (SERVINGS_MAX) because a batch recipe can make dozens. Records saved before
+ * this cap can hold more, so an edit goes by servingsCeiling instead, and
+ * stored recipes and entries are read whatever they hold.
  */
 export const RECIPE_SERVINGS_MAX = 100;
-const servingsInputSchema = z.number().int().positive().max(RECIPE_SERVINGS_MAX);
+
+/**
+ * The most servings an edit may set: RECIPE_SERVINGS_MAX, or more where a
+ * saved value already is (`saved`: the record's own servings, and for a meal
+ * plan entry its recipe's). A count above the cap can be kept or lowered,
+ * never raised, and a plan can always ask for what its recipe makes. The
+ * request schemas can't know saved values, so the server checks this, and
+ * the app's steppers stop at it.
+ */
+export function servingsCeiling(...saved: Array<number | null | undefined>): number {
+  return Math.max(RECIPE_SERVINGS_MAX, ...saved.map((servings) => servings ?? 0));
+}
+
+/** Why the server refused servings past servingsCeiling(...), on the field. */
+export function servingsCeilingMessage(ceiling: number): string {
+  return `At most ${ceiling} servings`;
+}
 
 export const mealSlotSchema = z.enum(["breakfast", "lunch", "dinner"]);
 
@@ -69,7 +86,7 @@ export const recipeSchema = z.object({
 
 export const createRecipeRequestSchema = z.object({
   name: z.string().min(1).max(160),
-  servings: servingsInputSchema,
+  servings: z.number().int().positive().max(RECIPE_SERVINGS_MAX, servingsCeilingMessage(RECIPE_SERVINGS_MAX)),
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientInputSchema).max(100),
   slot: mealSlotSchema.nullable().optional(),
@@ -77,7 +94,8 @@ export const createRecipeRequestSchema = z.object({
 
 export const updateRecipeRequestSchema = z.object({
   name: z.string().min(1).max(160).optional(),
-  servings: servingsInputSchema.optional(),
+  /** At most servingsCeiling(the recipe's servings), which the server checks. */
+  servings: z.number().int().positive().optional(),
   instructions: z.array(z.string().min(1).max(2000)).max(100).optional(),
   ingredients: z.array(ingredientInputSchema).max(100).optional(),
   slot: mealSlotSchema.nullable().optional(),

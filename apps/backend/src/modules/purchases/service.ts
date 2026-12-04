@@ -54,6 +54,7 @@ import {
 import { isDuplicateKeyError, isOnlyDuplicateKeyErrors } from "../../lib/mongo-errors";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
 import { startSweep, type SweepLogger } from "../../lib/sweep";
+import { wouldExceedLimit } from "../../lib/user-limits";
 import {
   applySignal,
   compareStaples,
@@ -209,6 +210,11 @@ function manualSignal(
   };
 }
 
+/** The item key `input` is recorded under before the user's merges, or "" when its text names no item ("2 lbs"). */
+function signalItemKey(input: RecordSignalInput): string {
+  return input.itemKey ?? normalizeItem(input.rawText);
+}
+
 /**
  * Records that a purchase happened, on the event for its occurrence, and
  * rebuilds its item. Idempotent: a signal already recorded changes nothing
@@ -216,7 +222,7 @@ function manualSignal(
  * the text names no item and nothing was written.
  */
 export async function recordSignal(userId: ObjectId, input: RecordSignalInput): Promise<StoredEvent | null> {
-  const key = input.itemKey ?? normalizeItem(input.rawText);
+  const key = signalItemKey(input);
   if (!key) {
     return null;
   }
@@ -521,12 +527,27 @@ export async function listPurchaseEvents(
   return mapStored("purchase event", events, mapPurchaseEvent, onSkipped);
 }
 
-/** Records a purchase the user added by hand. Null when the name names no item ("2 lbs"). */
-export async function addManualPurchase(userId: ObjectId, input: AddPurchase): Promise<PurchaseEvent | null> {
-  const event = await recordSignal(userId, {
+/**
+ * Records a purchase the user added by hand. Null when the name names no
+ * item ("2 lbs"); "limit-reached" when the user has as many purchases as they
+ * may keep. Nothing is written for either.
+ */
+export async function addManualPurchase(
+  userId: ObjectId,
+  input: AddPurchase,
+): Promise<PurchaseEvent | null | "limit-reached"> {
+  const signal: RecordSignalInput = {
     ...manualSignal(randomUUID(), input.at ? new Date(input.at) : new Date(), input),
     ...(input.itemKey ? { itemKey: input.itemKey } : {}),
-  });
+  };
+  if (!signalItemKey(signal)) {
+    return null;
+  }
+  // A fresh occurrence key, so this always adds an event.
+  if (await wouldExceedLimit(userId, "purchaseEvents")) {
+    return "limit-reached";
+  }
+  const event = await recordSignal(userId, signal);
   return event && mapPurchaseEvent(event);
 }
 
@@ -548,16 +569,29 @@ const BULK_REBUILD_CONCURRENCY = 8;
  *
  * A rebuild that fails is passed to `onRebuildFailed` and left for the
  * projection sweep: the purchases are recorded either way.
+ *
+ * "limit-reached", with nothing written, when the entries not yet written
+ * would take the user past their purchase limit. Only those count, so a
+ * retry near the limit can still finish the request it started.
  */
 export async function addManualPurchases(
   userId: ObjectId,
   { requestId, entries }: BulkPurchase,
   onRebuildFailed: (itemKey: string, error: unknown) => void,
-): Promise<PurchaseEvent[]> {
+): Promise<PurchaseEvent[] | "limit-reached"> {
   const at = new Date();
   const inputs = entries.map((entry, index) =>
     manualSignal(`${requestId}:${index}`, at, { ...entry, description: entry.rawText }),
   );
+  // An event a failed try left, even one taken back since (a tombstone the
+  // retry records again in place), is not a new event.
+  const written = await purchaseEventsCollection().countDocuments({
+    userId,
+    occurrenceKey: { $in: inputs.map((input) => input.occurrenceKey) },
+  });
+  if (await wouldExceedLimit(userId, "purchaseEvents", inputs.length - written)) {
+    return "limit-reached";
+  }
   const baseKeys = inputs.map((input) => normalizeItem(input.rawText));
   const resolved = await resolveItemKeys(userId, baseKeys);
   const documents = inputs.map((input, index) => {

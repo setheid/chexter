@@ -22,6 +22,7 @@ import {
 } from "../../db/collections";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
 import { startSweep, type SweepLogger } from "../../lib/sweep";
+import { wouldExceedLimit } from "../../lib/user-limits";
 import { mapTodo, withTodoDefaults } from "./mapper";
 
 /**
@@ -107,15 +108,19 @@ export async function dropTodosIfBucketGone(userId: ObjectId, bucketId: ObjectId
 export async function createTodo(
   userId: ObjectId,
   input: CreateTodoRequest,
-): Promise<Todo | "bucket-not-found" | RecurrenceError> {
-  // A todo may only sit in one of its owner's buckets (or none). Checked
-  // after the insert, by dropTodosIfBucketGone, which also catches a bucket
-  // deleted meanwhile; a malformed id can't even be written.
-  if (input.bucketId && !ObjectId.isValid(input.bucketId)) {
-    return "bucket-not-found";
-  }
+): Promise<Todo | "bucket-not-found" | RecurrenceError | "limit-reached"> {
   if (input.recurrence && !input.dueDate) {
     return NEEDS_DUE_DATE;
+  }
+  // A todo may only sit in one of its owner's buckets (or none). Checked
+  // before the limit, so a user at the limit is told the bucket is gone, and
+  // again after the insert, by dropTodosIfBucketGone, which catches a bucket
+  // deleted meanwhile.
+  if (input.bucketId && !(await userOwns(bucketsCollection(), userId, input.bucketId))) {
+    return "bucket-not-found";
+  }
+  if (await wouldExceedLimit(userId, "todos")) {
+    return "limit-reached";
   }
 
   const now = new Date();

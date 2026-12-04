@@ -11,7 +11,7 @@ import {
 
 import { type IdParams, parseInput, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
-import { sendLimitReached, wouldExceedLimit } from "../../lib/user-limits";
+import { sendLimitReached } from "../../lib/user-limits";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { completeTodo, reopenTodo } from "./effects";
 import { createTodo, deleteTodo, listTodos, reorderTodos, updateTodo } from "./service";
@@ -36,14 +36,12 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
       return reply;
     }
 
-    const userId = sessionUserId(request);
-    if (await wouldExceedLimit(userId, "todos")) {
-      return sendLimitReached(reply, "todos");
-    }
-
-    const created = await createTodo(userId, body);
+    const created = await createTodo(sessionUserId(request), body);
     if (created === "bucket-not-found") {
       return sendNotFound(reply, "Bucket not found");
+    }
+    if (created === "limit-reached") {
+      return sendLimitReached(reply, "todos");
     }
     if ("error" in created) {
       return sendError(reply, 400, created.message);

@@ -105,7 +105,7 @@ export type BucketDocument = {
 
 // Bucket names are unique per user, compared case-insensitively. Pass it as
 // { collation: bucketNameCollation } on any name lookup so it uses the index.
-const bucketNameCollation = caseInsensitiveCollation;
+export const bucketNameCollation = caseInsensitiveCollation;
 
 /**
  * A generated grocery line, kept in structured form (Phase 4 T3) for the

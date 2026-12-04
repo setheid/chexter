@@ -30,8 +30,10 @@ export type AuthRoutesOptions = {
   signupHooks?: SignupHooks;
 };
 
-// Per client IP, on login, signup and invite-status. Keyed on request.ip, which honors
-// TRUST_PROXY_HOPS. Each route counts separately.
+// Per client address, on login, signup and invite-status, signed in or not: the
+// plugin's default key, request.ip (which honors TRUST_PROXY_HOPS) through
+// normalizeIP, so an IPv6 client's whole /64 shares one count. Each route
+// counts separately, on top of the API-wide limit (app.ts).
 const AUTH_RATE_LIMIT = { max: 10, timeWindow: "1 minute" } as const;
 
 /**
