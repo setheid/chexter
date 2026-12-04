@@ -166,6 +166,37 @@ describe("the store section", () => {
     expect(kroger.removeStore).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps Change store off while a removal runs", async () => {
+    let finish: () => void = () => {};
+    kroger.getStore.mockResolvedValue(storeOf(EXAMPLETON));
+    kroger.removeStore.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { user } = await renderView({ locationId: EXAMPLETON.locationId });
+    await within(section()).findByText(EXAMPLETON.name);
+    await user.click(within(section()).getByRole("button", { name: "Remove" }));
+    expect(within(section()).getByRole("button", { name: "Change store" })).toBeDisabled();
+    finish();
+    await expectAnnounced("Store removed");
+    expect(within(section()).getByRole("button", { name: "Choose a store" })).toBeEnabled();
+  });
+
+  it("shows a store saved while a reconnect looked the old one up again", async () => {
+    let finish: (store: KrogerStore) => void = () => {};
+    kroger.getStore.mockRejectedValue(new ApiError(503, "Kroger isn't answering right now; try again later"));
+    kroger.setStore.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { user } = await renderView({ locationId: EXAMPLETON.locationId });
+    await within(section()).findByText(/Your store's details couldn't load/);
+    const dialog = await openAndSearch(user);
+    await user.click(await within(dialog).findByRole("button", { name: `Use this store ${SAMPLEVILLE.name}` }));
+
+    // The connection drops and comes back while the save runs.
+    goOffline();
+    goOnline();
+    finish(storeOf(SAMPLEVILLE));
+    await expectAnnounced(`Your store is now ${SAMPLEVILLE.name}`);
+    expect(await within(section()).findByText(SAMPLEVILLE.name)).toBeVisible();
+    expect(section()).not.toHaveAttribute("aria-busy");
+  });
+
   it("reports a failed removal in the banner and keeps the store", async () => {
     kroger.getStore.mockResolvedValue(storeOf(EXAMPLETON));
     kroger.removeStore.mockRejectedValue(new ApiError(500, "Something went wrong"));
@@ -239,6 +270,21 @@ describe("the store picker", () => {
     const dialog = await openAndSearch(user, "99999");
     expect(await within(dialog).findByText("No Kroger stores found near 99999")).toBeVisible();
     await expectAnnounced("No Kroger stores found near 99999");
+  });
+
+  it("drops a search's answer once the dialog was closed and opened again", async () => {
+    let answer: (stores: KrogerStoreChoice[]) => void = () => {};
+    kroger.findStores.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const { user } = await renderView();
+    const dialog = await openAndSearch(user);
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(within(section()).getByRole("button", { name: "Choose a store" }));
+
+    answer([EXAMPLETON, SAMPLEVILLE, TESTBURG]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(within(dialog).queryByRole("region", { name: "Stores near 00001" })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("textbox", { name: "ZIP code" })).toHaveValue("");
+    expect(screen.getByTestId("announcer")).not.toHaveTextContent("stores found");
   });
 
   it("shows a failed search in the dialog", async () => {

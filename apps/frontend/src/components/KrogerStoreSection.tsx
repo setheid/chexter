@@ -6,6 +6,7 @@
  * `PUT` and `DELETE /api/kroger/store` change it, from here.
  */
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { zipCodeSchema, type KrogerStore } from "@todo-app/shared/kroger";
 
@@ -38,8 +39,10 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
   const canWrite = useCanWrite();
   const { announce } = useAnnouncer();
   const [lookup, setLookup] = useState<Lookup | null>(null);
-  // Bumped to look the store up again: Try again, or back online.
+  // Bumped to look the store up again: Try again, or back online. The ref holds
+  // the latest value, for a save that finishes after a bump during its request.
   const [attempt, setAttempt] = useState(0);
+  const attemptRef = useRef(0);
   const [removing, setRemoving] = useState(false);
   const primaryRef = useRef<HTMLButtonElement>(null);
   // A store a save just returned: already known, so it isn't looked up again.
@@ -52,7 +55,8 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const zipRef = useRef<HTMLInputElement>(null);
-  // Each search's number: an answer for an earlier one (from before the dialog was closed and opened) is dropped.
+  // Each search's number: an answer for an earlier one is dropped. Opening or
+  // closing the dialog bumps it too, so a search from before then is dropped.
   const searches = useRef(0);
 
   const key = `${locationId}:${attempt}`;
@@ -79,20 +83,19 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
   }, [locationId, attempt]);
 
   // Back online: look the store up again unless it's already showing.
+  function lookUpStore() {
+    justSaved.current = null;
+    attemptRef.current += 1;
+    setAttempt(attemptRef.current);
+  }
+
   const lookUpAgain = useEffectEvent(() => {
-    if (locationId && !(lookup?.key === key && lookup.status === "found")) {
-      justSaved.current = null;
-      setAttempt((value) => value + 1);
-    }
+    if (locationId && !(lookup?.key === key && lookup.status === "found")) lookUpStore();
   });
   useEffect(() => onReconnect(() => lookUpAgain()), []);
 
-  function retry() {
-    justSaved.current = null;
-    setAttempt((value) => value + 1);
-  }
-
   function openDialog() {
+    searches.current++;
     setZip("");
     setZipError(null);
     setSearch({ status: "idle" });
@@ -133,7 +136,7 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
     try {
       const store = await setStore(id);
       justSaved.current = store.locationId;
-      setLookup({ key: `${store.locationId}:${attempt}`, status: "found", store });
+      setLookup({ key: `${store.locationId}:${attemptRef.current}`, status: "found", store });
       onChange(store.locationId);
       onError(null);
       setOpen(false);
@@ -152,8 +155,12 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
     try {
       await removeStore();
       justSaved.current = null;
-      setLookup(null);
-      onChange(null);
+      // Rendered now, so the primary button (off while removing) can take focus.
+      flushSync(() => {
+        setRemoving(false);
+        setLookup(null);
+        onChange(null);
+      });
       onError(null);
       announce("Store removed");
       // Remove went with the store.
@@ -190,7 +197,7 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
       ) : shown?.status === "error" ? (
         <div className="store-problem">
           <p>Your store&apos;s details couldn&apos;t load. {shown.message}</p>
-          <button type="button" className="ghost-button pref-small-button" onClick={retry}>
+          <button type="button" className="ghost-button pref-small-button" onClick={lookUpStore}>
             Try again
           </button>
         </div>
@@ -209,8 +216,15 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
       )}
 
       <div className="store-actions">
-        {/* One button whose label changes, so focus stays on it when a save turns "Choose" into "Change". */}
-        <button ref={primaryRef} type="button" className="primary-button" disabled={!canWrite} onClick={openDialog}>
+        {/* One button whose label changes, so focus stays on it when a save turns "Choose" into "Change".
+            Off while a removal runs, so a save can't land before the removal's reply clears it. */}
+        <button
+          ref={primaryRef}
+          type="button"
+          className="primary-button"
+          disabled={!canWrite || removing}
+          onClick={openDialog}
+        >
           {showsStore ? "Change store" : "Choose a store"}
         </button>
         {locationId ? (
@@ -223,7 +237,9 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
       <StorePickerDialog
         open={open}
         onClose={() => {
-          if (savingId === null) setOpen(false);
+          if (savingId !== null) return;
+          searches.current++;
+          setOpen(false);
         }}
         zip={zip}
         zipError={zipError}
