@@ -1,8 +1,13 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { NO_TIMEZONE_REASON, type KrogerStore, type KrogerStoreChoice } from "@todo-app/shared/kroger";
+import {
+  NO_TIMEZONE_REASON,
+  type KrogerStore,
+  type KrogerStoreChoice,
+  type SavedKrogerStoreResponse,
+} from "@todo-app/shared/kroger";
 import { emptyProfile, type Profile } from "@todo-app/shared/profile";
 
 import { LiveAnnouncer } from "../src/components/LiveAnnouncer";
@@ -51,18 +56,25 @@ function storeOf({ selectable: _selectable, reason: _reason, ...store }: KrogerS
   return store;
 }
 
+/** `GET /api/kroger/store`'s reply with this store saved, as Kroger lists it. */
+function saved(store: KrogerStoreChoice | KrogerStore): SavedKrogerStoreResponse {
+  const { selectable: _selectable, reason: _reason, ...shown } = store as KrogerStoreChoice;
+  return { locationId: store.locationId, store: shown };
+}
+
 async function renderView({ locationId = null as string | null, krogerEnabled = true } = {}) {
   const profile: Profile = { ...emptyProfile(), krogerLocationId: locationId };
   profiles.getProfile.mockResolvedValue(profile);
   const onError = vi.fn();
   const user = userEvent.setup();
-  render(
+  const view = (enabled: boolean) => (
     <LiveAnnouncer>
-      <PreferencesView onError={onError} krogerEnabled={krogerEnabled} />
-    </LiveAnnouncer>,
+      <PreferencesView onError={onError} krogerEnabled={enabled} />
+    </LiveAnnouncer>
   );
+  const { rerender } = render(view(krogerEnabled));
   await screen.findByRole("heading", { name: "Shopping defaults" });
-  return { user, onError };
+  return { user, onError, setKrogerEnabled: (enabled: boolean) => rerender(view(enabled)) };
 }
 
 function section() {
@@ -82,7 +94,8 @@ async function openAndSearch(user: ReturnType<typeof userEvent.setup>, zip = "00
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  // Resets implementations too, so no test inherits another's replies.
+  vi.resetAllMocks();
   kroger.findStores.mockResolvedValue([EXAMPLETON, SAMPLEVILLE, TESTBURG]);
 });
 
@@ -104,12 +117,12 @@ describe("the store section", () => {
   });
 
   it("shows the saved store's name and address as Kroger returns them, in full", async () => {
-    let answer: (store: KrogerStore) => void = () => {};
+    let answer: (reply: SavedKrogerStoreResponse) => void = () => {};
     kroger.getStore.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     await renderView({ locationId: SAMPLEVILLE.locationId });
     expect(within(section()).getByText("Loading your store…")).toBeVisible();
     expect(section()).toHaveAttribute("aria-busy", "true");
-    answer({ ...storeOf(SAMPLEVILLE), name: LONG_NAME });
+    answer(saved({ ...storeOf(SAMPLEVILLE), name: LONG_NAME }));
     expect(await within(section()).findByText(LONG_NAME)).toBeVisible();
     expect(within(section()).getByText("200 Example St", { exact: false })).toBeVisible();
     expect(within(section()).getByText("Exampleton, OH 00001", { exact: false })).toBeVisible();
@@ -120,28 +133,81 @@ describe("the store section", () => {
   });
 
   it("asks to choose again when Kroger no longer lists the store", async () => {
-    kroger.getStore.mockRejectedValue(new ApiError(404, "Kroger no longer lists your store"));
+    kroger.getStore.mockResolvedValue({ locationId: EXAMPLETON.locationId, store: null });
     await renderView({ locationId: EXAMPLETON.locationId });
     expect(await within(section()).findByText(/Kroger no longer lists the store you chose/)).toBeVisible();
     expect(within(section()).getByRole("button", { name: "Choose a store" })).toBeEnabled();
     expect(within(section()).getByRole("button", { name: "Remove" })).toBeEnabled();
   });
 
+  it("asks to choose a store, not again, when the server has none saved now", async () => {
+    // Removed on another device, say, after this profile was loaded.
+    kroger.getStore.mockResolvedValue({ locationId: null, store: null });
+    const { user } = await renderView({ locationId: EXAMPLETON.locationId });
+    expect(await within(section()).findByText("Choose the Kroger store you shop at to see its sales.")).toBeVisible();
+    expect(within(section()).queryByText(/no longer lists/)).not.toBeInTheDocument();
+    expect(within(section()).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+
+    // The store it had is choosable again.
+    const dialog = await openAndSearch(user);
+    expect(await within(dialog).findByRole("button", { name: `Use this store ${EXAMPLETON.name}` })).toBeEnabled();
+    expect(within(dialog).queryByText("Your store")).not.toBeInTheDocument();
+  });
+
+  it("shows the server's store, and marks it in the picker, when the profile here is out of date", async () => {
+    kroger.getStore.mockResolvedValue(saved(SAMPLEVILLE));
+    const { user } = await renderView({ locationId: EXAMPLETON.locationId });
+    expect(await within(section()).findByText(SAMPLEVILLE.name)).toBeVisible();
+    expect(kroger.getStore).toHaveBeenCalledTimes(1);
+
+    const dialog = await openAndSearch(user);
+    const results = await within(dialog).findByRole("region", { name: "Stores near 00001" });
+    const [exampleton, sampleville] = within(results).getAllByRole("listitem");
+    expect(within(sampleville).getByText("Your store")).toBeVisible();
+    expect(within(sampleville).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(exampleton).getByRole("button", { name: `Use this store ${EXAMPLETON.name}` })).toBeEnabled();
+  });
+
+  it("keeps a store saved while a Shopping defaults save was in flight", async () => {
+    let finishPatch: (profile: Profile) => void = () => {};
+    kroger.getStore.mockResolvedValue(saved(EXAMPLETON));
+    kroger.setStore.mockResolvedValue(storeOf(SAMPLEVILLE));
+    profiles.updateProfile.mockReturnValue(new Promise((resolve) => (finishPatch = resolve)));
+    const { user } = await renderView({ locationId: EXAMPLETON.locationId });
+    await within(section()).findByText(EXAMPLETON.name);
+
+    const defaults = screen.getByRole("region", { name: "Shopping defaults" });
+    await user.click(within(defaults).getByRole("button", { name: "Save" }));
+    const dialog = await openAndSearch(user);
+    await user.click(await within(dialog).findByRole("button", { name: `Use this store ${SAMPLEVILLE.name}` }));
+    await expectAnnounced(`Your store is now ${SAMPLEVILLE.name}`);
+
+    // The PATCH answers with the profile as it was when it was sent.
+    finishPatch({ ...emptyProfile(), krogerLocationId: EXAMPLETON.locationId });
+    await expectAnnounced("Preferences saved");
+    expect(within(section()).getByText(SAMPLEVILLE.name)).toBeVisible();
+    expect(section()).not.toHaveAttribute("aria-busy");
+    expect(kroger.getStore).toHaveBeenCalledTimes(1);
+  });
+
   it("says when the lookup failed, and tries again", async () => {
     kroger.getStore.mockRejectedValueOnce(new ApiError(503, "Kroger isn't answering right now; try again later"));
-    kroger.getStore.mockResolvedValueOnce(storeOf(EXAMPLETON));
+    kroger.getStore.mockResolvedValueOnce(saved(EXAMPLETON));
     const { user } = await renderView({ locationId: EXAMPLETON.locationId });
     expect(
       await within(section()).findByText(/Your store's details couldn't load\. Kroger isn't answering right now/),
     ).toBeVisible();
     expect(within(section()).getByRole("button", { name: "Change store" })).toBeEnabled();
     await user.click(within(section()).getByRole("button", { name: "Try again" }));
+    // Try again goes while the lookup runs; focus moves to a button that stays.
+    expect(within(section()).getByRole("button", { name: "Change store" })).toHaveFocus();
     expect(await within(section()).findByText(EXAMPLETON.name)).toBeVisible();
+    expect(within(section()).getByRole("button", { name: "Change store" })).toHaveFocus();
     expect(kroger.getStore).toHaveBeenCalledTimes(2);
   });
 
   it("offline, says details need a connection, makes no lookup, and looks it up back online", async () => {
-    kroger.getStore.mockResolvedValue(storeOf(EXAMPLETON));
+    kroger.getStore.mockResolvedValue(saved(EXAMPLETON));
     goOffline();
     await renderView({ locationId: EXAMPLETON.locationId });
     expect(within(section()).getByText("Store details need a connection.")).toBeVisible();
@@ -155,7 +221,7 @@ describe("the store section", () => {
   });
 
   it("removes the store, announces it, and puts focus on Choose a store", async () => {
-    kroger.getStore.mockResolvedValue(storeOf(EXAMPLETON));
+    kroger.getStore.mockResolvedValue(saved(EXAMPLETON));
     kroger.removeStore.mockResolvedValue();
     const { user } = await renderView({ locationId: EXAMPLETON.locationId });
     await within(section()).findByText(EXAMPLETON.name);
@@ -168,7 +234,7 @@ describe("the store section", () => {
 
   it("keeps Change store off while a removal runs", async () => {
     let finish: () => void = () => {};
-    kroger.getStore.mockResolvedValue(storeOf(EXAMPLETON));
+    kroger.getStore.mockResolvedValue(saved(EXAMPLETON));
     kroger.removeStore.mockReturnValue(new Promise((resolve) => (finish = resolve)));
     const { user } = await renderView({ locationId: EXAMPLETON.locationId });
     await within(section()).findByText(EXAMPLETON.name);
@@ -177,6 +243,32 @@ describe("the store section", () => {
     finish();
     await expectAnnounced("Store removed");
     expect(within(section()).getByRole("button", { name: "Choose a store" })).toBeEnabled();
+  });
+
+  it("shows a store saved while a reconnect's lookup of the old one failed in the same tick", async () => {
+    let finish: (store: KrogerStore) => void = () => {};
+    let fail: (error: unknown) => void = () => {};
+    kroger.getStore.mockRejectedValueOnce(new ApiError(503, "Kroger isn't answering right now; try again later"));
+    kroger.getStore.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    kroger.setStore.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { user } = await renderView({ locationId: EXAMPLETON.locationId });
+    await within(section()).findByText(/Your store's details couldn't load/);
+    const dialog = await openAndSearch(user);
+    await user.click(await within(dialog).findByRole("button", { name: `Use this store ${SAMPLEVILLE.name}` }));
+
+    // The connection drops and comes back while the save runs: a second lookup of the old store starts.
+    goOffline();
+    goOnline();
+    await waitFor(() => expect(kroger.getStore).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      finish(storeOf(SAMPLEVILLE));
+      fail(new ApiError(503, "Kroger isn't answering right now; try again later"));
+      await Promise.resolve();
+    });
+    await expectAnnounced(`Your store is now ${SAMPLEVILLE.name}`);
+    expect(await within(section()).findByText(SAMPLEVILLE.name)).toBeVisible();
+    expect(section()).not.toHaveAttribute("aria-busy");
+    expect(kroger.getStore).toHaveBeenCalledTimes(2);
   });
 
   it("shows a store saved while a reconnect looked the old one up again", async () => {
@@ -197,14 +289,27 @@ describe("the store section", () => {
     expect(section()).not.toHaveAttribute("aria-busy");
   });
 
-  it("reports a failed removal in the banner and keeps the store", async () => {
-    kroger.getStore.mockResolvedValue(storeOf(EXAMPLETON));
+  it("reports a failed removal in the banner, keeps the store, and gives Remove focus back", async () => {
+    kroger.getStore.mockResolvedValue(saved(EXAMPLETON));
     kroger.removeStore.mockRejectedValue(new ApiError(500, "Something went wrong"));
     const { user, onError } = await renderView({ locationId: EXAMPLETON.locationId });
     await within(section()).findByText(EXAMPLETON.name);
     await user.click(within(section()).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(onError).toHaveBeenCalledWith("Something went wrong"));
     expect(within(section()).getByText(EXAMPLETON.name)).toBeVisible();
+    expect(within(section()).getByRole("button", { name: "Remove" })).toHaveFocus();
+  });
+
+  it("stays while its dialog is open if the server turns Kroger off, and goes once it closes", async () => {
+    const { user, setKrogerEnabled } = await renderView();
+    await user.click(within(section()).getByRole("button", { name: "Choose a store" }));
+    const dialog = screen.getByRole("dialog", { name: "Choose your Kroger store" });
+
+    setKrogerEnabled(false);
+    expect(dialog).toHaveAttribute("open");
+    expect(dialog).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("region", { name: "Your Kroger store" })).not.toBeInTheDocument();
   });
 });
 
@@ -235,10 +340,17 @@ describe("the store picker", () => {
     expect(field).not.toHaveAttribute("aria-invalid");
     await user.click(within(dialog).getByRole("button", { name: "Search" }));
     expect(kroger.findStores).toHaveBeenCalledWith("00001");
+
+    // A ZIP+4, as autofill gives it, searches its first five digits.
+    await user.clear(field);
+    await user.type(field, "00002-1234");
+    await user.click(within(dialog).getByRole("button", { name: "Search" }));
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(kroger.findStores).toHaveBeenLastCalledWith("00002");
   });
 
   it("lists the stores, with one that can't be chosen and its reason", async () => {
-    kroger.getStore.mockResolvedValue(storeOf(EXAMPLETON));
+    kroger.getStore.mockResolvedValue(saved(EXAMPLETON));
     const { user } = await renderView({ locationId: EXAMPLETON.locationId });
     await within(section()).findByText(EXAMPLETON.name);
     const dialog = await openAndSearch(user);
@@ -320,7 +432,8 @@ describe("the store picker", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(NO_TIMEZONE_REASON);
     expect(dialog).toHaveAttribute("open");
     expect(within(dialog).getByRole("region", { name: "Stores near 00001" })).toBeVisible();
-    await waitFor(() => expect(button).toHaveFocus());
+    // Focused as soon as it's enabled again, without waiting for a frame.
+    expect(button).toHaveFocus();
     expect(within(section()).getByRole("button", { name: "Choose a store" })).toBeVisible();
     expect(onError).not.toHaveBeenCalledWith(expect.any(String));
   });

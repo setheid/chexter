@@ -9,8 +9,10 @@
 import {
   findStoresResponseSchema,
   krogerStoreResponseSchema,
+  savedKrogerStoreResponseSchema,
   type KrogerStore,
   type KrogerStoreChoice,
+  type SavedKrogerStoreResponse,
 } from "@todo-app/shared/kroger";
 
 import { request } from "./api";
@@ -22,11 +24,12 @@ export async function findStores(zip: string): Promise<KrogerStoreChoice[]> {
 }
 
 /**
- * The user's saved store, as Kroger lists it now. An `ApiError` with status
- * 404 means none is saved, or Kroger no longer lists it.
+ * The id the profile holds now and that store as Kroger lists it now. `store`
+ * is null when no store is saved (`locationId` null too) or Kroger no longer
+ * lists it.
  */
-export async function getStore(): Promise<KrogerStore> {
-  return (await request("/kroger/store", { method: "GET" }, krogerStoreResponseSchema)).store;
+export async function getStore(): Promise<SavedKrogerStoreResponse> {
+  return request("/kroger/store", { method: "GET" }, savedKrogerStoreResponseSchema);
 }
 
 /** Saves the store on the profile. A 400 carries the reason it can't be chosen; a 404 means Kroger doesn't list it. */

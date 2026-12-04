@@ -6,6 +6,7 @@ import {
   findStoresResponseSchema,
   krogerStoreResponseSchema,
   NO_TIMEZONE_REASON,
+  savedKrogerStoreResponseSchema,
   setKrogerStoreRequestSchema,
   STORE_SEARCH_LIMIT,
   type KrogerStore,
@@ -47,7 +48,6 @@ const VIEW_RATE_LIMIT = { ...PER_USER, max: 10, timeWindow: "1 minute" } as cons
 const STORE_SEARCH_FETCH_LIMIT = 2 * STORE_SEARCH_LIMIT;
 
 const STORE_NOT_FOUND = "Kroger doesn't list that store";
-const NO_STORE_CHOSEN = "No Kroger store chosen";
 const NOT_KROGER_CART_REASON = "This store's chain doesn't use Kroger's cart";
 const BUSY_MESSAGE = "Store search is busy; try again later";
 
@@ -109,11 +109,13 @@ export async function registerKrogerRoutes(app: FastifyInstance, options: Kroger
   });
 
   // The user's own store, for showing it. Only that one: a route that took
-  // any id would let one user spend the shared budget on cache misses.
+  // any id would let one user spend the shared budget on cache misses. Both
+  // "none chosen" and "Kroger no longer lists it" are a 200 with a null
+  // store, told apart by `locationId`, which is the profile's id now.
   app.get("/store", { config: { rateLimit: VIEW_RATE_LIMIT } }, async (request, reply) => {
     const { krogerLocationId } = await getProfile(sessionUserId(request), logSkipped(request));
     if (krogerLocationId === null) {
-      return sendNotFound(reply, NO_STORE_CHOSEN);
+      return reply.send(savedKrogerStoreResponseSchema.parse({ locationId: null, store: null }));
     }
 
     let store: KrogerStore | null;
@@ -122,10 +124,7 @@ export async function registerKrogerRoutes(app: FastifyInstance, options: Kroger
     } catch (error) {
       return sendKrogerFailure(request, reply, error);
     }
-    if (!store) {
-      return sendNotFound(reply, STORE_NOT_FOUND);
-    }
-    return reply.send(krogerStoreResponseSchema.parse({ store }));
+    return reply.send(savedKrogerStoreResponseSchema.parse({ locationId: krogerLocationId, store }));
   });
 
   app.put("/store", { config: { rateLimit: SETUP_DAILY_LIMIT } }, async (request, reply) => {

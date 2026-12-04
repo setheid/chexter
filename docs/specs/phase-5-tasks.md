@@ -400,9 +400,11 @@ Roadmap "Store selection: Locations API by zip; `krogerLocationId` saved on the 
       dates can't be shown").
     - A chain whose cart isn't Kroger's (Harris Teeter, if T1 finds it) is left out (open question 8).
     - Rate limit: 20 a day per user. Past the Locations budget: 503 "Store search is busy; try again later".
-  - `GET /store` → `{ store }`: the user's chosen store through the cache, for showing it. 404 when none is chosen
-    (without a call) or Kroger stopped listing it. Only the user's own: no route looks a store up by id. Rate limit:
-    10 a minute per user.
+  - `GET /store` → `{ locationId, store }`: the id on the user's profile, and that store through the cache, for
+    showing it. `store` is null when none is chosen (`locationId` null too, without a call) or Kroger stopped listing
+    it, so the two are told apart; T5's review found a single 404 for both left the section unable to tell "removed
+    on another device" from "gone". Only the user's own: no route looks a store up by id. Rate limit: 10 a minute per
+    user.
   - `PUT /store { locationId }` → `{ store }`. Checks the id's pattern (400), gets the store through the cache (404
     when Kroger doesn't know it), refuses one that isn't selectable (400 with its reason), then sets
     `profile.krogerLocationId`. Rate limit: 20 a day per user.
@@ -1261,19 +1263,29 @@ their numbers), and where the build differs from this doc.
     (open question 8).
   - **The section's states beyond the plan's:** "Loading your store…"; a lookup that failed (a 503 or 502) says "Your
     store's details couldn't load." with Kroger's message and **Try again**, and Change and Remove still work; a
-    stored id Kroger no longer lists (`GET /store` 404) says "Kroger no longer lists the store you chose. Choose your
+    stored id Kroger no longer lists (`GET /store` with a `locationId` and a null `store`) says "Kroger no longer lists the store you chose. Choose your
     store again to see its sales." with **Choose a store** and **Remove**. Back online, the lookup runs again.
-  - **No second lookup after a save:** `PUT` answers with the store, which the section shows as is.
+  - **No second lookup after a save:** `PUT` answers with the store, which the section shows as is. A lookup still
+    running when a save or removal finishes is dropped.
+  - **The server's id wins:** when `GET /store`'s `locationId` differs from the profile's copy (a change on another
+    device, or a stale cached profile), the section takes the server's, store and all; a null one means no store.
+    A `PATCH /api/profile` reply doesn't overwrite a store saved while it ran.
+  - **Kroger turned off while the dialog is open** (a reconnect's session check): the section stays until the dialog
+    closes, since unmounting an open dialog drops focus.
   - **Focus:** Choose a store and Change store are one button whose label changes, so the dialog returns focus to it
-    after a save. After Remove, focus moves to it too.
+    after a save. After Remove, focus moves to it too, and after Try again (which goes while the lookup runs). A failed
+    removal gives Remove focus back.
   - **`features` on the session:** `useAuth`'s authenticated state now carries `features`, and `App` passes
     `features.kroger` to `PreferencesView` as `krogerEnabled`. T7 can read `session.features.kroger` the same way.
   - **Styles** are in `components/KrogerStoreSection.css`, imported by the section, so they load with the
     Preferences chunk. No new colors: the contrast test is unchanged.
   - **e2e helpers:** `signUp` and `signInThroughForm` moved from `e2e/pwa/isolation.spec.ts` to `e2e/fixtures.ts`, for
     the store spec's two users.
-- **Tests:** `test/KrogerStoreSection.test.tsx` (16: the plan's cases, plus each section state, offline with the
-  lookup after reconnecting, the save that waits, and a dialog left open when the connection drops);
+- **Tests:** `test/KrogerStoreSection.test.tsx` (24: the plan's cases, plus each section state, offline with the
+  lookup after reconnecting, the save that waits, a dialog left open when the connection drops, and the review's
+  races: a server id that differs, none saved on the server, a PATCH in flight during a save, a reconnect's failed
+  lookup in the same tick as a save, focus after a failed removal and after Try again, a ZIP+4, and Kroger turned
+  off with the dialog open);
   `e2e/kroger-store.spec.ts` (the plan's flow, with two users in one browser); a keyboard-only spec in
   `e2e/a11y/forms.spec.ts`; six axe states in `e2e/a11y/views.spec.ts` (no store, a store chosen, the dialog empty,
   with a ZIP error, with no results, and with results including one that can't be chosen).

@@ -201,7 +201,10 @@ export default function PreferencesView({ onError, krogerEnabled }: Props) {
   const save: Save = (build, announcement) => {
     const run = saves.current.then(async () => {
       try {
-        const saved = await updateProfile(build(latest.current!));
+        const reply = await updateProfile(build(latest.current!));
+        // Only the store routes change the store. One they changed while this
+        // request ran isn't in its reply yet, so the reply's copy doesn't win.
+        const saved = { ...reply, krogerLocationId: latest.current!.krogerLocationId };
         latest.current = saved;
         setProfile(saved);
         onError(null);
@@ -253,18 +256,17 @@ export default function PreferencesView({ onError, krogerEnabled }: Props) {
 
   return (
     <section className="board single-column pref-board">
-      {krogerEnabled ? (
-        <KrogerStoreSection
-          locationId={profile.krogerLocationId}
-          onChange={(krogerLocationId) => {
-            // Saved by the store routes, not PATCH: kept in step here for the next save to build on.
-            const changed = { ...(latest.current ?? profile), krogerLocationId };
-            latest.current = changed;
-            setProfile(changed);
-          }}
-          onError={onError}
-        />
-      ) : null}
+      <KrogerStoreSection
+        enabled={krogerEnabled}
+        locationId={profile.krogerLocationId}
+        onChange={(krogerLocationId) => {
+          // Saved by the store routes, not PATCH: kept in step here for the next save to build on.
+          const changed = { ...(latest.current ?? profile), krogerLocationId };
+          latest.current = changed;
+          setProfile(changed);
+        }}
+        onError={onError}
+      />
       <ShoppingDefaults profile={profile} onSave={save} />
 
       <section className="card pref-section" aria-labelledby="pref-rules-heading">

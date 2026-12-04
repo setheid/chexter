@@ -2,8 +2,10 @@
  * "Your Kroger store" (Phase 5 T5): the first section of Preferences, shown
  * when the server's `features.kroger` is on. The chosen store's id is on the
  * profile, which the screen already loads; its name and address come from
- * `GET /api/kroger/store` each time, since Kroger's data isn't kept. Only
- * `PUT` and `DELETE /api/kroger/store` change it, from here.
+ * `GET /api/kroger/store` each time, since Kroger's data isn't kept. That
+ * reply also carries the id the profile holds now, which wins over the copy
+ * here when they differ (a change on another device, or a stale cached
+ * profile). Only `PUT` and `DELETE /api/kroger/store` change it, from here.
  */
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -12,7 +14,6 @@ import { zipCodeSchema, type KrogerStore } from "@todo-app/shared/kroger";
 
 import { useAnnouncer } from "../hooks/useAnnouncer";
 import { useCanWrite } from "../hooks/useConnectivity";
-import { ApiError } from "../lib/api";
 import { isOffline, onReconnect } from "../lib/connectivity";
 import { toErrorMessage } from "../lib/errors";
 import { findStores, getStore, removeStore, setStore } from "../lib/krogerApi";
@@ -28,25 +29,34 @@ type Lookup = { key: string } & (
 );
 
 type Props = {
+  /**
+   * The server's `features.kroger`. Off, the section isn't shown, except
+   * while its dialog is open: unmounting an open dialog would drop focus.
+   */
+  enabled: boolean;
   /** The profile's `krogerLocationId`. */
   locationId: string | null;
-  /** Called after a save or a removal, with what the profile now holds. */
+  /** Called after a save or a removal, or a lookup that found the profile changed, with what it now holds. */
   onChange: (locationId: string | null) => void;
   onError: ErrorReporter;
 };
 
-export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
+export function KrogerStoreSection({ enabled, locationId, onChange, onError }: Props) {
   const canWrite = useCanWrite();
   const { announce } = useAnnouncer();
+  // The ref mirrors the state, for the lookup effect to see what's already known.
   const [lookup, setLookup] = useState<Lookup | null>(null);
+  const lookupRef = useRef<Lookup | null>(null);
   // Bumped to look the store up again: Try again, or back online. The ref holds
   // the latest value, for a save that finishes after a bump during its request.
   const [attempt, setAttempt] = useState(0);
   const attemptRef = useRef(0);
+  // Each lookup's number. An answer is dropped once a later lookup started, or a
+  // save or removal finished after it was sent: those know better.
+  const lookups = useRef(0);
   const [removing, setRemoving] = useState(false);
   const primaryRef = useRef<HTMLButtonElement>(null);
-  // A store a save just returned: already known, so it isn't looked up again.
-  const justSaved = useRef<string | null>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
 
   const [open, setOpen] = useState(false);
   const [zip, setZip] = useState("");
@@ -61,36 +71,64 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
 
   const key = `${locationId}:${attempt}`;
 
+  function settle(next: Lookup | null) {
+    lookupRef.current = next;
+    setLookup(next);
+  }
+
+  // The profile's copy was out of date: the server's id wins.
+  const catchUp = useEffectEvent((serverId: string | null) => onChange(serverId));
+
   useEffect(() => {
-    if (!locationId || justSaved.current === locationId) return;
+    if (!enabled || !locationId) return;
+    const lookupKey = `${locationId}:${attempt}`;
+    // Already known: a save answered with it, or a lookup found the profile had moved to it.
+    if (lookupRef.current?.key === lookupKey) return;
     // Offline: no lookup (its reply is never cached); back online looks it up.
     if (isOffline()) return;
     let current = true;
-    const lookupKey = `${locationId}:${attempt}`;
+    const run = ++lookups.current;
+    const show = (next: Lookup | null) => {
+      lookupRef.current = next;
+      setLookup(next);
+    };
     getStore().then(
-      (store) => {
-        if (current) setLookup({ key: lookupKey, status: "found", store });
+      (saved) => {
+        if (!current || run !== lookups.current) return;
+        if (saved.locationId === null) {
+          show(null);
+        } else {
+          const savedKey = `${saved.locationId}:${attempt}`;
+          show(
+            saved.store ? { key: savedKey, status: "found", store: saved.store } : { key: savedKey, status: "gone" },
+          );
+        }
+        if (saved.locationId !== locationId) catchUp(saved.locationId);
       },
       (error: unknown) => {
-        if (!current) return;
-        if (error instanceof ApiError && error.status === 404) setLookup({ key: lookupKey, status: "gone" });
-        else setLookup({ key: lookupKey, status: "error", message: toErrorMessage(error, "Kroger didn't answer") });
+        if (!current || run !== lookups.current) return;
+        show({ key: lookupKey, status: "error", message: toErrorMessage(error, "Kroger didn't answer") });
       },
     );
     return () => {
       current = false;
     };
-  }, [locationId, attempt]);
+  }, [enabled, locationId, attempt]);
 
-  // Back online: look the store up again unless it's already showing.
   function lookUpStore() {
-    justSaved.current = null;
     attemptRef.current += 1;
     setAttempt(attemptRef.current);
   }
 
+  function tryAgain() {
+    // This button goes while the lookup runs: focus moves to Change store, which stays.
+    primaryRef.current?.focus();
+    lookUpStore();
+  }
+
+  // Back online: look the store up again unless it's already showing.
   const lookUpAgain = useEffectEvent(() => {
-    if (locationId && !(lookup?.key === key && lookup.status === "found")) lookUpStore();
+    if (enabled && locationId && !(lookup?.key === key && lookup.status === "found")) lookUpStore();
   });
   useEffect(() => onReconnect(() => lookUpAgain()), []);
 
@@ -104,7 +142,8 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
   }
 
   async function runSearch() {
-    const parsed = zipCodeSchema.safeParse(zip);
+    // Autofill can give a ZIP+4; the search takes its first five digits.
+    const parsed = zipCodeSchema.safeParse(zip.trim().replace(/^(\d{5})-\d{4}$/, "$1"));
     if (!parsed.success) {
       setZipError(parsed.error.issues[0]?.message ?? "Enter a 5-digit ZIP code");
       zipRef.current?.focus();
@@ -135,16 +174,21 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
     setSavingId(id);
     try {
       const store = await setStore(id);
-      justSaved.current = store.locationId;
-      setLookup({ key: `${store.locationId}:${attemptRef.current}`, status: "found", store });
+      // A lookup still running asked before this save: drop its answer.
+      lookups.current++;
+      settle({ key: `${store.locationId}:${attemptRef.current}`, status: "found", store });
       onChange(store.locationId);
       onError(null);
       setOpen(false);
       announce(`Your store is now ${store.name}`);
     } catch (error) {
-      setFormError(toErrorMessage(error, "Unable to save your store"));
-      // The button was disabled while saving, which took focus off it.
-      requestAnimationFrame(() => document.getElementById(storeButtonId(id))?.focus());
+      // The button was disabled while saving, which took focus off it: render it
+      // enabled now, so it can take focus back.
+      flushSync(() => {
+        setSavingId(null);
+        setFormError(toErrorMessage(error, "Unable to save your store"));
+      });
+      document.getElementById(storeButtonId(id))?.focus();
     } finally {
       setSavingId(null);
     }
@@ -154,11 +198,11 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
     setRemoving(true);
     try {
       await removeStore();
-      justSaved.current = null;
+      lookups.current++;
       // Rendered now, so the primary button (off while removing) can take focus.
       flushSync(() => {
         setRemoving(false);
-        setLookup(null);
+        settle(null);
         onChange(null);
       });
       onError(null);
@@ -166,11 +210,16 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
       // Remove went with the store.
       primaryRef.current?.focus();
     } catch (error) {
+      // Remove was off while removing, which took focus off it: give it back.
+      flushSync(() => setRemoving(false));
       onError(toErrorMessage(error, "Unable to remove your store"));
+      removeRef.current?.focus();
     } finally {
       setRemoving(false);
     }
   }
+
+  if (!enabled && !open) return null;
 
   const shown = lookup?.key === key ? lookup : null;
   const offline = !canWrite;
@@ -197,7 +246,7 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
       ) : shown?.status === "error" ? (
         <div className="store-problem">
           <p>Your store&apos;s details couldn&apos;t load. {shown.message}</p>
-          <button type="button" className="ghost-button pref-small-button" onClick={lookUpStore}>
+          <button type="button" className="ghost-button pref-small-button" onClick={tryAgain}>
             Try again
           </button>
         </div>
@@ -228,7 +277,13 @@ export function KrogerStoreSection({ locationId, onChange, onError }: Props) {
           {showsStore ? "Change store" : "Choose a store"}
         </button>
         {locationId ? (
-          <button type="button" className="ghost-button" disabled={!canWrite || removing} onClick={() => void remove()}>
+          <button
+            ref={removeRef}
+            type="button"
+            className="ghost-button"
+            disabled={!canWrite || removing}
+            onClick={() => void remove()}
+          >
             {removing ? "Removing…" : "Remove"}
           </button>
         ) : null}
