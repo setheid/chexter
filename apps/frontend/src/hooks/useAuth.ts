@@ -1,13 +1,18 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type { LoginRequest, MeResponse, User } from "@todo-app/shared";
+import type { LoginRequest, MeResponse, SessionFeatures, User } from "@todo-app/shared";
 
 import { getSession, login, logout, OfflineError } from "../lib/api";
 import { OFFLINE_SIGN_IN_MESSAGE, toErrorMessage } from "../lib/errors";
 import { setServiceWorkerSession } from "../lib/serviceWorker";
 
-/** The signed-in user travels with the state, so it exists exactly when authenticated. */
-export type AuthSession = { state: "loading" | "unauthenticated"; user: null } | { state: "authenticated"; user: User };
+/**
+ * The signed-in user travels with the state, so it exists exactly when
+ * authenticated, and so do the features the server has on for them.
+ */
+export type AuthSession =
+  | { state: "loading" | "unauthenticated"; user: null }
+  | { state: "authenticated"; user: User; features: SessionFeatures };
 
 const SIGNED_OUT: AuthSession = { state: "unauthenticated", user: null };
 const SIGNED_OUT_RESPONSE: MeResponse = { authenticated: false, user: null, expiresAt: null };
@@ -15,7 +20,9 @@ const SIGNED_OUT_RESPONSE: MeResponse = { authenticated: false, user: null, expi
 type ErrorReporter = (message: string | null) => void;
 
 function toAuthSession(response: MeResponse): AuthSession {
-  return response.authenticated ? { state: "authenticated", user: response.user } : SIGNED_OUT;
+  return response.authenticated
+    ? { state: "authenticated", user: response.user, features: response.features }
+    : SIGNED_OUT;
 }
 
 /**

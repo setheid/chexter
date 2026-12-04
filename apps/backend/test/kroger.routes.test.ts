@@ -9,6 +9,7 @@ import {
   type FindStoresResponse,
   type KrogerStore,
   type KrogerStoreResponse,
+  type SavedKrogerStoreResponse,
 } from "@todo-app/shared/kroger";
 import { KROGER_CHAINS } from "@todo-app/shared/kroger-vocabulary";
 import type { Profile } from "@todo-app/shared/profile";
@@ -202,22 +203,23 @@ describe("GET /api/kroger/store", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
-    expect(response.json<KrogerStoreResponse>()).toEqual({
+    expect(response.json<SavedKrogerStoreResponse>()).toEqual({
+      locationId: NEW_YORK.locationId,
       store: await new FakeKrogerClient().getStore(NEW_YORK.locationId),
     });
   });
 
-  it("is a 404 with no store chosen, which never reaches Kroger, and when Kroger stopped listing it", async () => {
+  it("tells no store chosen, which never reaches Kroger, from a store Kroger stopped listing", async () => {
     const none = await as(alice).get("/api/kroger/store");
-    expect(none.statusCode).toBe(404);
-    expect(none.json()).toEqual({ message: "No Kroger store chosen" });
+    expect(none.statusCode).toBe(200);
+    expect(none.json()).toEqual({ locationId: null, store: null });
     expect(none.headers["cache-control"]).toBe("no-store");
     expect(fake.calls).toEqual([]);
 
     await setKrogerLocationId(alice.userId, "00000099");
     const gone = await as(alice).get("/api/kroger/store");
-    expect(gone.statusCode).toBe(404);
-    expect(gone.json()).toEqual({ message: "Kroger doesn't list that store" });
+    expect(gone.statusCode).toBe(200);
+    expect(gone.json()).toEqual({ locationId: "00000099", store: null });
   });
 
   it("looks up no store by id: only the user's own", async () => {
@@ -233,12 +235,12 @@ describe("GET /api/kroger/store", () => {
 
   it("allows 10 a minute per user", async () => {
     for (let i = 0; i < 10; i++) {
-      expect((await as(alice).get("/api/kroger/store")).statusCode).toBe(404);
+      expect((await as(alice).get("/api/kroger/store")).statusCode).toBe(200);
     }
     const refused = await as(alice).get("/api/kroger/store");
     expect(refused.statusCode).toBe(429);
     expect(Number(refused.headers["retry-after"])).toBeLessThanOrEqual(60);
-    expect((await as(bob).get("/api/kroger/store")).statusCode).toBe(404);
+    expect((await as(bob).get("/api/kroger/store")).statusCode).toBe(200);
   });
 });
 

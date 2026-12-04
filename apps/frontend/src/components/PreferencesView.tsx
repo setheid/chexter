@@ -1,6 +1,7 @@
 /**
  * The Preferences screen (Phase 4 T8): shopping defaults and product rules,
- * stored on the profile (T5). A lazy chunk: App loads it with React.lazy, so
+ * stored on the profile (T5), and, when the server has Kroger on, the Kroger
+ * store (Phase 5 T5). A lazy chunk: App loads it with React.lazy, so
  * the profile's schemas, the product types and describeRule load with it.
  * Offline it shows the profile the worker cached, with every control off.
  */
@@ -27,6 +28,7 @@ import { onReconnect } from "../lib/connectivity";
 import { toErrorMessage } from "../lib/errors";
 import { getProfile, updateProfile } from "../lib/profileApi";
 import { FormField } from "./FormField";
+import { KrogerStoreSection } from "./KrogerStoreSection";
 import { RuleDialog, withRule } from "./RuleDialog";
 
 type ErrorReporter = (message: string | null) => void;
@@ -143,7 +145,13 @@ function ShoppingDefaults({ profile, onSave }: { profile: Profile; onSave: Save 
 /** The rule dialog's opening: which rule (by its type; null for a new one), and a number to key it by. */
 type Opening = { id: number; ruleKey: string | null };
 
-export default function PreferencesView({ onError }: { onError: ErrorReporter }) {
+type Props = {
+  onError: ErrorReporter;
+  /** The session's `features.kroger`: shows the store section. */
+  krogerEnabled: boolean;
+};
+
+export default function PreferencesView({ onError, krogerEnabled }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // Bumped to load the profile again after a failure.
@@ -193,7 +201,10 @@ export default function PreferencesView({ onError }: { onError: ErrorReporter })
   const save: Save = (build, announcement) => {
     const run = saves.current.then(async () => {
       try {
-        const saved = await updateProfile(build(latest.current!));
+        const reply = await updateProfile(build(latest.current!));
+        // Only the store routes change the store. One they changed while this
+        // request ran isn't in its reply yet, so the reply's copy doesn't win.
+        const saved = { ...reply, krogerLocationId: latest.current!.krogerLocationId };
         latest.current = saved;
         setProfile(saved);
         onError(null);
@@ -245,6 +256,17 @@ export default function PreferencesView({ onError }: { onError: ErrorReporter })
 
   return (
     <section className="board single-column pref-board">
+      <KrogerStoreSection
+        enabled={krogerEnabled}
+        locationId={profile.krogerLocationId}
+        onChange={(krogerLocationId) => {
+          // Saved by the store routes, not PATCH: kept in step here for the next save to build on.
+          const changed = { ...(latest.current ?? profile), krogerLocationId };
+          latest.current = changed;
+          setProfile(changed);
+        }}
+        onError={onError}
+      />
       <ShoppingDefaults profile={profile} onSave={save} />
 
       <section className="card pref-section" aria-labelledby="pref-rules-heading">

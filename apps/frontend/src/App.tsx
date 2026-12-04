@@ -481,7 +481,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
               reportError("The Preferences screen couldn't load. Check your connection, then try again.");
             }}
           >
-            {(PreferencesView) => <PreferencesView onError={reportError} />}
+            {(PreferencesView) => <PreferencesView onError={reportError} krogerEnabled={session.features.kroger} />}
           </ScreenLoader>
         ) : null}
 

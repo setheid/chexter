@@ -272,6 +272,65 @@ test("preferences: shopping defaults and a product rule, with the keyboard only"
   });
 });
 
+test("Kroger store: search, choose and remove, with the keyboard only", async ({ freshMember: { page, api } }) => {
+  const announcer = page.getByTestId("announcer");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+  await test.step("open Preferences", async () => {
+    await openMenu(page, { keyboard: true });
+    await pressEnterOn(
+      page,
+      page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Preferences" }),
+    );
+    await expect(page.getByRole("heading", { level: 2, name: "Preferences" })).toBeFocused();
+  });
+
+  const section = page.getByRole("region", { name: "Your Kroger store" });
+  const dialog = page.getByRole("dialog", { name: "Choose your Kroger store" });
+  const zip = dialog.getByRole("textbox", { name: "ZIP code" });
+
+  await test.step("a short ZIP says what's wrong, with focus on the field", async () => {
+    await pressEnterOn(page, section.getByRole("button", { name: "Choose a store" }));
+    await expect(zip).toBeFocused();
+    await page.keyboard.type("0000");
+    // Enter in the field submits the search.
+    await page.keyboard.press("Enter");
+    await expect(zip).toBeFocused();
+    await expect(zip).toHaveAttribute("aria-invalid", "true");
+    await expect(zip).toHaveAccessibleDescription(/Enter a 5-digit ZIP code/);
+  });
+
+  await test.step("search 00001 and choose Sampleville by its own button", async () => {
+    await page.keyboard.type("1");
+    await page.keyboard.press("Enter");
+    await expect(announcer).toHaveText("3 stores found");
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Use this store Example Market Sampleville" }));
+    await expect(dialog).toBeHidden();
+    await expect(announcer).toHaveText("Your store is now Example Market Sampleville");
+    // Back on the button that opened the picker, which now says Change store.
+    await expect(section.getByRole("button", { name: "Change store" })).toBeFocused();
+    await expect(section).toContainText("Example Market Sampleville");
+  });
+
+  await test.step("Esc closes the picker, back on Change store", async () => {
+    await page.keyboard.press("Enter");
+    await expect(zip).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(section.getByRole("button", { name: "Change store" })).toBeFocused();
+  });
+
+  await test.step("remove it, and focus moves to Choose a store", async () => {
+    await pressEnterOn(page, section.getByRole("button", { name: "Remove" }));
+    await expect(announcer).toHaveText("Store removed");
+    await expect(section.getByRole("button", { name: "Choose a store" })).toBeFocused();
+  });
+
+  const profile = (await (await api.request.get("/api/profile")).json()) as { krogerLocationId: string | null };
+  expect(profile.krogerLocationId).toBeNull();
+});
+
 test("purchase history: add a purchase and set where it's bought, with the keyboard only", async ({
   freshMember: { page, api },
 }) => {

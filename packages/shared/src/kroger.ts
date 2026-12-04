@@ -123,10 +123,23 @@ export const findStoresResponseSchema = z.object({
 
 export type FindStoresResponse = z.infer<typeof findStoresResponseSchema>;
 
-/** `GET` and `PUT /api/kroger/store`: the user's chosen store, as Kroger lists it. */
+/** `PUT /api/kroger/store`: the store just saved, as Kroger lists it. */
 export const krogerStoreResponseSchema = z.object({ store: krogerStoreSchema });
 
 export type KrogerStoreResponse = z.infer<typeof krogerStoreResponseSchema>;
+
+/**
+ * `GET /api/kroger/store`: the id the profile holds now (null when no store is
+ * chosen), and that store as Kroger lists it (null when none is chosen, or
+ * Kroger no longer lists it). The id lets a client whose copy of the profile
+ * is out of date catch up.
+ */
+export const savedKrogerStoreResponseSchema = z.object({
+  locationId: z.string().nullable(),
+  store: krogerStoreSchema.nullable(),
+});
+
+export type SavedKrogerStoreResponse = z.infer<typeof savedKrogerStoreResponseSchema>;
 
 /** `PUT /api/kroger/store`: the store to save on the profile. */
 export const setKrogerStoreRequestSchema = z.strictObject({

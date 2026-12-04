@@ -6,7 +6,7 @@ done). Revised twice on 2026-12-02:
 - to show sales through the user's recipes in Meal planning instead of on a Deals screen
   ([Deals through recipes](#deals-through-recipes-2026-12-02)).
 
-In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 and T4 merged 2026-12-03. T6 built 2026-12-03. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
+In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 and T4 merged 2026-12-03. T6 built 2026-12-03. T5 built 2026-12-03. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
 questions at the end each have a decided or recommended answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
 [Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
@@ -400,9 +400,11 @@ Roadmap "Store selection: Locations API by zip; `krogerLocationId` saved on the 
       dates can't be shown").
     - A chain whose cart isn't Kroger's (Harris Teeter, if T1 finds it) is left out (open question 8).
     - Rate limit: 20 a day per user. Past the Locations budget: 503 "Store search is busy; try again later".
-  - `GET /store` → `{ store }`: the user's chosen store through the cache, for showing it. 404 when none is chosen
-    (without a call) or Kroger stopped listing it. Only the user's own: no route looks a store up by id. Rate limit:
-    10 a minute per user.
+  - `GET /store` → `{ locationId, store }`: the id on the user's profile, and that store through the cache, for
+    showing it. `store` is null when none is chosen (`locationId` null too, without a call) or Kroger stopped listing
+    it, so the two are told apart; T5's review found a single 404 for both left the section unable to tell "removed
+    on another device" from "gone". Only the user's own: no route looks a store up by id. Rate limit: 10 a minute per
+    user.
   - `PUT /store { locationId }` → `{ store }`. Checks the id's pattern (400), gets the store through the cache (404
     when Kroger doesn't know it), refuses one that isn't selectable (400 with its reason), then sets
     `profile.krogerLocationId`. Rate limit: 20 a day per user.
@@ -544,11 +546,13 @@ In the Preferences screen, so it's in that lazy chunk. Prototype it first (`ui-f
     disabled.
 - **The dialog** (`Dialog`):
   - A ZIP code field (`inputMode="numeric"`, `autocomplete="postal-code"`), validated as the API does, and **Search**.
-  - The results as a radio group, legend "Stores near 12345": each label is Kroger's name and address, in full (no
-    truncation; long ones wrap). A store that can't be chosen is disabled, with its reason as its description.
-  - **Use this store** saves it (`PUT /api/kroger/store`) and closes; a refusal shows in the dialog.
+  - The results as a list under the heading "Stores near 12345": each store shows Kroger's name and address, in full
+    (no truncation; long ones wrap), and its own **Use this store** button (owner decision 2026-12-03, from the
+    prototype, over a radio group and a confirm button). A store that can't be chosen has no button and shows its
+    reason; the saved store is tagged "Your store" and has no button either.
+  - **Use this store** saves that store (`PUT /api/kroger/store`) and closes; a refusal shows in the dialog.
   - Announced: "4 stores found", "No Kroger stores found near 12345", and the chosen store's name. Errors go to the
-    field or `ErrorBanner`, as elsewhere.
+    field, or into the dialog, since the app's `ErrorBanner` is behind the modal.
 - API calls in `lib/krogerApi.ts`, imported only by lazy chunks.
 - **Tests:**
   - Unit: ZIP validation; results with a disabled store; a save error shows in the dialog.
@@ -1245,3 +1249,50 @@ their numbers), and where the build differs from this doc.
 - **For T8:** the README's "Kroger prices and deals" section should say that a visit's searches can go on after
   its answer, to fill the cache, and never past the visit's own terms.
 
+### From the store picker work (T5, 2026-12-03)
+
+- **Built from an approved prototype** (the `ui-feature` workflow; the prototype stayed local, as `prototypes/` is
+  gitignored). In `components/KrogerStoreSection.tsx` (the section, its lookup, save and remove),
+  `StorePickerDialog.tsx` and `StoreAddress.tsx`, with the calls in `lib/krogerApi.ts`. These choices and departures:
+  - **A button on each store, not a radio group** (owner decision 2026-12-03). One click saves. Each button is named
+    "Use this store {store name}" (its own text, then the name, through `aria-labelledby`, so voice control still
+    matches the visible words) and described by the address and any note, so a list of ten buttons read on its own
+    says which store each saves. While a save runs every button and Search are disabled and Esc doesn't close the
+    dialog; after a refusal, focus goes back to the button that was pressed.
+  - **No pickup:** such a store can be chosen, and the results and the section say "No pickup at this store"
+    (open question 8).
+  - **The section's states beyond the plan's:** "Loading your store…"; a lookup that failed (a 503 or 502) says "Your
+    store's details couldn't load." with Kroger's message and **Try again**, and Change and Remove still work; a
+    stored id Kroger no longer lists (`GET /store` with a `locationId` and a null `store`) says "Kroger no longer lists the store you chose. Choose your
+    store again to see its sales." with **Choose a store** and **Remove**. Back online, the lookup runs again.
+  - **No second lookup after a save:** `PUT` answers with the store, which the section shows as is. A lookup still
+    running when a save or removal finishes is dropped.
+  - **The server's id wins:** when `GET /store`'s `locationId` differs from the profile's copy (a change on another
+    device, or a stale cached profile), the section takes the server's, store and all; a null one means no store.
+    A `PATCH /api/profile` reply doesn't overwrite a store saved while it ran.
+  - **Kroger turned off while the dialog is open** (a reconnect's session check): the section stays until the dialog
+    closes, since unmounting an open dialog drops focus.
+  - **Focus:** Choose a store and Change store are one button whose label changes, so the dialog returns focus to it
+    after a save. After Remove, focus moves to it too, and after Try again (which goes while the lookup runs). A failed
+    removal gives Remove focus back.
+  - **`features` on the session:** `useAuth`'s authenticated state now carries `features`, and `App` passes
+    `features.kroger` to `PreferencesView` as `krogerEnabled`. T7 can read `session.features.kroger` the same way.
+  - **Styles** are in `components/KrogerStoreSection.css`, imported by the section, so they load with the
+    Preferences chunk. No new colors: the contrast test is unchanged.
+  - **e2e helpers:** `signUp` and `signInThroughForm` moved from `e2e/pwa/isolation.spec.ts` to `e2e/fixtures.ts`, for
+    the store spec's two users.
+- **Tests:** `test/KrogerStoreSection.test.tsx` (24: the plan's cases, plus each section state, offline with the
+  lookup after reconnecting, the save that waits, a dialog left open when the connection drops, and the review's
+  races: a server id that differs, none saved on the server, a PATCH in flight during a save, a reconnect's failed
+  lookup in the same tick as a save, focus after a failed removal and after Try again, a ZIP+4, and Kroger turned
+  off with the dialog open);
+  `e2e/kroger-store.spec.ts` (the plan's flow, with two users in one browser); a keyboard-only spec in
+  `e2e/a11y/forms.spec.ts`; six axe states in `e2e/a11y/views.spec.ts` (no store, a store chosen, the dialog empty,
+  with a ZIP error, with no results, and with results including one that can't be chosen).
+- **Bundle:** the entry's JS went from 125.86 to 125.90 kB, from carrying `features` through `useAuth` and `App`;
+  the entry's CSS is unchanged at 6.33 kB. The section, the dialog and their styles are in the Preferences chunk.
+- **For T7:**
+  - The "no store saved" line links to Preferences, where the section is first on the screen.
+  - `lib/krogerApi.ts` holds only the store calls; T7's request goes in `lib/recipeDealsApi.ts`, as planned, so the
+    store schemas stay out of the Meal planning chunk.
+- **For T8:** the README's "Accessibility scan" list gains the six store states.
