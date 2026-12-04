@@ -1,7 +1,6 @@
-import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
-import { ORIGIN } from "../env";
-import { Api, MEMBER_PASSWORD, expect, inviteTokenFrom, openMenu, sendPastRateLimit, test } from "../fixtures";
+import { expect, openMenu, signInThroughForm, signUp, test } from "../fixtures";
 import { expectControlled } from "./update";
 
 /**
@@ -12,60 +11,6 @@ import { expectControlled } from "./update";
  * exists. The rules themselves are unit-tested in
  * apps/frontend/test/sw/apiCache.test.ts.
  */
-
-type SignedUp = { email: string; displayName: string; userId: string; api: Api };
-
-/**
- * Signs a new member up through `request`: the browser context's own (the
- * member is then signed in there) or a separate one (the browser has no
- * session for them yet). Costs an invite and a signup (see `freshMember`).
- */
-async function signUp(
-  request: APIRequestContext,
-  admin: Api,
-  label: string,
-  unique: (label: string) => string,
-  testInfo: TestInfo,
-): Promise<SignedUp> {
-  const invite = await admin.createInvite();
-  const email = `${unique(label).replace(/\W+/g, "-")}@example.com`;
-  const displayName = unique(label);
-  const response = await sendPastRateLimit(testInfo, () =>
-    request.post("/api/auth/signup", {
-      headers: { Origin: ORIGIN },
-      data: { inviteToken: inviteTokenFrom(invite.url), email, displayName, password: MEMBER_PASSWORD },
-    }),
-  );
-  if (!response.ok()) {
-    throw new Error(`Signup failed: ${response.status()} ${await response.text()}`);
-  }
-  const { user } = (await response.json()) as { user: { id: string } };
-  return { email, displayName, userId: user.id, api: new Api(request, testInfo) };
-}
-
-/**
- * Signs in through the sign-in form. Login is limited to 10 a minute per IP
- * and other specs log in too, so on a 429 it waits out the window and tries
- * once more (as `sendPastRateLimit` does for API calls).
- */
-async function signInThroughForm(page: Page, email: string, testInfo: TestInfo): Promise<void> {
-  const submit = async () => {
-    await page.getByRole("textbox", { name: "Email" }).fill(email);
-    await page.getByLabel("Password").fill(MEMBER_PASSWORD);
-    const [response] = await Promise.all([
-      page.waitForResponse((candidate) => new URL(candidate.url()).pathname === "/api/auth/login"),
-      page.getByRole("button", { name: "Sign in" }).click(),
-    ]);
-    return response;
-  };
-  const response = await submit();
-  if (response.status() === 429) {
-    const waitMs = (Number(response.headers()["retry-after"] ?? 60) + 1) * 1000;
-    testInfo.setTimeout(testInfo.timeout + waitMs);
-    await page.waitForTimeout(waitMs);
-    await submit();
-  }
-}
 
 /** The page's per-user API cache names. */
 function apiCacheNames(page: Page): Promise<string[]> {

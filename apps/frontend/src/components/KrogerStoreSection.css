@@ -1,0 +1,165 @@
+/*
+ * The Kroger store section and its picker (Phase 5 T5). Imported by
+ * KrogerStoreSection.tsx, so it loads with the lazy Preferences chunk rather
+ * than the entry's styles.css. Uses only the app's tokens: no new colors.
+ *
+ * Kroger's name and address show in full: they wrap anywhere a long word
+ * must, and are never truncated (the Acceptable Use Policy).
+ */
+.store-name,
+.store-address {
+  display: block;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.store-name {
+  font-weight: 700;
+}
+.store-address {
+  color: var(--ink);
+}
+
+.store-chosen {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.store-note {
+  display: block;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.store-problem {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 4px solid var(--danger);
+  background: var(--paper);
+}
+.store-problem p {
+  margin: 0;
+}
+
+.store-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.store-actions .ghost-button {
+  margin-top: 0;
+}
+
+.store-tag {
+  justify-self: start;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 1px 8px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+/* The dialog: a flex column inside the pinned dialog's body, so the results scroll between the field and the actions. */
+.store-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.store-dialog > * {
+  flex: none;
+}
+.store-dialog > .store-results-area {
+  flex: 1 1 auto;
+}
+.store-results-area .form-error {
+  margin: 0;
+}
+.store-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+}
+.store-search-button {
+  margin-top: 0;
+  /* Lines up with the input under the field's label (label line + gap). */
+  margin-block-start: calc(0.8rem * 1.5 + 8px);
+}
+
+.store-results-area {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.store-results-area > p {
+  margin: 0;
+}
+
+.store-results {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.store-results-heading {
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.store-results ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.store-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 2px solid rgba(26, 20, 16, 0.25);
+  border-radius: 12px;
+  background: var(--paper);
+}
+.store-option.is-disabled {
+  cursor: not-allowed;
+  background: transparent;
+  border-style: dashed;
+}
+.store-option.is-disabled .store-name,
+.store-option.is-disabled .store-address {
+  color: var(--muted);
+}
+/* The text takes the row; under about 220px beside the button (a phone), the button drops below it. */
+.store-option-text {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.store-option {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ghost-button.store-use-button {
+  flex: none;
+}

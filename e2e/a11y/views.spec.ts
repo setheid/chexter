@@ -409,6 +409,42 @@ test("member: preferences, with and without rules, and the rule dialog with erro
   await checkState(page, "preferences with rules");
 });
 
+test("member: the Kroger store section and its picker", async ({ freshMember: { page } }) => {
+  await page.goto("/");
+  await openMenu(page);
+  await page.getByRole("button", { name: "Preferences" }).click();
+  const section = page.getByRole("region", { name: "Your Kroger store" });
+  await expect(section.getByRole("button", { name: "Choose a store" })).toBeVisible();
+  await checkState(page, "kroger store: none chosen");
+
+  await section.getByRole("button", { name: "Choose a store" }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose your Kroger store" });
+  const zip = dialog.getByRole("textbox", { name: "ZIP code" });
+  await expect(zip).toBeFocused();
+  await checkState(page, "store picker: empty");
+
+  await zip.fill("123");
+  await dialog.getByRole("button", { name: "Search" }).click();
+  await expect(zip).toHaveAttribute("aria-invalid", "true");
+  await checkState(page, "store picker: ZIP error");
+
+  // The fake's stores are at 00001-00003: none is within 5 of 99999.
+  await zip.fill("99999");
+  await dialog.getByRole("button", { name: "Search" }).click();
+  await expect(dialog.getByText("No Kroger stores found near 99999")).toBeVisible();
+  await checkState(page, "store picker: no results");
+
+  await zip.fill("00001");
+  await dialog.getByRole("button", { name: "Search" }).click();
+  await expect(dialog.getByRole("region", { name: "Stores near 00001" })).toBeVisible();
+  await checkState(page, "store picker: results, one that can't be chosen");
+
+  await dialog.getByRole("button", { name: "Use this store Example Market Sampleville" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(section).toContainText("Example Market Sampleville");
+  await checkState(page, "kroger store: chosen, no pickup");
+});
+
 /** An abbreviated paper receipt (invented): a header, item lines with prices and tax flags, a weighed item, totals. */
 const PAPER_RECEIPT = [
   "KROGER",
