@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { objectIdSchema } from "./ids";
 import { INGREDIENT_NAME_MAX_LENGTH, mealSlotSchema, STORE_QUANTITY_MAX_LENGTH } from "./recipes";
 import { todoSchema } from "./todos";
 
@@ -45,19 +46,21 @@ export function compareMealPlanEntries(a: MealPlanEntryOrderFields, b: MealPlanE
 }
 
 export const createMealPlanEntryRequestSchema = z.object({
-  recipeId: z.string(),
+  recipeId: objectIdSchema,
   weekOf: z.string().datetime(),
   dayOfWeek: mealPlanDaySchema,
   slot: mealSlotSchema,
+  /** At most servingsCeiling(the recipe's servings), which the server checks. */
   servingsPlanned: z.number().int().positive(),
   include: z.boolean().optional(),
 });
 
 export const updateMealPlanEntryRequestSchema = z.object({
-  recipeId: z.string().optional(),
+  recipeId: objectIdSchema.optional(),
   weekOf: z.string().datetime().optional(),
   dayOfWeek: mealPlanDaySchema.optional(),
   slot: mealSlotSchema.optional(),
+  /** At most servingsCeiling(the entry's and its recipe's servings), which the server checks. */
   servingsPlanned: z.number().int().positive().optional(),
   include: z.boolean().optional(),
 });

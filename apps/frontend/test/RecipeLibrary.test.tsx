@@ -271,6 +271,55 @@ describe("RecipeLibrary detail and edit flow", () => {
     );
   });
 
+  it("keeps servings saved past the cap through an edit, and lets the stepper lower them only", async () => {
+    const user = userEvent.setup();
+    const { onUpdateRecipe } = renderLibrary({ recipes: [makeRecipe({ servings: 150 })] });
+
+    await user.click(screen.getByRole("button", { name: /Tacos/ }));
+    await user.click(screen.getByRole("button", { name: "Edit recipe" }));
+    const serves = screen.getByRole("group", { name: "Serves" });
+    const more = within(serves).getByRole("button", { name: "More servings" });
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    await user.click(more);
+    expect(within(serves).getByRole("status")).toHaveTextContent("150");
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(onUpdateRecipe).toHaveBeenCalledWith("r1", expect.objectContaining({ servings: 150 }));
+  });
+
+  it("stops the servings stepper at the cap, keeping focus on the button", async () => {
+    const user = userEvent.setup();
+    renderLibrary({ recipes: [makeRecipe({ servings: 100 })] });
+
+    await user.click(screen.getByRole("button", { name: /Tacos/ }));
+    await user.click(screen.getByRole("button", { name: "Edit recipe" }));
+    const serves = screen.getByRole("group", { name: "Serves" });
+    const more = within(serves).getByRole("button", { name: "More servings" });
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    await user.click(more);
+    expect(more).toHaveFocus();
+    expect(within(serves).getByRole("status")).toHaveTextContent("100");
+
+    await user.click(within(serves).getByRole("button", { name: "Fewer servings" }));
+    expect(within(serves).getByRole("status")).toHaveTextContent("99");
+    expect(more).toHaveAttribute("aria-disabled", "false");
+  });
+
+  it("stops the servings stepper at 1, keeping focus on the button", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+
+    const serves = screen.getByRole("group", { name: "Serves" });
+    const fewer = within(serves).getByRole("button", { name: "Fewer servings" });
+    for (let press = 0; press < 4; press++) {
+      await user.click(fewer);
+    }
+    expect(within(serves).getByRole("status")).toHaveTextContent("1");
+    expect(fewer).toHaveAttribute("aria-disabled", "true");
+    expect(fewer).toHaveFocus();
+  });
+
   it("deletes a recipe from the detail view", async () => {
     const user = userEvent.setup();
     const { onDeleteRecipe } = renderLibrary({ recipes: [makeRecipe()] });

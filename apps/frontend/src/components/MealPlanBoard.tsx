@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 
-import type { MealPlanDay, MealPlanEntry, MealSlot, Recipe } from "@todo-app/shared";
+import { servingsCeiling, type MealPlanDay, type MealPlanEntry, type MealSlot, type Recipe } from "@todo-app/shared";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { DAYS, SLOTS, dayShort, slotLabel } from "../lib/mealPlanLabels";
@@ -83,6 +83,11 @@ export function MealPlanBoard({
                   const recipeName = recipe?.name ?? "Unknown recipe";
                   // The same recipe can sit in several slots, so each name says which one.
                   const where = `${dayLabel} ${label}`;
+                  const servings = entry.servingsPlanned;
+                  // Lowering is always allowed; raising stops at the cap, or at what the
+                  // recipe makes if that is more (the server's rule, servingsCeiling).
+                  const atFewest = servings <= 1;
+                  const atMost = servings >= servingsCeiling(recipe?.servings);
                   return (
                     <div key={entry.id} className="meal-chip">
                       <span
@@ -97,25 +102,31 @@ export function MealPlanBoard({
                           role="group"
                           aria-label={`Servings of ${recipeName} on ${where}`}
                         >
+                          {/* At a bound a button is aria-disabled, not disabled, so keyboard focus
+                              stays on it, and a press sends nothing. */}
                           <button
                             type="button"
                             className="stepper-btn"
                             disabled={!canWrite}
+                            aria-disabled={atFewest}
                             aria-label={`Fewer servings of ${recipeName} on ${where}`}
-                            onClick={() =>
-                              void onUpdateEntry(entry.id, { servingsPlanned: Math.max(1, entry.servingsPlanned - 1) })
-                            }
+                            onClick={() => {
+                              if (!atFewest) void onUpdateEntry(entry.id, { servingsPlanned: servings - 1 });
+                            }}
                           >
                             −
                           </button>
                           {/* A polite live region: the new count is read once the server has it. */}
-                          <output className="stepper-num">{entry.servingsPlanned}</output>
+                          <output className="stepper-num">{servings}</output>
                           <button
                             type="button"
                             className="stepper-btn"
                             disabled={!canWrite}
+                            aria-disabled={atMost}
                             aria-label={`More servings of ${recipeName} on ${where}`}
-                            onClick={() => void onUpdateEntry(entry.id, { servingsPlanned: entry.servingsPlanned + 1 })}
+                            onClick={() => {
+                              if (!atMost) void onUpdateEntry(entry.id, { servingsPlanned: servings + 1 });
+                            }}
                           >
                             +
                           </button>

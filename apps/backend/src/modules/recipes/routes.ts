@@ -2,13 +2,14 @@ import type { FastifyInstance } from "fastify";
 
 import { createRecipeRequestSchema, listRecipesResponseSchema, updateRecipeRequestSchema } from "@todo-app/shared";
 
-import { type IdParams, parseInput, parseObjectId, sendNotFound } from "../../lib/http";
+import { type IdParams, parseInput, parseObjectId, sendFieldRefusal, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
+import { sendLimitReached } from "../../lib/user-limits";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { createRecipe, deleteRecipe, listRecipes, updateRecipe } from "./service";
 
 export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> {
-  app.addHook("preHandler", requireSession);
+  app.addHook("onRequest", requireSession);
 
   app.get("/", async (request, reply) => {
     const recipes = await listRecipes(sessionUserId(request), logSkipped(request));
@@ -21,7 +22,12 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
       return reply;
     }
 
-    return reply.code(201).send(await createRecipe(sessionUserId(request), body));
+    const created = await createRecipe(sessionUserId(request), body);
+    if (created === "limit-reached") {
+      return sendLimitReached(reply, "recipes");
+    }
+
+    return reply.code(201).send(created);
   });
 
   app.patch<{ Params: IdParams }>("/:id", async (request, reply) => {
@@ -34,6 +40,9 @@ export async function registerRecipeRoutes(app: FastifyInstance): Promise<void> 
     const updated = await updateRecipe(sessionUserId(request), id, body);
     if (!updated) {
       return sendNotFound(reply, "Recipe not found");
+    }
+    if ("error" in updated) {
+      return sendFieldRefusal(reply, updated);
     }
 
     return reply.send(updated);

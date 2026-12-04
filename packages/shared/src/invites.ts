@@ -12,7 +12,8 @@ export const inviteInvalidReasonSchema = z.enum(["used", "expired", "revoked", "
 // Sent in the body, never the query string: request URLs are logged. Any string
 // is accepted (no length bounds, unlike inviteTokenSchema): invite-status must
 // answer every string token with the same 200 "unknown", or the 400 boundary
-// itself would reveal the schema's limits. The request body limit caps size.
+// itself would reveal the schema's limits. The route's body limit (16 KiB, far
+// above any token) caps size.
 export const inviteStatusRequestSchema = z.object({
   token: z.string().trim(),
 });

@@ -42,8 +42,8 @@ export function inviteUrl(token: string, frontendOrigin: string): string {
  */
 export async function registerInviteRoutes(app: FastifyInstance, options: InviteRoutesOptions): Promise<void> {
   registerNoStore(app);
-  app.addHook("preHandler", requireSession);
-  app.addHook("preHandler", requireAdmin);
+  app.addHook("onRequest", requireSession);
+  app.addHook("onRequest", requireAdmin);
 
   app.post("/", { config: { rateLimit: CREATE_INVITE_RATE_LIMIT } }, async (request, reply) => {
     const invite = await createInvite(sessionUserId(request));

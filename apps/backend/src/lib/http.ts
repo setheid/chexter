@@ -31,6 +31,22 @@ export function parseInput<T>(reply: FastifyReply, schema: ZodType<T>, input: un
   return parsed.data;
 }
 
+/**
+ * A service's refusal of one field, for a check the request schema can't make
+ * (it depends on stored data). Its route sends it with sendFieldRefusal, in
+ * the shape parseInput's 400 has, so a form shows either on its field.
+ */
+export type FieldRefusal = { error: "invalid"; path: string; message: string };
+
+export function refuseField(path: string, message: string): FieldRefusal {
+  return { error: "invalid", path, message };
+}
+
+export function sendFieldRefusal(reply: FastifyReply, { path, message }: FieldRefusal): FastifyReply {
+  const issues: InputIssue[] = [{ path, message }];
+  return reply.code(400).send({ message: "Invalid request", issues });
+}
+
 /** Route params for `/:id`: `app.patch<{ Params: IdParams }>("/:id", ...)`. */
 export type IdParams = { id: string };
 

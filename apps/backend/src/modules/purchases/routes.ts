@@ -14,6 +14,7 @@ import {
 
 import { type IdParams, type InputIssue, parseInput, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
+import { sendLimitReached } from "../../lib/user-limits";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import {
   addManualPurchase,
@@ -25,7 +26,7 @@ import {
 } from "./service";
 
 export async function registerPurchaseRoutes(app: FastifyInstance): Promise<void> {
-  app.addHook("preHandler", requireSession);
+  app.addHook("onRequest", requireSession);
 
   app.get("/", async (request, reply) => {
     const items = await listPurchaseItems(sessionUserId(request), logSkipped(request));
@@ -52,6 +53,9 @@ export async function registerPurchaseRoutes(app: FastifyInstance): Promise<void
     if (!event) {
       return sendError(reply, 400, PURCHASE_NO_ITEM_MESSAGE);
     }
+    if (event === "limit-reached") {
+      return sendLimitReached(reply, "purchaseEvents");
+    }
     return reply.code(201).send(purchaseEventSchema.parse(event));
   });
 
@@ -72,6 +76,9 @@ export async function registerPurchaseRoutes(app: FastifyInstance): Promise<void
     const events = await addManualPurchases(sessionUserId(request), body, (itemKey, error) =>
       request.log.error({ err: error, itemKey }, "Purchase item rebuild failed; left for the sweep"),
     );
+    if (events === "limit-reached") {
+      return sendLimitReached(reply, "purchaseEvents");
+    }
     return reply.code(201).send(bulkPurchaseResponseSchema.parse({ events }));
   });
 

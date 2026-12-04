@@ -4,19 +4,27 @@ import { constants as zlib } from "node:zlib";
 
 import compress, { type FastifyCompressOptions } from "@fastify/compress";
 import cookie from "@fastify/cookie";
-import rateLimit from "@fastify/rate-limit";
+import rateLimit, { normalizeIP } from "@fastify/rate-limit";
 import helmet from "@fastify/helmet";
 import fastifyStatic from "@fastify/static";
 import { isAppShellPath } from "@todo-app/shared/app-paths";
-import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from "fastify";
 
 import { env, isProduction } from "./config/env";
 import { createKrogerClient, type KrogerClient } from "./lib/adapters/kroger";
 import { registerApiCacheHeaders } from "./lib/cache-headers";
+import { sendError } from "./lib/http";
 import { isQuietRequest, loggerOptions } from "./lib/request-log";
 import { decorateSessionRequest } from "./modules/auth/require-session";
 import { registerAuthRoutes } from "./modules/auth/routes";
 import type { SignupHooks } from "./modules/auth/service";
+import { getSessionIdentity } from "./modules/auth/session";
 import { registerBucketRoutes } from "./modules/buckets/routes";
 import { registerInviteRoutes } from "./modules/invites/routes";
 import { registerItemRoutes } from "./modules/items/routes";
@@ -56,7 +64,29 @@ export type BuildAppOptions = {
   kroger?: KrogerClient | null;
   /** Test seams for `GET /api/recipe-deals`: its time limit, clock and savings flag. */
   recipeDeals?: RecipeDealsOptions;
+  /** Test seam for the API-wide rate limit. Defaults to API_RATE_LIMITS. */
+  apiRateLimits?: ApiRateLimits;
 };
+
+/** Requests a minute, per signed-in user (or per address before sign-in), on every /api route. */
+export type ApiRateLimits = { reads: number; writes: number };
+
+/**
+ * The API-wide rate limit, against a session (or a script holding one)
+ * hammering the API. Well above what the app sends: a page load is a handful
+ * of reads, and a burst of edits a few writes a second. Routes with a stricter
+ * limit of their own (sign-in, invites, Kroger) count against both.
+ */
+export const API_RATE_LIMITS: ApiRateLimits = { reads: 600, writes: 120 };
+
+/**
+ * The most JSON any request may send. The largest real body is a recipe
+ * (100 steps of up to 2,000 characters, 100 ingredients): about 230 KB in
+ * ASCII, up to about 700 KB in other scripts. This is Fastify's default,
+ * stated so it isn't lowered below that by accident. Routes anyone can reach
+ * without signing in take far less (SIGNED_OUT_BODY_LIMIT).
+ */
+export const BODY_LIMIT = 1024 * 1024;
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -119,6 +149,51 @@ export function contentSecurityPolicy(production: boolean) {
 // Methods that never change state; everything else must come from the frontend.
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+/**
+ * Who a request counts against, reads and writes separately, so a burst of
+ * edits can't lock the user out of loading the app. A request with a live
+ * session counts against its user on every route, the session check and
+ * logout included, so people sharing an address (one household, a carrier's
+ * NAT) never share a budget. Any other request counts against its address,
+ * through normalizeIP, as @fastify/rate-limit's own key does: an IPv6 address
+ * by its /64, which one client holds whole, and an IPv4-mapped address as the
+ * IPv4 one. The raw address would give each of a /64's addresses a budget.
+ */
+async function apiRateLimitKey(request: FastifyRequest): Promise<string> {
+  const kind = SAFE_METHODS.has(request.method) ? "read" : "write";
+  const identity = await getSessionIdentity(request);
+  return identity ? `${kind}:user:${identity.user._id.toHexString()}` : `${kind}:ip:${normalizeIP(request.ip)}`;
+}
+
+/**
+ * Counts every request in `api`'s scope against API_RATE_LIMITS: each route,
+ * signed in or not, and each path that matches no route. A hook on the scope,
+ * not the plugin's `global` option: that adds the limiter to each route after
+ * the route plugin's own hooks, so requireSession's 401 would end a signed-out
+ * request uncounted, and a path matching no route has no route to add it to.
+ * It runs before the scope's other hooks and before any body is read.
+ *
+ * createRateLimit leaves a route's own `config.rateLimit` to run after it.
+ * The plugin's `rateLimit` hook would not: every limiter it makes skips a
+ * request another has already counted, so the stricter sign-in limit would
+ * never run.
+ */
+function registerApiRateLimit(api: FastifyInstance, limits: ApiRateLimits): void {
+  const check = api.createRateLimit({
+    timeWindow: "1 minute",
+    max: (_request, key) => (key.startsWith("write:") ? limits.writes : limits.reads),
+    keyGenerator: apiRateLimitKey,
+  });
+  api.addHook("onRequest", async (request, reply) => {
+    const limit = await check(request);
+    if (limit.isAllowed || !limit.isExceeded) return;
+    const seconds = limit.ttlInSeconds;
+    reply.header("retry-after", seconds);
+    // The wording of the plugin's own 429s (the sign-in routes'), so the app reads one kind.
+    return sendError(reply, 429, `Rate limit exceeded, retry in ${seconds} ${seconds === 1 ? "second" : "seconds"}`);
+  });
+}
+
 function sendNotFound(_request: FastifyRequest, reply: FastifyReply) {
   return reply.code(404).send({ message: "Not found" });
 }
@@ -137,6 +212,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     // the configured hops so request.ip is the real client and per-IP rate
     // limits don't lump every user together (or trust client-forged entries).
     trustProxy: trustProxyHops(env.TRUST_PROXY_HOPS),
+    bodyLimit: BODY_LIMIT,
   });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
@@ -205,14 +281,25 @@ export function buildApp(options: BuildAppOptions = {}) {
     ...options.compression,
   });
   app.register(cookie, { secret: env.COOKIE_SECRET });
-  // Opt-in per route via `config.rateLimit` (login, signup, invite-status, invite creation).
+  // A route opts in to a limit of its own with `config.rateLimit` (login,
+  // signup, invite-status, invite creation, Kroger). Keyed by the plugin's
+  // default, normalizeIP(request.ip), unless the route sets a key (Kroger's is
+  // per user). The API-wide limit is registered on the API's scope below.
   app.register(rateLimit, { global: false });
 
   app.get("/health", () => ({ ok: true }));
   app.register(
     async (api) => {
+      // First, so every request in the scope is counted before anything else
+      // is done for it. /health and the frontend's files aren't counted.
+      registerApiRateLimit(api, options.apiRateLimits ?? API_RATE_LIMITS);
       // The router decides what is an API path: anything under the prefix
-      // that matches no route is a JSON 404, never the app shell.
+      // that matches no route is a JSON 404, never the app shell. Refused
+      // here, before its body is read: the not-found handler alone runs
+      // after Fastify has read up to BODY_LIMIT of it.
+      api.addHook("onRequest", async (request, reply) => {
+        if (request.is404) return sendNotFound(request, reply);
+      });
       api.setNotFoundHandler(sendNotFound);
       registerApiCacheHeaders(api);
       api.register(registerAuthRoutes, {

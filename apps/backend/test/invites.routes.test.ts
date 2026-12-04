@@ -11,6 +11,7 @@ import type { CreateInviteResponse } from "@todo-app/shared";
 import { buildApp } from "../src/app";
 import { invitesCollection, usersCollection } from "../src/db/collections";
 import { generateInviteToken, hashToken } from "../src/lib/tokens";
+import { SIGNED_OUT_BODY_LIMIT } from "../src/modules/auth/routes";
 import { inviteUrl } from "../src/modules/invites/routes";
 import { LIST_INVITES_LIMIT, createInvite, getInviteStatus, revokeInvite } from "../src/modules/invites/service";
 import {
@@ -333,11 +334,16 @@ describe("POST /api/auth/invite-status", () => {
   });
 
   it("answers unknown, not 400, for empty, blank and oversized string tokens", async () => {
-    for (const token of ["", "   ", "x".repeat(300), "x".repeat(100_000)]) {
+    for (const token of ["", "   ", "x".repeat(300), "x".repeat(10_000)]) {
       const response = await inviteStatus(token);
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({ valid: false, reason: "unknown" });
     }
+  });
+
+  it("refuses a body over the signed-out limit, whatever it holds", async () => {
+    const response = await inviteStatus("x".repeat(SIGNED_OUT_BODY_LIMIT));
+    expect(response.statusCode).toBe(413);
   });
 
   it("trims pasted whitespace around a real token", async () => {

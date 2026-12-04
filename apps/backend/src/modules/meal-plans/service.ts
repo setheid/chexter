@@ -7,6 +7,8 @@ import {
   groceryItemKey,
   groceryOccurrenceKey,
   mondayOf,
+  servingsCeiling,
+  servingsCeilingMessage,
   type CreateMealPlanEntryRequest,
   type GenerateShoppingListResponse,
   type IngredientQuantityOverride,
@@ -34,8 +36,10 @@ import {
   type TodoDocument,
   type TodoShopping,
 } from "../../db/collections";
+import { refuseField, type FieldRefusal } from "../../lib/http";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { wouldExceedLimit } from "../../lib/user-limits";
 import { mapRecipe } from "../recipes/mapper";
 import { mapTodo } from "../todos/mapper";
 import { dropTodosIfBucketGone } from "../todos/service";
@@ -61,22 +65,45 @@ async function dropEntryIfRecipeGone(userId: ObjectId, entryId: ObjectId, recipe
   );
 }
 
+/** How many servings the user's recipe makes, or null when they have no such recipe. */
+async function recipeServings(userId: ObjectId, recipeId: ObjectId): Promise<number | null> {
+  const recipe = await recipesCollection().findOne({ _id: recipeId, userId }, { projection: { servings: 1 } });
+  return recipe ? recipe.servings : null;
+}
+
+/** The refusal for servings past `ceiling`, on the request's field. */
+function tooManyServings(ceiling: number): FieldRefusal {
+  return refuseField("servingsPlanned", servingsCeilingMessage(ceiling));
+}
+
 export async function createMealPlanEntry(
   userId: ObjectId,
   input: CreateMealPlanEntryRequest,
-): Promise<MealPlanEntry | "recipe-not-found"> {
+): Promise<MealPlanEntry | "recipe-not-found" | FieldRefusal | "limit-reached"> {
   // A plan can never point at another user's recipe (generation would
-  // otherwise read its ingredients). Checked after the insert, by
-  // dropEntryIfRecipeGone, which also catches a recipe deleted meanwhile; a
-  // malformed id can't even be written.
+  // otherwise read its ingredients). Checked here, where the recipe's
+  // servings set the most the entry may plan, and again after the insert, by
+  // dropEntryIfRecipeGone, which catches a recipe deleted meanwhile.
   if (!ObjectId.isValid(input.recipeId)) {
     return "recipe-not-found";
+  }
+  const recipeId = new ObjectId(input.recipeId);
+  const servings = await recipeServings(userId, recipeId);
+  if (servings === null) {
+    return "recipe-not-found";
+  }
+  const ceiling = servingsCeiling(servings);
+  if (input.servingsPlanned > ceiling) {
+    return tooManyServings(ceiling);
+  }
+  if (await wouldExceedLimit(userId, "mealPlanEntries")) {
+    return "limit-reached";
   }
 
   const now = new Date();
   const doc: MealPlanEntryDocument = {
     userId,
-    recipeId: new ObjectId(input.recipeId),
+    recipeId,
     weekOf: new Date(input.weekOf),
     dayOfWeek: input.dayOfWeek,
     slot: input.slot,
@@ -93,12 +120,16 @@ export async function createMealPlanEntry(
   return mapMealPlanEntry({ ...doc, _id: result.insertedId });
 }
 
-/** Null when the entry does not exist or belongs to another user. */
+/**
+ * Null when the entry does not exist or belongs to another user. Servings may
+ * go up to servingsCeiling: what the entry already plans, or its recipe
+ * makes, if either is more than the cap.
+ */
 export async function updateMealPlanEntry(
   userId: ObjectId,
   id: ObjectId,
   input: UpdateMealPlanEntryRequest,
-): Promise<MealPlanEntry | "recipe-not-found" | null> {
+): Promise<MealPlanEntry | "recipe-not-found" | FieldRefusal | null> {
   const existing = await mealPlansCollection().findOne({ _id: id, userId });
   if (!existing) {
     return null;
@@ -106,6 +137,14 @@ export async function updateMealPlanEntry(
 
   if (input.recipeId && !(await userOwns(recipesCollection(), userId, input.recipeId))) {
     return "recipe-not-found";
+  }
+  // The recipe is read only for a count past the cap and the entry's own.
+  if (input.servingsPlanned !== undefined && input.servingsPlanned > servingsCeiling(existing.servingsPlanned)) {
+    const recipeId = input.recipeId ? new ObjectId(input.recipeId) : existing.recipeId;
+    const ceiling = servingsCeiling(existing.servingsPlanned, await recipeServings(userId, recipeId));
+    if (input.servingsPlanned > ceiling) {
+      return tooManyServings(ceiling);
+    }
   }
 
   const next = {
@@ -152,6 +191,8 @@ const MAX_GROCERIES_NAME_ATTEMPTS = 20;
 
 /** The Groceries bucket's name is returned too: the user may have renamed it. */
 type GroceriesBucket = { _id: ObjectId; name: string };
+/** The Groceries bucket as findGroceriesBucket left it: maybe archived. */
+type FoundGroceriesBucket = GroceriesBucket & { archived: boolean };
 function groceriesBucketName(attempt: number): string {
   return attempt === 1 ? GROCERIES_BUCKET.name : `${GROCERIES_BUCKET.name} ${attempt}`;
 }
@@ -163,11 +204,13 @@ function groceriesBucketName(attempt: number): string {
  * is never taken over (the new one gets the next free name instead). An
  * archived Groceries bucket is unarchived, so the list lands somewhere the
  * user can see.
+ *
+ * `found` is findGroceriesBucket's answer, read before generation decides
+ * whether the list may be written; this writes only once it may.
  */
-async function ensureGroceriesBucket(userId: ObjectId): Promise<GroceriesBucket> {
-  const existing = await findGroceriesBucket(userId);
-  if (existing) {
-    return existing;
+async function ensureGroceriesBucket(userId: ObjectId, found: FoundGroceriesBucket | null): Promise<GroceriesBucket> {
+  if (found) {
+    return unarchive(userId, found);
   }
 
   for (let attempt = 1; attempt <= MAX_GROCERIES_NAME_ATTEMPTS; attempt += 1) {
@@ -192,21 +235,23 @@ async function ensureGroceriesBucket(userId: ObjectId): Promise<GroceriesBucket>
       // (userId_system_unique): use that one. Or the user has a bucket with
       // this name (userId_name_ci_unique): try the next name.
       const winner = await findGroceriesBucket(userId);
-      if (winner) return winner;
+      if (winner) return unarchive(userId, winner);
     }
   }
   throw new Error("Could not find a free name for the Groceries bucket");
 }
 
-async function findGroceriesBucket(userId: ObjectId): Promise<GroceriesBucket | null> {
+/** The user's Groceries bucket as it is, or null if they have none. Writes nothing. */
+async function findGroceriesBucket(userId: ObjectId): Promise<FoundGroceriesBucket | null> {
   const bucket = await bucketsCollection().findOne(
     { userId, system: GROCERIES_BUCKET.system },
     { projection: { _id: 1, name: 1, archivedAt: 1 } },
   );
-  if (!bucket) {
-    return null;
-  }
-  if (bucket.archivedAt) {
+  return bucket && { _id: bucket._id, name: bucket.name, archived: Boolean(bucket.archivedAt) };
+}
+
+async function unarchive(userId: ObjectId, bucket: FoundGroceriesBucket): Promise<GroceriesBucket> {
+  if (bucket.archived) {
     await bucketsCollection().updateOne(
       { _id: bucket._id, userId },
       { $set: { archivedAt: null, updatedAt: new Date() } },
@@ -254,7 +299,7 @@ export async function generateShoppingListForWeek(
   weekOfIso: string,
   excludedIngredientNames: string[] = [],
   ingredientQuantityOverrides: IngredientQuantityOverride[] = [],
-): Promise<GenerateShoppingListResponse> {
+): Promise<GenerateShoppingListResponse | "limit-reached"> {
   const weekOf = new Date(weekOfIso);
   // In the preview's order (see compareMealPlanEntries).
   const entries = mapStored(
@@ -264,7 +309,7 @@ export async function generateShoppingListForWeek(
     onSkipped,
   ).sort(compareMealPlanEntries);
   if (!entries.length) {
-    const groceriesBucket = await ensureGroceriesBucket(userId);
+    const groceriesBucket = await ensureGroceriesBucket(userId, await findGroceriesBucket(userId));
     return {
       bucketId: groceriesBucket._id.toHexString(),
       bucketName: groceriesBucket.name,
@@ -333,12 +378,16 @@ export async function generateShoppingListForWeek(
       };
     });
 
-  const groceriesBucket = await ensureGroceriesBucket(userId);
-  const bucketId = groceriesBucket._id;
-  const existingMealTasks = await todosCollection()
-    .find({ userId, bucketId, source: "mealPlan", status: "active" })
-    .sort({ createdAt: 1, _id: 1 })
-    .toArray();
+  // Only read until the limit check below passes, so a refused list writes
+  // nothing, not even the bucket. With no Groceries bucket yet, no task is
+  // in it.
+  const found = await findGroceriesBucket(userId);
+  const existingMealTasks = found
+    ? await todosCollection()
+        .find({ userId, bucketId: found._id, source: "mealPlan", status: "active" })
+        .sort({ createdAt: 1, _id: 1 })
+        .toArray()
+    : [];
   const lineKeys = new Set(lines.map((line) => line.shopping.itemKey));
   // Each line's task: the oldest active generated task for its item.
   const existingByKey = new Map<string, WithId<TodoDocument>>();
@@ -360,6 +409,13 @@ export async function generateShoppingListForWeek(
       existingByKey.set(key, todo);
     }
   }
+  // Checked before anything is written: the tasks this run adds, less the ones it removes.
+  const added = lines.filter((line) => !existingByKey.has(line.shopping.itemKey)).length;
+  if (await wouldExceedLimit(userId, "todos", added - removedIds.length)) {
+    return "limit-reached";
+  }
+  const groceriesBucket = await ensureGroceriesBucket(userId, found);
+  const bucketId = groceriesBucket._id;
   if (removedIds.length) {
     await todosCollection().deleteMany({ _id: { $in: removedIds }, userId });
   }

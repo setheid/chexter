@@ -4,13 +4,14 @@ import { createBucketRequestSchema, listBucketsResponseSchema, updateBucketReque
 
 import { type IdParams, parseInput, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
+import { sendLimitReached } from "../../lib/user-limits";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { createBucket, deleteBucket, listBuckets, updateBucket } from "./service";
 
 const DUPLICATE_NAME_MESSAGE = "A bucket with that name already exists";
 
 export async function registerBucketRoutes(app: FastifyInstance): Promise<void> {
-  app.addHook("preHandler", requireSession);
+  app.addHook("onRequest", requireSession);
 
   app.get("/", async (request, reply) => {
     return reply.send(
@@ -27,6 +28,9 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
     const created = await createBucket(sessionUserId(request), body);
     if (created === "duplicate") {
       return sendError(reply, 409, DUPLICATE_NAME_MESSAGE);
+    }
+    if (created === "limit-reached") {
+      return sendLimitReached(reply, "buckets");
     }
 
     return reply.code(201).send(created);

@@ -123,6 +123,57 @@ describe("MealPlanBoard planned meal chip", () => {
     expect(onUpdateEntry).toHaveBeenCalledWith("e1", { servingsPlanned: 3 });
   });
 
+  it("stops at 1 and at the cap, sending nothing there and keeping focus on the button", async () => {
+    const user = userEvent.setup();
+    const { onUpdateEntry } = renderBoard({ entries: [makeEntry({ id: "low", servingsPlanned: 1 })] });
+    const fewer = screen.getByRole("button", { name: "Fewer servings of Soup on Monday Dinner" });
+    expect(fewer).toHaveAttribute("aria-disabled", "true");
+    await user.click(fewer);
+    expect(fewer).toHaveFocus();
+    expect(onUpdateEntry).not.toHaveBeenCalled();
+  });
+
+  it("stops raising at the cap", async () => {
+    const user = userEvent.setup();
+    const { onUpdateEntry } = renderBoard({ entries: [makeEntry({ servingsPlanned: 100 })] });
+    const more = screen.getByRole("button", { name: "More servings of Soup on Monday Dinner" });
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    await user.click(more);
+    expect(onUpdateEntry).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Fewer servings of Soup on Monday Dinner" }));
+    expect(onUpdateEntry).toHaveBeenCalledWith("e1", { servingsPlanned: 99 });
+  });
+
+  it("raises past the cap up to what the recipe makes", async () => {
+    const user = userEvent.setup();
+    const { onUpdateEntry } = renderBoard({
+      recipes: [makeRecipe({ servings: 150 })],
+      entries: [makeEntry({ servingsPlanned: 149 })],
+    });
+    await user.click(screen.getByRole("button", { name: "More servings of Soup on Monday Dinner" }));
+    expect(onUpdateEntry).toHaveBeenCalledWith("e1", { servingsPlanned: 150 });
+  });
+
+  it("lowers a count saved past the cap one at a time, and never raises it", async () => {
+    const user = userEvent.setup();
+    const { onUpdateEntry } = renderBoard({ entries: [makeEntry({ servingsPlanned: 150 })] });
+    expect(screen.getByRole("button", { name: "More servings of Soup on Monday Dinner" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await user.click(screen.getByRole("button", { name: "Fewer servings of Soup on Monday Dinner" }));
+    expect(onUpdateEntry).toHaveBeenCalledWith("e1", { servingsPlanned: 149 });
+  });
+
+  it("plans a recipe at what it makes, even past the cap", async () => {
+    const user = userEvent.setup();
+    const { onAddEntry } = renderBoard({ recipes: [makeRecipe({ servings: 150 })] });
+    await user.click(screen.getByRole("button", { name: "Add a meal to Monday Dinner" }));
+    await user.click(screen.getByRole("button", { name: /Soup/ }));
+    expect(onAddEntry).toHaveBeenCalledWith(expect.objectContaining({ servingsPlanned: 150 }));
+  });
+
   it("groups each chip's stepper under its meal, with the count in an output that reads out changes", () => {
     renderBoard({ entries: [makeEntry()] });
 

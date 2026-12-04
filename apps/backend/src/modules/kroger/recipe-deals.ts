@@ -109,7 +109,7 @@ export async function registerRecipeDealsRoutes(
   }
 
   registerNoStore(app);
-  app.addHook("preHandler", requireSession);
+  app.addHook("onRequest", requireSession);
 
   app.get("/", { config: { rateLimit: DEALS_RATE_LIMIT } }, async (request, reply) => {
     const userId = sessionUserId(request);
