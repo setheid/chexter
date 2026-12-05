@@ -10,8 +10,10 @@ import type { ItemSetting, ItemSettingUpdate } from "@todo-app/shared/item-setti
 import { ALL_PRODUCTS, normalizeProductTypeKey, PRODUCT_TYPE_KEY_MAX_LENGTH } from "@todo-app/shared/profile";
 
 import { itemSettingsCollection, type ItemSettingDocument } from "../../db/collections";
+import { refuseField, type FieldRefusal } from "../../lib/http";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
+import { wouldExceedLimit } from "../../lib/user-limits";
 import { rebuildItem, resolveItemKey, unprojectEvents } from "../purchases/service";
 import { emptyItemSetting, mapItemSetting } from "./mapper";
 
@@ -22,11 +24,7 @@ export async function listItemSettings(userId: ObjectId, onSkipped: OnSkipped): 
 }
 
 /** Why a save was refused: a 400 naming the field. */
-export type ItemSettingRefusal = { error: "invalid"; path: string; message: string };
-
-function refuse(path: string, message: string): ItemSettingRefusal {
-  return { error: "invalid", path, message };
-}
+export type ItemSettingRefusal = FieldRefusal;
 
 /** Upserts `set` onto `itemKey`'s setting and returns it as saved. */
 async function saveSetting(
@@ -99,7 +97,7 @@ async function settleMerge(
 export async function updateItemSetting(
   userId: ObjectId,
   update: ItemSettingUpdate,
-): Promise<ItemSetting | ItemSettingRefusal> {
+): Promise<ItemSetting | ItemSettingRefusal | "limit-reached"> {
   const { itemKey } = update;
   const set: Partial<ItemSettingDocument> = {};
   if (update.store !== undefined) {
@@ -111,17 +109,17 @@ export async function updateItemSetting(
   if (update.productTypeKey !== undefined) {
     const key = update.productTypeKey === null ? null : normalizeProductTypeKey(update.productTypeKey);
     if (key === "" || key === ALL_PRODUCTS) {
-      return refuse("productTypeKey", "Name a product type");
+      return refuseField("productTypeKey", "Name a product type");
     }
     if (key && key.length > PRODUCT_TYPE_KEY_MAX_LENGTH) {
-      return refuse("productTypeKey", "That product type is too long");
+      return refuseField("productTypeKey", "That product type is too long");
     }
     set.productTypeKey = key;
   }
   if (update.mergeInto !== undefined) {
     const target = update.mergeInto === null ? null : await resolveItemKey(userId, update.mergeInto);
     if (target === itemKey) {
-      return refuse("mergeInto", "An item can't be combined with itself");
+      return refuseField("mergeInto", "An item can't be combined with itself");
     }
     set.mergeInto = target;
   }
@@ -130,13 +128,23 @@ export async function updateItemSetting(
     const stored = await itemSettingsCollection().findOne({ userId, itemKey });
     return stored ? mapItemSetting(stored) : emptyItemSetting(itemKey);
   }
+  const previous = await itemSettingsCollection().findOne({ userId, itemKey });
+  // The settings this save adds, counted before anything is written: this
+  // item's own on its first save, and the merge target's when settleMerge
+  // will make one to carry this item's store.
+  const store = set.store !== undefined ? set.store : (previous?.store ?? null);
+  const target = set.mergeInto && store ? set.mergeInto : null;
+  const makesTarget =
+    target !== null && (await itemSettingsCollection().countDocuments({ userId, itemKey: target }, { limit: 1 })) === 0;
+  if (await wouldExceedLimit(userId, "itemSettings", (previous ? 0 : 1) + (makesTarget ? 1 : 0))) {
+    return "limit-reached";
+  }
 
   // The item's history carries its name and type, and its merge says where its
   // purchases are. Marking the events first leaves the rebuild to the sweep if
   // this process dies before it.
   const merging = set.mergeInto !== undefined;
   const rebuild = merging || set.displayName !== undefined || set.productTypeKey !== undefined;
-  const previous = merging ? await itemSettingsCollection().findOne({ userId, itemKey }) : null;
   const touched = rebuild ? await unprojectEvents(userId, itemKey, { merging }) : [];
   const rebuildTouched = async () => {
     for (const key of new Set([...touched, itemKey])) await rebuildItem(userId, key);
@@ -148,7 +156,7 @@ export async function updateItemSetting(
       // The target was merged into this item meanwhile.
       await saveSetting(userId, itemKey, { mergeInto: mergeTargetOf(previous) });
       await rebuildTouched();
-      return refuse("mergeInto", "That item was just combined with this one");
+      return refuseField("mergeInto", "That item was just combined with this one");
     }
     await settleMerge(userId, itemKey, set.mergeInto, saved.store ?? null);
   }

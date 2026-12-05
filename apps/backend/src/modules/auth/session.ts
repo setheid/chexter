@@ -101,13 +101,30 @@ export type SessionIdentity = {
 
 type SessionWithUser = WithId<SessionDocument> & { users: WithId<UserDocument>[] };
 
+const identities = new WeakMap<FastifyRequest, Promise<SessionIdentity | null>>();
+
 /**
  * The request's live session and the user it belongs to, in one query. An
  * expired session is deleted. So is a session whose user was deleted or is no
  * longer active, so removing a user (or resetting their password, which also
  * drops sessions) locks them out on their next request.
+ *
+ * Looked up once per request: the API-wide rate limit (app.ts) asks first, to
+ * count the request against its user, and requireSession and the session
+ * check get the same answer without a second query. It is the session the
+ * request arrived with, so a login or logout later in the same request
+ * doesn't change it.
  */
-export async function getSessionIdentity(request: FastifyRequest): Promise<SessionIdentity | null> {
+export function getSessionIdentity(request: FastifyRequest): Promise<SessionIdentity | null> {
+  let identity = identities.get(request);
+  if (!identity) {
+    identity = lookUpSessionIdentity(request);
+    identities.set(request, identity);
+  }
+  return identity;
+}
+
+async function lookUpSessionIdentity(request: FastifyRequest): Promise<SessionIdentity | null> {
   const token = readSessionToken(request);
   if (!token) return null;
 

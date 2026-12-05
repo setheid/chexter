@@ -22,8 +22,10 @@ export function decorateSessionRequest(app: FastifyInstance): void {
 }
 
 /**
- * preHandler hook: register once per protected module with
- * `app.addHook("preHandler", requireSession)`. Replies 401 and short-circuits
+ * onRequest hook: register once per protected module with
+ * `app.addHook("onRequest", requireSession)`. An onRequest hook runs before
+ * the body is read, so a request without a session is refused before the
+ * server parses whatever it sent. Replies 401 and short-circuits
  * the route unless the cookie names a live session whose user still exists
  * and is active. Attaches `request.userId` and `request.userRole`, and names
  * the user in the reply's SESSION_USER_HEADER (the service worker's API cache
@@ -40,7 +42,7 @@ export async function requireSession(request: FastifyRequest, reply: FastifyRepl
 }
 
 /**
- * preHandler hook, registered after requireSession: replies 403 unless the
+ * onRequest hook, registered after requireSession: replies 403 unless the
  * signed-in user is an admin.
  */
 export async function requireAdmin(request: FastifyRequest, reply: FastifyReply) {

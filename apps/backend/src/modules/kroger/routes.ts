@@ -87,7 +87,7 @@ function sendKrogerFailure(request: FastifyRequest, reply: FastifyReply, error: 
 export async function registerKrogerRoutes(app: FastifyInstance, options: KrogerRoutesOptions): Promise<void> {
   const { kroger } = options;
   registerNoStore(app);
-  app.addHook("preHandler", requireSession);
+  app.addHook("onRequest", requireSession);
 
   app.get("/stores", { config: { rateLimit: SETUP_DAILY_LIMIT } }, async (request, reply) => {
     const query = parseInput(reply, findStoresQuerySchema, request.query);

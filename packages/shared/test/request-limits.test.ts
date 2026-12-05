@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
   createBucketRequestSchema,
+  createMealPlanEntryRequestSchema,
+  createRecipeRequestSchema,
   generateShoppingListRequestSchema,
   groceryItemKey,
   INGREDIENT_NAME_MAX_LENGTH,
   ingredientInputSchema,
+  RECIPE_SERVINGS_MAX,
   REORDER_MAX_IDS,
   reorderTodosRequestSchema,
+  servingsCeiling,
   SHOPPING_LIST_MAX_LINES,
   STORE_QUANTITY_MAX_LENGTH,
+  updateMealPlanEntryRequestSchema,
+  updateRecipeRequestSchema,
 } from "../src";
 
 const weekOf = "2026-06-29T00:00:00.000Z";
@@ -65,5 +71,37 @@ describe("bucket request", () => {
   it("trims the name and refuses one of only spaces", () => {
     expect(createBucketRequestSchema.parse({ name: "  Errands ", color: "#112233" }).name).toBe("Errands");
     expect(createBucketRequestSchema.safeParse({ name: "   ", color: "#112233" }).success).toBe(false);
+  });
+});
+
+describe("servings", () => {
+  it(`caps a new recipe at ${RECIPE_SERVINGS_MAX}`, () => {
+    const recipe = { name: "Soup", instructions: [], ingredients: [] };
+    expect(createRecipeRequestSchema.safeParse({ ...recipe, servings: RECIPE_SERVINGS_MAX }).success).toBe(true);
+    expect(createRecipeRequestSchema.safeParse({ ...recipe, servings: RECIPE_SERVINGS_MAX + 1 }).success).toBe(false);
+  });
+
+  // The server checks these against saved values, which a schema can't see:
+  // a count saved before the cap must still round-trip.
+  it("leaves an edit's and a plan's servings to servingsCeiling", () => {
+    const over = RECIPE_SERVINGS_MAX + 50;
+    expect(updateRecipeRequestSchema.safeParse({ servings: over }).success).toBe(true);
+    expect(updateMealPlanEntryRequestSchema.safeParse({ servingsPlanned: over }).success).toBe(true);
+    expect(
+      createMealPlanEntryRequestSchema.safeParse({
+        recipeId: id,
+        weekOf,
+        dayOfWeek: "monday",
+        slot: "dinner",
+        servingsPlanned: over,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("is the cap, or the most a saved value holds", () => {
+    expect(servingsCeiling()).toBe(RECIPE_SERVINGS_MAX);
+    expect(servingsCeiling(4, null, undefined)).toBe(RECIPE_SERVINGS_MAX);
+    expect(servingsCeiling(150)).toBe(150);
+    expect(servingsCeiling(4, 150, 120)).toBe(150);
   });
 });

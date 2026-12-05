@@ -562,6 +562,16 @@ describe("POST /api/auth/login", () => {
       expect((await login("admin@example.com", TEST_PASSWORD, { ip: b })).statusCode).toBe(200);
     });
 
+    it("counts an IPv6 client's whole /64 as one address", async () => {
+      // One client holds a /64 and can send from any address in it.
+      for (let i = 0; i < 10; i++) {
+        const response = await login(`ipv6-${i}@example.com`, TEST_PASSWORD, { ip: `2001:db8:0:1::${i + 1}` });
+        expect(response.statusCode).toBe(401);
+      }
+      expect((await login("admin@example.com", TEST_PASSWORD, { ip: "2001:db8:0:1:ffff::1" })).statusCode).toBe(429);
+      expect((await login("admin@example.com", TEST_PASSWORD, { ip: "2001:db8:0:2::1" })).statusCode).toBe(200);
+    });
+
     it("ignores X-Forwarded-For when no proxy hops are trusted (the default)", async () => {
       for (let i = 0; i < 10; i++) {
         const forged = { "x-forwarded-for": nextIp() };

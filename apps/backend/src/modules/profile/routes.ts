@@ -8,7 +8,7 @@ import { requireSession, sessionUserId } from "../auth/require-session";
 import { dismissRecurrence, getProfile, updateProfile } from "./service";
 
 export async function registerProfileRoutes(app: FastifyInstance): Promise<void> {
-  app.addHook("preHandler", requireSession);
+  app.addHook("onRequest", requireSession);
 
   app.get("/", async (request, reply) => {
     return reply.send(profileSchema.parse(await getProfile(sessionUserId(request), logSkipped(request))));

@@ -2,8 +2,9 @@ import type { ObjectId } from "mongodb";
 
 import type { Bucket, CreateBucketRequest, UpdateBucketRequest } from "@todo-app/shared";
 
-import { bucketsCollection, nextPosition, type BucketDocument } from "../../db/collections";
+import { bucketNameCollation, bucketsCollection, nextPosition, type BucketDocument } from "../../db/collections";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
+import { wouldExceedLimit } from "../../lib/user-limits";
 import { deleteTodosInBucket } from "../todos/service";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
 import { mapBucket, withBucketDefaults } from "./mapper";
@@ -18,7 +19,23 @@ export async function listBuckets(userId: ObjectId, onSkipped: OnSkipped): Promi
   return mapStored("bucket", buckets, mapBucket, onSkipped);
 }
 
-export async function createBucket(userId: ObjectId, input: CreateBucketRequest): Promise<Bucket | "duplicate"> {
+export async function createBucket(
+  userId: ObjectId,
+  input: CreateBucketRequest,
+): Promise<Bucket | "duplicate" | "limit-reached"> {
+  // A taken name is checked first, so a user at the limit is told about it.
+  // The unique index still decides between two creates racing for one name.
+  const taken = await bucketsCollection().findOne(
+    { userId, name: input.name },
+    { projection: { _id: 1 }, collation: bucketNameCollation },
+  );
+  if (taken) {
+    return "duplicate";
+  }
+  if (await wouldExceedLimit(userId, "buckets")) {
+    return "limit-reached";
+  }
+
   const now = new Date();
   const doc: BucketDocument = {
     userId,
