@@ -448,6 +448,8 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
                 onGenerate={mealPlanning.generateShoppingList}
                 onNavigateToGroceries={handleSelectBucket}
                 storeOfKey={todoStore.itemStores.storeOfKey}
+                krogerEnabled={session.features.kroger}
+                onOpenPreferences={() => handleViewChange("preferences")}
               />
             )}
           </ScreenLoader>

@@ -7,12 +7,27 @@ import {
   type Recipe,
   type UpdateRecipeRequest,
 } from "@todo-app/shared";
+import type { Deal } from "@todo-app/shared/recipe-deals";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
+import type { RecipeDealsState } from "../hooks/useRecipeDeals";
 import { SLOTS, slotLabel } from "../lib/mealPlanLabels";
+import type { RecipeMarks } from "../lib/recipeMarks";
 import { Dialog } from "./Dialog";
 import { FormField, SelectField, TextAreaField } from "./FormField";
+import { IngredientDeals } from "./IngredientDeals";
+import { GoodThisWeek, SaleChip } from "./RecipeDeals";
+
+/** Sales at the user's Kroger store (Phase 5 T7). */
+export type RecipeLibraryDeals = {
+  state: RecipeDealsState;
+  /** By recipe id, in the answer's ranking; empty unless the state is ready. */
+  marks: ReadonlyMap<string, RecipeMarks>;
+  /** By item key: the deals behind each mark. */
+  dealsByItem: Readonly<Record<string, Deal[]>>;
+  onOpenPreferences: () => void;
+};
 
 type RecipeLibraryProps = {
   recipes: Recipe[];
@@ -20,6 +35,8 @@ type RecipeLibraryProps = {
   onCreateRecipe: (input: CreateRecipeRequest) => Promise<Recipe | null>;
   onUpdateRecipe: (recipeId: string, input: UpdateRecipeRequest) => Promise<Recipe | null>;
   onDeleteRecipe: (recipeId: string) => Promise<void>;
+  /** Absent: no sales are shown. */
+  deals?: RecipeLibraryDeals;
 };
 
 type IngredientDraft = {
@@ -80,7 +97,7 @@ function formFromRecipe(recipe: Recipe): RecipeForm {
   };
 }
 
-export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDeleteRecipe }: RecipeLibraryProps) {
+export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDeleteRecipe, deals }: RecipeLibraryProps) {
   const fieldId = useId();
   // Read-only offline (Phase 3 T6): New, Edit, Delete and Save are disabled.
   // An editor already open keeps its draft; the recipes can still be read.
@@ -112,27 +129,44 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   const { errors, showErrors, clearErrors } = useFormErrors(FOCUS_ORDER, { name: nameRef });
 
   const viewingRecipe = recipes.find((recipe) => recipe.id === viewingId) ?? null;
+  const viewingMarks = viewingRecipe ? deals?.marks.get(viewingRecipe.id) : undefined;
   // The most servings this form may save: the cap, or what the recipe being
   // edited already makes if that is more (it can keep or lower it).
   const maxServings = servingsCeiling(recipes.find((recipe) => recipe.id === editingId)?.servings);
   const servingsCount = Number.parseInt(form.servings, 10) || 1;
   const isViewing = viewingRecipe !== null;
   const newRecipeButtonRef = useRef<HTMLButtonElement>(null);
-  const refocusAfterDelete = useRef(false);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const viewerBodyRef = useRef<HTMLParagraphElement>(null);
+  // The recipe last opened in the viewer or the editor, for focus to return to.
+  const lastRecipeId = useRef<string | null>(null);
 
-  // Deleting a recipe removes the card that opened the viewer, so when the
-  // viewer closes the browser has nowhere to return focus, and it falls to
-  // <body>. Put it on "+ New recipe" instead. Dialog's effect, which closes
-  // the viewer, runs before this one.
+  // When a dialog closes and the control that opened it is gone, the browser
+  // leaves focus on <body>. That happens when a recipe is deleted (its card
+  // goes), or when a "Good this week" row opened it and then left the band:
+  // the recipe was saved (its marks wait for the next answer) or the app went
+  // offline. Focus goes to the recipe's card, or "+ New recipe" if none.
+  function returnFocus(): HTMLElement | null {
+    const id = lastRecipeId.current;
+    const cards = gridRef.current?.querySelectorAll<HTMLElement>("[data-recipe-id]") ?? [];
+    const recipeCard = id === null ? undefined : Array.from(cards).find((card) => card.dataset.recipeId === id);
+    return recipeCard ?? newRecipeButtonRef.current;
+  }
+
+  // A focused "See the deal" in the open viewer goes when its marks do (the
+  // app went offline, or the recipe's marks wait for a new answer), and focus
+  // falls to <body>. Put it on the viewer's heading instead.
   useEffect(() => {
-    if (isViewing || !refocusAfterDelete.current) {
+    if (!isViewing || (document.activeElement !== null && document.activeElement !== document.body)) {
       return;
     }
-    refocusAfterDelete.current = false;
-    if (document.activeElement === null || document.activeElement === document.body) {
-      newRecipeButtonRef.current?.focus();
-    }
-  }, [isViewing]);
+    viewerBodyRef.current?.closest("dialog")?.querySelector<HTMLElement>(".dialog-title")?.focus();
+  }, [isViewing, viewingMarks]);
+
+  function openRecipe(recipeId: string) {
+    lastRecipeId.current = recipeId;
+    setViewingId(recipeId);
+  }
 
   function openEditor() {
     editorSession.current += 1;
@@ -145,12 +179,14 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     openEditor();
     setForm(emptyForm());
     setEditingId(null);
+    lastRecipeId.current = null;
   }
 
   function openEdit(recipe: Recipe) {
     openEditor();
     setForm(formFromRecipe(recipe));
     setEditingId(recipe.id);
+    lastRecipeId.current = recipe.id;
     setViewingId(null);
   }
 
@@ -246,7 +282,6 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   }
 
   async function handleDelete(recipeId: string) {
-    refocusAfterDelete.current = true;
     await onDeleteRecipe(recipeId);
     setViewingId(null);
   }
@@ -273,33 +308,54 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
         </button>
       </div>
 
-      <div className="recipe-grid">
-        {recipes.map((recipe) => (
-          <button key={recipe.id} type="button" className="recipe-card" onClick={() => setViewingId(recipe.id)}>
-            <div className="recipe-card-top">
-              <span className="swatch-dot" style={{ background: recipe.color }} aria-hidden="true" />
-              <span className="slot-tag">{slotLabel(recipe.slot)}</span>
-              <span className="servings-pill">{recipe.servings} serv</span>
-            </div>
-            <div className="recipe-card-name">{recipe.name}</div>
-            <p className="recipe-card-meta">
-              {recipe.ingredients.length} ingredients · {recipe.instructions.length} steps
-            </p>
-            <p className="recipe-card-ingredients">
-              {recipe.ingredients
-                .slice(0, 4)
-                .map((ingredient) => ingredient.name)
-                .join(" · ")}
-              {recipe.ingredients.length > 4 ? " …" : ""}
-            </p>
-          </button>
-        ))}
+      {deals ? (
+        <GoodThisWeek
+          state={deals.state}
+          recipes={recipes}
+          marks={deals.marks}
+          onOpenRecipe={openRecipe}
+          onOpenPreferences={deals.onOpenPreferences}
+        />
+      ) : null}
+
+      <div ref={gridRef} className="recipe-grid">
+        {recipes.map((recipe) => {
+          const onSale = deals?.marks.get(recipe.id)?.count;
+          return (
+            <button
+              key={recipe.id}
+              type="button"
+              className="recipe-card"
+              data-recipe-id={recipe.id}
+              onClick={() => openRecipe(recipe.id)}
+            >
+              <div className="recipe-card-top">
+                <span className="swatch-dot" style={{ background: recipe.color }} aria-hidden="true" />
+                <span className="slot-tag">{slotLabel(recipe.slot)}</span>
+                <span className="servings-pill">{recipe.servings} serv</span>
+                {onSale ? <SaleChip count={onSale} /> : null}
+              </div>
+              <div className="recipe-card-name">{recipe.name}</div>
+              <p className="recipe-card-meta">
+                {recipe.ingredients.length} ingredients · {recipe.instructions.length} steps
+              </p>
+              <p className="recipe-card-ingredients">
+                {recipe.ingredients
+                  .slice(0, 4)
+                  .map((ingredient) => ingredient.name)
+                  .join(" · ")}
+                {recipe.ingredients.length > 4 ? " …" : ""}
+              </p>
+            </button>
+          );
+        })}
         {recipes.length === 0 ? <p className="empty-note">No recipes yet — create one to get started.</p> : null}
       </div>
 
       <Dialog
         open={viewingRecipe !== null}
         onClose={() => setViewingId(null)}
+        returnFocus={returnFocus}
         title={
           viewingRecipe ? (
             <>
@@ -312,26 +368,37 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
       >
         {viewingRecipe ? (
           <>
-            <p className="detail-section-label">Ingredients</p>
+            <p ref={viewerBodyRef} className="detail-section-label">
+              Ingredients
+            </p>
             <div className="detail-ingredient-head">
               <span style={{ flex: 1 }}>Item</span>
               <span style={{ width: 90 }}>Recipe</span>
               <span style={{ width: 90 }}>Buy</span>
             </div>
-            {viewingRecipe.ingredients.map((ingredient) => (
-              <div key={ingredient.id} className="detail-ingredient-row">
-                <span style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>
-                  {ingredient.name}
-                  {ingredient.bulk ? (
-                    <span className="meta-chip" style={{ marginLeft: 6 }}>
-                      Bulk
+            {viewingRecipe.ingredients.map((ingredient) => {
+              // Marked by id: the answer names the ingredient, not a name to match.
+              const itemKey = viewingMarks?.itemByIngredient.get(ingredient.id);
+              const itemDeals = itemKey === undefined ? undefined : deals?.dealsByItem[itemKey];
+              return (
+                <div key={ingredient.id} className="detail-ingredient-block">
+                  <div className="detail-ingredient-row">
+                    <span style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>
+                      {ingredient.name}
+                      {ingredient.bulk ? (
+                        <span className="meta-chip" style={{ marginLeft: 6 }}>
+                          Bulk
+                        </span>
+                      ) : null}
+                      {itemDeals ? <span className="on-sale-tag">On sale</span> : null}
                     </span>
-                  ) : null}
-                </span>
-                <span style={{ width: 90, color: "var(--muted)" }}>{ingredient.quantity}</span>
-                <span style={{ width: 90, fontWeight: 700 }}>{ingredient.storeQuantity}</span>
-              </div>
-            ))}
+                    <span style={{ width: 90, color: "var(--muted)" }}>{ingredient.quantity}</span>
+                    <span style={{ width: 90, fontWeight: 700 }}>{ingredient.storeQuantity}</span>
+                  </div>
+                  {itemDeals ? <IngredientDeals ingredientName={ingredient.name} deals={itemDeals} /> : null}
+                </div>
+              );
+            })}
 
             <p className="detail-section-label">Instructions</p>
             {viewingRecipe.instructions.map((step, index) => (
@@ -364,7 +431,12 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
         ) : null}
       </Dialog>
 
-      <Dialog open={editorOpen} onClose={() => setEditorOpen(false)} title={editingId ? "Edit recipe" : "New recipe"}>
+      <Dialog
+        open={editorOpen}
+        onClose={() => setEditorOpen(false)}
+        returnFocus={returnFocus}
+        title={editingId ? "Edit recipe" : "New recipe"}
+      >
         <form onSubmit={(event) => void handleSave(event)} noValidate aria-busy={isSaving || undefined}>
           <div className="composer-grid-modal composer-grid">
             <FormField

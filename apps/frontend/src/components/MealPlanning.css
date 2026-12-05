@@ -89,6 +89,7 @@
 
 .recipe-card-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -553,6 +554,175 @@
 .generate-button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/*
+ * ---- Sales (Phase 5 T7) ----
+ * The chip, "Good this week" and the details' disclosure. The deal cards
+ * themselves are in DealList.css, imported by DealList.tsx.
+ */
+
+/* "2 on sale" and "On sale": text, so not color alone. Mint, with ink (13.6:1). */
+.sale-chip,
+.on-sale-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #bfe8cf;
+  border: 2px solid var(--line);
+  color: var(--ink);
+  font-weight: 800;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 0.66rem;
+  white-space: nowrap;
+}
+
+.on-sale-tag {
+  margin-left: 6px;
+  vertical-align: 0.1em;
+}
+
+/* One line in the band's place: no store, checking, couldn't check. */
+.deals-note {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 4px solid var(--accent);
+  background: var(--paper);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+/* A button that reads as a link in its sentence, on a line tall enough for its target (SC 2.5.8: 24px, and WebKit rounds 24 down). */
+.text-link {
+  display: inline-block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  /* After the font shorthand, which resets it. */
+  line-height: 26px;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.deals-band {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  background: var(--cream);
+  border: 2.5px solid var(--line);
+  border-radius: 16px;
+}
+
+.deals-band h4 {
+  margin: 0;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-weight: 800;
+  font-size: 1rem;
+}
+
+.deals-band-sub {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Kroger's store name in full. */
+.deals-store {
+  overflow-wrap: anywhere;
+}
+
+.deals-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+/* A row: name and chip on top, the items under them; one line on wider screens. */
+.deals-pick {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name chip" "items items";
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+  padding: 9px 12px;
+  text-align: left;
+  background: #fff;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.deals-pick-name {
+  grid-area: name;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-weight: 800;
+  font-size: 0.9rem;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.deals-pick-name .swatch-dot {
+  margin-right: 7px;
+  vertical-align: -0.05em;
+}
+
+.deals-pick .sale-chip {
+  grid-area: chip;
+}
+
+.deals-pick-items {
+  grid-area: items;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+@media (min-width: 721px) {
+  .deals-pick {
+    grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1fr);
+    grid-template-areas: "name chip items";
+  }
+}
+
+/* Details: an ingredient row and, when on sale, its disclosure under it. */
+.detail-ingredient-block {
+  border-top: 1px solid rgba(26, 20, 16, 0.1);
+}
+
+.detail-ingredient-block .detail-ingredient-row {
+  border-top: 0;
+}
+
+.ingredient-deals {
+  padding: 0 2px 10px;
+}
+
+.deal-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 2px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 0.78rem;
+}
+
+.deal-toggle-caret {
+  font-size: 0.7rem;
 }
 
 @media (max-width: 1100px) {

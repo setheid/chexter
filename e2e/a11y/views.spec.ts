@@ -445,6 +445,74 @@ test("member: the Kroger store section and its picker", async ({ freshMember: { 
   await checkState(page, "kroger store: chosen, no pickup");
 });
 
+test.describe(() => {
+  // The loading and partial states hold or rewrite the deals reply with
+  // page.route, which doesn't see requests a service worker handles.
+  test.use({ serviceWorkers: "block" });
+
+  test("member: sales on Meal planning, in each state", async ({ freshMember: { page, api } }) => {
+    const band = page.getByRole("region", { name: "Good this week" });
+    const goToMealPlanning = async () => {
+      await openMenu(page);
+      await page.getByRole("button", { name: "Meal planning" }).click();
+    };
+    const goToPriorities = async () => {
+      await openMenu(page);
+      await page.getByRole("button", { name: "Priorities" }).click();
+      await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+    };
+
+    await page.goto("/");
+    await goToMealPlanning();
+    await expect(page.getByRole("button", { name: "Choose your Kroger store in Preferences" })).toBeVisible();
+    await checkState(page, "meal planning sales: no store");
+
+    await api.setKrogerStore("00000001");
+    await goToPriorities();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(
+      "**/api/recipe-deals",
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await goToMealPlanning();
+      await expect(page.locator(".deals-note")).toHaveText("Checking sales at your store…");
+      await checkState(page, "meal planning sales: checking");
+    } finally {
+      release();
+    }
+
+    await expect(band.getByRole("button", { name: new RegExp(SEEDED_RECIPE) })).toBeVisible();
+    await checkState(page, "meal planning sales: marks shown");
+
+    await band.getByRole("button", { name: new RegExp(SEEDED_RECIPE) }).click();
+    const dialog = page.getByRole("dialog", { name: SEEDED_RECIPE });
+    await dialog.getByRole("button", { name: new RegExp(`deals? for ${SEEDED_INGREDIENT}$`) }).click();
+    await expect(dialog.locator(".deal").first()).toBeVisible();
+    await checkState(page, "meal planning sales: details with a deal expanded");
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    // Partial: the real answer, marked as if some searches hadn't finished.
+    await goToPriorities();
+    await page.route(
+      "**/api/recipe-deals",
+      async (route) => {
+        const answer = (await (await route.fetch()).json()) as Record<string, unknown>;
+        await route.fulfill({ json: { ...answer, partial: true, termsSkipped: 2 } });
+      },
+      { times: 1 },
+    );
+    await goToMealPlanning();
+    await expect(band).toContainText("Some ingredients couldn't be checked.");
+    await checkState(page, "meal planning sales: partial");
+  });
+});
+
 /** An abbreviated paper receipt (invented): a header, item lines with prices and tax flags, a weighed item, totals. */
 const PAPER_RECEIPT = [
   "KROGER",

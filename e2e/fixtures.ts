@@ -144,9 +144,42 @@ export class Api {
     return this.send("POST", "/api/todos/reorder", { orderedIds });
   }
 
-  /** A recipe with no ingredients or steps; only its name shows. */
-  createRecipe(name: string): Promise<{ id: string; name: string }> {
-    return this.send("POST", "/api/recipes", { name, servings: 2, instructions: [], ingredients: [] });
+  /** A recipe with these ingredients (none by default) and no steps. */
+  createRecipe(name: string, ingredients: string[] = []): Promise<{ id: string; name: string }> {
+    return this.send("POST", "/api/recipes", {
+      name,
+      servings: 2,
+      instructions: [],
+      ingredients: ingredients.map((ingredient) => ({ name: ingredient, quantity: "1", storeQuantity: "1" })),
+    });
+  }
+
+  async listRecipes(): Promise<Array<{ id: string; name: string }>> {
+    return (await this.send<{ recipes: Array<{ id: string; name: string }> }>("GET", "/api/recipes")).recipes;
+  }
+
+  deleteRecipe(id: string): Promise<void> {
+    return this.send("DELETE", `/api/recipes/${id}`);
+  }
+
+  /** Saves the Kroger store (Phase 5 T3); in fake mode, 00000001 is Example Market Exampleton. */
+  setKrogerStore(locationId: string): Promise<unknown> {
+    return this.send("PUT", "/api/kroger/store", { locationId });
+  }
+
+  /** The recipes with ingredients on sale, and their deals by item (Phase 5 T6). */
+  recipeDeals(): Promise<{ deals: Record<string, Array<{ productId: string; description: string }>> }> {
+    return this.send("GET", "/api/recipe-deals");
+  }
+
+  /** Records that the user bought this product as this item: the deals then mark it "Your usual". */
+  addPurchaseOf(name: string, upc: string): Promise<unknown> {
+    return this.send("POST", "/api/purchases/bulk", { requestId: crypto.randomUUID(), entries: [{ name, upc }] });
+  }
+
+  /** Replaces the profile's product rules, e.g. `[{ productTypeKey: "produce", preferTags: ["organic"] }]`. */
+  setProductRules(rules: Array<{ productTypeKey: string; preferTags?: string[] }>): Promise<unknown> {
+    return this.send("PATCH", "/api/profile", { productTypeRules: rules });
   }
 
   /** Generates `weekOf`'s shopping list (an ISO datetime); a week with no meals only makes the Groceries bucket. */

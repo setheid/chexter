@@ -80,8 +80,13 @@ export const recipeDealsResponseSchema = z.object({
   showSavings: z.boolean(),
   /** Ranked best first; only recipes with something on sale. */
   recipes: z.array(recipeOnSaleSchema),
-  /** By item key; only items with a deal, each item's best first. */
-  deals: z.record(z.string(), z.array(dealSchema).min(1)),
+  /**
+   * By item key; only items with a deal, each item's best first. An object
+   * with a catchall, not `z.record`: the same shape, and the frontend's
+   * other schemas already load what it needs, while `z.record` adds 1.1 kB
+   * to the Zod chunk the app's entry loads (Phase 5 T7).
+   */
+  deals: z.object({}).catchall(z.array(dealSchema).min(1)),
 });
 
 export type RecipeDealsResponse = z.infer<typeof recipeDealsResponseSchema>;
