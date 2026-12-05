@@ -107,6 +107,7 @@ const SURFACES: Record<string, Rgba> = {
   "form error (#fff1f2)": parseColor("#fff1f2"),
   "used invite (#d9f99d)": parseColor("#d9f99d"),
   "offline banner (--offline)": token("--offline"),
+  "on-sale chip (#bfe8cf)": parseColor("#bfe8cf"),
 };
 
 // Surfaces only --ink text sits on: bucket pills in the preset colors (any
@@ -120,7 +121,8 @@ const INK_ONLY_SURFACES = Object.fromEntries(
 
 // The light surfaces secondary and error text appear on.
 const NEUTRAL_SURFACES = Object.entries(SURFACES).filter(
-  ([name]) => !name.startsWith("active controls") && !name.startsWith("used invite"),
+  ([name]) =>
+    !name.startsWith("active controls") && !name.startsWith("used invite") && !name.startsWith("on-sale chip"),
 );
 
 type Pair = { text: string; fg: Rgba; surface: string; bg: Rgba };

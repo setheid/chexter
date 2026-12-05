@@ -4,7 +4,9 @@ import type { MealPlanDay, MealPlanEntry, MealSlot, Recipe } from "@todo-app/sha
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { DAYS, SLOTS, dayShort, slotLabel } from "../lib/mealPlanLabels";
+import type { RecipeMarks } from "../lib/recipeMarks";
 import { Dialog } from "./Dialog";
+import { SaleChip } from "./RecipeDeals";
 
 type MealPlanBoardProps = {
   weekOf: string;
@@ -19,6 +21,8 @@ type MealPlanBoardProps = {
   }) => Promise<void>;
   onUpdateEntry: (entryId: string, input: { servingsPlanned: number }) => Promise<void>;
   onDeleteEntry: (entryId: string) => Promise<void>;
+  /** Sales by recipe id (Phase 5 T7): the picker shows each recipe's chip. Its order doesn't change. */
+  marks?: ReadonlyMap<string, RecipeMarks>;
 };
 
 export function MealPlanBoard({
@@ -29,6 +33,7 @@ export function MealPlanBoard({
   onAddEntry,
   onUpdateEntry,
   onDeleteEntry,
+  marks,
 }: MealPlanBoardProps) {
   const [picker, setPicker] = useState<{ day: MealPlanDay; slot: MealSlot } | null>(null);
   // Read-only offline (Phase 3 T6): every control that would write is
@@ -156,19 +161,23 @@ export function MealPlanBoard({
         description="Pick a recipe for this slot."
       >
         <div className="picker-list">
-          {recipes.map((recipe) => (
-            <button
-              key={recipe.id}
-              type="button"
-              className="picker-row"
-              disabled={!canWrite}
-              onClick={() => void handlePick(recipe)}
-            >
-              <span className="swatch-dot" style={{ background: recipe.color }} aria-hidden="true" />
-              <span style={{ flex: 1, minWidth: 0, fontWeight: 700, textAlign: "left" }}>{recipe.name}</span>
-              <span className="servings-pill">{recipe.servings} serv</span>
-            </button>
-          ))}
+          {recipes.map((recipe) => {
+            const onSale = marks?.get(recipe.id)?.count;
+            return (
+              <button
+                key={recipe.id}
+                type="button"
+                className="picker-row"
+                disabled={!canWrite}
+                onClick={() => void handlePick(recipe)}
+              >
+                <span className="swatch-dot" style={{ background: recipe.color }} aria-hidden="true" />
+                <span style={{ flex: 1, minWidth: 0, fontWeight: 700, textAlign: "left" }}>{recipe.name}</span>
+                {onSale ? <SaleChip count={onSale} /> : null}
+                <span className="servings-pill">{recipe.servings} serv</span>
+              </button>
+            );
+          })}
           {recipes.length === 0 ? <p className="empty-note">No recipes yet — add one on the Recipes tab.</p> : null}
         </div>
       </Dialog>

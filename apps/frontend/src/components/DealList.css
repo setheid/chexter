@@ -1,0 +1,67 @@
+/*
+ * An ingredient's deals (Phase 5 T7). Imported by DealList.tsx, so it loads
+ * with the Meal planning chunk. Tokens only.
+ *
+ * Kroger's description and byline show in full: they wrap anywhere a long
+ * word must, and are never truncated (the Acceptable Use Policy).
+ */
+.deal-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.deal {
+  padding: 10px 12px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.deal p {
+  margin: 0;
+}
+
+.deal-description,
+.deal-byline {
+  overflow-wrap: anywhere;
+}
+
+.deal-description {
+  font-weight: 700;
+  font-size: 0.86rem;
+  line-height: 1.3;
+}
+
+.deal-byline {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.deal .deal-price {
+  margin-top: 6px;
+  font-size: 0.85rem;
+}
+
+.deal-ends {
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.deal-notes {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.deal-source {
+  margin: 8px 0 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+}

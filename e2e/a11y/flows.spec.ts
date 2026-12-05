@@ -106,3 +106,47 @@ test("plan a meal, generate the shopping list, check off an item, with the keybo
     await expect(groceryItem).toBeFocused();
   });
 });
+
+test("sales on Meal planning: the store link, a recipe's deals, with the keyboard only", async ({
+  freshMember: { page, api },
+}) => {
+  const band = page.getByRole("region", { name: "Good this week" });
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+  await test.step("with no store, the line in the row's place opens Preferences", async () => {
+    await openMenu(page, { keyboard: true });
+    await pressEnterOn(page, page.getByRole("button", { name: "Meal planning" }));
+    await expect(page.getByRole("heading", { level: 2, name: "Meal planning" })).toBeFocused();
+    await pressEnterOn(page, page.getByRole("button", { name: "Choose your Kroger store in Preferences" }));
+    await expect(page.getByRole("heading", { level: 2, name: "Preferences" })).toBeFocused();
+    await expect(page.getByRole("region", { name: "Your Kroger store" })).toBeVisible();
+  });
+
+  // The store picker's own keyboard spec is in forms.spec.ts.
+  await api.setKrogerStore("00000001");
+
+  const row = band.getByRole("button", { name: new RegExp(SEEDED_RECIPE) });
+  await test.step("back on Meal planning, a recipe in Good this week opens its details", async () => {
+    await openMenu(page, { keyboard: true });
+    await pressEnterOn(page, page.getByRole("button", { name: "Meal planning" }));
+    await expect(row).toContainText("on sale");
+    await pressEnterOn(page, row);
+    await expect(page.getByRole("dialog", { name: SEEDED_RECIPE })).toBeVisible();
+  });
+
+  await test.step("the disclosure shows an ingredient's deals, and Escape returns to the row", async () => {
+    const dialog = page.getByRole("dialog", { name: SEEDED_RECIPE });
+    const toggle = dialog.getByRole("button", { name: new RegExp(`deals? for ${SEEDED_INGREDIENT}$`) });
+    await pressEnterOn(page, toggle);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle).toBeFocused();
+    await expect(dialog.locator(".deal").first()).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(row).toBeFocused();
+  });
+});

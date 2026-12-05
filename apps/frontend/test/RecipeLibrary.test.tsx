@@ -283,7 +283,26 @@ describe("RecipeLibrary detail and edit flow", () => {
 
   it("moves focus to + New recipe after a delete, since the card that opened the viewer is gone", async () => {
     const user = userEvent.setup();
-    renderLibrary({ recipes: [makeRecipe()] });
+    // As App does: the deleted recipe leaves the list before the delete resolves.
+    const onDeleteRecipe = vi.fn(() => {
+      rerender(
+        <RecipeLibrary
+          recipes={[]}
+          onCreateRecipe={vi.fn()}
+          onUpdateRecipe={vi.fn()}
+          onDeleteRecipe={onDeleteRecipe}
+        />,
+      );
+      return Promise.resolve();
+    });
+    const { rerender } = render(
+      <RecipeLibrary
+        recipes={[makeRecipe()]}
+        onCreateRecipe={vi.fn()}
+        onUpdateRecipe={vi.fn()}
+        onDeleteRecipe={onDeleteRecipe}
+      />,
+    );
 
     await user.click(screen.getByRole("button", { name: /Tacos/ }));
     await user.click(screen.getByRole("button", { name: "Delete" }));

@@ -6,7 +6,7 @@ done). Revised twice on 2026-12-02:
 - to show sales through the user's recipes in Meal planning instead of on a Deals screen
   ([Deals through recipes](#deals-through-recipes-2026-12-02)).
 
-In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 and T4 merged 2026-12-03. T6 built 2026-12-03. T5 built 2026-12-03. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
+In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 and T4 merged 2026-12-03. T6 built 2026-12-03. T5 built 2026-12-03. T7 built 2026-12-04. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
 questions at the end each have a decided or recommended answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
 [Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
@@ -1296,3 +1296,73 @@ their numbers), and where the build differs from this doc.
   - `lib/krogerApi.ts` holds only the store calls; T7's request goes in `lib/recipeDealsApi.ts`, as planned, so the
     store schemas stay out of the Meal planning chunk.
 - **For T8:** the README's "Accessibility scan" list gains the six store states.
+
+### From the recipe marks work (T7, 2026-12-04)
+
+- **Built from an approved prototype** (the `ui-feature` workflow; the prototype stayed local). The marks are in
+  `components/RecipeDeals.tsx` (the chip and "Good this week"), `IngredientDeals.tsx` (the details' disclosure) and
+  `DealList.tsx`; the request in `hooks/useRecipeDeals.ts` and `lib/recipeDealsApi.ts`; the pure parts in
+  `lib/recipeMarks.ts` and `lib/dealFormat.ts`. `RecipeLibrary` and `MealPlanBoard` take the marks as optional props.
+  These choices and departures:
+  - **"Good this week" is a compact list** (owner decision 2026-12-04, over a row of tiles, which looked like the
+    recipe grid under it): one row per recipe with its name, the chip and the on-sale ingredients.
+  - **The chip is mint** (`#bfe8cf`, ink text and border; owner decision 2026-12-04, over the accent yellow, which
+    read as a button, and ink, green and coral). The "On sale" tag in the details matches. A new color: it's in the
+    contrast test as a surface that carries ink only (muted text on it would be 4.4:1).
+  - **Owner-confirmed details:** the chip ends a card's top row, after "N serv", and sits before "N serv" in the
+    picker; an edited recipe also leaves "Good this week" until the next answer, and the next ranked one takes its
+    place; the disclosure reads "See the deal" or "See N deals" (named "… for {ingredient}"); a by-weight deal
+    (`soldBy: "WEIGHT"`) shows "/lb" after both prices (T1: its price is per pound); the description comes first,
+    with "{brand} · {size}" under it; "Prices come from Kroger for your store. Digital coupons aren't included." is
+    under each opened list.
+  - **No store is the server's 409,** not the profile: Meal planning doesn't load the profile, so it asks whenever
+    `features.kroger` is on, and a 409 shows the line that links to Preferences. Any other failure (a 503, a 502,
+    or no answer at all while the app thinks it's online) shows "Sales couldn't be checked right now."
+  - **The answer is kept for the visit,** not across visits: each visit mounts the screen again, shows "Checking
+    sales at your store…" and asks; the server's hour-long cache makes that quick. A request made while an answer is
+    shown (after a recipe save) keeps it until the new one replaces it, and keeps it if that request fails (only a
+    409 takes it away). Asking again with no answer showing (after an error, or back online) shows the checking line
+    until the reply. A newer request aborts the one before it, and leaving the screen aborts what's in flight.
+  - **It asks again after a save that succeeded** (create or edit) and after any delete; a failed save asks nothing.
+    Back online, it asks again.
+  - **Offline asks nothing** and shows nothing, not even the checking line; the app's banner says why.
+  - **Partial with nothing found** shows the heading and "Some ingredients couldn't be checked." with no rows.
+  - **Announcements:** "Checking sales at your store…" once a visit, then the visit's first answer: "N recipes have
+    ingredients on sale this week.", the no-store line, or "Sales couldn't be checked right now." Nothing is announced
+    for none. A later answer (after a save or a reconnect) isn't announced, so it can't talk over "Recipe … saved".
+  - **Focus:** when a recipe's details or editor close and the control that opened them is gone (a deleted card, or a
+    "Good this week" row that left the band on a save or going offline), focus goes to the recipe's card, or "+ New
+    recipe". A focused "See the deal" that goes with its marks moves focus to the details' heading.
+  - **The chip counts what the marks keep,** not the answer's `onSaleCount`, so it matches the names and the details'
+    tags if an item is skipped.
+  - **The deal list isn't a lazy chunk.** In a chunk of its own it cost the entry 0.8 kB: Rolldown split the JSX
+    runtime out of the shared chunk the entry loads, which is more than the list weighs. It loads with Meal
+    planning, and renders only while its disclosure is open.
+  - **`deals` in the shared contract is `z.object({}).catchall(…)`, not `z.record`:** the same shape and type, but
+    `z.record` added 1.1 kB to the Zod chunk the entry loads. The backend's tests are unchanged and pass.
+  - **The no-store line's link is a button on a 26px line,** so its target passes the 24×24 check (which exempts
+    only real links in a sentence); WebKit measured 24px as 23.98.
+  - **A screen reader name fix found by the tests:** a space inside the `.sr-only` span is trimmed by the name
+    computation ("See 2 dealsfor Chicken thighs"), so it sits outside the span.
+- **Tests:** `test/recipeMarks.test.ts` (15: marks by id and `updatedAt`, names, the chip's count, the announcements,
+  money, the sale's end in three zones, the checked time); `test/MealPlanningDeals.test.tsx` (31: chips and the row, at
+  most four, the details by id, focus when the row that opened them goes or a focused deal toggle goes, the disclosure
+  in full with "/lb" and no end line for no stated end, no "Regular" with savings off, the picker's chips in the same
+  order, every state, Kroger off, offline and back, asking again after each kind of save and not after a failed one, an
+  edited recipe's marks hidden until the next answer, an older answer dropped, a request aborted by a newer one and on
+  leaving, marks kept when asking again fails but not on a 409, the checking line when asking again after an error, the
+  no-store and error announcements, and only the first answer announced; plus a check that no deal style truncates).
+  `e2e/recipe-deals.spec.ts` (the plan's flow on the fake adapter, with the usual product made by a purchase of its UPC,
+  read from the route; service workers blocked, since `page.route` holds the request after the rename). A keyboard-only
+  spec in `e2e/a11y/flows.spec.ts` (the store link, a recipe from the row, the disclosure, Escape back to the row). Five
+  axe states in `e2e/a11y/views.spec.ts` (no store, checking, marks shown, details with a deal expanded, partial), on a
+  seeded member. The e2e `Api` gained `listRecipes`, `deleteRecipe`, `setKrogerStore`, `recipeDeals`, `addPurchaseOf`
+  and `setProductRules`, and `createRecipe` takes ingredients.
+- **Bundle:** the entry's JS went from 125.90 to 125.95 kB, from `App` passing `krogerEnabled` and
+  `onOpenPreferences` to the screen; the Zod chunk is byte-for-byte the same; the entry's CSS is unchanged at 6.33
+  kB. Everything else is in the Meal planning chunk.
+- **For T8:**
+  - The README's "Accessibility scan" list gains the five sales states, and "Testing" the recipe deals spec.
+  - The smoke spec's Meal planning step can use the seeded recipes: on store 00000001 in fake mode, "Sheet-Pan
+    Chicken Thighs" is marked for its chicken thighs.
+
