@@ -398,17 +398,63 @@ Phase 0 of the [Weekly Savers plan](deals-meal-ideas-plan.md), scoped per user. 
 [deep dive](kroger-api-deep-dive.md), whose live probes already settled the API's shape and limits; its two open
 checklist items (loyalty-card prices, usage terms) finish inside this phase.
 
-**Status:** planned 2026-12-01, not started ([phase-5-tasks.md](phase-5-tasks.md): 8 tasks in five batches, plus the
-loyalty-card week the owner runs). Revised the same day after reading Kroger's Acceptable Use Policy (deep dive,
-[Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)). It prohibits "systematically scraping or
-gathering response data to create a database", so the nightly snapshot below is dropped. Deals are searched live when
-the user opens them, cached in memory for about an hour, and shown exactly as Kroger returns them. Revised again on
-2026-12-02: the owner emailed Kroger's developer support, and until they reply the plan assumes favorable answers, so
-the store id is saved on the profile and savings show from the start (task doc, "Assumed answers"). Also on
-2026-12-02, the owner dropped the Deals screen so the app doesn't feel like shopping. Sales show up on the user's saved
-recipes in Meal planning instead: only main ingredients (produce and proteins) count, the searches run when Meal
-planning opens, and a "Good this week" row surfaces the recipes with the most on sale (task doc, "Deals through
-recipes"). The bullets below are kept as first written; where they differ, the task doc wins.
+**Status:** built 2026-12-07 ([phase-5-tasks.md](phase-5-tasks.md), 9 tasks, T0–T8, in five batches; planned
+2026-12-01). It isn't on in production yet: `KROGER_MODE` is off there until the owner sets it to `real`. Still open,
+and the owner's:
+- the loyalty-card week (C2), which can turn savings off;
+- the production check, which is the "spot-check-verified" in the done-when below;
+- Kroger's reply to the questions sent on 2026-12-02. Until it comes, the task doc's "Assumed answers" stand.
+
+What landed:
+- Meal planning loads lazily, in its own chunk, so the sale marks didn't grow the entry chunk (T0).
+- One Kroger adapter for every call (T2), with three modes: `real`, `fake` (an invented catalog for local
+  development, tests and e2e) and `off`. It keeps the app's token in memory, retries, and runs at most 4 calls at
+  once. It caches searches and stores in memory for an hour, and counts calls against daily budgets in `krogerUsage`.
+- Store search and the chosen store, kept as `krogerLocationId` on the profile (T3), and a store picker in
+  Preferences (T5).
+- Deterministic deal math in `@todo-app/shared/deals` (T4):
+  - matching a product to an item, backed by a reviewed table;
+  - deal detection: at least 10% and $0.25 off;
+  - label tags read with Kroger's vocabulary;
+  - which terms to search, and the recipe ranking.
+- `GET /api/recipe-deals` (T6). When Meal planning opens, it searches the user's store for their recipes' main
+  ingredients, answers within 8 seconds of searching, and stores nothing.
+- The marks in Meal planning (T7):
+  - a chip on each recipe card and in the Weekly Plan's recipe picker;
+  - in a recipe's details, the on-sale ingredients and their deals;
+  - "Good this week", the four recipes with the most on sale.
+- Probe surveys of Kroger's store chains and product vocabulary, and the loyalty-card comparison sheet (T1).
+
+Every new view, dialog and state passes the axe scan and has a keyboard-only spec. The smoke spec chooses a store and
+finds a recipe marked on sale. The entry's JS went from 130.40 kB to 126.00 kB, and its budget fell from 132.0 to
+128.0 kB (T0).
+
+The plan departs from the bullets below in these places, each explained in the task doc:
+- **No nightly snapshot, and no stored prices.** Kroger's Acceptable Use Policy prohibits "systematically scraping or
+  gathering response data to create a database" (read 2026-12-01; deep dive,
+  [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)). Searches run when the user opens Meal
+  planning, are cached in memory for an hour, and are shown exactly as Kroger returns them.
+- **No Deals screen** (owner decision, 2026-12-02, so the app doesn't feel like shopping). Sales show up only as marks
+  on the user's own recipes and in "Good this week". The staples on sale and the "new for you" deals were dropped,
+  and exploring sales beyond the user's recipes moved to Phase 6.
+- **Only main ingredients count:** produce, proteins and pasta. Dairy, eggs and pantry goods are kept on hand, not
+  bought for a recipe.
+- **Assumed answers** (2026-12-02): until Kroger replies, the store id is saved on the profile and savings show from
+  the start. The loyalty-card week can turn the savings off.
+- **Meal planning was made lazy first** (T0), so the marks load with it.
+
+The build departed further in these places, each explained in the task doc's Findings:
+- An out-of-stock product is never a deal: a sale the user can't buy is no reason to cook (owner decision, T4).
+- When its searches run past 8 seconds, the sale check answers with what it has, and the rest of that visit's
+  searches go on to fill the cache (T6).
+- The only store lookup is the user's own, `GET /api/kroger/store`, so one user can't spend the shared budget on
+  other ids (T3). Harris Teeter's stores are left out, since its cart isn't Kroger's.
+- After failed calls the adapter holds off for 30 seconds, doubling up to 10 minutes, so an outage can't use up the
+  budget (T3).
+- Choosing a store is one button per store, not a radio group (T5). "Good this week" is a compact list, not a row of
+  tiles (T7).
+
+The bullets below are kept as first written; where they differ, the task doc wins.
 
 - **Kroger developer app: done.** Registered with Products, Locations and Cart access, and every probe ran against
   the production API (`api.kroger.com`), so no separate approval step is blocking. The Acceptable Use Policy was read
@@ -482,8 +528,9 @@ Phase 5's "Good this week" row. Sales are a reason to cook something, never a li
 3. **Verify and price — deterministic, but corrective rather than rejecting:**
    - Resolve each ingredient toward products through the preference layers (GF pasta substitutes in at this step,
      organic variants chosen per quality tier). Note substitutions on the card ("made GF-friendly").
-   - Price via the snapshot; compute estimated cost and savings. A draft whose sale anchor doesn't actually price
-     as a deal goes back with the reason — max 2 revision rounds, then show what passed.
+   - Price through Phase 5's live search (its in-memory cache answers a repeat within the hour); compute estimated
+     cost and savings. A draft whose sale anchor doesn't actually price as a deal goes back with the reason — max 2
+     revision rounds, then show what passed.
    - A draft leaning on a heavily-avoided item isn't discarded — it's down-ranked and the card says why.
 4. **Rank:** savings × like-weight overlap × staple familiarity × novelty-vs-history. Mix: mostly close to home,
    one stretch pick labeled as such.
@@ -584,7 +631,9 @@ these three parts when the reply comes, and before Phase 7 starts if it hasn't. 
    the week's Groceries tasks (structured quantities from 4d). It takes every active Groceries task whose item is
    bought at Kroger, which is any item with no store set. The store is remembered per item, not per recipe
    (decided 2026-11-23; [phase-4-tasks.md](phase-4-tasks.md) T13). A toggle includes the other stores' items too.
-2. **Matching:** ingredient → product via snapshot/live search at the user's store; unit and package-size math.
+2. **Matching:** ingredient → product by live search at the user's store, through Phase 5's cached adapter, with
+   Phase 5's `matchProductToItem` and `productTags` (see the [cart-builder spec](agent-shopping-spec.md)'s "What
+   Phase 5 built for this"); unit and package-size math.
    Picking follows the [cart-builder spec](agent-shopping-spec.md)'s "Choosing the product" (decided 2026-11-23):
    - Only **approved** products are auto-picked. A product is approved by a thumbs up, or by confirming it as the
      product for a brand already in the user's history. Its other sizes count too.
@@ -661,7 +710,7 @@ apps/backend/src/modules/
   invites/      # create/list/revoke, reserve/finalize/fence, signup reconcile
   profile/      # preference doc + product-type rules
   purchases/    # events + aggregates + derived scores
-  kroger/       # adapter, OAuth, snapshots, deals
+  kroger/       # store routes, recipe deals (Phase 5); OAuth (Phase 7). The adapter is lib/adapters/kroger.
   suggestions/  # context assembly, Anthropic calls, verify/price/rank
   cart-runs/    # build, match, review state, send
 apps/backend/src/jobs/   # lease-based worker loop (see Jobs)
@@ -684,8 +733,9 @@ No queue/broker, no Redis, no ORM — scale doesn't warrant them.
 ### External-service adapters (the testing seam)
 
 `KrogerClient` and `SuggestionModel` interfaces in `apps/backend/src/lib/adapters/`; real implementations wrap the
-HTTP APIs, fakes serve canned fixtures. Selected by env (`KROGER_MODE=real|fake`, `LLM_MODE=real|fake`). Unit
-tests hit pure functions; e2e runs fully offline on fakes; one opt-in live-smoke script exercises the real APIs.
+HTTP APIs, fakes serve canned fixtures. Selected by env (`KROGER_MODE=real|fake|off`, `LLM_MODE=real|fake`). Unit
+tests hit pure functions; e2e runs fully offline on fakes; one opt-in live-smoke script exercises the real APIs
+(`pnpm kroger:smoke`, Phase 5).
 
 ### Jobs (no new infra)
 
@@ -696,6 +746,8 @@ projection repair sweep (4b). Purchase events are never pruned.
 
 _Revised 2026-12-01:_ the nightly price snapshot and the weekly suggestion run are dropped (Kroger's Acceptable Use
 Policy; see Phases 5 and 6), so nothing scheduled needs the `jobs` collection yet. It arrives when a job does.
+Phase 5 added no job and no sweep. Its searches run in the request that asks for them, and that visit's unfinished
+searches run just after its answer. `krogerUsage` rows expire through a TTL index.
 
 Until then, the sweeps are interval loops in the server
 process, each safe to run twice on Railway's one replica. Phase 4 put the newer ones on a shared helper,
@@ -723,7 +775,7 @@ items at shutdown:
 | `itemSettings` (Phase 4) | `(userId, itemKey)` unique: the user's name, product type, combine (`mergeInto`) and store for an item |
 | `taskCompletions` (Phase 4) | `(userId, todoId)` unique; `(userId, titleKey, completedAt)` for repeat suggestions; TTL 180 days on `completedAt` |
 | ~~`priceSnapshots`~~ | dropped (Acceptable Use Policy; Phase 5 searches live, cached in memory) |
-| `krogerUsage` (Phase 5) | `(day, endpoint)` unique, TTL 35 days: call counts only |
+| `krogerUsage` (Phase 5) | `(day, endpoint)` unique; TTL 35 days on `createdAt` (the day's first call). Call counts per endpoint and UTC day, nothing else |
 | `itemAliases` (Phase 6) | `rawText` unique |
 | `suggestions` | `(userId, weekIso)` |
 | `cartRuns` | `(userId, weekIso, status)` |
@@ -739,6 +791,11 @@ Existing: `MONGODB_URI`, `MONGODB_DB_NAME`, `FRONTEND_ORIGIN` (also used to buil
 (default false; Phase 1's isolation suite has passed, so it may be turned on), `TRUST_PROXY_HOPS` (1 behind Railway), `TOKEN_ENC_KEY`, `KROGER_MODE`, `ANTHROPIC_API_KEY`,
 `LLM_MODE`, `LLM_MONTHLY_TOKEN_BUDGET`. `AUTH_PASSCODE` is deleted in Phase 1. Env schema validated at boot (as
 today).
+
+Phase 5 added `KROGER_MODE` (`real | fake | off`, default `off`; `.env.example` sets `fake`),
+`KROGER_PRODUCTS_DAILY_BUDGET` (default 8,000) and `KROGER_LOCATIONS_DAILY_BUDGET` (default 1,200). From Phase 5 the
+server reads `KROGER_CLIENT_ID` and `KROGER_CLIENT_SECRET`, required in `real` mode. `KROGER_REDIRECT_URI` is
+validated but unused until Phase 7. The README's Configuration table has each one.
 
 ### Deployment topology
 
@@ -822,14 +879,17 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
 
 1. **Database hosting: decided (2026-11-16).** Railway's MongoDB service in the same project as the backend.
    Still open: backups have to be set up and a restore tested before real data goes in (see Deployment topology).
-2. **Loyalty-card prices:** does API `price.promo` reflect card-only deals? Asked of Kroger on 2026-12-02. Phase 5
-   assumes it does and shows savings; its loyalty-card week can turn them off.
+2. **Loyalty-card prices:** does API `price.promo` reflect card-only deals? Asked of Kroger on 2026-12-02, with no
+   reply as of 2026-12-07. Phase 5 shipped assuming it does: each deal shows the sale and regular prices, and says
+   "Digital coupons aren't included." Its loyalty-card week (C2 in the task doc), not yet run, settles it. If the
+   promo isn't the card price, `SHOW_SAVINGS = false` leaves the regular price out.
 3. **Remaining Kroger unknowns** (the rest were settled by the live probes; see the
    [deep dive](kroger-api-deep-dive.md)): items per cart call, `quantity` for items sold by weight, refresh-token
    lifetime. ~~Whether the Acceptable Use Policy restricts storing price data or personal-use apps~~: read
    2026-12-01. It rules out a stored price database and says nothing about personal use. What it leaves unclear, plus
-   the three unknowns above and the rate limits, went to Kroger's developer support on 2026-12-02; Phase 5 assumes
-   favorable answers until they reply.
+   the three unknowns above and the rate limits, went to Kroger's developer support on 2026-12-02. There was no reply
+   by 2026-12-07, so Phase 5 was built on favorable answers (the task doc's "Assumed answers"), each a small,
+   contained change to undo. Phase 7 revisits its three conflicting parts when the reply comes, or before it starts.
 4. **Suggestion cadence:** ~~auto-refresh when the new ad cycle starts or on-demand only?~~ On demand, since a weekly
    background run would search Kroger without the user asking (Acceptable Use Policy). Still open: a monthly Anthropic
    spend cap you're comfortable with?

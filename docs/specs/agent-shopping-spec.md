@@ -2,7 +2,7 @@
 
 **Status:** scheduled as [v2-roadmap.md](v2-roadmap.md) Phase 7. Revised 2026-11-23 to match the roadmap, the [Kroger deep dive](kroger-api-deep-dive.md)'s live probes, and the Phase 4 plan. Where this spec and the roadmap differ, the roadmap wins. The prerequisites are built in earlier phases:
 - Phase 4 ([phase-4-tasks.md](phase-4-tasks.md)): structured grocery lines, item keys, the store remembered per item, the purchase ledger, and the preference profile.
-- Phase 5: store selection (`krogerLocationId` on the profile), the Kroger adapter with its in-memory cache, and the matching functions. There are no price snapshots: Kroger's Acceptable Use Policy rules them out.
+- Phase 5 ([phase-5-tasks.md](phase-5-tasks.md), built 2026-12-07): store selection (`krogerLocationId` on the profile), the Kroger adapter with its in-memory cache, and the matching functions. There are no price snapshots: Kroger's Acceptable Use Policy rules them out. [What Phase 5 built for this](#what-phase-5-built-for-this-2026-12-07) says what to build on.
 
 **Acceptable use (read 2026-12-01):** this spec predates Kroger's Acceptable Use Policy, which conflicts with its purchase signal from sent carts, its stored `cartRuns`, and marking sent products tried. The roadmap's Phase 7 lists the conflicts. The owner asked Kroger about them on 2026-12-02; this spec stands as written until the reply, and those parts are revisited then. The [deep dive](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01) has the policy.
 
@@ -44,6 +44,22 @@ Most of this is a deterministic pipeline (parse, search, score, add to cart). An
 - **Pantry handling already exists in two forms:** `bulk` ingredients (spices, oil, milk) cap at the largest single-recipe request instead of summing, and the Shopping List panel lets the user exclude ingredients before generating.
 - Users can also add Groceries tasks by hand (`source: "manual"`), as free text.
 
+## What Phase 5 built for this (2026-12-07)
+
+- **Search live, through the cached adapter.** Every Kroger call goes through `KrogerClient` (`apps/backend/src/lib/adapters/kroger`), which the app holds as `app.kroger` (`null` when `KROGER_MODE` is `off`).
+  - In `real` mode it caches each search by store, term and limit for an hour, in memory only, so a rebuilt run within the hour costs no calls. It also counts every call against the daily budget.
+  - It runs at most 4 calls at once, and holds off after failures.
+  - A failure arrives as a `KrogerError` with a `kind`; `sendKrogerFailure` in `modules/kroger/replies.ts` turns it into the same replies the Phase 5 routes give.
+  - The cart run searches through it, and keeps candidates only as far as the Acceptable Use Policy allows (roadmap Phase 7).
+  - `searchProducts` caps `limit` at 50 and refuses a term outside 3–127 characters.
+- **Build the matcher on Phase 5's pure functions** in `@todo-app/shared/deals`:
+  - **`matchProductToItem(itemKey, product, itemTypeKey?)`** answers `exact`, `close` or `null`. It's backed by the reviewed table in `packages/shared/test/fixtures/product-matches.ts`; add the cart's cases there.
+  - **`productTags(product)`** reads the label tags (`PRODUCT_TAGS`) from a product's claims, declarations and allergens, using the strings in `kroger-vocabulary.ts`. A rule's required, preferred and avoided tags are checked against it.
+  - **Also there:** `productItemKey` and `productBrand` (an item key and brand for a product), `toDealProduct`, and `detectDeal` (whether a sale price counts).
+- **The store id comes from the profile:** `profile.krogerLocationId`, set through `PUT /api/kroger/store` once Kroger confirms the store. `getStore` (cached an hour) gives its time zone and whether it lists a Pickup department. A store whose chain's cart isn't Kroger's (Harris Teeter) can't be chosen.
+- **Stock and pickup:** a product carries `stockLevel` and `fulfillment.curbside`. Phase 5 never counts a `TEMPORARILY_OUT_OF_STOCK` product as a deal, and the cart's eligibility reads it the same way.
+- **Prices:** `price.regular` and `price.promo` as Kroger returns them. A by-weight product (`soldBy: "WEIGHT"`) is priced per pound.
+
 ---
 
 ## Prerequisite: structured grocery lines (Phase 4 T3)
@@ -84,8 +100,8 @@ Groceries tasks (active, bought at Kroger)
 └────────┬────────────┘
          ▼
 ┌─────────────────────┐
-│ Kroger Search       │  One product search per item at the user's store, unless
-│                     │  a fresh price snapshot (Phase 5) has it. Top N candidates:
+│ Kroger Search       │  One product search per item at the user's store, through
+│                     │  Phase 5's adapter (cached an hour). Top N candidates:
 │                     │  description, brand, size, price, promo, stock, pickup.
 └────────┬────────────┘
          ▼
@@ -129,7 +145,7 @@ Two more rules:
 
 **Picking, per item,** with `effectiveRule` for the item's product type:
 
-1. **Eligible:** relevant to the item, in stock (`inventory.stockLevel`), available for pickup (`fulfillment.curbside`), and meeting every tag the rule **requires**. Tags are matched against the product's `organicClaimName`, `manufacturerDeclarations` and `allergens` (deep dive). Gluten-free is shown as "labeled gluten-free", never as a guarantee.
+1. **Eligible:** relevant to the item (Phase 5's `matchProductToItem`), in stock (`stockLevel`), available for pickup (`fulfillment.curbside`), and meeting every tag the rule **requires**. Tags are read from the product's `organicClaimName`, `manufacturerDeclarations` and `allergens` by Phase 5's `productTags`. Gluten-free is shown as "labeled gluten-free", never as a guarantee.
 2. **Never auto-picked:** products that are tried, rejected, or not approved, and products whose brand or tags an **avoid** rule names. An avoid rule wins over an approval. These all stay among the candidates.
 3. **The default pick, from approved products and their other sizes:** the cheapest per unit, counting sale prices, as long as the surplus stays small. The surplus limit is tighter for perishable types (produce, dairy, meat, seafood). Ties go to the product bought most often. So two half gallons on sale can beat the usual gallon.
 4. **Nothing approved** (a new item, or only tried and rejected products): the best by **prefer** tags and brands, then the quality tier (the type's, else the default), then unit price and package fit. The line is marked "new for you", and the product sent becomes tried.
@@ -182,7 +198,7 @@ If used: Claude through Phase 6's model adapter, so `LLM_MODE`, the per-user `ll
 
 Each user has their own Kroger connection, keyed by `userId`. One user's tokens or store must never be used for another user's requests. Facts marked *verified* come from the deep dive's live probes.
 
-- **Search and pricing** use app credentials alone (client-credentials flow, no user login). This is what makes a no-login dry run possible. *Verified:* tokens last 30 minutes, so cache one and refresh at about 25. Prices appear only when the search carries `filter.locationId`. `filter.limit` is at most 50. Phase 5 builds this adapter.
+- **Search and pricing** use app credentials alone (client-credentials flow, no user login). This is what makes a no-login dry run possible. *Verified:* tokens last 30 minutes, so cache one and refresh at about 25. Prices appear only when the search carries `filter.locationId`. `filter.limit` is at most 50. Phase 5 built this adapter.
 - **Store:** chosen from the Locations API by zip, and saved as `krogerLocationId` on the user's profile (Phase 5). It is not stored on the connection: the dry run needs a store before any Kroger sign-in.
 - **Cart** needs the user's Kroger sign-in, with an authorization code and PKCE, for the scope `cart.basic:write` (*verified*).
   - Requesting a scope the app isn't registered for fails the whole sign-in.
@@ -201,7 +217,8 @@ Each user has their own Kroger connection, keyed by `userId`. One user's tokens 
   - An `unknown` chunk stops the run. The app names the items to check in the Kroger cart and offers a manual "send these again".
 - **Environment:**
   - Existing: `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` and `KROGER_REDIRECT_URI` (see [.env.example](../../apps/backend/.env.example)).
-  - New (roadmap names): `TOKEN_ENC_KEY` (AES-256-GCM, a fresh IV per record) and `KROGER_MODE` (`real` | `fake`).
+  - From Phase 5: `KROGER_MODE` (`real` | `fake` | `off`) and the two daily budgets, `KROGER_PRODUCTS_DAILY_BUDGET` and `KROGER_LOCATIONS_DAILY_BUDGET`.
+  - New (roadmap names): `TOKEN_ENC_KEY` (AES-256-GCM, a fresh IV per record).
 - **To verify before building the sender** (deep dive "Still unverified"):
   - how many items one cart call accepts;
   - what `quantity` means for items sold by weight;
@@ -310,7 +327,7 @@ Differences from the first draft:
 
 - **Backend:**
   - `apps/backend/src/modules/cart-runs/` (`routes.ts`, `service.ts`, `mapper.ts`).
-  - `modules/kroger/` holds the OAuth flow and tokens. Phase 5 adds snapshots and deals there, behind the `KrogerClient` adapter in `lib/adapters/`.
+  - `modules/kroger/` holds the OAuth flow and tokens. Phase 5 put the store routes and recipe deals there, behind the `KrogerClient` adapter in `lib/adapters/kroger`.
   - The pure scoring and unit math goes in `packages/shared`, so it is unit-tested like `shopping-list.ts`.
 - **Routes**, all under `/api`:
   - `POST /kroger/connect` → the Kroger sign-in URL, which the page navigates to. It's a POST because starting a sign-in writes the PKCE state, and a GET must have no side effects.
@@ -340,7 +357,7 @@ Completing the task writes the same occurrence key, so the purchase counts once,
 
 0. **Prerequisites**, built in earlier phases:
    - Phase 4: structured grocery lines (T3), stores per item (T13), the ledger (T7), preferences (T5).
-   - Phase 5: the store picker, the Kroger adapter, snapshots.
+   - Phase 5: the store picker, the Kroger adapter and its cache, the matching functions.
 1. **Dry run (no login):** app credentials only. Build a run from the Groceries tasks, and show matches with the approval rule and preference layers applied, the cheaper options, and an estimated total. Confirming a brand's first product and the thumbs up and down work here too. This proves the matching logic and the unit math, and it is a useful price estimate on its own.
 2. **Cart hand-off:** first the probes listed under [Kroger connection](#kroger-connection). Then:
    - Kroger sign-in with PKCE, and token storage and rotation;

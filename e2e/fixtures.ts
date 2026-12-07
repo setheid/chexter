@@ -307,6 +307,32 @@ export async function openMenu(page: Page, { keyboard = false, shift = false } =
   return true;
 }
 
+/** Goes to Preferences from the sidebar and waits for its heading. */
+export async function openPreferences(page: Page): Promise<void> {
+  await openMenu(page);
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Preferences" })).toBeVisible();
+}
+
+/**
+ * From Preferences, opens the Kroger store picker, searches 00001 (where the
+ * fake adapter, e2e's KROGER_MODE, has all three of its stores), and saves
+ * `name` with its own button.
+ */
+export async function chooseStore(page: Page, name: string): Promise<void> {
+  await page
+    .getByRole("region", { name: "Your Kroger store" })
+    .getByRole("button", { name: /Choose a store|Change store/ })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Choose your Kroger store" });
+  await dialog.getByRole("textbox", { name: "ZIP code" }).fill("00001");
+  await dialog.getByRole("button", { name: "Search" }).click();
+  await expect(dialog.getByRole("region", { name: "Stores near 00001" })).toBeVisible();
+  await dialog.getByRole("button", { name: `Use this store ${name}` }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("announcer")).toHaveText(`Your store is now ${name}`);
+}
+
 /** The token from an invite URL's `#invite=` fragment. */
 export function inviteTokenFrom(url: string): string {
   const token = new URLSearchParams(new URL(url).hash.slice(1)).get("invite");

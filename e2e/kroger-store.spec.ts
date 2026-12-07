@@ -1,6 +1,4 @@
-import type { Page } from "@playwright/test";
-
-import { expect, openMenu, signInThroughForm, signUp, test, type Api } from "./fixtures";
+import { chooseStore, expect, openMenu, openPreferences, signInThroughForm, signUp, test, type Api } from "./fixtures";
 
 /**
  * The Kroger store picker (Phase 5 T5) on the fake adapter's invented stores
@@ -14,27 +12,6 @@ import { expect, openMenu, signInThroughForm, signUp, test, type Api } from "./f
 const EXAMPLETON = "Example Market Exampleton";
 const SAMPLEVILLE = "Example Market Sampleville";
 const TESTBURG = "Example Market Testburg";
-
-async function openPreferences(page: Page): Promise<void> {
-  await openMenu(page);
-  await page.getByRole("button", { name: "Preferences" }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Preferences" })).toBeVisible();
-}
-
-/** Opens the picker, searches 00001, and saves `name` with its own button. */
-async function chooseStore(page: Page, name: string): Promise<void> {
-  await page
-    .getByRole("region", { name: "Your Kroger store" })
-    .getByRole("button", { name: /Choose a store|Change store/ })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Choose your Kroger store" });
-  await dialog.getByRole("textbox", { name: "ZIP code" }).fill("00001");
-  await dialog.getByRole("button", { name: "Search" }).click();
-  await expect(dialog.getByRole("region", { name: "Stores near 00001" })).toBeVisible();
-  await dialog.getByRole("button", { name: `Use this store ${name}` }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByTestId("announcer")).toHaveText(`Your store is now ${name}`);
-}
 
 async function savedStoreId(api: Api): Promise<string | null> {
   const profile = (await (await api.request.get("/api/profile")).json()) as { krogerLocationId: string | null };

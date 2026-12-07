@@ -6,8 +6,19 @@ done). Revised twice on 2026-12-02:
 - to show sales through the user's recipes in Meal planning instead of on a Deals screen
   ([Deals through recipes](#deals-through-recipes-2026-12-02)).
 
-In progress: T0 built 2026-12-02. T1's surveys ran 2026-12-02. T2 merged 2026-12-02. T3 and T4 merged 2026-12-03. T6 built 2026-12-03. T5 built 2026-12-03. T7 built 2026-12-04. Nine tasks in five batches, one PR per task, plus one check the owner runs by hand (C2). The open
-questions at the end each have a decided or recommended answer, and none blocks work.
+Built 2026-12-07:
+- batch 1 (T0, T1 and T2) merged 2026-12-02;
+- batch 2 (T3 and T4) merged 2026-12-03, and so did T6;
+- T5 merged 2026-12-04, completing batch 3;
+- batch 4 (T7) merged 2026-12-05;
+- batch 5 (T8, the close-out) was built 2026-12-07.
+
+Nine tasks in five batches, one PR per task. Still open, and the owner's:
+- C2, the loyalty-card week: not yet run;
+- the production check under T8: Kroger is still off in production;
+- Kroger's reply to the questions of 2026-12-02: none yet.
+
+The open questions at the end each have a decided or recommended answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 5). Phases 1–4 are done (Phase 4 closed 2026-12-01). Grounded by the
 [Kroger deep dive](kroger-api-deep-dive.md), including its [Acceptable use](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01)
 section. Written so it can be picked up with no prior conversation context.
@@ -236,11 +247,30 @@ this week confirms it, or turns savings off.
   whether a digital coupon is offered. Delete the sheet once the outcome is recorded.
 - **What goes in the repo:** the dates, the number of items checked, how many API promo prices equaled the card price,
   how many card-only or digital-coupon prices the API lacked, and the outcome. No prices, product names, or store.
-- **Outcomes**, applied by T8:
+- **Outcomes**, applied by T8, or, since C2 runs after T8, by the change that records it (see C2's record below):
   - **A:** the API promo equals the card price for at least 14 of 15 items: show savings.
   - **B:** the API promo matches when present but misses digital coupons: show savings, with "Digital coupons aren't
     included" on the screen.
   - **C:** the API promo is the non-card price, or is often wrong: turn savings off and show sale prices only.
+
+#### C2 record
+
+Not run yet (2026-12-07). The next ad cycle starts Wednesday 2026-12-09. When it's done, fill this in with counts only:
+no prices, product names or store.
+
+| What | Result |
+|---|---|
+| Dates checked | |
+| Items checked | |
+| API promo equal to the card price | |
+| Card-only or digital-coupon prices the API lacked | |
+| Outcome (A, B or C) | |
+
+Then apply the outcome:
+- **A or B:** no change. T7 already shows "Prices come from Kroger for your store. Digital coupons aren't included."
+  under every list of deals. Under A, keep that line unless the week found the API's sale prices include digital
+  coupons.
+- **C:** set `SHOW_SAVINGS = false` in `packages/shared/src/recipe-deals.ts`, so the regular price is left out.
 
 ## Batch 1 — Groundwork
 
@@ -715,6 +745,18 @@ fake adapter.
 - **Production check (recommended, doesn't block):** with `KROGER_MODE=real`, choose your store, open Meal planning:
   the marked ingredients make sense, and five of the deals agree with the Kroger app. Record the date and the counts here.
 
+#### Production check record
+
+Not run yet: Kroger is still off in production (2026-12-07). To run it, set `KROGER_MODE=real`, `KROGER_CLIENT_ID`
+and `KROGER_CLIENT_SECRET` on Railway (README "Deployment"). Then record the date and each line's result, with counts
+only: no store, prices or product names.
+
+| Line | Check | Result |
+|---|---|---|
+| 1 | Choose your store in Preferences; it's still there after a reload | |
+| 2 | Open Meal planning: the marked ingredients make sense for your recipes | |
+| 3 | Five of the deals shown agree with the Kroger app at the same store (how many of 5) | |
+
 **Done when:** the docs say what the phase built and how it departed from the roadmap; CI is green.
 
 ## Deferred or ruled out
@@ -733,6 +775,12 @@ fake adapter.
   back is a quiet "on sale" mark on Groceries list items.
 - **Exploration** (sales outside the user's recipes): moved to Phase 6, where the model proposes a few ideas outside
   the user's usual meals and up to 10 searches a load check them for sales (open question 11).
+- **Widening the item map** (`product-types.ts`), from T4's Findings. Today:
+  - a recipe's "jalapeño pepper" types as `spice`, so fresh chiles never count;
+  - "chicken breast tenderloin", "pork tenderloin" and "pork shoulder roast" have no type, so those products never
+    match.
+
+  Each addition widens what's marked, so add them with rows in the relevance table. Moved here at close-out (T8).
 
 ## Open questions
 
@@ -740,7 +788,8 @@ Each has a recommended answer that the plan assumes. **Blocks** names the task t
 
 1. ~~**Where do deals live?**~~ **Decided 2026-12-02:** in Meal planning, on the user's recipes, with no Deals screen
    (see [Deals through recipes](#deals-through-recipes-2026-12-02)).
-2. **What counts as a deal?** Recommended: at least 10% off and at least $0.25 off. Constants in T4, easy to change.
+2. ~~**What counts as a deal?**~~ **Built as recommended (T4):** at least 10% off and at least $0.25 off
+   (`DEAL_MIN_DISCOUNT` and `DEAL_MIN_AMOUNT_OFF` in `deals.ts`), easy to change.
 3. ~~**Before C2 is decided, what shows?**~~ **Assumed 2026-12-02:** both prices from the start, as Kroger returns
    them; C2's outcome C turns the regular price off.
 4. ~~**How long may search results be cached?**~~ **Assumed 2026-12-02:** in memory only, one hour, gone on restart.
@@ -763,12 +812,14 @@ Each has a recommended answer that the plan assumes. **Blocks** names the task t
    - point that test at invented tables.
 
    Git history keeps what was committed, unless it's rewritten.
-8. **Which stores can be chosen?** Recommended: leave out chains whose cart isn't Kroger's (Harris Teeter, if T1 finds
-   it), and list stores without pickup but say so, since Phase 7's cart is pickup only. **T1 (2026-12-02):** Harris
-   Teeter is chain `HART`; 19 of 138 stores list no "Pickup" department, all of Food 4 Less among them; and six
-   records aren't stores at all (no departments), which should never be listed. The recommendation stands.
-9. **`KROGER_MODE` in local development.** Recommended: `fake` in `.env.example`, `off` as the schema default, `real`
-   set by hand for a live check.
+8. ~~**Which stores can be chosen?**~~ **Built as recommended (T3, T5).** The recommendation: leave out chains whose
+   cart isn't Kroger's (Harris Teeter, if T1 finds it), and list stores without pickup but say so, since Phase 7's
+   cart is pickup only. **T1 (2026-12-02):** Harris Teeter is chain `HART`; 19 of 138 stores list no "Pickup"
+   department, all of Food 4 Less among them; and six records aren't stores at all (no departments), which should
+   never be listed. The adapter drops the facilities (T2), the store search leaves out `HART` (T3), and the picker
+   says "No pickup at this store" (T5).
+9. ~~**`KROGER_MODE` in local development.**~~ **Built as recommended (T2):** `fake` in `.env.example`, `off` as the
+   schema default, `real` set by hand for a live check.
 10. ~~**The exploration terms.**~~ Moved to Phase 6 (2026-12-02).
 11. ~~**How many searches per load?**~~ **Decided 2026-12-02:** up to 40 for the user's recipes (`RECIPE_TERMS_MAX`),
     the main ingredients used in the most recipes. Plus, from Phase 6, up to 10 more for exploration: a few ideas
@@ -776,7 +827,8 @@ Each has a recommended answer that the plan assumes. **Blocks** names the task t
     of its own, since without the model there's no idea to attach a sale to; its functions take recipe-shaped input
     so Phase 6's ideas can use them.
 12. **C2's logistics.** Which 15 items, and which Wednesday the week starts. Recommended: start the next Wednesday so
-    the result is in before T8.
+    the result is in before T8. **Still open (2026-12-07):** C2 didn't run before T8, which closed without it. The
+    next cycle starts Wednesday 2026-12-09, and the outcome goes in C2's record when it's in.
 
 13. ~~**How "Good this week" ranks recipes.**~~ **Decided 2026-12-02:** the number of main ingredients on sale, then
     the share of the recipe's main ingredients on sale, then the best discount; the top 4.
@@ -828,9 +880,10 @@ their numbers), and where the build differs from this doc.
   - New: the axe state "meal planning: loading" in `e2e/a11y/views.spec.ts` (the chunk's request is held, with
     service workers blocked), and a unit test in `App.structure.test.tsx` that the screen shows once its code loads.
 - **For T7:** its styles go in `components/MealPlanning.css`, which the contrast test now covers. Its code and
-  `lib/recipeDealsApi.ts` must be imported only from inside the Meal planning chunk.
+  `lib/recipeDealsApi.ts` must be imported only from inside the Meal planning chunk. **Closed by T7**, whose deal
+  list also brought `components/DealList.css` into the chunk.
 - **For T8:** the README's "Accessibility scan" gains "meal planning: loading". The README's contrast-test line is
-  already updated.
+  already updated. **Closed by T8.**
 
 ### From the probe work (T1, 2026-12-02)
 
@@ -899,7 +952,8 @@ their numbers), and where the build differs from this doc.
     lists stores in the API's order, so it doesn't depend on that order being nearest first. The radius
     membership checks were inconclusive, since the 5-mile and 50-mile lists both came back full (10 stores).
   - **For T3:** `KROGER_STORE_NAMES` lacks City Market, Food 4 Less, Metro Market and Harris Teeter. T3's chain test
-    should say which are generic banners left out on purpose (Phase 4 T7) and which to add.
+    should say which are generic banners left out on purpose (Phase 4 T7) and which to add. **Closed by T3**
+    (`KROGER_GENERIC_BANNERS`, and six names added).
 - **Products (for T2, T4 and T6):**
   - **Items:** every product has exactly one entry in `items[]`, so "the first item with a price" is enough.
   - **Unpriced products:** 29 of 1,526 have no price and no `soldBy`.
@@ -939,7 +993,8 @@ their numbers), and where the build differs from this doc.
 
     **For T6:** 40 terms at 4 in flight take roughly 8–15 s cold, longer at the tail. That's too long to wait on,
     so T6 should either answer with what it has at a time limit (about 8 s) and finish filling the cache behind it,
-    or let the screen poll. With the hour-long cache, a second load is near-instant.
+    or let the screen poll. With the hour-long cache, a second load is near-instant. **Closed by T6**, which answers
+    at 8 s and finishes the visit's searches after the answer.
 
 ### From the Kroger adapter work (T2, 2026-12-02)
 
@@ -1013,10 +1068,11 @@ their numbers), and where the build differs from this doc.
     `00000003` as the store with no time zone and `00000002` as the one without pickup;
   - `findStores` drops facilities after Kroger's limit is applied. In the smoke test, 10 records near a downtown ZIP
     held 4 stores, so `GET /stores` should ask for more than it shows (say 20, then keep 10).
+  - **Closed by T3**, which asks for 20 and shows 10.
 - **For T4:** the fake uses invented strings. Its categories read "Example …". Its declarations are "Organic" and
   "Gluten Free", and organic products also carry the claim "Example organic claim". Its allergens are "Example
   Wheat", "Example Milk" and "Example Egg", each "Contains". T4's tables hold Kroger's real strings, so tests that
-  need tags from the fake either pass tables of their own or read the fake's strings.
+  need tags from the fake either pass tables of their own or read the fake's strings. **Closed by T4.**
 
 ### From the store lookup work (T3, 2026-12-02)
 
@@ -1076,7 +1132,9 @@ their numbers), and where the build differs from this doc.
   - A store whose `pickup` is `false` is selectable with a null `reason`. The picker should say so from `pickup`
     (open question 8: list it, but say so).
   - The dialog's "Use this store" can get a 400 with the store's reason, or a 404 if Kroger stopped listing it.
-- **For T6:** `lib/request-log.ts` already treats `/api/recipe-deals` as quiet.
+  - **Closed by T5.**
+- **For T6:** `lib/request-log.ts` already treats `/api/recipe-deals` as quiet. **Closed by T6**, whose tests check
+  its logs carry neither the store id nor a term.
 
 ### From the deal math work (T4, 2026-12-02)
 
@@ -1164,19 +1222,22 @@ their numbers), and where the build differs from this doc.
   - Run `toDealProduct` on each product.
   - Pass the store's time zone. T3 guarantees one, and `dayInZone` throws on a zone `Intl` refuses.
   - `ingredientDeals` dedupes products by `productId` across searches.
+  - **Closed by T6.**
 - **For Phase 6** (owner decision, 2026-12-02): meal ideas built around sales must weigh stock too. An idea that
   leans on an out-of-stock product shouldn't be recommended for it, and Phase 6's live pricing of drafts should
-  read `stockLevel` the same way `ingredientDeals` does.
+  read `stockLevel` the same way `ingredientDeals` does. **Carried to the roadmap's Phase 6** ("Stock counts").
 - **For the item map (`product-types.ts`, outside this phase):**
   - A recipe's "jalapeño pepper" types as `spice`, since a bare "pepper" is black pepper, so fresh chiles never
     count.
   - "Chicken breast tenderloin", "pork tenderloin" and "pork shoulder roast" have no type, so those products never
     match.
   - Adding them would widen what's marked.
+  - **Moved to Deferred at close-out (T8).**
 - **For T7:**
   - Import the contract from `@todo-app/shared/recipe-deals`, not `deals`, to keep the matcher out of the Meal
     planning chunk.
   - `GOOD_THIS_WEEK_MAX` is there too.
+  - **Closed by T7.**
 
 ### From the recipe deals work (T6, 2026-12-03)
 
@@ -1246,8 +1307,9 @@ their numbers), and where the build differs from this doc.
     answer.
   - `checkedAt` can be up to an hour old (the cache's life). "checked 10:42 AM" is when Kroger was asked, not when
     the screen asked.
+  - **Closed by T7.**
 - **For T8:** the README's "Kroger prices and deals" section should say that a visit's searches can go on after
-  its answer, to fill the cache, and never past the visit's own terms.
+  its answer, to fill the cache, and never past the visit's own terms. **Closed by T8.**
 
 ### From the store picker work (T5, 2026-12-03)
 
@@ -1295,7 +1357,8 @@ their numbers), and where the build differs from this doc.
   - The "no store saved" line links to Preferences, where the section is first on the screen.
   - `lib/krogerApi.ts` holds only the store calls; T7's request goes in `lib/recipeDealsApi.ts`, as planned, so the
     store schemas stay out of the Meal planning chunk.
-- **For T8:** the README's "Accessibility scan" list gains the six store states.
+  - **Closed by T7.**
+- **For T8:** the README's "Accessibility scan" list gains the six store states. **Closed by T8.**
 
 ### From the recipe marks work (T7, 2026-12-04)
 
@@ -1365,4 +1428,46 @@ their numbers), and where the build differs from this doc.
   - The README's "Accessibility scan" list gains the five sales states, and "Testing" the recipe deals spec.
   - The smoke spec's Meal planning step can use the seeded recipes: on store 00000001 in fake mode, "Sheet-Pan
     Chicken Thighs" is marked for its chicken thighs.
+  - **Closed by T8.**
+
+### From the close-out (T8, 2026-12-07)
+
+- **Built as planned:**
+  - **README:**
+    - A new "Kroger prices and deals" section: what's marked and what counts as on sale; the acceptable-use rules the
+      app follows, including T6's searches after the answer; the budgets and per-user limits; the savings flag; and
+      where the code is.
+    - "Configuration" points to it, and "Deployment" says how to turn Kroger on.
+    - "Current scope" and "Purchase history" say what Phase 5 reads.
+    - "Unit tests" and "End-to-end tests" name Phase 5's test files, specs and the fake adapter.
+    - "Accessibility scan" lists the 12 new states and the two keyboard specs, and its contrast line names all four
+      lazy stylesheets.
+  - **`e2e/smoke.spec.ts`:**
+    - It chooses Example Market Exampleton in Preferences (ZIP 00001 on the fake adapter).
+    - In Meal planning, the seeded "Sheet-Pan Chicken Thighs" has a chip, and its details mark the chicken thighs
+      "On sale", with their deals.
+    - After the reload, the chip is there again, so the store was kept.
+    - `openPreferences` and `chooseStore` moved from `kroger-store.spec.ts` to `e2e/fixtures.ts`, so both specs use
+      them.
+  - **The roadmap:**
+    - Phase 5's status, what landed, and both sets of departures;
+    - Phase 6's pricing and Phase 7's matching through the live search;
+    - the modules tree, the adapters line, the Jobs paragraph, the `krogerUsage` row, the env list, and open
+      questions 2 and 3.
+  - **The cart-builder spec:** "What Phase 5 built for this" (the cached adapter, `matchProductToItem` and
+    `productTags`, the store id from the profile), and its three snapshot mentions replaced.
+  - **Beyond the plan:** the Weekly Savers plan's status says Phase 5 built its Phase 0 differently, and the deep
+    dive's checklist item 6 points to C2.
+  - **This doc:**
+    - the status line;
+    - C2's record and the production check record, both still empty;
+    - open questions 2, 8 and 9, marked built as recommended;
+    - each Findings item closed. The one with no task, widening the item map, is under Deferred.
+- **Savings (C2):** not run at close-out (the owner, 2026-12-07). The next ad cycle starts 2026-12-09.
+  - `SHOW_SAVINGS` stays `true`, and no user sees a Kroger price until production's `KROGER_MODE` is `real`.
+  - T7 already shows the digital-coupon line, so of the three outcomes only C changes code. C2's record says what
+    to do for each.
+- **Kroger's reply:** none as of 2026-12-07. The assumptions stand, marked as assumed.
+- **Production check:** not run, since Kroger is off in production. Its record is under T8.
+- **Bundle:** T8 changes no app code. The entry's JS is 126.00 kB of 128.00 kB, and its CSS 6.33 kB of 7.88 kB.
 
