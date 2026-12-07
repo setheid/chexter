@@ -226,7 +226,8 @@ The page doesn't mention local probe recordings. They stay small, local and giti
    (item appeared; no read-back). Not yet tested: re-send duplicate behavior, items per call, weight-sold items.
 6. **Loyalty-card week (open):** for ~15 staple items, compare API promo prices (`pnpm kroger:promos`) against the
    Kroger app, signed in with the card attached, across one ad cycle (Wed–Tue). Decision output: show savings
-   figures, or show prices only.
+   figures, or show prices only. It's Phase 5's C2 ([phase-5-tasks.md](phase-5-tasks.md)), not yet run as of
+   2026-12-07. Phase 5 shows savings meanwhile, and C2 can turn them off.
 7. ~~**Acceptable Use Policy:** read it in a browser; note any constraint on stored price data or personal-use
    apps.~~ **Done** 2026-12-01 (see [Acceptable use](#acceptable-use-read-2026-12-01)). It rules out stored snapshots.
 

@@ -1,6 +1,10 @@
 # Weekly Savers & Try Something New — Development Plan
 
-**Status:** planned, not started. Shares its Kroger pricing foundation with the [Kroger Cart Builder spec](agent-shopping-spec.md).
+**Status:** superseded in part. The [roadmap](v2-roadmap.md)'s Phase 5 built Phase 0 below and a form of Weekly Savers (2026-12-07; [phase-5-tasks.md](phase-5-tasks.md)), differently:
+- **No price snapshots.** Kroger's Acceptable Use Policy rules them out. Searches run when the user opens Meal planning and are cached in memory for an hour.
+- **Marks, not dollars saved.** Saved recipes are marked by their main ingredients on sale and ranked by how many are, not by the dollars they save.
+
+Try Something New is the roadmap's Phase 6. Where this plan and the roadmap or a phase task doc differ, they win. Shares its Kroger pricing foundation with the [Kroger Cart Builder spec](agent-shopping-spec.md).
 
 **Per-user data:** this plan predates per-user accounts. Every collection below that holds a user's data (`krogerSettings`, the pinned ingredient → product mappings, `weeklySavers`, `preferenceOverrides`, `recipeSuggestions`) carries `userId` and every query filters on the session's user. Only Kroger's own price data (the candidates in `priceSnapshots`) may be shared across users. The [roadmap](v2-roadmap.md)'s index table wins where it differs.
 

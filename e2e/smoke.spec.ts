@@ -1,17 +1,23 @@
 import {
+  chooseStore,
   clickPastRateLimit,
   expect,
   MEMBER_PASSWORD,
   openMenu,
+  openPreferences,
   SEEDED_INGREDIENT,
   SEEDED_RECIPE,
   test,
 } from "./fixtures";
 
+/** A store of the fake adapter's (e2e runs KROGER_MODE=fake), where chicken thighs are on sale. */
+const KROGER_STORE = "Example Market Exampleton";
+
 /**
  * The enhancement plan's end-to-end smoke: an admin invites someone, they sign
  * up and use every feature once, and all of it survives a reload. Phase 4
- * added a repeating task and Purchase history.
+ * added a repeating task and Purchase history. Phase 5 added a Kroger store,
+ * chosen in Preferences, whose sales mark a seeded recipe in Meal planning.
  */
 test("invite, sign up, and use every feature; everything survives a reload", async ({
   adminPage,
@@ -111,6 +117,29 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(page.locator("article.todo-card")).toHaveText([new RegExp(secondTask), new RegExp(firstTask)]);
   });
 
+  await test.step("choose a Kroger store in Preferences", async () => {
+    await openPreferences(page);
+    await chooseStore(page, KROGER_STORE);
+  });
+
+  const seededRecipeCard = page.locator(".recipe-card").filter({ hasText: SEEDED_RECIPE });
+
+  await test.step("Meal planning marks a recipe's ingredient on sale at that store", async () => {
+    await openMenu(page);
+    await page.getByRole("button", { name: "Meal planning" }).click();
+    // The count depends on the fake catalog; that there is one is what matters here.
+    await expect(seededRecipeCard.locator(".sale-chip")).toHaveText(/^\d+ on sale$/);
+    await seededRecipeCard.click();
+    const details = page.getByRole("dialog", { name: SEEDED_RECIPE });
+    const ingredient = details.locator(".detail-ingredient-block").filter({ hasText: SEEDED_INGREDIENT });
+    await expect(ingredient.getByText("On sale", { exact: true })).toBeVisible();
+    await expect(
+      ingredient.getByRole("button", { name: new RegExp(`deals? for ${SEEDED_INGREDIENT}$`) }),
+    ).toBeVisible();
+    await details.getByRole("button", { name: "Close" }).click();
+    await expect(details).toBeHidden();
+  });
+
   const sundayLunch = page.locator(".week-day-column").nth(6).locator(".week-slot").nth(1);
 
   await test.step("add a recipe to an empty slot", async () => {
@@ -171,9 +200,10 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(nextWeekly).toContainText("Weekly");
   });
 
-  await test.step("after reload: the planned meal is still in its slot", async () => {
+  await test.step("after reload: the store is kept, so the recipe is still marked; the planned meal is still in its slot", async () => {
     await openMenu(page);
     await page.getByRole("button", { name: "Meal planning" }).click();
+    await expect(seededRecipeCard.locator(".sale-chip")).toHaveText(/^\d+ on sale$/);
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await expect(sundayLunch.locator(".meal-chip-name")).toHaveText(SEEDED_RECIPE);
   });
