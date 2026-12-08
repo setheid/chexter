@@ -43,6 +43,9 @@ export type LlmRequest<T> = {
   timeoutMs: number;
 };
 
+/** What a request's worst case is worked out from. */
+export type WorstCaseRequest = Pick<LlmRequest<unknown>, "tier" | "system" | "content" | "schema" | "maxTokens">;
+
 export type LlmCallContext = {
   userId: ObjectId;
   /** The caller's own cancel (a request that closed). Aborting fails the call as `timeout`. */
@@ -66,9 +69,15 @@ export interface LlmClient {
    * `onRequest`, before any body is read (T5, T6).
    */
   budgetLeft(userId: ObjectId, worstCaseMicros: number): Promise<{ ok: boolean; resetsOn: string }>;
-  /** The worst case of a request, in micro-dollars: what `call` checks against the budgets. */
-  worstCaseMicros(request: Pick<LlmRequest<unknown>, "tier" | "system" | "content" | "maxTokens">): number;
-  /** Aborts every call in flight, which then fail as `timeout`. Runs when the server closes. */
+  /**
+   * The worst case of a request, in micro-dollars: what `call` checks against
+   * the budgets, and what it meters for a call whose usage is unknown.
+   */
+  worstCaseMicros(request: WorstCaseRequest): number;
+  /**
+   * Aborts every call in flight, which then fail as `timeout`, and refuses
+   * any later call the same way. Runs when the server starts closing.
+   */
   close(): void;
 }
 
@@ -131,10 +140,13 @@ export type ModelUsage = {
 /**
  * One attempt at a call, as a transport reports it: the answer or why there
  * is none, and the tokens used either way, so a failed call is metered too.
+ * `usageUnknown` marks a call that may have reached the API but has no usage
+ * to show for it (it timed out or was aborted, or the transport threw): it
+ * is metered at the request's worst case.
  */
 export type TransportResult =
   | { ok: true; answer: unknown; model: string; usage: ModelUsage[]; stopReason: string }
-  | { ok: false; error: LlmError; usage: ModelUsage[]; stopReason: string | null };
+  | { ok: false; error: LlmError; usage: ModelUsage[]; stopReason: string | null; usageUnknown?: boolean };
 
 /** What sends a request to a model: the Anthropic API (real.ts) or the fake (fake.ts). */
 export interface LlmTransport {

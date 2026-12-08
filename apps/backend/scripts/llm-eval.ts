@@ -50,7 +50,12 @@ if (!apiKey || apiKey === "replace-with-your-api-key") {
   console.error("Set ANTHROPIC_API_KEY in apps/backend/.env");
   process.exit(1);
 }
-const maxUsd = Number(argument("--max-usd") ?? 2);
+// Present without a value (or with one that isn't a number) is a mistake, not the default.
+const maxUsd = process.argv.includes("--max-usd") ? Number(argument("--max-usd")) : 2;
+if (!Number.isFinite(maxUsd) || maxUsd <= 0) {
+  console.error("Pass --max-usd <dollars>, a number above 0 (default 2)");
+  process.exit(1);
+}
 
 const extraction = process.env.LLM_MODEL_EXTRACTION || DEFAULT_LLM_MODELS.extraction;
 const meter = createMemoryLlmMeter();

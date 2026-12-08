@@ -95,15 +95,16 @@ export class FakeLlmTransport implements LlmTransport {
     try {
       await wait(this.delays.get(request.kind) ?? 0, signal);
     } catch (error) {
-      return { ok: false, error: error as LlmError, usage: [], stopReason: null };
+      // As the real transport: a call cut off part way may already be billed.
+      return { ok: false, error: error as LlmError, usage: [], stopReason: null, usageUnknown: true };
     }
 
     const failure = this.failures.get(request.kind)?.shift();
     if (failure) {
       const error = new LlmError(failure, failure === "budget" ? { resetsOn: nextMonthStart(new Date()) } : {});
       const stopReason = failure === "refused" ? "refusal" : failure === "invalid" ? "max_tokens" : null;
-      // A call the API answered is billed; one it never took isn't.
-      return { ok: false, error, usage: stopReason ? usage : [], stopReason };
+      // A call the API answered is billed; one it never took isn't; one cut off part way may be.
+      return { ok: false, error, usage: stopReason ? usage : [], stopReason, usageUnknown: failure === "timeout" };
     }
 
     const responder = this.responders.get(request.kind);

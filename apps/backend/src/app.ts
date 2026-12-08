@@ -275,9 +275,12 @@ export function buildApp(options: BuildAppOptions = {}) {
           app.log,
         ),
   );
-  // Aborts the calls in flight, so none outlives the server (or the Mongo connection that meters it).
-  app.addHook("onClose", () => {
+  // Aborts the calls in flight as soon as the server starts closing. onClose would be too late: Fastify
+  // runs it only once every in-flight request has finished, so shutdown would wait out each call's
+  // time limit. Aborted calls are metered while their requests still run, before Mongo closes.
+  app.addHook("preClose", (done) => {
     app.llm?.close();
+    done();
   });
 
   // Security headers on every response: the CSP above, no framing, nosniff,

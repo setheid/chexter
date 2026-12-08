@@ -8,12 +8,16 @@
  * 3. sends it, within the request's time limit and the caller's signal;
  * 4. checks the answer against the request's schema (`invalid` if it fails);
  * 5. records what it used, success or not, and logs the kind, model, tokens,
- *    cost, duration and stop reason.
+ *    cost, duration and stop reason. A call that may have reached the API
+ *    but reports no usage (it timed out or was aborted, or the transport
+ *    threw) is recorded at its worst case, so it can't slip past a budget.
  *
  * A cap can be overrun by the calls already running when it's reached: one
  * per user and kind, so a call or two at most.
  */
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { ObjectId } from "mongodb";
+import type { z } from "zod";
 
 import {
   LlmError,
@@ -26,8 +30,9 @@ import {
   type LlmTransport,
   type ModelUsage,
   type TransportResult,
+  type WorstCaseRequest,
 } from "./client";
-import { costMicros, worstCaseCostMicros } from "./prices";
+import { costMicros, worstCaseCostMicros, worstCaseWithFallbackMicros } from "./prices";
 import { nextMonthStart, utcMonth, type LlmMeter } from "./usage";
 
 /** The input a request's worst case assumes: a token for every 3 characters of text… */
@@ -65,26 +70,55 @@ function totals(usage: ModelUsage[]) {
   };
 }
 
+/** The length of a schema as the request sends it (`output_config.format`), once per schema. */
+const schemaLengths = new WeakMap<z.ZodType, number>();
+
+function schemaLength(schema: z.ZodType): number {
+  let length = schemaLengths.get(schema);
+  if (length === undefined) {
+    length = JSON.stringify(betaZodOutputFormat(schema).schema).length;
+    schemaLengths.set(schema, length);
+  }
+  return length;
+}
+
 export function createMeteredLlmClient(options: MeteredClientOptions): LlmClient {
   const { transport, models, budgets, meter, log } = options;
   const now = options.now ?? (() => new Date());
   const running = new Set<string>();
-  const closing = new AbortController();
+  // One controller per call in flight, so no long-lived signal collects every call's listener.
+  const inFlight = new Set<AbortController>();
+  let closed = false;
 
-  function worstCaseMicros(request: Pick<LlmRequest<unknown>, "tier" | "system" | "content" | "maxTokens">): number {
-    let characters = request.system.length;
+  /**
+   * The input counts the system prompt, the turn and the output schema the
+   * request sends. A generation call adds its dearest refusal fallback, which
+   * runs the same prompt again and is billed on top.
+   */
+  function worstCaseMicros(request: WorstCaseRequest): number {
+    let characters = request.system.length + schemaLength(request.schema);
     let images = 0;
     for (const part of request.content) {
       if (part.type === "text") characters += part.text.length;
       else images += 1;
     }
     const inputTokens = Math.ceil(characters / WORST_CASE_CHARS_PER_TOKEN) + images * WORST_CASE_IMAGE_TOKENS;
-    return worstCaseCostMicros(models[request.tier], inputTokens, request.maxTokens);
+    const model = models[request.tier];
+    // Only generation requests opt into the fallback (real.ts).
+    return request.tier === "generation"
+      ? worstCaseWithFallbackMicros(model, inputTokens, request.maxTokens)
+      : worstCaseCostMicros(model, inputTokens, request.maxTokens);
   }
 
   async function budgetLeft(userId: ObjectId, worstCase: number) {
     const at = now();
-    const spent = await meter.spent(userId, utcMonth(at));
+    let spent: { user: number; total: number };
+    try {
+      spent = await meter.spent(userId, utcMonth(at));
+    } catch (error) {
+      // `call` fails only with an LlmError, so a caller can map every failure to a message.
+      throw new LlmError("unavailable", { cause: error });
+    }
     const ok =
       spent.user + worstCase <= budgets.userMonthlyMicros && spent.total + worstCase <= budgets.totalMonthlyMicros;
     return { ok, resetsOn: nextMonthStart(at) };
@@ -95,9 +129,15 @@ export function createMeteredLlmClient(options: MeteredClientOptions): LlmClient
       return await transport.send(request, model, signal);
     } catch (error) {
       // A transport reports its own failures; anything else it throws is a bug, counted as unavailable.
-      if (signal.aborted)
-        return { ok: false, error: new LlmError("timeout", { cause: error }), usage: [], stopReason: null };
-      return { ok: false, error: new LlmError("unavailable", { cause: error }), usage: [], stopReason: null };
+      // It may have thrown after the API took the request, so its usage is unknown.
+      const kind = signal.aborted ? "timeout" : "unavailable";
+      return {
+        ok: false,
+        error: new LlmError(kind, { cause: error }),
+        usage: [],
+        stopReason: null,
+        usageUnknown: true,
+      };
     }
   }
 
@@ -106,15 +146,20 @@ export function createMeteredLlmClient(options: MeteredClientOptions): LlmClient
     budgetLeft,
 
     async call<T>(request: LlmRequest<T>, context: LlmCallContext): Promise<LlmResult<T>> {
+      if (closed) throw new LlmError("timeout");
       const lock = `${context.userId.toHexString()}:${request.kind}`;
       if (running.has(lock)) throw new LlmError("busy");
       running.add(lock);
+      const controller = new AbortController();
       try {
-        const budget = await budgetLeft(context.userId, worstCaseMicros(request));
+        const worstCase = worstCaseMicros(request);
+        const budget = await budgetLeft(context.userId, worstCase);
         if (!budget.ok) throw new LlmError("budget", { resetsOn: budget.resetsOn });
 
+        if (closed) throw new LlmError("timeout");
+        inFlight.add(controller);
         const signal = AbortSignal.any([
-          closing.signal,
+          controller.signal,
           AbortSignal.timeout(request.timeoutMs),
           ...(context.signal ? [context.signal] : []),
         ]);
@@ -134,7 +179,8 @@ export function createMeteredLlmClient(options: MeteredClientOptions): LlmClient
           outcome = { ok: false, error: sent.error };
         }
 
-        const used = totals(sent.usage);
+        const estimated = !sent.ok && sent.usageUnknown === true;
+        const used = estimated ? { inputTokens: 0, outputTokens: 0, costMicros: worstCase } : totals(sent.usage);
         try {
           await meter.record(context.userId, request.kind, used, now());
         } catch (error) {
@@ -148,6 +194,7 @@ export function createMeteredLlmClient(options: MeteredClientOptions): LlmClient
             inputTokens: used.inputTokens,
             outputTokens: used.outputTokens,
             costMicros: used.costMicros,
+            ...(estimated ? { costEstimated: true } : {}),
             durationMs: Date.now() - started,
             stopReason: sent.stopReason,
             outcome: outcome.ok ? "ok" : outcome.error.kind,
@@ -164,12 +211,15 @@ export function createMeteredLlmClient(options: MeteredClientOptions): LlmClient
           costMicros: used.costMicros,
         };
       } finally {
+        inFlight.delete(controller);
         running.delete(lock);
       }
     },
 
     close() {
-      closing.abort();
+      closed = true;
+      for (const controller of inFlight) controller.abort();
+      inFlight.clear();
     },
   };
 }

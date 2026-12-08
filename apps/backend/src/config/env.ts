@@ -1,7 +1,7 @@
 import { config } from "dotenv";
 import { z } from "zod";
 
-import { hasPrices } from "../lib/adapters/llm/prices";
+import { hasPrices, hasRefusalFallbacks } from "../lib/adapters/llm/prices";
 import { mongoEnvSchema } from "./mongo-env";
 
 config();
@@ -15,6 +15,8 @@ export const EXAMPLE_KROGER_CLIENT_SECRET = "replace-with-your-client-secret";
 export const EXAMPLE_ANTHROPIC_API_KEY = "replace-with-your-api-key";
 
 const modelId = z.string().trim().min(1);
+// A blank model setting (`LLM_MODEL_RECEIPTS=`) means unset, as the llm:* scripts read it.
+const blankIsUnset = (value: unknown) => (typeof value === "string" && value.trim() === "" ? undefined : value);
 const dollars = z.coerce.number().positive().max(10_000);
 
 export const envSchema = mongoEnvSchema
@@ -63,10 +65,11 @@ export const envSchema = mongoEnvSchema
     // Required in real mode (checked below). Never logged.
     ANTHROPIC_API_KEY: z.string().optional(),
     // The models, by job. Each must have prices in LLM_PRICES in real mode.
-    LLM_MODEL_GENERATION: modelId.default("claude-sonnet-5-5"),
-    LLM_MODEL_EXTRACTION: modelId.default("claude-haiku-5-5"),
-    // Unset means the extraction model.
-    LLM_MODEL_RECEIPTS: modelId.optional(),
+    // The generation model must also be in REFUSAL_FALLBACKS, so its worst case counts the fallback.
+    LLM_MODEL_GENERATION: z.preprocess(blankIsUnset, modelId.default("claude-sonnet-5-5")),
+    LLM_MODEL_EXTRACTION: z.preprocess(blankIsUnset, modelId.default("claude-haiku-5-5")),
+    // Unset (or blank) means the extraction model.
+    LLM_MODEL_RECEIPTS: z.preprocess(blankIsUnset, modelId.optional()),
     // What model calls may cost a UTC month, in estimated US dollars: one
     // user's, and every user's together. Past either, calls are refused until
     // the month turns.
@@ -97,6 +100,13 @@ export const envSchema = mongoEnvSchema
         if (model !== undefined && !hasPrices(model)) {
           ctx.addIssue({ code: "custom", path: [name], message: `${name} has no prices in LLM_PRICES` });
         }
+      }
+      if (!hasRefusalFallbacks(value.LLM_MODEL_GENERATION)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["LLM_MODEL_GENERATION"],
+          message: "LLM_MODEL_GENERATION has no entry in REFUSAL_FALLBACKS",
+        });
       }
     }
     if (value.KROGER_MODE !== "real") return;

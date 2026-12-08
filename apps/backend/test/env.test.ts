@@ -121,6 +121,28 @@ describe("model settings", () => {
     expect(Object.keys(found ?? {}).sort()).toEqual(["LLM_MODEL_GENERATION", "LLM_MODEL_RECEIPTS"]);
   });
 
+  it("stops real mode with a generation model whose refusal fallbacks it doesn't know", () => {
+    // Priced, but not in REFUSAL_FALLBACKS: its worst case couldn't count the fallback.
+    expect(
+      errors({ LLM_MODE: "real", ANTHROPIC_API_KEY: "a-key", LLM_MODEL_GENERATION: "claude-sonnet-5" })
+        ?.LLM_MODEL_GENERATION,
+    ).toEqual(["LLM_MODEL_GENERATION has no entry in REFUSAL_FALLBACKS"]);
+  });
+
+  it("reads a blank model setting as unset, as the llm scripts do", () => {
+    const parsed = envSchema.parse({
+      ...withSecret,
+      LLM_MODEL_GENERATION: "",
+      LLM_MODEL_EXTRACTION: " ",
+      LLM_MODEL_RECEIPTS: "",
+    });
+    expect(parsed).toMatchObject({
+      LLM_MODEL_GENERATION: "claude-sonnet-5-5",
+      LLM_MODEL_EXTRACTION: "claude-haiku-5-5",
+    });
+    expect(parsed.LLM_MODEL_RECEIPTS).toBeUndefined();
+  });
+
   it("accepts real mode with a key and priced models, and budgets as numbers", () => {
     const parsed = envSchema.parse({
       ...withSecret,

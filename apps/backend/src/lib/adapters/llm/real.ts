@@ -14,10 +14,13 @@
  * - `stop_reason: "refusal"` is `refused`; a cut-off answer, or one that
  *   isn't JSON, is `invalid`. Neither is retried.
  * - The request's time limit, the caller's signal and the server closing all
- *   abort the call, as `timeout`.
+ *   abort the call, as `timeout`. The API may already have billed it, but
+ *   reports no usage, so it's marked `usageUnknown` and metered at its worst
+ *   case.
  * - Generation requests opt into the API's server-side refusal fallback
  *   (`fallbacks: "default"`); the usage of each model that ran is priced as
- *   that model.
+ *   that model. An attempt by the requested model is priced as the model sent,
+ *   whatever id the API echoes; a fallback's as the id it reports.
  * - Thinking is left adaptive, the models' default; `effort` sets its depth.
  */
 import Anthropic from "@anthropic-ai/sdk";
@@ -54,14 +57,19 @@ function toBlock(part: LlmContent) {
     : { type: "image" as const, source: { type: "base64" as const, media_type: part.mediaType, data: part.data } };
 }
 
-/** The tokens each model used: per attempt when the API reports them, else the message's own. */
-export function usageOf(message: BetaMessage): ModelUsage[] {
+/**
+ * The tokens each model used: per attempt when the API reports them, else the
+ * message's own. `requested` is the model sent: the requested model's
+ * attempts are priced as it, since the top-level `model` names whichever
+ * model answered, a fallback included.
+ */
+export function usageOf(message: BetaMessage, requested: string): ModelUsage[] {
   const iterations = (message.usage.iterations ?? []).filter(
     (row) => row.type === "message" || row.type === "fallback_message",
   );
   if (iterations.length > 0) {
     return iterations.map((row) => ({
-      model: ("model" in row && row.model) || message.model,
+      model: row.type === "fallback_message" ? row.model : (row.model ?? requested),
       inputTokens: row.input_tokens,
       outputTokens: row.output_tokens,
       cacheReadTokens: row.cache_read_input_tokens ?? 0,
@@ -70,7 +78,7 @@ export function usageOf(message: BetaMessage): ModelUsage[] {
   }
   return [
     {
-      model: message.model,
+      model: requested,
       inputTokens: message.usage.input_tokens,
       outputTokens: message.usage.output_tokens,
       cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
@@ -123,10 +131,12 @@ export function createAnthropicTransport(options: AnthropicTransportOptions): Ll
       try {
         message = await client.beta.messages.create(params, { signal, timeout: request.timeoutMs });
       } catch (error) {
-        return { ok: false, error: errorKind(error, signal), usage: [], stopReason: null };
+        const failure = errorKind(error, signal);
+        // A call cut off part way may already be billed; an error the API answered isn't.
+        return { ok: false, error: failure, usage: [], stopReason: null, usageUnknown: failure.kind === "timeout" };
       }
 
-      const usage = usageOf(message);
+      const usage = usageOf(message, model);
       const stopReason = message.stop_reason ?? null;
       if (stopReason === "refusal") return { ok: false, error: new LlmError("refused"), usage, stopReason };
       if (stopReason !== "end_turn") return { ok: false, error: new LlmError("invalid"), usage, stopReason };

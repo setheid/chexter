@@ -7,7 +7,7 @@
 import type { LlmClient, LlmLog } from "./client";
 import { DEFAULT_LLM_MODELS, FakeLlmClient } from "./fake";
 import { createMeteredLlmClient, dollarsToMicros, type LlmModels } from "./metered";
-import { hasPrices } from "./prices";
+import { hasPrices, hasRefusalFallbacks } from "./prices";
 import { createAnthropicTransport } from "./real";
 import { createMongoLlmMeter } from "./usage";
 
@@ -37,6 +37,9 @@ export function createLlmClient(settings: LlmSettings, log: LlmLog): LlmClient |
       if (!settings.apiKey) throw new Error("LLM_MODE=real needs ANTHROPIC_API_KEY");
       for (const model of Object.values(models)) {
         if (!hasPrices(model)) throw new Error(`LLM_MODE=real needs prices for ${model} in LLM_PRICES`);
+      }
+      if (!hasRefusalFallbacks(models.generation)) {
+        throw new Error(`LLM_MODE=real needs ${models.generation} in REFUSAL_FALLBACKS`);
       }
       return createMeteredLlmClient({
         transport: createAnthropicTransport({ apiKey: settings.apiKey }),

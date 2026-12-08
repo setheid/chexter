@@ -3,6 +3,7 @@
  * in-memory meter: the budgets, the worst case, one call per user and kind,
  * and the fake's own controls.
  */
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { ObjectId } from "mongodb";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -16,7 +17,13 @@ import {
   FakeLlmClient,
 } from "../src/lib/adapters/llm/fake";
 import { dollarsToMicros, WORST_CASE_CHARS_PER_TOKEN, WORST_CASE_IMAGE_TOKENS } from "../src/lib/adapters/llm/metered";
-import { costMicros, LLM_PRICES, worstCaseCostMicros } from "../src/lib/adapters/llm/prices";
+import {
+  costMicros,
+  LLM_PRICES,
+  priceKey,
+  REFUSAL_FALLBACKS,
+  worstCaseCostMicros,
+} from "../src/lib/adapters/llm/prices";
 import { createMemoryLlmMeter, nextMonthStart, utcMonth } from "../src/lib/adapters/llm/usage";
 
 const schema = z.object({ word: z.string() });
@@ -37,6 +44,10 @@ function request(overrides: Partial<LlmRequest<Answer>> = {}): LlmRequest<Answer
 }
 
 const NOW = new Date("2026-12-31T23:00:00.000Z");
+
+// The input tokens `request()`'s worst case assumes: its system prompt, its turn and its schema.
+const SCHEMA_CHARACTERS = JSON.stringify(betaZodOutputFormat(schema).schema).length;
+const REQUEST_INPUT_TOKENS = Math.ceil((600 + SCHEMA_CHARACTERS) / WORST_CASE_CHARS_PER_TOKEN);
 
 function setup(budgets = DEFAULT_LLM_BUDGETS) {
   const meter = createMemoryLlmMeter();
@@ -68,10 +79,11 @@ const FAKE_CALL_MICROS = costMicros({
 });
 
 describe("prices", () => {
-  it("has a row, read on a stated day, for every default model and the generation fallback", () => {
-    for (const model of [...Object.values(DEFAULT_LLM_MODELS), "claude-sonnet-5"]) {
+  it("has a row for every default model, and for every model with refusal fallbacks and each fallback", () => {
+    for (const model of [...Object.values(DEFAULT_LLM_MODELS), ...Object.entries(REFUSAL_FALLBACKS).flat(2)]) {
       expect(LLM_PRICES[model]).toBeDefined();
     }
+    expect(REFUSAL_FALLBACKS[DEFAULT_LLM_MODELS.generation]).toEqual(["claude-sonnet-5"]);
   });
 
   it("prices a call in micro-dollars, rounded up, with Haiku's long-context rates past 100,000 tokens", () => {
@@ -82,7 +94,20 @@ describe("prices", () => {
   });
 
   it("prices an unknown model at the dearest row, never under", () => {
-    expect(worstCaseCostMicros("claude-unknown", 1000, 1000)).toBe(worstCaseCostMicros("claude-opus-5-5", 1000, 1000));
+    const unknown = worstCaseCostMicros("claude-unknown", 1000, 1000);
+    for (const model of Object.keys(LLM_PRICES)) {
+      expect(unknown).toBeGreaterThanOrEqual(worstCaseCostMicros(model, 1000, 1000));
+    }
+  });
+
+  it("prices a dated snapshot id as the model it belongs to", () => {
+    expect(priceKey("claude-haiku-5-5")).toBe("claude-haiku-5-5");
+    expect(priceKey("claude-haiku-5-5-20261101")).toBe("claude-haiku-5-5");
+    expect(priceKey("claude-sonnet-5@20260601")).toBe("claude-sonnet-5");
+    expect(priceKey("claude-haiku-5-5-latest")).toBeUndefined();
+    expect(worstCaseCostMicros("claude-haiku-5-5-20261101", 1000, 1000)).toBe(
+      worstCaseCostMicros("claude-haiku-5-5", 1000, 1000),
+    );
   });
 });
 
@@ -114,12 +139,10 @@ describe("the metered client", () => {
     expect(fake.calls.map((call) => call.model)).toEqual(["claude-sonnet-5-5", "claude-haiku-5-5"]);
   });
 
-  it("works out the worst case from the request's characters, images and max tokens", () => {
+  it("works out the worst case from the request's characters, schema, images and max tokens", () => {
     const { fake } = setup();
     const text = request();
-    expect(fake.worstCaseMicros(text)).toBe(
-      worstCaseCostMicros("claude-haiku-5-5", Math.ceil(600 / WORST_CASE_CHARS_PER_TOKEN), 1000),
-    );
+    expect(fake.worstCaseMicros(text)).toBe(worstCaseCostMicros("claude-haiku-5-5", REQUEST_INPUT_TOKENS, 1000));
     const images = request({
       tier: "receipts",
       content: [
@@ -128,8 +151,40 @@ describe("the metered client", () => {
       ],
     });
     expect(fake.worstCaseMicros(images)).toBe(
-      worstCaseCostMicros("claude-haiku-5-5", 100 + 2 * WORST_CASE_IMAGE_TOKENS, 1000),
+      worstCaseCostMicros(
+        "claude-haiku-5-5",
+        Math.ceil((300 + SCHEMA_CHARACTERS) / WORST_CASE_CHARS_PER_TOKEN) + 2 * WORST_CASE_IMAGE_TOKENS,
+        1000,
+      ),
     );
+  });
+
+  it("adds the refusal fallback to a generation call's worst case: it runs the prompt again, billed on top", () => {
+    const { fake } = setup();
+    expect(fake.worstCaseMicros(request({ kind: "ideas", tier: "generation" }))).toBe(
+      worstCaseCostMicros("claude-sonnet-5-5", REQUEST_INPUT_TOKENS, 1000) +
+        worstCaseCostMicros("claude-sonnet-5", REQUEST_INPUT_TOKENS, 1000),
+    );
+    // Opus 5.5 can fall back to either Opus 5 or 4.8: the dearer counts.
+    const opus = new FakeLlmClient({
+      meter: createMemoryLlmMeter(),
+      models: { ...DEFAULT_LLM_MODELS, generation: "claude-opus-5-5" },
+    });
+    expect(opus.worstCaseMicros(request({ kind: "ideas", tier: "generation" }))).toBe(
+      worstCaseCostMicros("claude-opus-5-5", REQUEST_INPUT_TOKENS, 1000) +
+        worstCaseCostMicros("claude-opus-5", REQUEST_INPUT_TOKENS, 1000),
+    );
+  });
+
+  it("fails as unavailable, never with the database's own error, when the budget can't be read", async () => {
+    const meter = createMemoryLlmMeter();
+    meter.spent = () => Promise.reject(new Error("server selection timed out"));
+    const fake = new FakeLlmClient({ meter });
+    const error = await failureOf(fake.call(request(), { userId: alice }));
+    expect(error.kind).toBe("unavailable");
+    expect((error.cause as Error).message).toBe("server selection timed out");
+    expect(fake.calls).toHaveLength(0);
+    await expect(fake.budgetLeft(alice, 1)).rejects.toSatisfy((thrown) => isLlmError(thrown, "unavailable"));
   });
 
   it("refuses a call whose worst case would pass the user's cap, with the day the month turns", async () => {
@@ -233,6 +288,27 @@ describe("the fake", () => {
     expect(total()).toBe(FAKE_CALL_MICROS);
   });
 
+  it("bills a call cut off part way at its worst case: the API may have billed it, and reports nothing", async () => {
+    const { fake, meter } = setup();
+    const total = () => meter.rows.get(`${utcMonth(NOW)}:total`)?.costMicros ?? 0;
+    const worstCase = fake.worstCaseMicros(request());
+    fake.failNext({ kind: "cuisine", as: "timeout" });
+    await failureOf(fake.call(request(), { userId: alice }));
+    expect(total()).toBe(worstCase);
+
+    // Past the request's time limit, and when the caller's signal aborts.
+    fake.setDelay("cuisine", 5_000);
+    expect((await failureOf(fake.call(request({ timeoutMs: 20 }), { userId: alice }))).kind).toBe("timeout");
+    expect(total()).toBe(2 * worstCase);
+    const controller = new AbortController();
+    const call = fake.call(request(), { userId: alice, signal: controller.signal });
+    setTimeout(() => controller.abort(), 10);
+    expect((await failureOf(call)).kind).toBe("timeout");
+    expect(total()).toBe(3 * worstCase);
+    // Counted as calls, with no tokens claimed.
+    expect(meter.rows.get(`${utcMonth(NOW)}:total`)).toMatchObject({ inputTokens: 0, outputTokens: 0 });
+  });
+
   it("answers each kind through its responder, from the request, and logs every request", async () => {
     const { fake } = setup();
     fake.respond("combines", (sent) => ({ word: sent.content.length === 1 ? "one" : "many" }));
@@ -258,8 +334,10 @@ describe("the fake", () => {
     expect((await failureOf(fake.call(request({ timeoutMs: 20 }), { userId: alice }))).kind).toBe("timeout");
   });
 
-  it("fails loudly on a kind with no responder", async () => {
-    const fake = new FakeLlmClient({ meter: createMemoryLlmMeter() });
+  it("fails loudly on a kind with no responder, and bills it at its worst case, as any transport that throws", async () => {
+    const meter = createMemoryLlmMeter();
+    const fake = new FakeLlmClient({ meter, now: () => NOW });
     expect((await failureOf(fake.call(request({ kind: "productCheck" }), { userId: alice }))).kind).toBe("unavailable");
+    expect(meter.rows.get(`${utcMonth(NOW)}:total`)?.costMicros).toBe(fake.worstCaseMicros(request()));
   });
 });

@@ -202,6 +202,53 @@ describe("the real transport", () => {
     expect((await meter.spent(userId, utcMonth(new Date()))).user).toBe(9100);
   });
 
+  it("prices the requested model's attempt as the model sent, whatever id the API echoes", async () => {
+    const { client } = setup(() =>
+      json(
+        message({
+          model: "claude-sonnet-5",
+          content: [
+            { type: "fallback", from: { model: "claude-sonnet-5-5" }, to: { model: "claude-sonnet-5" } },
+            { type: "text", text: JSON.stringify({ vegetable: "leek" }) },
+          ],
+          usage: {
+            input_tokens: 1000,
+            output_tokens: 100,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            iterations: [
+              // No model on the declined attempt: it's the one requested, not the top-level (fallback) model.
+              {
+                type: "message",
+                model: null,
+                input_tokens: 1000,
+                output_tokens: 0,
+                cache_read_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+              },
+              {
+                type: "fallback_message",
+                model: "claude-sonnet-5-20260601",
+                input_tokens: 1000,
+                output_tokens: 100,
+                cache_read_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    const result = await client.call(request({ kind: "ideas", tier: "generation" }), { userId });
+    // Sonnet 5.5: 1,000 × $2 = 2,000. Sonnet 5's snapshot, as Sonnet 5: 1,000 × $2 + 100 × $10 = 3,000.
+    expect(result.costMicros).toBe(5000);
+  });
+
+  it("prices a dated id echoed for the model sent as that model, not the dearest", async () => {
+    const { client } = setup(() => json(message({ model: "claude-haiku-5-5-20261101" })));
+    expect((await client.call(request(), { userId })).costMicros).toBe(200);
+  });
+
   it.each([
     ["a refusal", message({ content: [], stop_reason: "refusal" }), "refused"],
     [
@@ -249,11 +296,20 @@ describe("the real transport", () => {
     expect(await failureOf(client.call(request(), { userId }))).toBe("unavailable");
   });
 
-  it("fails as timeout past the request's time limit", async () => {
-    const { client } = setup((_sent, _n, signal) => hang(signal));
+  it("fails as timeout past the request's time limit, and meters it at its worst case", async () => {
+    const { client, meter, logs } = setup((_sent, _n, signal) => hang(signal));
     const started = Date.now();
     expect(await failureOf(client.call(request({ timeoutMs: 50 }), { userId }))).toBe("timeout");
     expect(Date.now() - started).toBeLessThan(4_000);
+    // The API may have billed a call cut off part way, though it reports nothing.
+    const worstCase = client.worstCaseMicros(request());
+    expect(worstCase).toBeGreaterThan(0);
+    expect(meter.rows.get(`${utcMonth(new Date())}:total`)).toMatchObject({
+      costMicros: worstCase,
+      inputTokens: 0,
+      outputTokens: 0,
+    });
+    expect(logs[0].fields).toMatchObject({ outcome: "timeout", costMicros: worstCase, costEstimated: true });
   });
 
   it("fails as timeout when the caller's signal aborts, and when the client closes", async () => {
@@ -262,6 +318,10 @@ describe("the real transport", () => {
     const call = first.client.call(request(), { userId, signal: controller.signal });
     setTimeout(() => controller.abort(), 20);
     expect(await failureOf(call)).toBe("timeout");
+
+    expect(first.meter.rows.get(`${utcMonth(new Date())}:total`)?.costMicros).toBe(
+      first.client.worstCaseMicros(request()),
+    );
 
     const second = setup((_sent, _n, signal) => hang(signal));
     const pending = second.client.call(request(), { userId });
