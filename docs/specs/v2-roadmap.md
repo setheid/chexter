@@ -488,6 +488,27 @@ most on sale first.
 
 Weekly (or on-demand) suggestions anchored on deals, ranked by your history, improving with feedback.
 
+**Status:** planned 2026-12-08, not started ([phase-6-tasks.md](phase-6-tasks.md): 11 tasks in five batches, plus
+three checks the owner runs). The owner settled this section's open questions on 2026-12-08 (task doc, "Decided with
+the owner"):
+- Ideas are sale-first, and the prompt names on-sale items in the app's own words, never Kroger's descriptions,
+  prices or ids. That's assumed allowed until Kroger answers a follow-up question.
+- A **Suggest meals** button writes three dinners (two close to home, one new), kept for seven days. They show in a
+  horizontal row above "Good this week", marked by sales as recipes are, with no cost per serving.
+- Ideas work without a store. Spend is capped at $3 a user and $20 in all each month.
+- Saving an idea opens the recipe editor. "Not for me" hides the card without replacing it.
+- The small model tags each recipe's cuisine.
+- The `itemAliases` cache below is replaced by suggested combines on Purchase history, which the user confirms.
+
+Further departures, each explained in the task doc's Decisions:
+- structured outputs (`output_config.format`) rather than a tool schema;
+- metering in dollars rather than tokens;
+- batches that keep item keys, not product ids;
+- tastes worked out on read from what's already stored;
+- saved ideas as ordinary recipes, with no structured quantities alongside.
+
+The sections below are kept as first written; where they differ, the task doc wins.
+
 **Acceptable use (2026-12-01):** suggestions read deals through Phase 5's live, user-started search, so they are
 generated on demand rather than by a weekly background job. Drafts saved in `suggestions` keep the deal's item and
 product id, not Kroger's prices or descriptions, and are priced again when shown. Product data on a card is shown as
@@ -891,8 +912,9 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
    by 2026-12-07, so Phase 5 was built on favorable answers (the task doc's "Assumed answers"), each a small,
    contained change to undo. Phase 7 revisits its three conflicting parts when the reply comes, or before it starts.
 4. **Suggestion cadence:** ~~auto-refresh when the new ad cycle starts or on-demand only?~~ On demand, since a weekly
-   background run would search Kroger without the user asking (Acceptable Use Policy). Still open: a monthly Anthropic
-   spend cap you're comfortable with?
+   background run would search Kroger without the user asking (Acceptable Use Policy). ~~Still open: a monthly
+   Anthropic spend cap you're comfortable with?~~ **Decided 2026-12-08:** $3 a user and $20 in all each month,
+   metered in estimated dollars, with a Console spend limit as a backstop ([phase-6-tasks.md](phase-6-tasks.md)).
 5. **Per-user Kroger linking** (assumed): each user OAuth-links their own Kroger account and loads their own cart.
 
 ## Other useful features (not scheduled)
