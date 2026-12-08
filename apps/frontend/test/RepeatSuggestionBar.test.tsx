@@ -217,11 +217,11 @@ describe("RepeatSuggestionBar", () => {
 
   it("keeps the offer when creating the task fails", async () => {
     const user = await renderAndComplete();
-    mocked.createTodo.mockRejectedValue(new Error("Bucket not found"));
+    mocked.createTodo.mockRejectedValue(new Error("List not found"));
 
     await user.click(within(bar()!).getByRole("button", { name: "Make it repeat" }));
 
-    await waitFor(() => expect(onError).toHaveBeenLastCalledWith("Bucket not found"));
+    await waitFor(() => expect(onError).toHaveBeenLastCalledWith("List not found"));
     expect(bar()).not.toBeNull();
   });
 

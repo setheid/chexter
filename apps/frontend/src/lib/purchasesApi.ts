@@ -38,7 +38,7 @@ export function addPurchase(input: AddPurchaseRequest): Promise<PurchaseEvent> {
 }
 
 /**
- * Several purchases at once, each dated now (T11's "Add from a list"). A
+ * Several purchases at once, each dated now (T11's "Add several"). A
  * failure can leave some recorded: send the same request again, id and all
  * (see `bulkRequest`), and each is recorded once.
  */

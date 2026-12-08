@@ -66,8 +66,8 @@ describe("RecipeLibrary creation flow", () => {
     await user.click(screen.getByRole("button", { name: "+ New recipe" }));
     await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
     await user.type(screen.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrot");
-    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 quantity" }), "3 each");
-    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 store quantity" }), "3 each");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 Recipe amount" }), "3 each");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 Amount to buy" }), "3 each");
     await user.type(screen.getByRole("textbox", { name: "Step 1" }), "Simmer");
 
     await user.click(screen.getByRole("button", { name: "Create recipe" }));
@@ -122,7 +122,7 @@ describe("RecipeLibrary creation flow", () => {
     await user.click(screen.getByRole("button", { name: "+ Add ingredient" }));
     await user.click(screen.getByRole("button", { name: "+ Add step" }));
 
-    for (const field of ["name", "quantity", "store quantity"]) {
+    for (const field of ["name", "Recipe amount", "Amount to buy"]) {
       expect(screen.getByRole("textbox", { name: `Ingredient 2 ${field}` })).toBeInTheDocument();
     }
     // Where an item is bought is the item's setting, not the recipe's (Phase 4 T13).
@@ -132,6 +132,24 @@ describe("RecipeLibrary creation flow", () => {
     expect(screen.getByRole("textbox", { name: "Step 2" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Move step 2 up" })).toBeInTheDocument();
     expectEveryFieldNamed();
+  });
+
+  it("labels each ingredient field with its column, and says what the amounts and Bulk are for", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+
+    // The row number is for a screen reader; the label shows the column.
+    const amount = screen.getByRole<HTMLInputElement>("textbox", { name: "Ingredient 1 Recipe amount" });
+    const label = amount.labels?.[0];
+    expect(label?.querySelector(".sr-only")).toHaveTextContent("Ingredient 1");
+    expect(label).toHaveTextContent(/Recipe amount$/);
+    // No example values that read as this row's own.
+    expect(amount).not.toHaveAttribute("placeholder");
+
+    const ingredients = screen.getByRole("group", { name: "Ingredients" });
+    expect(ingredients).toHaveAccessibleDescription(/the amount to buy goes on the shopping list/);
+    expect(ingredients).toHaveAccessibleDescription(/Tick Bulk for pantry staples/);
   });
 
   it("moves focus into a new row, and from a removed row to its list's add button", async () => {
@@ -184,12 +202,15 @@ describe("RecipeLibrary creation flow", () => {
 
   it("keeps the editor and its draft open when the save fails", async () => {
     const user = userEvent.setup();
-    renderLibrary({ onCreateRecipe: vi.fn<CreateRecipe>().mockResolvedValue(null) });
+    const onCreateRecipe = vi.fn<CreateRecipe>().mockResolvedValue(null);
+    renderLibrary({ onCreateRecipe });
     await user.click(screen.getByRole("button", { name: "+ New recipe" }));
     await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
     await user.type(screen.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrot");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 Recipe amount" }), "3 each");
     await user.click(screen.getByRole("button", { name: "Create recipe" }));
 
+    expect(onCreateRecipe).toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "New recipe" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Ingredient 1 name" })).toHaveValue("Carrot");
     expect(screen.getByRole("button", { name: "Create recipe" })).toBeEnabled();
@@ -201,7 +222,7 @@ describe("RecipeLibrary creation flow", () => {
     await user.click(screen.getByRole("button", { name: "+ New recipe" }));
     await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
     await user.type(screen.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrots{Enter}");
-    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 quantity" }), "3{Enter}");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 Recipe amount" }), "3{Enter}");
     screen.getByRole("checkbox", { name: "Ingredient 1 Bulk" }).focus();
     await user.keyboard("{Enter}");
 
@@ -241,6 +262,93 @@ describe("RecipeLibrary creation flow", () => {
 
     expect(onCreateRecipe).toHaveBeenCalledWith(expect.objectContaining({ ingredients: [] }));
   });
+
+  it("says under its row that a named ingredient needs an amount, rather than dropping it", async () => {
+    const user = userEvent.setup();
+    const { onCreateRecipe } = renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrot");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 Recipe amount" }), "3 each");
+    await user.click(screen.getByRole("button", { name: "+ Add ingredient" }));
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 2 name" }), "Salt");
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+
+    expect(onCreateRecipe).not.toHaveBeenCalled();
+    const amount = screen.getByRole("textbox", { name: "Ingredient 2 Recipe amount" });
+    const toBuy = screen.getByRole("textbox", { name: "Ingredient 2 Amount to buy" });
+    expect(amount).toHaveFocus();
+    for (const field of [amount, toBuy]) {
+      expect(field).toBeInvalid();
+      expect(field).toHaveAccessibleDescription("Enter a recipe amount or an amount to buy");
+    }
+    expect(screen.getByRole("textbox", { name: "Ingredient 2 name" })).toBeValid();
+    expect(screen.getByRole("textbox", { name: "Ingredient 1 Recipe amount" })).toBeValid();
+
+    // Either amount fills it in, and the error goes as it's typed.
+    await user.type(toBuy, "1 pinch");
+    expect(amount).toBeValid();
+    expect(screen.queryByText("Enter a recipe amount or an amount to buy")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+    expect(onCreateRecipe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ingredients: [
+          { name: "Carrot", quantity: "3 each", storeQuantity: "3 each" },
+          { name: "Salt", quantity: "1 pinch", storeQuantity: "1 pinch" },
+        ],
+      }),
+    );
+  });
+
+  it("says nothing about a row started after a refused save until the next save", async () => {
+    const user = userEvent.setup();
+    const { onCreateRecipe } = renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrot");
+    await user.click(screen.getByRole("button", { name: "+ Add ingredient" }));
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 2 name" }), "Salt");
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+    expect(onCreateRecipe).not.toHaveBeenCalled();
+
+    // Removing row 1 moves row 2's error up with it.
+    await user.click(screen.getByRole("button", { name: "Remove ingredient 1" }));
+    const salt = screen.getByRole("textbox", { name: "Ingredient 1 Recipe amount" });
+    expect(salt).toBeInvalid();
+    await user.type(salt, "1 pinch");
+
+    await user.click(screen.getByRole("button", { name: "+ Add ingredient" }));
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 2 name" }), "Pepper");
+    expect(screen.getByRole("textbox", { name: "Ingredient 2 Recipe amount" })).toBeValid();
+    expect(screen.queryByText("Enter a recipe amount or an amount to buy")).not.toBeInTheDocument();
+
+    // The next save looks at it.
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+    expect(onCreateRecipe).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Ingredient 2 Recipe amount" })).toBeInvalid();
+    expect(screen.getByRole("textbox", { name: "Ingredient 1 Recipe amount" })).toBeValid();
+  });
+
+  it("says an amount with no ingredient needs one, and shows the recipe name's error with it", async () => {
+    const user = userEvent.setup();
+    const { onCreateRecipe } = renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    await user.type(screen.getByRole("textbox", { name: "Ingredient 1 Amount to buy" }), "2 lbs");
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+
+    expect(onCreateRecipe).not.toHaveBeenCalled();
+    // Focus goes to the first error: the recipe's name, above the rows.
+    expect(screen.getByRole("textbox", { name: "Recipe name" })).toHaveFocus();
+    const ingredient = screen.getByRole("textbox", { name: "Ingredient 1 name" });
+    expect(ingredient).toBeInvalid();
+    expect(ingredient).toHaveAccessibleDescription("Enter the ingredient, or clear its amounts");
+    expect(screen.getByRole("textbox", { name: "Ingredient 1 Amount to buy" })).toBeValid();
+
+    // Each opening starts without the last one's errors.
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    expect(screen.getByRole("textbox", { name: "Ingredient 1 name" })).toBeValid();
+  });
 });
 
 describe("RecipeLibrary detail and edit flow", () => {
@@ -253,6 +361,27 @@ describe("RecipeLibrary detail and edit flow", () => {
     const modal = screen.getByRole("dialog", { name: "Tacos" });
     expect(within(modal).getByText("Ground beef")).toBeInTheDocument();
     expect(within(modal).getByText("Warm the tortillas")).toBeInTheDocument();
+  });
+
+  it("offers a side or a dessert as a recipe's type, and tags its card with it", async () => {
+    const user = userEvent.setup();
+    const { onCreateRecipe } = renderLibrary();
+    await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+    const type = screen.getByRole("combobox", { name: "Type" });
+    expect(
+      within(type)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["No type", "Breakfast", "Lunch", "Dinner", "Side", "Dessert"]);
+    await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Brownies");
+    await user.selectOptions(type, "Dessert");
+    await user.click(screen.getByRole("button", { name: "Create recipe" }));
+    expect(onCreateRecipe).toHaveBeenCalledWith(expect.objectContaining({ name: "Brownies", slot: "dessert" }));
+  });
+
+  it("tags a side's card Side", () => {
+    renderLibrary({ recipes: [makeRecipe({ name: "Roast potatoes", slot: "side" })] });
+    expect(screen.getByRole("button", { name: /Roast potatoes/ })).toHaveTextContent(/^Side/);
   });
 
   it("prefills the editor when editing an existing recipe", async () => {

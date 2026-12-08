@@ -119,16 +119,16 @@ const entry: MealPlanEntry = {
 const groceries: Bucket = { ...bucket, id: "b2", name: "Groceries", type: "shopping", system: "groceries" };
 
 describe("offline, every write control is disabled", () => {
-  it("the header's New to-do", () => {
+  it("the header's + Add", () => {
     render(<DeskHeader title="Priorities" remainingCount={1} showActions onCreateNewTodo={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "+ New to-do" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "+ Add" })).toBeEnabled();
     goOffline();
     expectOnlyEnabled([]);
     goOnline();
-    expect(screen.getByRole("button", { name: "+ New to-do" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "+ Add" })).toBeEnabled();
   });
 
-  it("the sidebar: New bucket, the bucket form's Save, and Log out; the views and buckets still open", async () => {
+  it("the sidebar: New list, the list form's Save, and Log out; the views and lists still open", async () => {
     const user = userEvent.setup();
     render(
       <LiveAnnouncer>
@@ -162,12 +162,12 @@ describe("offline, every write control is disabled", () => {
 
     // A form opened before the connection dropped keeps its draft; only Save is off.
     goOnline();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
-    await user.type(screen.getByRole("textbox", { name: /Bucket name/ }), "Garden");
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
+    await user.type(screen.getByRole("textbox", { name: /List name/ }), "Garden");
     goOffline();
     expectOnlyEnabled([...navigation, ["button", "Cancel"], SWATCHES]);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: /Bucket name/ })).toHaveValue("Garden");
+    expect(screen.getByRole("textbox", { name: /List name/ })).toHaveValue("Garden");
   });
 
   it("Priorities: the complete boxes and the Move buttons, and cards can't be dragged; Edit still opens", () => {
@@ -250,7 +250,7 @@ describe("offline, every write control is disabled", () => {
     expectOnlyEnabled([EDIT]);
   });
 
-  it("the composer, opened before: Add task and Save bucket, keeping the draft", async () => {
+  it("the composer, opened before: Add and Save list, keeping the draft", async () => {
     const user = userEvent.setup();
     render(
       <TodoComposer
@@ -261,17 +261,17 @@ describe("offline, every write control is disabled", () => {
         onCreateTodo={vi.fn().mockResolvedValue(null)}
       />,
     );
-    await user.type(screen.getByRole("textbox", { name: /^Task/ }), "Water plants");
-    await user.click(screen.getByRole("button", { name: "+ Create a new bucket" }));
+    await user.type(screen.getByRole("textbox", { name: /^Title/ }), "Water plants");
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
     goOffline();
 
-    expectOnlyEnabled([["button", "Close"], ["button", "Hide bucket builder"], SWATCHES, ["button", "Cancel"]]);
-    expect(screen.getByRole("button", { name: "Add task" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Save bucket" })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: /^Task/ })).toHaveValue("Water plants");
+    expectOnlyEnabled([["button", "Close"], ["button", "Hide new list"], SWATCHES, ["button", "Cancel"]]);
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save list" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: /^Title/ })).toHaveValue("Water plants");
 
     goOnline();
-    expect(screen.getByRole("button", { name: "Add task" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
   });
 
   it("the edit dialog opens offline, filled in, with Save changes off; its weekday choices are only the draft", async () => {
@@ -288,12 +288,12 @@ describe("offline, every write control is disabled", () => {
         onUpdateTodo={vi.fn().mockResolvedValue(null)}
       />,
     );
-    expect(screen.getByRole("textbox", { name: /^Task/ })).toHaveValue(stamps.title);
+    expect(screen.getByRole("textbox", { name: /^Title/ })).toHaveValue(stamps.title);
     await user.selectOptions(screen.getByRole("combobox", { name: "Repeat" }), "Custom");
 
     expectOnlyEnabled([
       ["button", "Close"],
-      ["button", "+ Create a new bucket"],
+      ["button", "+ New list"],
       ["button", "Cancel"],
       ["checkbox", /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/],
     ]);

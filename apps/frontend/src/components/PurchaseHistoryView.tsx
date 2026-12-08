@@ -93,7 +93,7 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
   const [lastOpening, setLastOpening] = useState(0);
   const [isAdding, setIsAdding] = useState(false);
   const [addOpening, setAddOpening] = useState(0);
-  // The tab "Add from a list" is open on, and a number per opening so each starts fresh.
+  // The tab "Add several" is open on, and a number per opening so each starts fresh.
   const [addingFrom, setAddingFrom] = useState<AddFromListTab | null>(null);
   const [listOpening, setListOpening] = useState(0);
   // The row focus goes to when a dialog closes and the control that opened it is gone.
@@ -353,7 +353,7 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
       </fieldset>
       <div className="purchase-actions">
         <button type="button" className="ghost-button" disabled={!canWrite} onClick={() => openList("common")}>
-          Add from a list
+          Add several
         </button>
         <button type="button" className="primary-button" disabled={!canWrite} onClick={openAdd}>
           Add a purchase
@@ -389,7 +389,7 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
       <section className="card purchase-empty" aria-labelledby="purchase-empty-heading">
         <h3 id="purchase-empty-heading">Nothing bought yet</h3>
         <p>
-          Your history fills in as you shop: each Groceries task you check off counts as one purchase, and so does
+          Your history fills in as you shop: each thing you check off on Groceries counts as one purchase, and so does
           anything you add here.
         </p>
         <p>
@@ -517,7 +517,7 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
       <Dialog
         open={addingFrom !== null}
         onClose={() => setAddingFrom(null)}
-        title="Add from a list"
+        title="Add several"
         description="Each item you add counts as one purchase today."
         width={720}
         pinned

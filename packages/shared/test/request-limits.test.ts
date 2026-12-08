@@ -74,6 +74,26 @@ describe("bucket request", () => {
   });
 });
 
+describe("recipe type", () => {
+  const recipe = { name: "Soup", servings: 4, instructions: [], ingredients: [] };
+
+  it("takes a meal, a side or a dessert", () => {
+    for (const slot of ["breakfast", "lunch", "dinner", "side", "dessert", null]) {
+      expect(createRecipeRequestSchema.safeParse({ ...recipe, slot }).success).toBe(true);
+      expect(updateRecipeRequestSchema.safeParse({ slot }).success).toBe(true);
+    }
+    expect(createRecipeRequestSchema.safeParse({ ...recipe, slot: "snack" }).success).toBe(false);
+  });
+
+  // A side or dessert goes in a meal's slot, alongside the main.
+  it("leaves a plan's rows to the meals", () => {
+    const entry = { recipeId: id, weekOf, dayOfWeek: "monday", servingsPlanned: 2 };
+    expect(createMealPlanEntryRequestSchema.safeParse({ ...entry, slot: "dinner" }).success).toBe(true);
+    expect(createMealPlanEntryRequestSchema.safeParse({ ...entry, slot: "dessert" }).success).toBe(false);
+    expect(updateMealPlanEntryRequestSchema.safeParse({ slot: "side" }).success).toBe(false);
+  });
+});
+
 describe("servings", () => {
   it(`caps a new recipe at ${RECIPE_SERVINGS_MAX}`, () => {
     const recipe = { name: "Soup", instructions: [], ingredients: [] };

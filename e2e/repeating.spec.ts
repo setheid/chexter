@@ -52,15 +52,15 @@ test("a weekly task due today comes back under Upcoming a week on when it's comp
   const today = await pageToday(page);
 
   await test.step("make it weekly from the composer", async () => {
-    await page.getByRole("button", { name: "+ New to-do" }).click();
-    const composer = page.getByRole("dialog", { name: "Create a task" });
-    await composer.getByRole("textbox", { name: "Task" }).fill(title);
+    await page.getByRole("button", { name: "+ Add", exact: true }).click();
+    const composer = page.getByRole("dialog", { name: "Add something" });
+    await composer.getByRole("textbox", { name: "Title" }).fill(title);
     const repeat = composer.getByRole("combobox", { name: "Repeat" });
     await repeat.selectOption({ label: "Weekly" });
     // A repeat needs a due date: today, and the field says so.
     await expect(composer.getByLabel("Due date")).toHaveValue(today);
-    await expect(repeat).toHaveAccessibleDescription("Due date set to today: a repeating task needs one.");
-    await composer.getByRole("button", { name: "Add task" }).click();
+    await expect(repeat).toHaveAccessibleDescription("Due date set to today: something that repeats needs one.");
+    await composer.getByRole("button", { name: "Add", exact: true }).click();
     await expect(composer).toBeHidden();
   });
 
@@ -101,9 +101,9 @@ test("moving only this one keeps the series on its day; moving this and later on
       await column(page, "Today")
         .getByRole("button", { name: `Edit ${title}` })
         .click();
-      const dialog = page.getByRole("dialog", { name: "Edit task" });
+      const dialog = page.getByRole("dialog", { name: "Edit", exact: true });
       await dialog.getByLabel("Due date").fill(addDays(today, 2));
-      const choice = dialog.getByRole("group", { name: "This task repeats" });
+      const choice = dialog.getByRole("group", { name: "This repeats" });
       await expect(choice.getByRole("radio", { name: "Change only this one" })).toBeChecked();
       await choice.getByRole("radio", { name: scope }).check();
       await dialog.getByRole("button", { name: "Save changes" }).click();

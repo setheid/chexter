@@ -48,41 +48,41 @@ function renderSidebar() {
 describe("Sidebar new-bucket form", () => {
   it("moves focus into the name field when it opens", async () => {
     const { user } = renderSidebar();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
-    expect(screen.getByRole("textbox", { name: "Bucket name" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
+    expect(screen.getByRole("textbox", { name: "List name" })).toHaveFocus();
   });
 
   it("returns focus to + New bucket on Cancel", async () => {
     const { user } = renderSidebar();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByRole("button", { name: "+ New bucket" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "+ New list" })).toHaveFocus();
   });
 
   it("returns focus to + New bucket on Esc", async () => {
     const { user } = renderSidebar();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
     await user.keyboard("{Escape}");
-    expect(screen.getByRole("button", { name: "+ New bucket" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "+ New list" })).toHaveFocus();
   });
 
   it("leaves focus to the new bucket's page after a save", async () => {
     // Saving opens the new bucket, and App moves focus to its page title.
     const { user, onCreateBucket, onSelectBucket } = renderSidebar();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
-    await user.type(screen.getByRole("textbox", { name: "Bucket name" }), "Errands");
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
+    await user.type(screen.getByRole("textbox", { name: "List name" }), "Errands");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(onCreateBucket).toHaveBeenCalledWith("Errands", expect.any(String));
     expect(onSelectBucket).toHaveBeenCalledWith(created);
-    expect(screen.getByRole("button", { name: "+ New bucket" })).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: "+ New list" })).not.toHaveFocus();
   });
 
   it("labels the name field and groups the swatches under Color, the chosen one checked", async () => {
     const { user } = renderSidebar();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
 
-    expect(screen.getByRole("textbox", { name: "Bucket name" })).toBeRequired();
+    expect(screen.getByRole("textbox", { name: "List name" })).toBeRequired();
     expect(screen.getByText("(required)")).toHaveAttribute("aria-hidden", "true");
     const colors = screen.getByRole("group", { name: "Color" });
     await user.click(within(colors).getByRole("button", { name: "Green" }));
@@ -94,12 +94,12 @@ describe("Sidebar new-bucket form", () => {
 
   it("with no name, says so on the field and focuses it instead of saving", async () => {
     const { user, onCreateBucket } = renderSidebar();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    const name = screen.getByRole("textbox", { name: "Bucket name" });
+    const name = screen.getByRole("textbox", { name: "List name" });
     expect(name).toHaveFocus();
-    expect(name).toHaveAccessibleDescription("Enter a bucket name");
+    expect(name).toHaveAccessibleDescription("Enter a list name");
     expect(onCreateBucket).not.toHaveBeenCalled();
   });
 
@@ -107,8 +107,8 @@ describe("Sidebar new-bucket form", () => {
     const { user, onCreateBucket, onSelectBucket } = renderSidebar();
     let finish: (bucket: Bucket) => void = () => {};
     onCreateBucket.mockImplementation(() => new Promise<Bucket>((resolve) => (finish = resolve)));
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
-    await user.type(screen.getByRole("textbox", { name: "Bucket name" }), "Errands{Enter}");
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
+    await user.type(screen.getByRole("textbox", { name: "List name" }), "Errands{Enter}");
 
     expect(onCreateBucket).toHaveBeenCalledWith("Errands", expect.any(String));
     expect(screen.getByRole("button", { name: "Saving…" }).closest("form")).toHaveAttribute("aria-busy", "true");
@@ -118,6 +118,6 @@ describe("Sidebar new-bucket form", () => {
       await Promise.resolve();
     });
     expect(onSelectBucket).toHaveBeenCalledWith(created);
-    expect(screen.getByRole("button", { name: "+ New bucket" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ New list" })).toBeInTheDocument();
   });
 });

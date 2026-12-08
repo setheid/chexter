@@ -1,15 +1,33 @@
-import type { InputHTMLAttributes, ReactNode, Ref, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import type {
+  InputHTMLAttributes,
+  ReactElement,
+  ReactNode,
+  Ref,
+  SelectHTMLAttributes,
+  TextareaHTMLAttributes,
+} from "react";
 
 /** What every field has around its control: a label, and optionally a hint and an error. */
 type FieldChrome = {
   id: string;
-  label: string;
+  /**
+   * The field's name. Markup is for a part only a screen reader reads, e.g.
+   * an ingredient field's row number. Never empty: an element or a string,
+   * not undefined, null or false.
+   */
+  label: string | ReactElement;
   /** Always-visible help text, e.g. a password rule. */
   hint?: string;
   error?: string | null;
   /**
+   * The id of an error shown outside the field, e.g. under a row of fields
+   * when it is about more than one of them: the control is marked invalid and
+   * described by it, as by `error`.
+   */
+  errorId?: string;
+  /**
    * Keep the label for screen readers only, where the layout already says
-   * what the field is, e.g. the columns of the recipe editor's ingredient rows.
+   * what the field is, e.g. a recipe's numbered steps.
    * The control still has a name; a placeholder is not one.
    */
   hideLabel?: boolean;
@@ -20,18 +38,21 @@ type FieldChrome = {
 /** Props the field takes over from the control: its id, and the attributes tying it to the label and messages. */
 type Owned = "id" | "aria-invalid" | "aria-describedby";
 
-type FieldShellProps = FieldChrome & {
+type FieldShellProps = Omit<FieldChrome, "errorId"> & {
   required?: boolean;
   children: ReactNode;
 };
 
-function describedBy(id: string, hint: string | undefined, error: string | null | undefined) {
-  return [error ? `${id}-error` : null, hint ? `${id}-hint` : null].filter(Boolean).join(" ") || undefined;
+type Messages = Pick<FieldChrome, "hint" | "error" | "errorId">;
+
+function describedBy(id: string, { hint, error, errorId }: Messages) {
+  return [error ? `${id}-error` : null, errorId, hint ? `${id}-hint` : null].filter(Boolean).join(" ") || undefined;
 }
 
 /** The attributes that tie a control to its field's messages. */
-function controlAria(id: string, hint: string | undefined, error: string | null | undefined) {
-  return { id, "aria-invalid": error ? true : undefined, "aria-describedby": describedBy(id, hint, error) };
+function controlAria(id: string, messages: Messages) {
+  const invalid = Boolean(messages.error || messages.errorId);
+  return { id, "aria-invalid": invalid || undefined, "aria-describedby": describedBy(id, messages) };
 }
 
 /**
@@ -74,10 +95,20 @@ type FormFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, Owned> &
  * so a screen reader reads them when the field gets focus. The error is text,
  * not just a red border.
  */
-export function FormField({ id, label, hint, error, hideLabel, fieldClassName, ref, ...inputProps }: FormFieldProps) {
+export function FormField({
+  id,
+  label,
+  hint,
+  error,
+  errorId,
+  hideLabel,
+  fieldClassName,
+  ref,
+  ...inputProps
+}: FormFieldProps) {
   return (
     <FieldShell {...{ id, label, hint, error, hideLabel, fieldClassName }} required={inputProps.required}>
-      <input {...inputProps} {...controlAria(id, hint, error)} ref={ref} />
+      <input {...inputProps} {...controlAria(id, { hint, error, errorId })} ref={ref} />
     </FieldShell>
   );
 }
@@ -91,6 +122,7 @@ export function TextAreaField({
   label,
   hint,
   error,
+  errorId,
   hideLabel,
   fieldClassName,
   ref,
@@ -98,7 +130,7 @@ export function TextAreaField({
 }: TextAreaFieldProps) {
   return (
     <FieldShell {...{ id, label, hint, error, hideLabel, fieldClassName }} required={textareaProps.required}>
-      <textarea {...textareaProps} {...controlAria(id, hint, error)} ref={ref} />
+      <textarea {...textareaProps} {...controlAria(id, { hint, error, errorId })} ref={ref} />
     </FieldShell>
   );
 }
@@ -112,6 +144,7 @@ export function SelectField({
   label,
   hint,
   error,
+  errorId,
   hideLabel,
   fieldClassName,
   ref,
@@ -119,7 +152,7 @@ export function SelectField({
 }: SelectFieldProps) {
   return (
     <FieldShell {...{ id, label, hint, error, hideLabel, fieldClassName }} required={selectProps.required}>
-      <select {...selectProps} {...controlAria(id, hint, error)} ref={ref} />
+      <select {...selectProps} {...controlAria(id, { hint, error, errorId })} ref={ref} />
     </FieldShell>
   );
 }

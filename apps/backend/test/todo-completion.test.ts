@@ -136,7 +136,7 @@ describe("creating a repeating task", () => {
     });
 
     expect(response.statusCode).toBe(400);
-    expect(response.json()).toEqual({ message: "A repeating task needs a due date" });
+    expect(response.json()).toEqual({ message: "Something that repeats needs a due date" });
     expect(await todosCollection().countDocuments()).toBe(0);
   });
 
@@ -471,7 +471,7 @@ describe("editing a repeating task", () => {
     });
     const refused = await patch(undated.id, { recurrence: weekly });
     expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toEqual({ message: "A repeating task needs a due date" });
+    expect(refused.json()).toEqual({ message: "Something that repeats needs a due date" });
   });
 
   it("starts the series again from the due day when the rule changes, and not when it's resent", async () => {
@@ -498,7 +498,7 @@ describe("editing a repeating task", () => {
     const response = await patch(todo.id, { dueDate: dayToIso("2026-11-25") });
 
     expect(response.statusCode).toBe(400);
-    expect(response.json<{ message: string }>().message).toMatch(/this task only or for this and later ones/);
+    expect(response.json<{ message: string }>().message).toMatch(/this one only or for this and later ones/);
     expect((await stored(todo.id))?.dueDate?.toISOString()).toBe(dayToIso("2026-11-23"));
   });
 
@@ -551,7 +551,7 @@ describe("editing a repeating task", () => {
 
     const refused = await patch(todo.id, { dueDate: null, dueDateScope: "series" });
     expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toEqual({ message: "A repeating task needs a due date" });
+    expect(refused.json()).toEqual({ message: "Something that repeats needs a due date" });
 
     const stopped = await patch(todo.id, { dueDate: null, recurrence: null });
     expect(stopped.json<Todo>()).toMatchObject({ dueDate: null, recurrence: null });

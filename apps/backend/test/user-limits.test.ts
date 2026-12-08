@@ -95,7 +95,7 @@ beforeEach(async () => {
 
 describe("per-user record limits", () => {
   it("names the limit in the message", () => {
-    expect(limitReachedMessage("todos")).toBe("An account can keep up to 50,000 tasks. Delete some to add more.");
+    expect(limitReachedMessage("todos")).toBe("An account can keep up to 50,000 things. Delete some to add more.");
   });
 
   it("refuses a bucket past the limit, for that user only", async () => {
@@ -255,7 +255,7 @@ describe("a request at a limit that fails for another reason", () => {
       dueDate: null,
     });
     expect(response.statusCode).toBe(404);
-    expect(response.json()).toEqual({ message: "Bucket not found" });
+    expect(response.json()).toEqual({ message: "List not found" });
   });
 
   it("refuses a planned meal of a missing recipe as such", async () => {
@@ -278,7 +278,7 @@ describe("a request at a limit that fails for another reason", () => {
     }));
     const response = await as(alice).post("/api/buckets", { name: "pantry", color: "#FF8800" });
     expect(response.statusCode).toBe(409);
-    expect(response.json()).toEqual({ message: "A bucket with that name already exists" });
+    expect(response.json()).toEqual({ message: "A list with that name already exists" });
   });
 });
 

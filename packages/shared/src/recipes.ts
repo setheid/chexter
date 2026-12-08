@@ -27,7 +27,15 @@ export function servingsCeilingMessage(ceiling: number): string {
   return `At most ${ceiling} servings`;
 }
 
+/** A meal plan's rows: the meals of a day. */
 export const mealSlotSchema = z.enum(["breakfast", "lunch", "dinner"]);
+
+/**
+ * A recipe's type: the meal it's for, or a course that goes with one. A side
+ * or dessert is planned into a meal's slot, alongside the main, so the plan's
+ * rows stay the meals.
+ */
+export const recipeTypeSchema = z.enum(["breakfast", "lunch", "dinner", "side", "dessert"]);
 
 // Per PRD §2: recipe accent color is assigned deterministically from the
 // recipe id so it stays stable across sessions and both surfaces.
@@ -78,7 +86,9 @@ export const recipeSchema = z.object({
   servings: z.number().int().positive(),
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientSchema).max(100),
-  slot: mealSlotSchema.nullable().describe("Suggested meal type for the card tag; null when not categorized."),
+  slot: recipeTypeSchema
+    .nullable()
+    .describe("The recipe's type for its card tag (a meal, a side or a dessert); null when not set."),
   color: z.string(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -89,7 +99,7 @@ export const createRecipeRequestSchema = z.object({
   servings: z.number().int().positive().max(RECIPE_SERVINGS_MAX, servingsCeilingMessage(RECIPE_SERVINGS_MAX)),
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientInputSchema).max(100),
-  slot: mealSlotSchema.nullable().optional(),
+  slot: recipeTypeSchema.nullable().optional(),
 });
 
 export const updateRecipeRequestSchema = z.object({
@@ -98,7 +108,7 @@ export const updateRecipeRequestSchema = z.object({
   servings: z.number().int().positive().optional(),
   instructions: z.array(z.string().min(1).max(2000)).max(100).optional(),
   ingredients: z.array(ingredientInputSchema).max(100).optional(),
-  slot: mealSlotSchema.nullable().optional(),
+  slot: recipeTypeSchema.nullable().optional(),
 });
 
 export const listRecipesResponseSchema = z.object({
@@ -106,6 +116,7 @@ export const listRecipesResponseSchema = z.object({
 });
 
 export type MealSlot = z.infer<typeof mealSlotSchema>;
+export type RecipeType = z.infer<typeof recipeTypeSchema>;
 export type Ingredient = z.infer<typeof ingredientSchema>;
 export type IngredientInput = z.infer<typeof ingredientInputSchema>;
 export type Recipe = z.infer<typeof recipeSchema>;

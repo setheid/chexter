@@ -211,7 +211,7 @@ function RemovesOpener({ removes, returnFocus }: { removes: boolean; returnFocus
           setGone(removes);
           setOpen(false);
         }}
-        title="Edit task"
+        title="Edit"
         returnFocus={returnFocus}
       >
         <button type="button">Save</button>

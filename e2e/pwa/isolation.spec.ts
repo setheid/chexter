@@ -48,7 +48,10 @@ test("offline after A signs out and B signs in, the page has only B's data, and 
     await page.reload();
     await expect(page.getByText(aTask.title)).toBeVisible();
     await openMenu(page);
-    await page.getByRole("navigation", { name: "Buckets" }).getByRole("button", { name: aBucket.name }).click();
+    await page
+      .getByRole("navigation", { name: "Lists", exact: true })
+      .getByRole("button", { name: aBucket.name })
+      .click();
     await expect(page.getByRole("heading", { level: 2, name: aBucket.name })).toBeVisible();
     await openMenu(page);
     await page.getByRole("button", { name: "Meal planning" }).click();

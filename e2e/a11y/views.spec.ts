@@ -246,21 +246,21 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
   await checkState(page, "invites");
 
   await openMenu(page);
-  await page.getByRole("button", { name: "+ New bucket" }).click();
-  await expect(page.getByRole("textbox", { name: "Bucket name" })).toBeFocused();
+  await page.getByRole("button", { name: "+ New list" }).click();
+  await expect(page.getByRole("textbox", { name: "List name" })).toBeFocused();
   await checkState(page, "sidebar bucket form");
   await page.getByRole("button", { name: "Cancel" }).click();
 
   await page.getByRole("button", { name: "Priorities" }).click();
-  await page.getByRole("button", { name: "+ New to-do" }).click();
-  await expect(page.getByRole("heading", { name: "Create a task" })).toBeVisible();
+  await page.getByRole("button", { name: "+ Add", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Add something" })).toBeVisible();
   await checkState(page, "composer");
 
-  await page.getByRole("button", { name: "Add task" }).click();
-  await expect(page.getByText("Enter a task")).toBeVisible();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("Enter a title")).toBeVisible();
   await checkState(page, "composer with an error");
 
-  await page.getByRole("button", { name: "+ Create a new bucket" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "+ New list" }).click();
   await expect(page.getByPlaceholder("Errands")).toBeVisible();
   await checkState(page, "composer with bucket builder");
   await page.getByRole("button", { name: "Cancel" }).click();
@@ -268,7 +268,7 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
   // The repeating task's card, from Priorities, with its repeat badge.
   const editButton = page.getByRole("button", { name: `Edit ${repeating.title}` });
   await editButton.click();
-  const editor = page.getByRole("dialog", { name: "Edit task" });
+  const editor = page.getByRole("dialog", { name: "Edit", exact: true });
   await expect(editor.getByRole("combobox", { name: "Repeat" })).toHaveValue("weekly");
   await checkState(page, "edit dialog");
 
@@ -278,7 +278,7 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
 
   await editor.getByRole("combobox", { name: "Repeat" }).selectOption({ label: "Weekly" });
   await editor.getByLabel("Due date").fill(addDays(localDay(), 3));
-  await expect(editor.getByRole("group", { name: "This task repeats" })).toBeVisible();
+  await expect(editor.getByRole("group", { name: "This repeats" })).toBeVisible();
   await checkState(page, "edit dialog asking which occurrences move");
   await editor.getByRole("button", { name: "Cancel" }).click();
 });
@@ -369,7 +369,7 @@ test("member: where you buy it, in the edit dialog, on cards and on pending line
   await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeVisible();
 
   await page.getByRole("button", { name: `Edit ${SEEDED_INGREDIENT}` }).click();
-  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  const dialog = page.getByRole("dialog", { name: "Edit", exact: true });
   await expect(dialog.getByRole("combobox", { name: "Where you buy it" })).toBeVisible();
   await checkState(page, "edit dialog for a Groceries task");
 
@@ -538,7 +538,7 @@ test("member: purchase history, empty and with items, and its dialogs", async ({
   await checkState(page, "purchase history, empty");
 
   await page.getByRole("button", { name: "Start from common items" }).click();
-  const list = page.getByRole("dialog", { name: "Add from a list" });
+  const list = page.getByRole("dialog", { name: "Add several" });
   await list.getByRole("checkbox", { name: "Eggs", exact: true }).check();
   await list.getByRole("textbox", { name: "Brand of Eggs (optional)" }).fill("Simple Truth");
   await list.getByRole("checkbox", { name: "Bananas", exact: true }).check();

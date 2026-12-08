@@ -28,11 +28,11 @@ test("in Chicago, a task due today shows under Today with today's date", async (
     };
   });
 
-  await page.getByRole("button", { name: "+ New to-do" }).click();
+  await page.getByRole("button", { name: "+ Add", exact: true }).click();
   const composer = page.getByRole("dialog");
-  await composer.getByLabel("Task").fill(title);
+  await composer.getByLabel("Title").fill(title);
   await composer.getByLabel("Due date").fill(today.day);
-  await composer.getByRole("button", { name: "Add task" }).click();
+  await composer.getByRole("button", { name: "Add", exact: true }).click();
   await expect(composer).toBeHidden();
 
   await openMenu(page);

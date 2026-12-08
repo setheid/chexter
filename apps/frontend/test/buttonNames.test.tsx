@@ -100,14 +100,14 @@ describe("Sidebar", () => {
     renderSidebar();
     expectEveryButtonNamedInWords();
 
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
     expectEveryButtonNamedInWords();
   });
 
   it("names the color swatches by color and marks the chosen one pressed", async () => {
     const user = userEvent.setup();
     renderSidebar();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
 
     expect(screen.getByRole("button", { name: "Orange" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Teal" })).toHaveAttribute("aria-pressed", "false");

@@ -277,7 +277,7 @@ export const profileSchema = z.object({
 
 /** "Don't ask again" for a repeat suggestion: the task's title key, normalized again here. */
 export const recurrenceDismissalRequestSchema = z.strictObject({
-  titleKey: z.string().max(TITLE_KEY_MAX_LENGTH).transform(taskTitleKey).pipe(z.string().min(1, "Name the task")),
+  titleKey: z.string().max(TITLE_KEY_MAX_LENGTH).transform(taskTitleKey).pipe(z.string().min(1, "Enter a title")),
 });
 
 /**

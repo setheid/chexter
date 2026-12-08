@@ -44,7 +44,7 @@ export function purchaseSummary(item: PurchaseItem, today: Day): string {
 export const LAPSED_TEXT = "You used to buy this";
 
 export const SOURCE_LABELS: Record<PurchaseSource, string> = {
-  taskCompleted: "Groceries task",
+  taskCompleted: "Groceries list",
   manualAdd: "Added by you",
   cartRunSent: "Kroger cart",
 };

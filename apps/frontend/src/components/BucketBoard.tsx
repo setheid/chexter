@@ -47,7 +47,7 @@ export function BucketBoard({
             disabled={!canWrite}
             onClick={() => onDeleteBucket(bucket)}
           >
-            Delete bucket
+            Delete list
           </button>
         </div>
       </div>
@@ -96,7 +96,7 @@ export function BucketBoard({
             </div>
           </article>
         ))}
-        {todos.length === 0 ? <p className="empty-note">No to-dos in this bucket yet.</p> : null}
+        {todos.length === 0 ? <p className="empty-note">Nothing on this list yet.</p> : null}
       </div>
     </section>
   );

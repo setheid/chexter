@@ -8,7 +8,7 @@ import { sendLimitReached } from "../../lib/user-limits";
 import { requireSession, sessionUserId } from "../auth/require-session";
 import { createBucket, deleteBucket, listBuckets, updateBucket } from "./service";
 
-const DUPLICATE_NAME_MESSAGE = "A bucket with that name already exists";
+const DUPLICATE_NAME_MESSAGE = "A list with that name already exists";
 
 export async function registerBucketRoutes(app: FastifyInstance): Promise<void> {
   app.addHook("onRequest", requireSession);
@@ -45,7 +45,7 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
 
     const updated = await updateBucket(sessionUserId(request), id, body);
     if (!updated) {
-      return sendNotFound(reply, "Bucket not found");
+      return sendNotFound(reply, "List not found");
     }
     if (updated === "duplicate") {
       return sendError(reply, 409, DUPLICATE_NAME_MESSAGE);
@@ -61,7 +61,7 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
     }
 
     if (!(await deleteBucket(sessionUserId(request), id))) {
-      return sendNotFound(reply, "Bucket not found");
+      return sendNotFound(reply, "List not found");
     }
 
     return reply.code(204).send();

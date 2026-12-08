@@ -151,10 +151,10 @@ describe("the app offline", () => {
     await renderSignedIn();
     goOffline();
     expect(screen.getByText("You're offline. Changes are off until you reconnect.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ New to-do" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "+ Add" })).toBeDisabled();
     goOnline();
     expect(screen.queryByText(/You're offline/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ New to-do" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "+ Add" })).toBeEnabled();
   });
 
   it("says Invites need a connection, and loads them once back", async () => {

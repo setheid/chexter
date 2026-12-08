@@ -1,5 +1,5 @@
 /*
- * "Add from a list" (Phase 4 T11), in a pinned Dialog: the tabs, intro and
+ * "Add several" (Phase 4 T11), in a pinned Dialog: the tabs, intro and
  * footer stay put and only .add-list-scroll scrolls. The list and footer
  * reach across the dialog body's padding (--dialog-pad, styles.css) to run
  * edge to edge (the scrollbar at the dialog's edge, the rules full width).

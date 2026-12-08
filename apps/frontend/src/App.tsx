@@ -142,8 +142,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     ? (todoStore.groupedByBucket.find((entry) => entry.bucket.id === selectedBucketId) ?? null)
     : null;
 
-  const headerTitle =
-    activeView === "bucket" ? (selectedBucketEntry?.bucket.name ?? "Bucket") : VIEW_LABELS[activeView];
+  const headerTitle = activeView === "bucket" ? (selectedBucketEntry?.bucket.name ?? "List") : VIEW_LABELS[activeView];
 
   const showSignupPage = isSignupPath(pathname) && session.state !== "loading";
   const isAlreadySignedInPage = showSignupPage && session.state === "authenticated";
@@ -170,7 +169,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   // The view buttons swap the content in place instead of loading a page, so
   // move focus to the new page title: that is how a screen reader user learns
   // where they landed, and the button that was pressed may be gone (the new
-  // bucket form, "Go to Groceries List", "Go to my to-dos" on the
+  // bucket form, "Go to Groceries List", "Go to my lists" on the
   // already-signed-in page, the signup form). Not on the first view after the
   // session check or sign-in. A mouse click leaves no ring: script focus after
   // a click isn't :focus-visible, and the title is tabIndex -1 (see styles.css).
@@ -222,7 +221,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   }
 
   function handleDeleteBucket(bucket: Bucket) {
-    if (window.confirm(`Delete bucket "${bucket.name}" and all tasks in it?`)) {
+    if (window.confirm(`Delete the list "${bucket.name}" and everything on it?`)) {
       void todoStore.deleteBucket(bucket);
       if (selectedBucketId === bucket.id) {
         setSelectedBucketId(null);
@@ -252,7 +251,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
               Log out
             </button>
             <button type="button" className="ghost-button" onClick={goHome}>
-              Go to my to-dos
+              Go to my lists
             </button>
           </div>
         </div>
@@ -360,6 +359,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
         <TodoComposer
           isOpen={isComposerOpen}
           buckets={todoStore.activeBuckets}
+          bucketId={activeView === "bucket" ? selectedBucketId : null}
           onClose={() => setIsComposerOpen(false)}
           onCreateBucket={todoStore.createBucket}
           onCreateTodo={todoStore.createTodo}
@@ -396,7 +396,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
         ) : null}
 
         {activeView === "bucket" && !selectedBucketEntry ? (
-          <p className="empty-note">This bucket is no longer available. Pick another from the list of buckets.</p>
+          <p className="empty-note">This list is no longer available. Pick another from your lists.</p>
         ) : null}
 
         {activeView === "bucket" && selectedBucketEntry ? (

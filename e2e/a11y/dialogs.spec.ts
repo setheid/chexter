@@ -107,15 +107,15 @@ async function checkDialog(page: Page, opener: Locator, name: string, initialFoc
 test("composer", async ({ adminPage: page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
-  const opener = page.getByRole("button", { name: "+ New to-do" });
-  await checkDialog(page, opener, "Create a task", page.getByRole("textbox", { name: "Task" }));
+  const opener = page.getByRole("button", { name: "+ Add", exact: true });
+  await checkDialog(page, opener, "Add something", page.getByRole("textbox", { name: "Title" }));
 
-  await test.step("composer with the bucket builder open", async () => {
+  await test.step("composer with the new-list form open", async () => {
     await opener.focus();
     await page.keyboard.press("Enter");
-    await page.getByRole("button", { name: "+ Create a new bucket" }).click();
-    await expect(page.getByRole("textbox", { name: "Bucket name" })).toBeVisible();
-    await page.getByRole("textbox", { name: "Task" }).focus();
+    await page.getByRole("dialog").getByRole("button", { name: "+ New list" }).click();
+    await expect(page.getByRole("textbox", { name: "List name" })).toBeVisible();
+    await page.getByRole("textbox", { name: "Title" }).focus();
     await expectFocusCycles(page, "forward");
     await expectFocusCycles(page, "backward");
     await page.keyboard.press("Escape");
@@ -125,9 +125,9 @@ test("composer", async ({ adminPage: page }) => {
 
   await test.step("a click on the backdrop closes it, a click inside doesn't", async () => {
     await opener.click();
-    const dialog = page.getByRole("dialog", { name: "Create a task" });
+    const dialog = page.getByRole("dialog", { name: "Add something" });
     await expect(dialog).toBeVisible();
-    await dialog.getByRole("heading", { name: "Create a task" }).click();
+    await dialog.getByRole("heading", { name: "Add something" }).click();
     await expect(dialog).toBeVisible();
     // The top-left corner is outside the dialog, which sits centered below a margin.
     await page.mouse.click(4, 4);

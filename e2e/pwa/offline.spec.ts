@@ -28,7 +28,7 @@ test("offline, the last-fetched lists show read-only, and reconnecting turns wri
   });
   const announcer = page.getByTestId("announcer");
   const banner = page.getByText(/^You're offline\./);
-  const newTodo = page.getByRole("button", { name: "+ New to-do" });
+  const newTodo = page.getByRole("button", { name: "+ Add", exact: true });
 
   await test.step("online: Priorities and the week's meal plan load, through the worker", async () => {
     await page.goto("/");
@@ -81,19 +81,19 @@ test("offline, the last-fetched lists show read-only, and reconnecting turns wri
   await test.step("a composer opened before going offline keeps its draft, and can't save until back", async () => {
     const draft = unique("Drafted task");
     await newTodo.click();
-    const dialog = page.getByRole("dialog", { name: "Create a task" });
-    await dialog.getByRole("textbox", { name: "Task" }).fill(draft);
+    const dialog = page.getByRole("dialog", { name: "Add something" });
+    await dialog.getByRole("textbox", { name: "Title" }).fill(draft);
 
     await context.setOffline(true);
     await expect(announcer).toHaveText("You're offline");
-    await expect(dialog.getByRole("button", { name: "Add task" })).toBeDisabled();
-    await expect(dialog.getByRole("textbox", { name: "Task" })).toHaveValue(draft);
+    await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+    await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(draft);
 
     await context.setOffline(false);
     await expect(announcer).toHaveText("Back online");
-    await dialog.getByRole("button", { name: "Add task" }).click();
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
     await expect(dialog).toBeHidden();
-    await expect(announcer).toHaveText(`Task ${draft} created`);
+    await expect(announcer).toHaveText(`${draft} added`);
     expect((await api.listTodos()).map((todo) => todo.title)).toContain(draft);
   });
 });

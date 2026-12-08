@@ -1,4 +1,4 @@
-import type { MealPlanDay, MealSlot } from "@todo-app/shared";
+import type { MealPlanDay, MealSlot, RecipeType } from "@todo-app/shared";
 
 export const DAYS: Array<{ day: MealPlanDay; short: string; label: string }> = [
   { day: "monday", short: "Mon", label: "Monday" },
@@ -10,10 +10,18 @@ export const DAYS: Array<{ day: MealPlanDay; short: string; label: string }> = [
   { day: "sunday", short: "Sun", label: "Sunday" },
 ];
 
+/** The meal plan's rows. */
 export const SLOTS: Array<{ slot: MealSlot; label: string }> = [
   { slot: "breakfast", label: "Breakfast" },
   { slot: "lunch", label: "Lunch" },
   { slot: "dinner", label: "Dinner" },
+];
+
+/** What a recipe can be: one of the meals, or a side or dessert to go with one. */
+export const RECIPE_TYPES: Array<{ type: RecipeType; label: string }> = [
+  ...SLOTS.map(({ slot, label }) => ({ type: slot, label })),
+  { type: "side", label: "Side" },
+  { type: "dessert", label: "Dessert" },
 ];
 
 export function dayShort(day: MealPlanDay) {
@@ -24,9 +32,10 @@ export function dayLabel(day: MealPlanDay) {
   return DAYS.find((entry) => entry.day === day)?.label ?? day;
 }
 
-export function slotLabel(slot: MealSlot | null) {
+/** A meal plan slot's name, or a recipe type's ("Meal" for a recipe with none). */
+export function slotLabel(slot: RecipeType | null) {
   if (!slot) {
     return "Meal";
   }
-  return SLOTS.find((entry) => entry.slot === slot)?.label ?? slot;
+  return RECIPE_TYPES.find((entry) => entry.type === slot)?.label ?? slot;
 }

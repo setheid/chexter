@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import {
   dayToIso,
@@ -37,6 +38,12 @@ type TodoComposerProps = {
    * the composer creates a task.
    */
   todo?: Todo | null;
+  /**
+   * The bucket whose page the composer was opened from, when it creates a
+   * task. The task goes there unless the user picks another, and the
+   * composer starts with only the Title field, the rest behind "More options".
+   */
+  bucketId?: string | null;
   onClose: () => void;
   /** Where focus goes on close if the control that opened the dialog is gone (see Dialog). */
   returnFocus?: () => HTMLElement | null;
@@ -89,6 +96,7 @@ export function TodoComposer({
   isOpen,
   buckets,
   todo,
+  bucketId,
   onClose,
   onCreateBucket,
   onCreateTodo,
@@ -99,7 +107,13 @@ export function TodoComposer({
 }: TodoComposerProps) {
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
-  const [selectedBucketId, setSelectedBucketId] = useState("");
+  // The List field as the user set it; null until they do, and the field
+  // then shows the bucket of the page it was opened from, or No bucket.
+  const [selectedBucketId, setSelectedBucketId] = useState<string | null>(null);
+  // While a new task opened from a bucket's page shows only Title: that
+  // bucket, as it was last seen in `buckets`, so the Title field can still
+  // name it if it goes. Null once every field shows.
+  const [quickBucket, setQuickBucket] = useState<Bucket | null>(null);
   const [dueDate, setDueDate] = useState("");
   const [repeat, setRepeat] = useState<RepeatDraft>(NO_REPEAT);
   // Choosing a repeat with no due date set it to today; the Repeat field says so.
@@ -125,6 +139,7 @@ export function TodoComposer({
   } = useNewBucket(onCreateBucket);
 
   const titleRef = useRef<HTMLInputElement>(null);
+  const notesRef = useRef<HTMLTextAreaElement>(null);
   const dueDateRef = useRef<HTMLInputElement>(null);
   const intervalRef = useRef<HTMLInputElement>(null);
   const bucketSelectRef = useRef<HTMLSelectElement>(null);
@@ -139,11 +154,39 @@ export function TodoComposer({
     session.current += 1;
   }, [isOpen]);
 
+  // A new task opened from a bucket's page goes in that bucket, if it can
+  // still be chosen.
+  const pageBucket = todo ? undefined : buckets.find((bucket) => bucket.id === bucketId);
+  // Only Title showing, the task goes where the field says: the quick
+  // bucket as it is now (renamed, maybe), or no bucket once it's gone
+  // (deleted or archived elsewhere). Otherwise it goes where the List field
+  // says. That's the user's choice while it can still be chosen; a kept
+  // draft's choice of a bucket since deleted or archived is no choice. Without
+  // one, it's the edited task's own bucket, or the page's.
+  const quickTarget = quickBucket ? buckets.find((bucket) => bucket.id === quickBucket.id) : undefined;
+  const canChoose = (id: string | null): id is string => id === "" || buckets.some((bucket) => bucket.id === id);
+  const bucketChoice = quickBucket
+    ? (quickTarget?.id ?? "")
+    : canChoose(selectedBucketId)
+      ? selectedBucketId
+      : todo
+        ? (todo.bucketId ?? "")
+        : (pageBucket?.id ?? "");
+  // An edited task's own bucket that `buckets` doesn't have (gone elsewhere
+  // while open, say) still gets an option, so the List field shows where the
+  // task is, and choosing "Not on a list" is a change it hears.
+  const missingOwnBucketId =
+    todo?.bucketId && !buckets.some((bucket) => bucket.id === todo.bucketId) ? todo.bucketId : null;
+
   // Each opening starts with the bucket builder closed and empty, no errors
-  // showing and no save pending. A new task's draft is kept; an edit starts
-  // from the task as it is. Reset while rendering, not in an effect, so the
-  // stale state never paints. Starts closed, so one mounted open is set up
-  // like any other opening.
+  // showing and no save pending. A new task's draft is kept, except that one
+  // opened from a bucket's page goes in that bucket, and shows every field
+  // only if the draft has something in one besides Title. Which it shows is
+  // settled here, for the whole opening: a bucket that comes or goes while
+  // open doesn't change the layout under the user. An edit starts from the
+  // task as it is. Reset while rendering, not in an effect, so the stale
+  // state never paints. Starts closed, so one mounted open is set up like any
+  // other opening.
   const [wasOpen, setWasOpen] = useState(false);
   // The task as the fields were last filled in from it.
   const [base, setBase] = useState<Todo | null>(null);
@@ -162,7 +205,11 @@ export function TodoComposer({
         setSelectedBucketId(todo.bucketId ?? "");
         setDueDate(dayOf(todo.dueDate));
         setRepeat(draftOf(todo.recurrence));
+      } else if (pageBucket) {
+        setSelectedBucketId(null);
       }
+      const draftHasMore = Boolean(notes.trim() || dueDate || repeat.choice);
+      setQuickBucket(pageBucket && !draftHasMore ? pageBucket : null);
       const itemStore = (todo && itemStores?.storeOf(todo.title)) ?? "";
       setStore(itemStore);
       setStoreBase(itemStore);
@@ -195,6 +242,10 @@ export function TodoComposer({
       setStoreBase(itemStore);
       if (store === storeBase) setStore(itemStore);
     }
+  } else if (isOpen && quickTarget && quickTarget !== quickBucket) {
+    // The quick bucket changed while open (renamed, maybe): keep it as it is
+    // now, so if it goes, the Title field names it as the user last saw it.
+    setQuickBucket(quickTarget);
   }
 
   // A created bucket closes the builder, and the control that had focus goes
@@ -212,7 +263,7 @@ export function TodoComposer({
   const rule = ruleOf(repeat);
   // Where you buy it: an edited task in the Groceries bucket, as the form has it.
   const asksStore = Boolean(
-    todo && onSetItemStore && buckets.some((bucket) => bucket.id === selectedBucketId && isGroceriesBucket(bucket)),
+    todo && onSetItemStore && buckets.some((bucket) => bucket.id === bucketChoice && isGroceriesBucket(bucket)),
   );
   // Moving a repeating task's due date asks which occurrences move. A new
   // rule starts the series again from the due date, so it doesn't ask then.
@@ -250,8 +301,8 @@ export function TodoComposer({
       return;
     }
     const errors = {
-      title: title.trim() ? undefined : "Enter a task",
-      dueDate: rule && !dueDate ? "A repeating task needs a due date" : undefined,
+      title: title.trim() ? undefined : "Enter a title",
+      dueDate: rule && !dueDate ? "Something that repeats needs a due date" : undefined,
       interval: rule === undefined ? "Enter a whole number from 1 to 99" : undefined,
     };
     // Any error stops the save. (`rule === undefined` always has one, as `interval`; it is named only so the type narrows.)
@@ -263,7 +314,7 @@ export function TodoComposer({
     const draft: Draft = {
       title: title.trim(),
       notes: notes.trim() || null,
-      bucketId: selectedBucketId || null,
+      bucketId: bucketChoice || null,
       dueDay: dueDate,
     };
     const changes = todo && changesTo(todo, draft, rule, scope);
@@ -320,7 +371,7 @@ export function TodoComposer({
     if (session.current === startedIn) {
       setTitle("");
       setNotes("");
-      setSelectedBucketId("");
+      setSelectedBucketId(null);
       setDueDate("");
       setRepeat(NO_REPEAT);
       onClose();
@@ -332,7 +383,7 @@ export function TodoComposer({
     // task isn't sent twice and edits made since are kept.
     setTitle((current) => (current === sent.title ? "" : current));
     setNotes((current) => (current === sent.notes ? "" : current));
-    setSelectedBucketId((current) => (current === sent.selectedBucketId ? "" : current));
+    setSelectedBucketId((current) => (current === sent.selectedBucketId ? null : current));
     setDueDate((current) => (current === sent.dueDate ? "" : current));
     setRepeat((current) => (current === sent.repeat ? NO_REPEAT : current));
   }
@@ -342,8 +393,11 @@ export function TodoComposer({
     if (!canWrite) {
       return;
     }
+    const startedIn = session.current;
     const created = await createBucket();
-    if (!created) {
+    // Closed, and maybe reopened, while it ran: the bucket is made, but the
+    // List field is no longer the one it was made for, so leave it be.
+    if (!created || session.current !== startedIn) {
       return;
     }
 
@@ -352,14 +406,28 @@ export function TodoComposer({
     setIsBucketBuilderOpen(false);
   }
 
-  const savingLabel = todo ? "Saving…" : "Adding task…";
+  // The More options button goes with the press, so focus moves on to the first field it showed.
+  function showMoreOptions() {
+    flushSync(() => setQuickBucket(null));
+    notesRef.current?.focus();
+  }
+
+  // The list the form has it on, named by the dialog: in a new one's title
+  // ("Add to Errands"), and above an edit's. With only the Title field
+  // showing, the dialog's title is all that says where it goes, so if that
+  // list goes while open, the field says so too.
+  const list = quickBucket ? quickTarget : buckets.find((bucket) => bucket.id === bucketChoice);
+  const listGoneHint =
+    quickBucket && !quickTarget ? `${quickBucket.name} was removed: this won't be on a list.` : undefined;
+
+  const savingLabel = todo ? "Saving…" : "Adding…";
   return (
     <Dialog
       open={isOpen}
       onClose={onClose}
       returnFocus={returnFocus}
-      eyebrow={todo ? "Edit to-do" : "New to-do"}
-      title={todo ? "Edit task" : "Create a task"}
+      eyebrow={todo ? list?.name : undefined}
+      title={todo ? "Edit" : list ? `Add to ${list.name}` : "Add something"}
     >
       <form
         onSubmit={(event) => void handleSubmit(event)}
@@ -370,216 +438,227 @@ export function TodoComposer({
         <FormField
           ref={titleRef}
           id="composer-title"
-          label="Task"
+          label="Title"
           fieldClassName="field-stack"
           required
           data-autofocus
           value={title}
           error={taskErrors.errors.title}
+          hint={listGoneHint}
           onChange={(event) => setTitle(event.target.value)}
-          placeholder="What needs to happen?"
+          placeholder="What's needed?"
         />
 
-        <TextAreaField
-          id="composer-notes"
-          label="Notes"
-          fieldClassName="field-stack"
-          value={notes}
-          onChange={(event) => setNotes(event.target.value)}
-          placeholder="Add context, ingredients, or reminders"
-          rows={4}
-        />
-
-        <div className="composer-grid composer-grid-modal">
-          <SelectField
-            ref={bucketSelectRef}
-            id="composer-bucket"
-            label="Bucket"
-            fieldClassName="field-stack"
-            value={selectedBucketId}
-            onChange={(event) => setSelectedBucketId(event.target.value)}
-          >
-            <option value="">No bucket</option>
-            {buckets.map((bucket) => (
-              <option key={bucket.id} value={bucket.id}>
-                {bucket.archivedAt === null ? bucket.name : `${bucket.name} (archived)`}
-              </option>
-            ))}
-          </SelectField>
-
-          <FormField
-            ref={dueDateRef}
-            id="composer-due-date"
-            label="Due date"
-            fieldClassName="field-stack"
-            type="date"
-            value={dueDate}
-            error={taskErrors.errors.dueDate}
-            onChange={(event) => {
-              setDueDate(event.target.value);
-              setDueSetToToday(false);
-            }}
-          />
-        </div>
-
-        {asksStore ? (
-          <>
-            <FormField
-              id="composer-store"
-              label="Where you buy it"
-              fieldClassName="field-stack"
-              list="composer-stores"
-              maxLength={STORE_NAME_MAX_LENGTH}
-              autoComplete="off"
-              value={store}
-              hint="Leave empty for Kroger. Applies to this item from now on, in every week's list."
-              onChange={(event) => setStore(event.target.value)}
-            />
-            <datalist id="composer-stores">
-              {itemStores?.stores.map((name) => (
-                <option key={name} value={name} />
-              ))}
-            </datalist>
-          </>
-        ) : null}
-
-        <SelectField
-          id="composer-repeat"
-          label="Repeat"
-          fieldClassName="field-stack"
-          value={repeat.choice}
-          hint={dueSetToToday ? "Due date set to today: a repeating task needs one." : undefined}
-          onChange={(event) => chooseRepeat(event.target.value as RepeatChoice)}
-        >
-          <option value="">Doesn&apos;t repeat</option>
-          <option value="daily">Daily</option>
-          <option value="weekly">Weekly</option>
-          <option value="biweekly">Every 2 weeks</option>
-          <option value="monthly">Monthly</option>
-          <option value="custom">Custom</option>
-        </SelectField>
-
-        {repeat.choice === "custom" ? (
-          <div className="composer-grid composer-grid-modal">
-            <FormField
-              ref={intervalRef}
-              id="composer-interval"
-              label="Every"
-              fieldClassName="field-stack"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={99}
-              value={repeat.interval}
-              error={taskErrors.errors.interval}
-              onChange={(event) => setRepeat({ ...repeat, interval: event.target.value })}
-            />
-            <SelectField
-              id="composer-unit"
-              label="Unit"
-              fieldClassName="field-stack"
-              value={repeat.unit}
-              onChange={(event) => setRepeat({ ...repeat, unit: event.target.value as RecurrenceFreq })}
-            >
-              <option value="daily">Days</option>
-              <option value="weekly">Weeks</option>
-              <option value="monthly">Months</option>
-            </SelectField>
-          </div>
-        ) : null}
-
-        {repeat.choice === "custom" && repeat.unit === "weekly" ? (
-          <fieldset className="choice-fieldset">
-            <legend>On these days</legend>
-            <div className="choice-row">
-              {WEEK.map((day) => (
-                <label key={day}>
-                  <input
-                    type="checkbox"
-                    className="check-box"
-                    checked={repeat.days.includes(day)}
-                    onChange={() => toggleDay(day)}
-                  />
-                  {WEEKDAY_NAMES[day]}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        ) : null}
-
-        {asksScope ? (
-          <fieldset className="choice-fieldset">
-            <legend>This task repeats</legend>
-            <div className="choice-row">
-              {SCOPES.map(([value, label]) => (
-                <label key={value}>
-                  <input
-                    type="radio"
-                    name="composer-scope"
-                    checked={scope === value}
-                    onChange={() => setScope(value)}
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        ) : null}
-
-        <div className="inline-builder">
-          <button
-            type="button"
-            className="ghost-button inline-builder-toggle"
-            aria-expanded={isBucketBuilderOpen}
-            onClick={() => {
-              clearBucketErrors();
-              setIsBucketBuilderOpen((current) => !current);
-            }}
-          >
-            {isBucketBuilderOpen ? "Hide bucket builder" : "+ Create a new bucket"}
+        {quickBucket ? (
+          <button type="button" className="ghost-button inline-builder-toggle" onClick={showMoreOptions}>
+            + More options
           </button>
+        ) : (
+          <>
+            <TextAreaField
+              ref={notesRef}
+              id="composer-notes"
+              label="Notes"
+              fieldClassName="field-stack"
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              placeholder="Add context, ingredients, or reminders"
+              rows={4}
+            />
 
-          {/* Not a <form>: forms can't nest. Enter in its name field creates the bucket, not the task. */}
-          {isBucketBuilderOpen ? (
-            <div className="bucket-builder card" aria-busy={isSavingBucket || undefined}>
-              <FormField
-                ref={bucketNameRef}
-                id="composer-bucket-name"
-                label="Bucket name"
+            <div className="composer-grid composer-grid-modal">
+              <SelectField
+                ref={bucketSelectRef}
+                id="composer-bucket"
+                label="List"
                 fieldClassName="field-stack"
-                required
-                value={newBucketName}
-                error={bucketNameError}
-                onChange={(event) => setNewBucketName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    void handleCreateBucket();
-                  }
+                value={bucketChoice}
+                onChange={(event) => setSelectedBucketId(event.target.value)}
+              >
+                <option value="">Not on a list</option>
+                {missingOwnBucketId ? <option value={missingOwnBucketId}>Its current list</option> : null}
+                {buckets.map((bucket) => (
+                  <option key={bucket.id} value={bucket.id}>
+                    {bucket.archivedAt === null ? bucket.name : `${bucket.name} (archived)`}
+                  </option>
+                ))}
+              </SelectField>
+
+              <FormField
+                ref={dueDateRef}
+                id="composer-due-date"
+                label="Due date"
+                fieldClassName="field-stack"
+                type="date"
+                value={dueDate}
+                error={taskErrors.errors.dueDate}
+                onChange={(event) => {
+                  setDueDate(event.target.value);
+                  setDueSetToToday(false);
                 }}
-                placeholder="Errands"
               />
+            </div>
 
-              <BucketColorField value={newBucketColor} onChange={setNewBucketColor} />
+            {asksStore ? (
+              <>
+                <FormField
+                  id="composer-store"
+                  label="Where you buy it"
+                  fieldClassName="field-stack"
+                  list="composer-stores"
+                  maxLength={STORE_NAME_MAX_LENGTH}
+                  autoComplete="off"
+                  value={store}
+                  hint="Leave empty for Kroger. Applies to this item from now on, in every week's list."
+                  onChange={(event) => setStore(event.target.value)}
+                />
+                <datalist id="composer-stores">
+                  {itemStores?.stores.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              </>
+            ) : null}
 
+            <SelectField
+              id="composer-repeat"
+              label="Repeat"
+              fieldClassName="field-stack"
+              value={repeat.choice}
+              hint={dueSetToToday ? "Due date set to today: something that repeats needs one." : undefined}
+              onChange={(event) => chooseRepeat(event.target.value as RepeatChoice)}
+            >
+              <option value="">Doesn&apos;t repeat</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="biweekly">Every 2 weeks</option>
+              <option value="monthly">Monthly</option>
+              <option value="custom">Custom</option>
+            </SelectField>
+
+            {repeat.choice === "custom" ? (
+              <div className="composer-grid composer-grid-modal">
+                <FormField
+                  ref={intervalRef}
+                  id="composer-interval"
+                  label="Every"
+                  fieldClassName="field-stack"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={99}
+                  value={repeat.interval}
+                  error={taskErrors.errors.interval}
+                  onChange={(event) => setRepeat({ ...repeat, interval: event.target.value })}
+                />
+                <SelectField
+                  id="composer-unit"
+                  label="Unit"
+                  fieldClassName="field-stack"
+                  value={repeat.unit}
+                  onChange={(event) => setRepeat({ ...repeat, unit: event.target.value as RecurrenceFreq })}
+                >
+                  <option value="daily">Days</option>
+                  <option value="weekly">Weeks</option>
+                  <option value="monthly">Months</option>
+                </SelectField>
+              </div>
+            ) : null}
+
+            {repeat.choice === "custom" && repeat.unit === "weekly" ? (
+              <fieldset className="choice-fieldset">
+                <legend>On these days</legend>
+                <div className="choice-row">
+                  {WEEK.map((day) => (
+                    <label key={day}>
+                      <input
+                        type="checkbox"
+                        className="check-box"
+                        checked={repeat.days.includes(day)}
+                        onChange={() => toggleDay(day)}
+                      />
+                      {WEEKDAY_NAMES[day]}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
+
+            {asksScope ? (
+              <fieldset className="choice-fieldset">
+                <legend>This repeats</legend>
+                <div className="choice-row">
+                  {SCOPES.map(([value, label]) => (
+                    <label key={value}>
+                      <input
+                        type="radio"
+                        name="composer-scope"
+                        checked={scope === value}
+                        onChange={() => setScope(value)}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
+
+            <div className="inline-builder">
               <button
                 type="button"
-                className="primary-button"
-                onClick={() => void handleCreateBucket()}
-                disabled={isSavingBucket || !canWrite}
+                className="ghost-button inline-builder-toggle"
+                aria-expanded={isBucketBuilderOpen}
+                onClick={() => {
+                  clearBucketErrors();
+                  setIsBucketBuilderOpen((current) => !current);
+                }}
               >
-                {isSavingBucket ? "Creating bucket…" : "Save bucket"}
+                {isBucketBuilderOpen ? "Hide new list" : "+ New list"}
               </button>
+
+              {/* Not a <form>: forms can't nest. Enter in its name field creates the bucket, not the task. */}
+              {isBucketBuilderOpen ? (
+                <div className="bucket-builder card" aria-busy={isSavingBucket || undefined}>
+                  <FormField
+                    ref={bucketNameRef}
+                    id="composer-bucket-name"
+                    label="List name"
+                    fieldClassName="field-stack"
+                    required
+                    value={newBucketName}
+                    error={bucketNameError}
+                    onChange={(event) => setNewBucketName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void handleCreateBucket();
+                      }
+                    }}
+                    placeholder="Errands"
+                  />
+
+                  <BucketColorField value={newBucketColor} onChange={setNewBucketColor} />
+
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={() => void handleCreateBucket()}
+                    disabled={isSavingBucket || !canWrite}
+                  >
+                    {isSavingBucket ? "Creating list…" : "Save list"}
+                  </button>
+                </div>
+              ) : null}
             </div>
-          ) : null}
-        </div>
+          </>
+        )}
 
         <div className="composer-actions">
           <button type="button" className="ghost-button inline-action-button" onClick={onClose}>
             Cancel
           </button>
           <button type="submit" className="primary-button" disabled={isSubmitting || !canWrite}>
-            {isSubmitting ? savingLabel : todo ? "Save changes" : "Add task"}
+            {isSubmitting ? savingLabel : todo ? "Save changes" : "Add"}
           </button>
         </div>
       </form>

@@ -64,19 +64,21 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
 
   await test.step("create a bucket from the sidebar", async () => {
     await openMenu(page);
-    await page.getByRole("button", { name: "+ New bucket" }).click();
-    await page.getByRole("textbox", { name: "Bucket name" }).fill(bucketName);
+    await page.getByRole("button", { name: "+ New list" }).click();
+    await page.getByRole("textbox", { name: "List name" }).fill(bucketName);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("heading", { level: 2, name: bucketName })).toBeVisible();
   });
 
   for (const title of [firstTask, secondTask]) {
     await test.step(`create "${title}" from the composer and prioritize it`, async () => {
-      await page.getByRole("button", { name: "+ New to-do" }).click();
-      const composer = page.getByRole("dialog");
-      await composer.getByLabel("Task").fill(title);
-      await composer.getByRole("combobox", { name: "Bucket" }).selectOption({ label: bucketName });
-      await composer.getByRole("button", { name: "Add task" }).click();
+      await page.getByRole("button", { name: "+ Add", exact: true }).click();
+      // From the list's page it goes on that list, the dialog says so, and Title is the only field.
+      const composer = page.getByRole("dialog", { name: `Add to ${bucketName}` });
+      const task = composer.getByRole("textbox", { name: "Title" });
+      await expect(composer.getByRole("combobox")).toHaveCount(0);
+      await task.fill(title);
+      await composer.getByRole("button", { name: "Add", exact: true }).click();
       await expect(composer).toBeHidden();
 
       const card = page.locator("article", { hasText: title });
@@ -88,13 +90,18 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
   const nextWeekly = page.locator("article.todo-card:not(.completed)", { hasText: weeklyTask });
 
   await test.step("complete a weekly task, and the next one appears", async () => {
-    await page.getByRole("button", { name: "+ New to-do" }).click();
+    await page.getByRole("button", { name: "+ Add", exact: true }).click();
     const composer = page.getByRole("dialog");
-    await composer.getByLabel("Task").fill(weeklyTask);
-    await composer.getByRole("combobox", { name: "Bucket" }).selectOption({ label: bucketName });
+    await composer.getByLabel("Title").fill(weeklyTask);
+    // More options shows the rest, with the list already chosen.
+    await composer.getByRole("button", { name: "+ More options" }).click();
+    await expect(composer.getByRole("textbox", { name: "Notes" })).toBeFocused();
+    await expect(composer.getByRole("combobox", { name: "List", exact: true }).locator("option:checked")).toHaveText(
+      bucketName,
+    );
     // Weekly sets the due date to today when there is none.
     await composer.getByRole("combobox", { name: "Repeat" }).selectOption({ label: "Weekly" });
-    await composer.getByRole("button", { name: "Add task" }).click();
+    await composer.getByRole("button", { name: "Add", exact: true }).click();
     await expect(composer).toBeHidden();
 
     const weekly = page.locator("article", { hasText: weeklyTask });
