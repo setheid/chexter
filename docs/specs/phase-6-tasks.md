@@ -402,7 +402,8 @@ the matcher.
   - familiarity;
   - `draftToRecipeRequest`: its result passes `createRecipeRequestSchema`.
 
-**Done when:** the tests pass, and the cuisine and exploration lists have been reviewed. No app behavior changes.
+**Done when:** the tests pass, and the cuisine and exploration lists have been reviewed. The only app behavior that
+changes is from the item-map additions (see the T2 findings).
 
 ## Batch 2 — Inputs
 
@@ -768,14 +769,17 @@ tasks (with their numbers), and where the build differs from this doc.
 
 - **Built as planned:** `@todo-app/shared/meal-ideas` (cuisines, exploration items, the draft and output schemas,
   `checkDraft`, `draftToRecipeRequest`, the API contracts and constants) and `@todo-app/shared/tastes`
-  (`recipeTraits`, `learnedTastes`, `describeTaste`, `familiarity`), with a table of cases for each. No app behavior
-  changes.
+  (`recipeTraits`, `learnedTastes`, `describeTaste`, `familiarity`), with a table of cases for each. Nothing calls
+  them yet; the item-map additions below are the one change to live behavior.
 - **Where it differs from this doc, or adds to it:**
   - **The item map types ten more items** (`product-types.ts`): artichoke, bok choy, chard, fennel, okra and parsnip
     (produce), gnocchi (pasta), pork tenderloin (pork), catfish and halibut (seafood), so every exploration item is a
     main ingredient. This closes Phase 5's "pork tenderloin has no type" for that item; "chicken breast tenderloin" and
     "pork shoulder roast" are still untyped. Phase 5's test of an untyped product named as its item moved to "lamb
-    shank".
+    shank". **This changes live behavior:** recipe lines with these items now count as main ingredients, so they're
+    searched for deals (under the 40-term cap) and Kroger products with those names take the type ahead of their
+    category. "ground fennel" and "fennel seed" are listed as spice and "marinated artichoke" as canned, so the new
+    produce keys don't catch them.
   - **The exploration list** has 40 items: 20 produce, 15 proteins, 5 pastas. Each is its own key, a usable search
     term and typed as a deal ingredient, which a test checks.
   - **`selectExplorationTerms`** also leaves out the user's never-suggest ingredients, and takes `now` (for "the last 6

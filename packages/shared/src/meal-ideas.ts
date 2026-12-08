@@ -279,19 +279,20 @@ export type IdeasOutput = z.infer<typeof ideasOutputSchema>;
 // ---------------------------------------------------------------------------
 // Checking a draft
 
-/** A title as compared for repeats: case, accents' forms, punctuation and spacing ignored. */
+/**
+ * A title as compared for repeats: case, accents' forms, punctuation and
+ * spacing ignored. A title with no letters or digits ("🌮🌮") keeps its
+ * symbols, so two such titles aren't a repeat of each other.
+ */
 export function ideaTitleKey(title: string): string {
-  return title
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
+  const folded = title.normalize("NFKC").toLowerCase();
+  return folded.replace(/[^\p{L}\p{N}]+/gu, " ").trim() || folded.replace(/\s+/gu, " ").trim();
 }
 
 export type DraftContext = {
   /** The user's items on sale, as given to the model (item keys, merges resolved). */
   saleItems: readonly string[];
-  /** The exploration items on sale, as given to the model. */
+  /** The exploration items on sale, as given to the model (item keys; merges are followed here). */
   explorationItems: readonly string[];
   neverSuggest: readonly NeverSuggestEntry[];
   /** The weeknight time budget in minutes; null when none is set. */
@@ -358,7 +359,9 @@ export function checkDraft(draft: IdeaDraft, context: DraftContext): DraftCheck 
   }
 
   const yours = new Set(context.saleItems);
-  const exploration = new Set(context.explorationItems);
+  // `selectExplorationTerms` gives the list's own keys, not the user's merge
+  // targets, so follow merges here as for each line.
+  const exploration = new Set(context.explorationItems.map(resolve));
   const anchors: string[] = [];
   if (yours.size + exploration.size > 0) {
     for (const name of draft.anchors) {

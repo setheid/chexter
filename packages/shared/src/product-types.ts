@@ -171,7 +171,10 @@ export const PRODUCT_TYPE_BY_ITEM: Readonly<Record<string, ProductTypeKey>> = Ob
     "crushed red pepper",
     "cumin",
     "dried chili",
+    // Fennel itself is produce; its seed and the ground spice aren't.
+    "fennel seed",
     "ground black pepper",
+    "ground fennel",
     "lemon pepper",
     "nutmeg",
     "oregano",
@@ -207,7 +210,8 @@ export const PRODUCT_TYPE_BY_ITEM: Readonly<Record<string, ProductTypeKey>> = Ob
     "relish",
   ]),
   ...byType("broth", ["broth", "stock"]),
-  ...byType("canned", ["coconut milk", "crushed tomato", "diced tomato", "tomato paste"]),
+  // Jarred: "marinated artichoke" isn't the fresh produce.
+  ...byType("canned", ["coconut milk", "crushed tomato", "diced tomato", "marinated artichoke", "tomato paste"]),
   ...byType("bean", ["bean", "chickpea", "lentil"]),
   ...byType("nut", ["almond", "cashew", "nut", "peanut", "pecan", "seed", "walnut"]),
   ...byType("milk", ["milk"]),

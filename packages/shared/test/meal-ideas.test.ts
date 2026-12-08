@@ -288,6 +288,16 @@ describe("checkDraft", () => {
       ),
     ).toEqual({ ok: true, anchors: ["thighs"] });
   });
+
+  it("follows the user's merges for exploration items too", () => {
+    const kale = { name: "kale", quantity: "1 bunch", storeQuantity: "1 bunch", bulk: false };
+    expect(
+      checkDraft(
+        draft({ kind: "new", ingredients: [...draft().ingredients, kale], anchors: ["kale"] }),
+        context({ explorationItems: ["kale"], settings: [{ itemKey: "kale", mergeInto: "curly kale" }] }),
+      ),
+    ).toEqual({ ok: true, anchors: ["curly kale"] });
+  });
 });
 
 describe("ideaTitleKey", () => {
@@ -295,7 +305,14 @@ describe("ideaTitleKey", () => {
     ["Sheet-Pan Chicken", "sheet pan chicken"],
     ["  Chili,  Mild! ", "chili mild"],
     ["Ｆｕｌｌ　Width", "full width"],
+    [" 🌮  🌮 ", "🌮 🌮"],
   ])("%s → %s", (title, key) => expect(ideaTitleKey(title)).toBe(key));
+
+  it("doesn't count two titles with no letters or digits as a repeat", () => {
+    expect(ideaTitleKey("!!!")).not.toBe(ideaTitleKey("🌮🌮"));
+    const result = checkDraft(draft({ title: "🌮🌮" }), context({ savedTitles: ["!!!"] }));
+    expect(result.ok).toBe(true);
+  });
 });
 
 describe("draftToRecipeRequest", () => {
