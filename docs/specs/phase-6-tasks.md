@@ -1,0 +1,765 @@
+# Phase 6 Task Breakdown — Claude meal ideas
+
+**Status:** planned 2026-12-08, not started. Eleven tasks in five batches, one PR per task, plus three checks the owner
+runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
+([Decided with the owner](#decided-with-the-owner-2026-12-08)). The open questions at the end each have a recommended
+answer, and none blocks work.
+Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 6). Phases 1–5 are built (Phase 5 on 2026-12-07; its loyalty-card week
+and production check are still the owner's, and Kroger is off in production). Builds on Phase 5's Kroger adapter and
+deal math ([phase-5-tasks.md](phase-5-tasks.md)) and Phase 4's ledger and profile
+([phase-4-tasks.md](phase-4-tasks.md)). Written so it can be picked up with no prior conversation context.
+
+**Goal:** in Meal planning, a user presses **Suggest meals** and gets three dinner ideas that aren't among their
+recipes, in a row that scrolls sideways above "Good this week":
+- two close to home, built from what they cook and buy;
+- one new, built around something outside their usual meals.
+
+With a Kroger store chosen, the ideas are built around what's on sale there and marked the way recipes are. Saving an
+idea opens the recipe editor, filled in. "More like this" and "Not for me" teach the app, and Preferences shows what it
+has learned, each item removable. The same model adapter reads receipt photos on Purchase history, suggests items to
+combine there, tags each recipe's cuisine, and (behind its own switch) settles product matches code can't decide.
+
+**Roadmap done-when (revised):** "Suggest meals" writes three dinner ideas, built around your store's sales when you
+have one and marked like your recipes. Your product rules decide which sales count: with "pasta: always gluten-free",
+only a gluten-free pasta's sale anchors an idea. Two weeks of "Not for me" visibly shift what appears, and Preferences
+shows why.
+
+## Decided with the owner (2026-12-08)
+
+The roadmap left these open, or planned them in a way that didn't fit once the details were looked at:
+- **The prompt carries item names only from Kroger.** Ideas are built sale-first: the prompt names the items on sale
+  in our own words ("chicken thigh"), and never Kroger's descriptions, brands, prices, product ids or the store.
+  Kroger's Acceptable Use Policy prohibits "sharing data derived from customer searches", and this might count, so
+  it's assumed allowed until Kroger answers (C1), as Phase 5's assumed answers were. If Kroger says no,
+  `IDEAS_SALE_CONTEXT` turns off and ideas become idea-first: written without sales, then marked by the same check as
+  recipes (T6).
+- **Ideas are asked for, and kept for the week.** "Suggest meals" writes a batch. It's kept for seven days and shown
+  again on every visit. "New ideas" replaces it after a cooldown. Nothing is written without a press.
+- **Where:** a horizontal, scrolling row of idea cards above "Good this week" on the Recipes tab. The prototype (T8)
+  settles its look.
+- **Marks only, no cost per serving.** Cards say which main ingredients are on sale and show their deals as Kroger
+  returns them, as recipe cards do. Pricing a whole recipe needs the package math Phase 7 builds.
+- **Three dinners a batch:** two close to home, one new.
+- **Spend:** at most $3 a user and $20 in all each month, metered in estimated dollars. Past either cap, model calls
+  are refused until the month turns (UTC). A spend limit on the Anthropic Console workspace backs it up (C2).
+- **Ideas without a store.** With no store chosen, or Kroger off, ideas are written from tastes and history alone,
+  and the cards say nothing about sales. Ideas can go live in production before Kroger does.
+- **Suggested combines, not a global alias cache.** In place of the roadmap's `itemAliases` (Claude proposing a key
+  for unfamiliar text, cached for every account), the small model looks over one user's own Purchase history items
+  and suggests ones that seem to be the same thing. The user confirms each, and it becomes an ordinary combine (T7).
+  No typed text is shared between accounts, and no key changes without the user.
+- **Save opens the recipe editor**, filled in from the idea, so amounts are checked before anything enters the
+  library.
+- **"Not for me" hides the card**, with no replacement. The next batch takes the feedback into account.
+- **Cuisine on saved recipes:** the small model tags each recipe's cuisine when it's saved, once per version, and the
+  user can change it (T3).
+
+## Decisions (made in this plan; challenge them in review, not mid-task)
+
+- **One model adapter for every call** (`lib/adapters/llm/`, T1): `LlmClient.call(request, context)`, where a request
+  names its kind (`ideas`, `ideasRevision`, `cuisine`, `receipt`, `combines`, `productCheck`), its model tier, its
+  prompt, its output schema and its limits. Each feature builds its own request next to its module, and its prompt
+  lives in a file there with a version string, so prompt changes show in diffs. `LLM_MODE` is `real | fake | off`,
+  default `off`, and `.env.example` sets `fake`. Off hides every model feature and 404s its routes, as `KROGER_MODE`
+  does.
+- **Models:** `LLM_MODEL_GENERATION` (default `claude-sonnet-5-5`, the roadmap's choice) writes and revises ideas.
+  `LLM_MODEL_EXTRACTION` (default `claude-haiku-5-5`) makes the small calls: cuisine tags, combines and product
+  checks. `LLM_MODEL_RECEIPTS` (default the extraction model) reads receipts, so C3 can move it on its own. A model is
+  a setting, and its prices must be in `LLM_PRICES` (T1).
+- **Structured outputs, not a tool schema.** Every call asks for JSON through `output_config.format`
+  (`client.messages.parse` with `zodOutputFormat`), and the answer is checked again with the shared Zod schema before
+  use. The roadmap's "structured output via a tool schema" predates this, and forced tool choice is refused on
+  Sonnet 5.5. A refusal (`stop_reason: "refusal"`), an answer cut off at `max_tokens`, or one that fails the schema is
+  a failure of that call, never partly used. The generation calls opt into the API's server-side refusal fallback.
+- **Metered in dollars, not tokens.** `llmUsage` keeps, per user and UTC month, the calls by kind, the tokens and the
+  estimated cost, plus one row for the whole app. Cost is the call's `usage` priced by `LLM_PRICES`, a table in code
+  with the date its prices were read. Before a call, the adapter checks that the call's worst case (its estimated
+  input plus `max_tokens`, at its model's prices) fits under both caps; after it, it records the real cost, failed
+  calls included. At most one call per user and kind is in flight, so a cap is overrun by a call or two at most.
+  `LLM_USER_MONTHLY_BUDGET_USD` (3) and `LLM_TOTAL_MONTHLY_BUDGET_USD` (20) replace the roadmap's
+  `LLM_MONTHLY_TOKEN_BUDGET`, since one token of Sonnet costs 20 of Haiku.
+- **What reaches Anthropic:**
+  - The user's own data, for their own ideas: their recipes' names and main ingredients, meals planned lately, their
+    rules phrased as preferences (`describeRule`), servings, time budget, learned tastes, never-suggest list, staples
+    from the ledger, and feedback on past ideas.
+  - From Kroger, only which items are on sale, as our item names (above).
+  - Product descriptions and categories, for the ambiguous-match check only (T10). It's behind its own switch,
+    `LLM_PRODUCT_CHECK`, off until Kroger answers C1, as the roadmap already said.
+  - Receipt images (T5), sent and not kept.
+- **What's stored:** idea batches (the drafts, the checks they went through, the feedback), cuisine tags, usage
+  counts, and the user's own decisions (never-suggest, forgotten tastes, items that aren't the same). Never a prompt,
+  an image, a model answer beyond the drafts, or anything from Kroger. A batch keeps its sale anchors as item keys,
+  not product ids: its marks are worked out again whenever they're shown (T6), so it holds no Kroger data. That's
+  stricter than the roadmap's "drafts keep the deal's item and product id".
+- **Ideas are marked by Phase 5's route.** `GET /api/recipe-deals` gains `ideas`: the current batch's ideas, as
+  recipe-shaped input through the same `ingredientDeals` (rules, stock and avoided brands all apply), with their
+  extra main ingredients searched within the 10-search exploration allowance the roadmap set (T6). One request, one
+  set of searches and one time limit mark both recipes and ideas, and the ideas API never returns Kroger data.
+- **The model never names item keys.** It writes ingredient lines as a person would (`name`, `quantity`,
+  `storeQuantity`, `bulk`), and code works out each line's item with `groceryItemKey`, as for any recipe. A draft's
+  sale anchors are names from the list it was given, checked by item key.
+- **A draft is checked by code, and corrected rather than rejected** (`checkDraft`, T2): amounts parse, no
+  never-suggest item or cuisine, the time budget, real anchors, no repeats. A failing draft goes back with its reasons,
+  at most twice as the roadmap says, and the batch keeps what passes. A batch with nothing passing has failed.
+- **A batch is written in the background of the request that asked for it.** `POST /api/meal-ideas` answers 202 with
+  the batch `writing`. The server writes it in-process, and the screen polls `GET /api/meal-ideas` until it's `ready`
+  or `failed`. Leaving the screen doesn't stop it, and coming back finds it. A batch still `writing` after 5 minutes
+  (the server restarted) reads as `failed`. No `jobs` collection: like Phase 5's searches, the work runs in the
+  request that asked for it.
+- **Learned tastes are worked out on read, from what's already stored** (T2's math, T9's route), as purchase items
+  are from events. The signals: feedback in the batches; recipes saved; meals planned (`mealPlans` is kept across
+  weeks); each read through the recipe's or idea's main ingredients, proteins (their product types) and cuisine. Each
+  signal fades with a half-life of 90 days. The user's corrections live on the profile: `forgottenTastes` (a taste's
+  signals from before it was forgotten are ignored) and `neverSuggest` (ingredients or cuisines). The profile's
+  `likes` and `dislikes`, which nothing ever wrote, leave the contract (T9). The ledger feeds familiarity (staples in
+  the prompt, "You buy 5 of these 7" on a card), not tastes: buying milk every week isn't a taste.
+- **Saved ideas are ordinary recipes.** Saving maps a draft into `createRecipeRequestSchema`'s strings, the shape every
+  recipe has. The roadmap's "keep the structured values and `itemKey` alongside" is dropped: Phase 4's shopping lines
+  already parse `storeQuantity`, and a second shape would only drift from the first. The create request carries the
+  idea's reference, so the batch records which recipe it became.
+- **AI-written text is labeled.** Under the row: "Ideas are written by AI. Check the ingredients for allergies."
+  (final wording in review). A gluten-free rule decides which sales count, not whether a recipe is safe.
+- **Logs:** per call, the kind, model, token counts, cost, duration and stop reason. Never a prompt, an answer, a
+  recipe, an item name, a receipt or an image.
+- **Bundle:** the ideas row and its contract load with Meal planning, the learned section with Preferences, and the
+  photo tab and combines with Purchase history. The entry chunk gains only `features.llm`.
+
+**Rule for every task:** never read, print or commit `.env` values. `ANTHROPIC_API_KEY` lives only in the local `.env`
+and in Railway, and `apps/backend/.env.example` has a placeholder. No test, CI job or e2e spec calls the real Anthropic
+API: the fake adapter answers them. The opt-in scripts (`pnpm llm:smoke`, `pnpm llm:eval`) are run by hand and print
+counts, costs and timings only. No real receipt, receipt image, or model answer from real data goes in the repo, a
+test, a CI artifact or this doc: test images are rendered from invented text. Phase 5's Kroger rules still hold, and
+nothing from a Kroger response reaches the adapter except as listed above.
+
+## What exists today (read before starting)
+
+- **No model anywhere.** No `@anthropic-ai/sdk`, and [env.ts](../../apps/backend/src/config/env.ts) knows no
+  `ANTHROPIC_*` or `LLM_*` variable. The session's `features` has only `kroger` (`sessionFeaturesSchema` in
+  `packages/shared/src/auth.ts`, defaulted so a session the service worker cached earlier still parses).
+- **Kroger** (Phase 5): the adapter in `lib/adapters/kroger` with its in-memory cache (`searchProductsWithTime`) and
+  daily budgets. [recipe-deals.ts](../../apps/backend/src/modules/kroger/recipe-deals.ts) reads the user's store,
+  recipes, item settings and purchase items; picks at most 40 terms (`selectRecipeTerms`); searches through
+  `runSearches` ([searches.ts](../../apps/backend/src/modules/kroger/searches.ts): 4 at a time, an 8 s answer, the
+  rest finishing afterwards to fill the cache); and shares one run per user, store and set of terms through a map
+  inside the route plugin. The deal math (`@todo-app/shared/deals`) takes recipe-shaped input (`RecipeLike`:
+  `{ id, ingredients: { id, name, bulk }[] }`), so ideas can go through it unchanged. `ingredientDeals` leaves out
+  avoided and rule-failing products and out-of-stock ones. The screen's contract is `@todo-app/shared/recipe-deals`.
+- **Recipes** ([recipes.ts](../../packages/shared/src/recipes.ts)): name, servings, instructions, ingredients (`name`,
+  `quantity`, `storeQuantity`, `bulk`) and `slot`, a `recipeTypeSchema` (breakfast, lunch, dinner, side or dessert,
+  from #18). No cuisine, time or tags. Saving rebuilds ingredient ids. At most 500 per user (`USER_LIMITS`). When #18
+  added two values to that enum, a tab still on the old build failed to load Meal planning until it reloaded: a value
+  that may grow is read as a plain string in response schemas.
+- **Meal plans** ([meal-plans.ts](../../packages/shared/src/meal-plans.ts)): every planned meal is a `mealPlans` row
+  with `recipeId`, `weekOf`, day, slot and servings, kept across weeks.
+- **Profile** ([profile.ts](../../packages/shared/src/profile.ts)): product-type rules (`describeRule` phrases one;
+  its comment says Phase 6 puts it in the prompt), `defaultQualityTier`, `servingsDefault`,
+  `weeknightTimeBudgetMinutes` (both "Phase 6's suggestions read it"), empty and unwritable `likes` and `dislikes`,
+  `recurrenceDismissals` (written by its own POST, not PATCH), and `krogerLocationId`.
+- **Ledger and items:** `purchaseItems` with `stapleScore`, `lapsed` and `topStaples(items, n)`
+  ([ledger.ts](../../apps/backend/src/modules/purchases/ledger.ts)). `PATCH /api/items` sets a user's name, type,
+  store and `mergeInto` for an item, and `resolveItemKey` follows merges.
+- **Purchase history's "Add several"** ([AddFromListForm.tsx](../../apps/frontend/src/components/AddFromListForm.tsx)):
+  tabs for common items and a pasted receipt (`parseReceipt`), a preview of rows (`ReceiptRows.tsx`) the user fixes,
+  and `POST /api/purchases/bulk` with a request id.
+- **Meal planning** ([MealPlanningView.tsx](../../apps/frontend/src/components/MealPlanningView.tsx), a lazy chunk):
+  tabs Recipes, Weekly Plan and Shopping List. The Recipes tab
+  ([RecipeLibrary.tsx](../../apps/frontend/src/components/RecipeLibrary.tsx)) shows "Good this week" (`RecipeDeals.tsx`)
+  above the recipe grid, and holds the recipe editor and the details dialog with Phase 5's `IngredientDeals`.
+  `useRecipeDeals` asks on each visit and after each save.
+- **Limits** (CLAUDE.md, "Limiting requests"): the API-wide limiter on the `/api` scope; a route's own limit through
+  `config.rateLimit` with `PER_USER` ([replies.ts](../../apps/backend/src/modules/kroger/replies.ts), a `preHandler`,
+  so it runs after the body is read); refusals that need no body in `onRequest`; record limits in the service that
+  writes. `BODY_LIMIT` is 1 MB.
+- **CSP** (`contentSecurityPolicy` in [app.ts](../../apps/backend/src/app.ts)): `img-src 'self' data:`.
+- **Sweeps:** `startSweep` ([sweep.ts](../../apps/backend/src/lib/sweep.ts)) runs one at startup and on an interval.
+- **Tests:** the isolation suite runs every endpoint as two users; `collections.indexes.test.ts` checks
+  `ensureIndexes`; Playwright runs offline on fake adapters, with the axe scan and keyboard-only specs. The entry's JS
+  was 126.00 kB of its 128.00 kB budget at Phase 5's close.
+
+## How the work is batched
+
+Eleven tasks in five batches. **Every task is its own branch and its own PR** into `main`. Tasks in a batch touch
+mostly different files and can run at the same time. A batch starts once every PR in the previous one has merged. The
+Purchase history tasks (T5, T7) need only T1 and can move a batch either way. The owner starts C1 and C2 with batch 1;
+C3 follows T5.
+
+| Batch | Tasks (one PR each) | Needs |
+|---|---|---|
+| 1 — Groundwork | **T1** Model adapter, metering and budget ∥ **T2** Idea contracts and taste math | Phase 5 |
+| 2 — Inputs | **T3** Cuisine tags ∥ **T4** Sales for ideas ∥ **T5** Receipt photos | T3: T1, T2. T4: T2. T5: T1 |
+| 3 — Ideas | **T6** Meal ideas API ∥ **T7** Suggested combines | T6: T1–T4. T7: T1 |
+| 4 — On screen | **T8** Ideas row ∥ **T9** What Chexter has learned ∥ **T10** Ambiguous product matches | T8: T6 (its prototype can start in batch 2 from T2's contract). T9: T2, T3, T6. T10: T1, T4 |
+| 5 — Close-out | **T11** Docs, roadmap, smoke spec | All; C1's reply if in; C3 |
+
+Known overlaps:
+- T1 adds the env variables, `llmUsage` in `collections.ts` and `features.llm` on the session; every later task reads
+  them.
+- T3 changes the recipe contract, mapper and service and the editor in `RecipeLibrary.tsx`. T6 adds `fromIdea` to
+  `POST /api/recipes`, and T8 opens the editor from an idea.
+- T4 moves the shared search runs out of `recipe-deals.ts`. T6 adds ideas to that route, and T10 adds its check to
+  the service T4 creates.
+- T5 changes the CSP in `app.ts` and `AddFromListForm.tsx`. T7 changes `PurchaseHistoryView.tsx` and the item-setting
+  contract (`distinctFrom`).
+- T6 adds `neverSuggest` to the profile. T9 adds `forgottenTastes`, removes `likes` and `dislikes`, and changes
+  `PreferencesView.tsx`.
+
+**Rules for every PR** (Phase 5's, plus the model's). `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm e2e` are
+green, and CI is green. A new endpoint is added to the isolation suite. A new collection's indexes are in
+`ensureIndexes` and its test. A new view, dialog or state is in the axe scan, has a keyboard-only spec, and disables
+its writes offline. New colors go into the contrast test. The bundle budget passes; raise it only with a reason
+written into this doc. A new kind of model call has a fake answer, is metered, and has a test that a spent budget
+refuses it. Each route that calls the model has a captured-log test (as Phase 5's T3 has) that finds no prompt,
+answer, item name or image in any line. A test reads the fake's call log to check that nothing from Kroger reached
+the model beyond item names, except T10's pairs. Keep the PR to its task. Anything found for a later task goes under
+Findings with that task's number, and anything built differently from this doc is written into the doc in the same
+PR.
+
+## The owner's checks
+
+### C1 — Ask Kroger (a follow-up to the questions of 2026-12-02)
+Two questions to add:
+1. May the app send which items are on sale at the customer's chosen store, named in the app's own words rather than
+   Kroger's descriptions or prices, to an AI service that writes recipe ideas for that customer?
+2. May it send product descriptions and categories from search results to the same service, to decide whether a
+   product is the item that was searched for?
+
+Until Kroger answers, the plan assumes yes to the first and no to the second, so `IDEAS_SALE_CONTEXT` is on and
+`LLM_PRODUCT_CHECK` stays off in production. Record the reply under Findings when it comes. A no to the first turns
+`IDEAS_SALE_CONTEXT` off (T11, or whenever it arrives).
+
+### C2 — Anthropic account
+- An API key for production, kept only in Railway's variables, and a separate key for local development.
+- A monthly spend limit on the production key's workspace, a little above the app's $20 cap (say $25), so the app
+  refuses first and the Console stops anything the app misses.
+- Read the account's terms for how long API inputs are kept, before receipt photos are turned on in production (T5).
+  Note in Findings what they say, in a sentence.
+
+### C3 — Receipt accuracy (local, after T5)
+On your own machine, with `LLM_MODE=real`, read three paper receipts (photos) and two screenshots of Kroger's receipt
+page. Compare each row with the receipt.
+- **What goes in the repo:** the date, and per image the rows right, wrong, missed and invented, with the cost. No
+  images, items, prices or stores. Delete the images once the counts are recorded.
+- **Outcome**, applied by T11: if more than 1 row in 10 is wrong, missed or invented, set `LLM_MODEL_RECEIPTS` to the
+  generation model's default and run C3 again.
+
+## Batch 1 — Groundwork
+
+### T1 — Model adapter, metering and budget
+The testing seam the roadmap names (`SuggestionModel` there; `LlmClient` here, since it serves more than
+suggestions), the env, metering and the budget. Nothing calls it until batch 2.
+- **Dependency:** `@anthropic-ai/sdk` in the backend only.
+- **Interface** (`lib/adapters/llm/client.ts`):
+  ```ts
+  type LlmKind = "ideas" | "ideasRevision" | "cuisine" | "receipt" | "combines" | "productCheck";
+  type LlmTier = "generation" | "extraction" | "receipts";
+  type LlmRequest<T> = {
+    kind: LlmKind; tier: LlmTier;
+    system: string;
+    content: ({ type: "text"; text: string } | { type: "image"; mediaType: "image/jpeg"; data: string })[];
+    schema: z.ZodType<T>;          // the answer's shape; checked again after the API's own check
+    maxTokens: number; effort: "low" | "medium" | "high"; timeoutMs: number;
+  };
+  interface LlmClient {
+    call<T>(request: LlmRequest<T>, context: { userId: ObjectId; signal?: AbortSignal }): Promise<LlmResult<T>>;
+    close(): void;
+  }
+  type LlmResult<T> = { value: T; model: string; inputTokens: number; outputTokens: number; costMicros: number };
+  class LlmError extends Error {
+    kind: "budget" | "busy" | "unavailable" | "refused" | "invalid" | "timeout"; resetsOn?: string;
+  }
+  ```
+- **Real client** (`real.ts`):
+  - `client.messages.parse` with `output_config: { format: zodOutputFormat(schema), effort }` (check the SDK's
+    current names when building; the skill reference and the SDK's own docs win over this sketch).
+  - Generation requests opt into the API's server-side refusal fallback (its current form, checked when building).
+    The call is priced by the models its usage says served it.
+  - The SDK's own retries (`maxRetries: 2`) cover 429, 529 and 5xx. Then: a rate limit or overload is `busy`; a
+    connection error or 5xx is `unavailable`; `stop_reason: "refusal"` is `refused`; `max_tokens`, or an answer that
+    fails `schema`, is `invalid`; the request's `timeoutMs` or the caller's signal is `timeout`. Nothing refused or
+    invalid is retried.
+  - Thinking is left adaptive, the models' default. Depth is set by `effort` per request: recommended `medium` for
+    ideas, `low` for everything else (open question 5).
+- **Prices** (`prices.ts`): `LLM_PRICES`, per model id, input, output, cache-read and cache-write dollars per million
+  tokens, with the date they were read from Anthropic's pricing page. In `real` mode, startup refuses a configured
+  model that has no row.
+- **Metering and budget** (`usage.ts`):
+  - `llmUsage` documents: `{ month: "2026-12", userId: ObjectId | null, calls: { [kind]: n }, inputTokens,
+    outputTokens, costMicros, createdAt, updatedAt }`, unique on `(month, userId)`. `userId: null` is the app's total.
+    TTL 400 days on `createdAt`.
+  - Before a call: the worst case is the request's characters ÷ 3 plus 3,000 tokens per image as input, and
+    `maxTokens` as output, at the tier's model's prices. If the user's month plus that is over their cap, or the
+    total plus that is over the app's, the call is refused with `budget` and the first day of next month as
+    `resetsOn`.
+  - After a call, success or not, both rows `$inc` by the real usage.
+  - One call per user and kind at a time (an in-process lock): a second is refused with `busy`.
+  - `budgetLeft(userId, worstCaseMicros)`, for routes to refuse in `onRequest` before any body is read (T5, T6).
+- **Fake client** (`fake.ts`): answers each kind through a responder that the task adding the kind registers,
+  deterministically from the request. Each answer reports invented usage (1,000 tokens in, 500 out), so metering and
+  budgets run in tests and e2e. `failNext({ kind, as })` for each error kind, an optional delay per kind for loading
+  states, and a call log (kind and request) for tests.
+- **Env** (`env.ts`, and `.env.example` with a comment for each):
+  - `LLM_MODE`: `real | fake | off`, default `off`; `.env.example` sets `fake`.
+  - `ANTHROPIC_API_KEY`: required when the mode is `real`, and refused while it holds the example value, as
+    `COOKIE_SECRET` is.
+  - `LLM_MODEL_GENERATION` (`claude-sonnet-5-5`), `LLM_MODEL_EXTRACTION` (`claude-haiku-5-5`), `LLM_MODEL_RECEIPTS`
+    (unset means the extraction model).
+  - `LLM_USER_MONTHLY_BUDGET_USD` (3) and `LLM_TOTAL_MONTHLY_BUDGET_USD` (20).
+  - `buildApp({ llm })` takes a client, as a test seam. The e2e server runs with `LLM_MODE=fake`.
+  - `close()` runs in `onClose`, aborting calls in flight.
+- **`features.llm`** on `GET /api/auth/session`: `true` unless the mode is `off`. `sessionFeaturesSchema` defaults it to
+  `false`.
+- **Scripts:** `pnpm llm:smoke` makes one tiny call on each tier with the real key and prints model, tokens, cost and
+  time. `pnpm llm:eval -- --kind <kind>` is the scaffolding later tasks add cases to (T3, T6, T10): it runs a kind's
+  invented cases against the real model and prints pass counts, cost and time. Both are opt-in, never in CI.
+- **Tests** (the real client through the SDK's `fetch` option, with responses in the API's shape; nothing touches the
+  network):
+  - a good answer; a refusal; `max_tokens`; an answer that fails the schema; 429, 529 and 500 after the SDK's
+    retries; a timeout; an aborted signal;
+  - metering per model and on both rows, a failed call still metered, a fallback model priced as itself;
+  - the budget refused at each cap, by the worst case, and `resetsOn`; one call per user and kind;
+  - env: `real` without a key, with the example key, or with a model not in `LLM_PRICES` stops startup; `off` needs
+    nothing;
+  - `features.llm` in each mode; the fake's responders, failures and delay;
+  - the indexes test: `llmUsage`.
+
+**Done when:** the tests pass; `llm:smoke` works against the real API on the owner's machine; nothing in the app calls
+the adapter yet.
+
+### T2 — Idea contracts and taste math (shared, pure)
+Everything about an idea and a taste that can be a pure function, with tables of cases. In
+`packages/shared/src/meal-ideas.ts` (the subpath `@todo-app/shared/meal-ideas`, the contract the Meal planning chunk
+imports) and `tastes.ts` (`@todo-app/shared/tastes`), kept apart from `deals` so the screen's contract doesn't pull in
+the matcher.
+- **Cuisines:** `CUISINES`, a closed list of keys with labels, for example American, Southern, Cajun, Tex-Mex,
+  Mexican, Caribbean, Latin American, Italian, French, Spanish, Greek, Mediterranean, Middle Eastern, North African,
+  Indian, Thai, Vietnamese, Chinese, Japanese, Korean, Filipino, German, Eastern European, British. The tagger and the
+  writer choose from it. Request schemas take the enum; response schemas read a cuisine as a string, so a key added
+  later can't break an older tab (see "What exists today").
+- **Exploration items:** `EXPLORATION_ITEMS`, about 40 everyday main ingredients across produce, proteins and pasta
+  (bok choy, butternut squash, fennel, leek, cod, shrimp, ground turkey, orzo, and the like). Each must be a key that
+  `normalizeItem` keeps and that `productTypeKeyFor` types as one of `DEAL_INGREDIENT_TYPES`; a test checks every
+  one, since Phase 5 found main ingredients the item map doesn't type ("pork tenderloin").
+  `selectExplorationTerms({ recipes, purchaseItems, settings, seed })` keeps the ones not in the user's recipes and
+  not bought in the last 6 months, ordered by a hash of the seed (the user's id and the week), at most
+  `EXPLORATION_TERMS_MAX` (10). A user gets the same ones all week and different ones the next. The list is reviewed
+  in the PR.
+- **What the model writes** (`ideaDraftSchema`, which is also the output schema; bounds are checked again by Zod,
+  since the API's schema check may not enforce every one):
+  ```ts
+  ideaDraftSchema = z.object({
+    title: z.string().min(1).max(160), description: z.string().min(1).max(300),
+    cuisine: cuisineSchema, kind: z.enum(["close", "new"]),
+    totalMinutes: z.number().int().min(5).max(240), servings: z.number().int().min(1).max(RECIPE_SERVINGS_MAX),
+    ingredients: z.array(ingredientInputSchema).min(1).max(40),
+    steps: z.array(z.string().min(1).max(2000)).min(1).max(30),
+    anchors: z.array(z.string()).max(3),     // names from the on-sale list it was given
+    why: z.string().max(160),                // "Like your Sheet-Pan Chicken Thighs, with a smoky glaze"
+  });
+  ideasOutputSchema = z.object({ ideas: z.array(ideaDraftSchema).min(1).max(IDEAS_PER_BATCH) });
+  ```
+- **Checking a draft:** `checkDraft(draft, { saleItems, explorationItems, neverSuggest, timeBudgetMinutes,
+  savedTitles, recentTitles, settings })` → `{ ok: true, anchors: itemKey[] } | { ok: false, reasons: string[] }`.
+  Each reason is a plain sentence the revision prompt quotes ("'some' isn't an amount to buy for basil").
+  - Each line names an item (`groceryItemKey` isn't empty) and its `storeQuantity` parses (`parseTypedQuantity`).
+  - No line's item (through merges) and not the cuisine is on the never-suggest list.
+  - `totalMinutes` is within the weeknight time budget when one is set.
+  - When sales were given, each anchor is a name on the list and the item of one of the draft's lines. A `close` idea
+    has at least one, from the user's items, when any are on sale. The `new` idea has one from the exploration items
+    when any of those are on sale, and needs none otherwise.
+  - The title isn't a saved recipe's or a recent idea's, compared normalized.
+- **To a recipe:** `draftToRecipeRequest(draft)` → a `CreateRecipeRequest` with `slot: "dinner"`, the steps as
+  `instructions` and the lines as written. The editor opens with it (T8).
+- **Traits:** `recipeTraits({ ingredients, cuisine }, settings)` →
+  `{ ingredients: itemKey[], proteins: ProductTypeKey[], cuisine: string | null }`: main ingredients only (`ingredientCounts` is `true`, through merges), and proteins as
+  their types among chicken, beef, pork, turkey, seafood and tofu. It works for recipes and drafts alike.
+- **Learned tastes:** `learnedTastes({ signals, forgotten, now })` → `{ likes: Taste[], dislikes: Taste[] }`, where
+  `Taste = { kind: "ingredient" | "cuisine" | "protein"; key: string; weight: number }`.
+  - Signals, each over the traits it names (recommended weights; open question 1): a meal planned +1; a recipe saved
+    +1; an idea saved +2; More like this +1.5; Not for me with an ingredient or cuisine −2 on that one; Not for me for
+    another reason −0.5 on each of the idea's traits. "Takes too long" moves no taste; T6 reads it as a time hint.
+  - Each signal's weight halves every `TASTE_HALF_LIFE_DAYS` (90).
+  - A forgotten taste ignores its signals from before the moment it was forgotten.
+  - Likes are those above `TASTE_FLOOR`, dislikes those below its negative, each the top 20 of its kind.
+- **Words:** `describeTaste(taste, label)` for the screen: "You often cook with chicken thighs", "Mexican dishes come up
+  a lot", "You've passed on cilantro".
+- **Familiarity:** `familiarity(traits, purchaseItems)` → `{ bought, of }`: how many of the main ingredients the user
+  has bought in the last 6 months.
+- **Contracts:**
+  - `mealIdeaSchema`: an idea as the API returns it, `{ id, ...draft, anchors: itemKey[], familiarity, feedback,
+    savedRecipeId }`.
+  - `mealIdeaBatchSchema`: `{ id, status: "writing" | "ready" | "failed", createdAt, expiresAt, nextAllowedAt,
+    saleContext: "sales" | "noStore" | "off", ideas, failure: string | null }`.
+  - `mealIdeasResponseSchema`: `{ batch: MealIdeaBatch | null, budget: { exhausted: boolean, resetsOn: Day | null } }`.
+  - The feedback request (T6's shape) and `ideaRefSchema` (`{ batchId, ideaId }`).
+  - Constants: `IDEAS_PER_BATCH` (3), `IDEAS_CLOSE` (2), `IDEA_BATCH_DAYS` (7), `IDEA_COOLDOWN_MINUTES` (2),
+    `NEVER_SUGGEST_MAX` (200).
+- **Tests:** a table for each function:
+  - `checkDraft`: each reason, and a clean draft;
+  - exploration: the user's items left out, the same list all week, a different one the next, the cap, every item
+    typed;
+  - traits: main ingredients only, proteins, merges;
+  - learned tastes: each signal kind, the decay, forgetting, the floors, the top 20;
+  - familiarity;
+  - `draftToRecipeRequest`: its result passes `createRecipeRequestSchema`.
+
+**Done when:** the tests pass, and the cuisine and exploration lists have been reviewed. No app behavior changes.
+
+## Batch 2 — Inputs
+
+### T3 — Cuisine tags on recipes
+- **The fields:** `cuisine: string | null` and `cuisineSource: "model" | "user" | null` on `recipeSchema` (null on
+  recipes saved before this); `cuisine` (the enum, or null) optional on the create and update requests. One the user
+  sends is `user`, and the model never replaces it.
+- **Tagging:** after a recipe is created or saved with no user-set cuisine and a changed `cuisineInputHash` (of its
+  name and ingredient names), the server asks the extraction model (`cuisine` kind), after the save has answered. It
+  writes the tag only if the recipe's hash is still the one it asked about and no user-set cuisine has arrived. A
+  failed, refused or budget-refused call leaves it as it was, for the sweep.
+- **Backfill sweep** (`startSweep`, hourly): recipes whose hash differs from the one last tagged, at most 50 a run,
+  oldest first, each counted against its owner's budget, skipping a user whose budget is spent. It covers existing
+  recipes once and retries failures.
+- **Screen:** the recipe editor gets a **Cuisine** select ("Not set" first); the details dialog shows the cuisine
+  under the name. Choosing one in the editor makes it the user's. With the model off, the select still works.
+- **Fake:** tags by keywords (tortilla or taco: Mexican; pasta or parmesan: Italian; soy sauce or ginger: Chinese;
+  otherwise American).
+- **Eval cases** (`llm:eval -- --kind cuisine`): the seeded recipes and 20 invented ones with their expected cuisine.
+- **Tests:** a new recipe is tagged; an edit that changes ingredients is tagged again and a rename-only edit isn't
+  (the hash); a user-set cuisine is never replaced; a tag for a version since edited isn't written; the sweep's
+  backfill, cap and budget; the model off; a recipe saved before this reads `null`; the editor's field; isolation.
+
+**Done when:** the tests pass; in fake mode, saving a recipe tags its cuisine and the user can change it.
+
+### T4 — Sales for ideas
+What T6 needs to know about sales, without going through the screen's route. No model.
+- **A shared search service** (`modules/kroger/sale-checks.ts`, decorated on the app): the per-user run sharing moves
+  out of the recipe-deals plugin, so the route and the idea writer share runs as well as the cache. The route behaves
+  as before, and Phase 5's tests pass unchanged.
+- **`saleItemsFor(userId, { exploration: true })`** → `{ status: "off" | "noStore" | "unlisted" | "failed" | "ok",
+  yours: itemKey[], exploration: itemKey[], termsChecked, termsSkipped }`:
+  - the user's recipe terms (`selectRecipeTerms`) and the exploration terms (`selectExplorationTerms`, at most 10),
+    through the shared run, within Phase 5's time limit;
+  - `ingredientDeals` over what's found, with the user's rules, purchases and settings, so a rule-failing, avoided or
+    out-of-stock product never counts;
+  - `yours`: items from the user's recipes with a deal, best discount first; `exploration`: exploration items with a
+    deal, the same order.
+  - Item keys only. Nothing is stored or logged but counts.
+- **Tests:** a plain pasta on sale isn't listed under a gluten-free rule, and a gluten-free one is; out of stock isn't
+  listed; exploration terms are searched, listed apart, and capped; each status; a recipe-deals request followed by
+  `saleItemsFor` searches once; nothing stored (every collection compared before and after, but the usage counter).
+
+**Done when:** the tests pass; Meal planning's marks are unchanged; `saleItemsFor` lists a seeded user's on-sale items
+on the fake adapter.
+
+### T5 — Receipt photos and screenshots
+The roadmap's section (moved from Phase 4 T11): rows from a photo of a paper receipt, or screenshots of Kroger's
+receipt page, into the same preview and save as a paste.
+- **Screen:** "Add several" gains a **Photo** tab when `features.llm` is on. The user chooses up to 4 photos or
+  screenshots (`<input type="file" accept="image/*" multiple>`; on a phone it offers the camera too). Each shows as a
+  thumbnail with Remove. **Read receipt** sends them, and the rows come into the same preview as a paste, then
+  `POST /api/purchases/bulk` as before. States: reading ("Reading your receipt…", announced), an error, no items
+  found, and a spent budget.
+- **In the browser, before sending:** each image is decoded (`createImageBitmap`), scaled to at most 2,000 px on its
+  long edge and encoded as JPEG (quality 0.85) on a canvas. That:
+  - turns HEIC into JPEG where the browser can decode it (iOS Safari can). Where it can't (desktop Chrome), the user
+    sees "This photo's format can't be read here. Take a screenshot of it, or save it as JPEG.";
+  - keeps each image well under 1 MB;
+  - drops the photo's metadata, its location included.
+
+  Thumbnails are `blob:` URLs, so the CSP's `img-src` gains `blob:`.
+- **Route:** `POST /api/purchases/receipt-photo` `{ images: string[] }`: base64 JPEG, 1–4 images, each at most 1.5 MB
+  decoded.
+  - Its own body limit (8 MB), since four photos don't fit the app-wide 1 MB.
+  - Refused before the body is read (CLAUDE.md), in `onRequest`: no session, the model off (404), a spent budget, and
+    the route's rate limit, 10 an hour per user. The limit is a `createRateLimit` check keyed through
+    `getSessionIdentity`, not `PER_USER`, whose `preHandler` runs after the 8 MB is read.
+  - Each image must start with JPEG's bytes. One reading at a time per user.
+  - Answers `{ rows: ReceiptRow[] }`, `no-store`.
+- **The call** (`receipt` kind, `LLM_MODEL_RECEIPTS`): the images, treated as one receipt, and an instruction to list
+  the items bought (name as printed, brand when shown, quantity, UPC or PLU when printed) and to leave out the store,
+  its address, card digits, the loyalty number, totals, taxes, coupons and dates. An item seen in two overlapping
+  screenshots is listed once. The rows go through `parseReceipt`'s normalizing (abbreviations spelled out,
+  `normalizeItem`, a capital first letter), and a row naming no item is dropped.
+- **Nothing kept:** the images are never written to disk, Mongo or a log. The route logs the number of images and
+  rows, and the cost.
+- **Fake:** canned rows (invented items, one with a UPC, one by weight).
+- **Eval cases** (`llm:eval -- --kind receipt`): receipt images rendered by a script from invented text (an invented
+  store, invented items), committed with the text they came from.
+- **Tests:**
+  - unit: the scaling helper's sizes and type; the Photo tab's states;
+  - route: the count and size limits; a PNG refused; a spent budget and the rate limit refuse an 8 MB body without
+    reading it (the answer is theirs, not a 413); the model off is a 404; isolation; `no-store`; nothing stored but
+    the usage counter; the captured-log test;
+  - e2e (fake): choose two invented receipt images, read them, fix a row in the preview, save, and Purchase history
+    shows the items;
+  - axe states: the Photo tab empty, with photos, reading, and an error. A keyboard-only spec.
+
+**Done when:** the tests pass; in fake mode, photos give rows in the preview that save as purchases; C3 can run.
+
+## Batch 3 — Ideas
+
+### T6 — Meal ideas API
+`modules/meal-ideas/` (routes, service, prompts, mapper), under `/api/meal-ideas` with `requireSession`, and 404 while
+the model is off.
+- **`mealIdeaBatches`:** `{ userId, status, createdAt, expiresAt (createdAt + 7 days), promptVersion, saleContext,
+  explorationItems: itemKey[], ideas: [{ id, ...draft, anchors: itemKey[], checks: { round, reasons }[], feedback:
+  { kind, reason, trait, at } | null, savedRecipeId }], failure, costMicros }`. Indexes: `(userId, createdAt)`; TTL
+  365 days on `createdAt`, since batches are the taste signals and the eval set. No record limit: the cooldown, the
+  rate limit and the budget bound them.
+- **`POST /api/meal-ideas`** → 202 `{ batch }`, `status: "writing"`. Refused first, in `onRequest`:
+  - 409 "Ideas are still being written" while one is;
+  - 429 with `Retry-After` within `IDEA_COOLDOWN_MINUTES` of the start of the last batch that ended `ready`. A failed
+    batch starts no cooldown;
+  - 429 "This month's meal ideas are used up. They come back on January 1." when a batch's worst case doesn't fit the
+    budget (both caps);
+  - the route's limit: 10 an hour per user.
+
+  Then it writes the batch, in the background of the request:
+  1. **Context**, the user's own data: servings (the default, else 4); the weeknight time budget; rules through
+     `describeRule`; learned likes and dislikes (the top 8 of each kind); never-suggest; the top 15 staples
+     (`topStaples`); saved recipe names (at most 200, most recently planned first); meals planned in the last 4
+     weeks; the last 4 batches' titles and their feedback.
+  2. **Sales**, when `IDEAS_SALE_CONTEXT` is on (`saleItemsFor`, T4): up to 12 of the user's items on sale and up to
+     6 exploration items on sale, as names. `saleContext` records `sales`, `noStore` (Kroger on, no store) or `off`.
+     A failed sale check writes the batch without sales (`off`).
+  3. **Write** (`ideas` kind, the generation model): three dinners. Two `close`, built on the user's items, staples
+     and likes. One `new`, built on an exploration item on sale, or with no sales on an ingredient or cuisine they
+     haven't cooked lately. Dislikes and the never-suggest list are named as things to avoid.
+  4. **Check** each draft (`checkDraft`). The failing ones go back with their reasons (`ideasRevision`), at most
+     twice; the batch keeps what passes. Nothing passes: `failed`.
+  5. **Order:** the close ideas by number of anchors, then by the sum of the learned weights of their traits; the new
+     idea last.
+  6. Save it `ready`, with its cost.
+
+  A call that fails ends the batch `failed`: "Ideas couldn't be written right now", or the budget's message. Closing
+  the server aborts a batch being written and marks it failed.
+- **`GET /api/meal-ideas`** → `mealIdeasResponseSchema`: the newest batch that hasn't expired (`writing` reads as
+  `failed` after 5 minutes), with each idea's `familiarity` worked out on read, and the budget. No Kroger data, so the
+  service worker caches it as other GETs, and offline shows the last batch.
+- **Feedback:** `POST /api/meal-ideas/:batchId/ideas/:ideaId/feedback` takes `{ kind: "moreLikeThis" }`, or
+  `{ kind: "notForMe", reason: "ingredient" | "cuisine" | "tooLong" | "other", trait?: string, never?: boolean }`, or
+  `{ kind: null }` to undo. One per idea, the latest kept. `trait` must be one of the idea's main ingredients or its
+  cuisine. `never: true` adds it to `profile.neverSuggest` (added to the profile contract here, read-only through
+  PATCH, at most `NEVER_SUGGEST_MAX`, past which it's a 409 the screen avoids). Another user's batch is a 404.
+- **Saving:** `POST /api/recipes` takes an optional `fromIdea: { batchId, ideaId }`. The recipes service checks that the
+  batch is the user's and the idea is in it, among its other checks; then the record limit, as always; then saves the
+  recipe and sets the idea's `savedRecipeId`. A failure after the recipe is saved is logged, and the recipe stands.
+- **Marks:** `GET /api/recipe-deals` gains `ideas: RecipeOnSale[]` (`.default([])` in the contract): the current ready
+  batch's ideas not passed on, as recipe-shaped input. Their main ingredients not among the recipe terms are searched
+  too, at most `EXPLORATION_TERMS_MAX`, anchors first. The deals map is shared, and "Good this week" is unchanged.
+  With the model off, `ideas` is empty.
+- **`IDEAS_SALE_CONTEXT`** (`on | off`, default `on`): off, ideas are written without sales and marked afterwards by
+  recipe-deals like any recipe. C1's switch.
+- **Prompts** in `modules/meal-ideas/prompts.ts`, with `PROMPT_VERSION` saved on each batch, so feedback can be
+  compared across versions.
+- **Fake:** three ideas built from the context: a close idea from each of the first two sale items ("Example Chicken
+  Thigh Skillet" with "1.5 lbs chicken thighs"), the new one from the first exploration item; from staples without
+  sales. It honors never-suggest and dislikes, so the e2e can see feedback change a batch. A switch returns one bad
+  amount, so the revision path runs.
+- **Eval cases** (`llm:eval -- --kind ideas`): invented profiles (a gluten-free household, a vegetarian one, one with
+  no sales, one with a never-suggest list), each reporting drafts passing first time, after a revision, and never,
+  with cost and time.
+- **Tests:**
+  - the pipeline on the fake: two close and one new; anchors from the list; a gluten-free rule with only plain pasta
+    on sale gives no pasta anchor; out of stock gives none; no store gives `noStore`, no anchors and three ideas;
+    Kroger off and `IDEAS_SALE_CONTEXT` off;
+  - the prompt, from the fake's log: it has the sale items' names and none of Kroger's descriptions, brands, prices,
+    product ids, or the store's name or id; it has the rules as `describeRule` words, the never-suggest list and the
+    recent titles;
+  - checking: a draft revised once and kept, one failing twice and dropped, a batch with none passing;
+  - the cooldown, one at a time, both budget caps, the rate limit, a stale `writing` batch, shutdown;
+  - feedback: each kind, replaced, undone, `never` added, a trait not in the idea refused, another user's batch;
+  - saving with `fromIdea`: `savedRecipeId` set; another user's batch refused; the recipe limit still applies;
+  - recipe-deals: marks for ideas, the extra terms capped, passed-on ideas left out, empty with the model off;
+  - isolation; indexes; no batch document holds a product id, description or price.
+
+**Done when:** the tests pass; in fake mode, `POST /api/meal-ideas` writes three ideas for a seeded user, anchored on
+their store's sales, and `GET /api/recipe-deals` marks them.
+
+### T7 — Suggested combines
+The owner's replacement for the roadmap's `itemAliases`.
+- **Purchase history** gains **Find items to combine** when `features.llm` is on. It asks
+  `POST /api/items/combine-suggestions`, which sends the user's purchase items (display name, item key and product
+  type; at most 300, most bought first) to the extraction model (`combines` kind) and answers with pairs
+  `{ from, into, fromName, intoName }`. Nothing is stored.
+- **Each pair is checked:** both items exist; neither is already merged; `into` doesn't merge back (`item-merges.ts`'s
+  rules); the pair isn't marked "Not the same". At most 10 pairs.
+- **The list:** "Chix breast bnls and Chicken breast may be the same item." with **Combine** (the existing
+  `PATCH /api/items` with `mergeInto`, exactly as a manual combine) and **Not the same** (`PATCH /api/items` with
+  `distinctFrom`, a new item-setting field, at most 50 keys per item). Empty: "No items look alike."
+- The route's limit: 5 an hour per user, one at a time. Budget as always.
+- **Fake:** pairs from a small table (plurals, receipt abbreviations, a brand left in a name).
+- **Tests:** bad pairs dropped by each check; "Not the same" is never suggested again; Combine goes through the
+  existing route; the budget; isolation; the captured-log test; e2e (fake): two purchases of near-duplicate names,
+  find, combine, and the history shows one item; axe states (the list, nothing found, all handled) and a
+  keyboard-only spec.
+
+**Done when:** the tests pass; in fake mode, a suggested pair becomes a combine the user can undo as any other.
+
+## Batch 4 — On screen
+
+### T8 — Ideas row (frontend)
+Prototype first (`ui-feature`), from T2's contract and the fake; the prototype can start in batch 2. The owner wants a
+horizontal, scrolling row above "Good this week"; the prototype settles its look.
+- **Where:** the Recipes tab, above "Good this week", when `features.llm` is on.
+- **States:**
+  - **None yet:** "Ideas for this week", a line ("Three dinner ideas built around this week's sales and what you
+    like"; without a store, "…built around what you like"), and **Suggest meals**.
+  - **Writing:** three placeholder cards and "Writing ideas… this can take up to a minute.", announced once. It polls
+    `GET /api/meal-ideas` every 2 seconds while the screen is open; leaving stops the polling, and coming back takes
+    it up.
+  - **Ready:** the cards; **New ideas**, `aria-disabled` during the cooldown with "New ideas in 2 minutes" as its
+    description (CLAUDE.md's rule for a control at its bound); and the AI line.
+  - **Failed:** "Ideas couldn't be written right now." with **Try again**.
+  - **Budget spent:** the month's message, and no button.
+  - **Offline:** the last batch, read-only, with every action disabled, as other writes are.
+  - **No store, Kroger on:** cards without marks, and Phase 5's "Choose your Kroger store in Preferences" line, shown
+    once for both rows.
+- **A card:** the title; the cuisine and time ("Mexican · 35 min"); Phase 5's chip ("2 on sale", from recipe-deals'
+  `ideas`), and "Something new" on the new idea; the `why` line; possibly familiarity ("You buy 5 of these 7"), if it
+  earns its place in the prototype. Actions: **Save**, **More like this**, **Not for me**. The title opens the details.
+- **Details** (a `Dialog`): the description, the ingredients with "On sale" tags and "See the deal" (Phase 5's
+  `IngredientDeals`), the steps, and the actions.
+- **Save** opens the recipe editor filled from `draftToRecipeRequest` ("Save idea as a recipe"), with one extra
+  field, **Also plan it for** ("Not yet", or a day of the week shown in Weekly Plan). Saving sends `fromIdea`, and a
+  chosen day adds a dinner entry. This is the roadmap's "Add to this week". The card then says "Saved" with **Open
+  recipe**.
+- **More like this:** the card says "More like this next time", with **Undo**.
+- **Not for me:** a small dialog, "What's not for you?": **An ingredient** (then the idea's main ingredients to choose
+  from), **The cuisine** (named), **Takes too long**, **Something else**. For an ingredient or the cuisine, a checkbox
+  "Never suggest cilantro again". Done hides the card and announces "Hidden. Ideas like it will come up less.", with
+  **Undo** for the visit.
+- **The row's access:**
+  - a list in a labeled region, with each card's controls in tab order; focusing one scrolls it into view;
+  - a visible way to scroll (a scrollbar, or Previous and Next buttons; the prototype decides), not swipe alone;
+  - no card text that needs scrolling both ways at 320 px wide or 200% zoom;
+  - smooth scrolling off under `prefers-reduced-motion`;
+  - axe's `scrollable-region-focusable` passes.
+- **Requests** in `lib/mealIdeasApi.ts` and `hooks/useMealIdeas.ts`. When a batch becomes ready, the screen asks
+  recipe-deals again, for the ideas' marks.
+- **Tests:**
+  - unit: each state; polling starts and stops; a batch becoming ready asks recipe-deals again; marks matched by idea
+    id; Save opens the editor filled in, sends `fromIdea`, and plans a chosen day; each feedback path and its undo;
+    the cooldown's `aria-disabled`; offline read-only; each announcement once;
+  - e2e (fake model and Kroger): choose a store; Suggest meals; three cards, the close ones marked on sale and the new
+    one "Something new"; Not for me, an ingredient, never; New ideas after the cooldown (a test seam shortens it)
+    gives a batch without that ingredient; Save, plan for Wednesday, and the recipe is in the grid and on Wednesday in
+    Weekly Plan;
+  - a keyboard-only spec through the row, the details, Not for me and Save;
+  - axe states: none yet, writing, ready with marks, details, the Not for me dialog, failed, budget spent.
+- **Bundle:** all of it in the Meal planning chunk; record that the entry chunk is unchanged.
+
+**Done when:** the tests pass; in fake mode, a user gets three ideas, saves one into their recipes and their week, and
+passes on another.
+
+### T9 — What Chexter has learned
+The roadmap's section (moved from Phase 4, 4c), on T2's math.
+- **`GET /api/tastes`** (`modules/tastes`): `learnedTastes` over the user's batch feedback, recipes (with their
+  cuisine tags) and meal plans, less the profile's `forgottenTastes`; with the never-suggest list. Each taste comes
+  with its words (`describeTaste`). Cached by the service worker as other GETs.
+- **`POST /api/tastes/forget` `{ kind, key }`** adds to `profile.forgottenTastes` (`{ kind, key, at }`, at most 500, a
+  409 past that). **`DELETE /api/tastes/never-suggest` `{ kind, key }`** takes one off the list.
+- **The profile contract:** `forgottenTastes` is added, read-only through PATCH. `likes` and `dislikes` are removed;
+  the mapper ignores them on stored documents (none was ever written).
+- **Preferences** gains **What Chexter has learned**, after Product rules, when `features.llm` is on:
+  - "You often choose" and "You tend to pass on": each taste as its sentence, with **Forget** ("Forget chicken
+    thighs");
+  - "Never suggested": each entry, with **Remove**;
+  - where it comes from: "From the meals you plan, the recipes you save, and what you say about ideas.";
+  - empty: "Nothing yet. Chexter learns from the meals you plan and the ideas you save or pass on."
+- **Tests:** each signal shows up; Forget hides a taste, and later signals bring it back; Remove takes one off the
+  never list and the next batch's prompt (from the fake's log) no longer has it; the caps; isolation; e2e: pass on an
+  idea's cilantro with "never" in Meal planning, then Preferences lists it, and Remove takes it off; axe states (empty,
+  with tastes) and a keyboard-only spec.
+
+**Done when:** the tests pass; Preferences says in plain words what the app has learned, and each item can be removed.
+
+### T10 — Ambiguous product matches
+The roadmap's "Ambiguous product matches" section, as written there, with these choices:
+- `matchProductToItem` gains `ambiguous`, by the roadmap's definition. `ingredientDeals` treats it as `null` unless a
+  verdict says the product is the item, and then as `close`.
+- The check runs in T4's sale-check service, after the searches, for both Meal planning's marks and the idea writer:
+  one `productCheck` call with every ambiguous pair (the item key, and the product's description and categories), at
+  most `AMBIGUOUS_CHECK_MAX` (60), items in the most recipes first, within 3 seconds. Verdicts are cached in memory
+  by `(productId, itemKey)` for the search cache's life, and counted against the user whose request made the call.
+- **`LLM_PRODUCT_CHECK`** (`on | off`, default `off`) gates it, as well as `LLM_MODE`. It stays off in production until
+  Kroger answers C1's second question.
+- **Eval cases** (`llm:eval -- --kind productCheck`): Phase 5's relevance table's new `ambiguous` rows, with the
+  verdict each should get.
+- **Tests:** the roadmap's list (the table's `ambiguous` rows; with the fake, `true` counts as `close`; a timeout, a
+  spent budget and `LLM_MODE` off each give Phase 5's results), plus: the switch off gives Phase 5's results; verdicts
+  are cached; the pairs sent carry no store id or price.
+
+**Done when:** the tests pass; with the switch on in fake mode, an ambiguous product the fake confirms marks its
+recipe.
+
+## Batch 5 — Close-out
+
+### T11 — Docs, roadmap, smoke spec
+- **C1's reply:** if it has come, record it under Findings. A no to the first question turns `IDEAS_SALE_CONTEXT` off
+  by default; a yes to the second lets the owner turn on `LLM_PRODUCT_CHECK`. If it hasn't, leave the assumptions
+  marked as such.
+- **C3's outcome:** keep `LLM_MODEL_RECEIPTS` or move it, and record the counts.
+- **README:**
+  - "Configuration": the `LLM_*` settings, `ANTHROPIC_API_KEY`, `IDEAS_SALE_CONTEXT`, `LLM_PRODUCT_CHECK`.
+  - A "Meal ideas and the model" section: what goes to Anthropic and what doesn't, what's stored, the budgets and
+    their refusals, the switches, the fake, and where the code is.
+  - "Purchase history": photos and suggested combines. "Testing" and "Accessibility scan": the new specs and states.
+  - "Deployment": turning the model on, and C2's spend limit.
+- **`e2e/smoke.spec.ts`** gains: in Meal planning, Suggest meals gives three cards on the fake; one is saved through
+  the editor; after the reload it's in the recipe grid.
+- **`v2-roadmap.md`:** Phase 6's status, what landed, and its departures; the collections table (`mealIdeaBatches` in
+  place of `suggestions`, `llmUsage`, and `itemAliases` dropped); the env list; the Key libraries row for the model;
+  open question 4.
+- **Cart-builder spec**, "Where an LLM helps": the adapter, its dollar budgets, and `LLM_PRODUCT_CHECK` for item 1.
+- **Weekly Savers plan**, status: Phase 6 built Try Something New, differently (asked for, three dinners, marks only,
+  tastes worked out on read, cuisine the only extracted trait).
+- **This doc:** the status line, and each Findings item closed with the task that handled it.
+- **Production check** (recommended, doesn't block): with `LLM_MODE=real` in production (Kroger may still be off),
+  suggest meals each week for two weeks. In the first, pass on two ideas, giving a reason for each. The second week's
+  batch avoids them, and Preferences shows them. Record the dates, the counts, and the month's cost from `llmUsage`.
+
+**Done when:** the docs say what the phase built and how it departed from the roadmap; CI is green.
+
+## Deferred or ruled out
+
+- **A global `itemAliases` cache** (owner decision, 2026-12-08): replaced by suggested combines (T7). Item keys stay
+  deterministic, and a user's own combine is the only correction.
+- **Pricing a whole idea** ("est. cost/serving") and the package math it needs (owner decision): Phase 7.
+- **Replacing a passed-on card** (owner decision): New ideas writes a new batch.
+- **Ideas for other meals** (lunch, breakfast, sides, desserts): dinners only. A type picker could come later.
+- **A weekly batch written without asking:** ruled out by the owner, and by Kroger's policy (no search the user
+  didn't start).
+- **Stock on a card**, the roadmap's "down-ranking a draft whose main ingredients are out of stock … and saying so":
+  with marks only, an out-of-stock product is never on the sale list (Phase 5's rule), so no idea is anchored on one.
+  Saying so on a card needs Phase 7's product resolution.
+- **The roadmap's four-factor ranking** (savings × likes × familiarity × novelty): with three ideas of fixed kinds,
+  T6 orders the close ones by anchors and likes. Revisit if batches grow.
+- **Brand swaps feeding tastes:** Phase 7, with cart review.
+- **Prompt caching:** one user's calls are minutes or days apart, past the cache's life. Revisit if a stable prefix
+  grows past the minimum size.
+- **The Message Batches API** for the cuisine backfill (half price): a few dozen recipes aren't worth the waiting.
+- **Recipe import from a URL** (roadmap, "Other useful features"): the adapter makes it cheap later.
+
+## Open questions
+
+Each has a recommended answer that the plan assumes. None blocks a task.
+
+1. **Taste weights** (T2). Recommended: as listed under T2, with a 90-day half-life. Tuned from the production check.
+2. **How long a batch lasts.** Recommended: seven days from when it was written, rather than a calendar week, so no
+   time zone is needed and Sunday-night planning keeps its batch through the week.
+3. **The cooldown and the rate limit.** Recommended: 2 minutes after a batch that ended ready, and 10 an hour. The
+   budget bounds the month.
+4. **Revision rounds.** Recommended: at most two, as the roadmap says. T6 records how often each runs; if the second
+   rarely saves a draft, drop to one.
+5. **Effort levels.** Recommended: `medium` for writing ideas, `low` for the rest. T1 and T6 record time and cost,
+   and `llm:eval` compares levels.
+6. **The generation model.** Recommended: Sonnet 5.5, the roadmap's choice, at $2 in and $10 out per million tokens.
+   Opus 5.5 is one setting away at twice that; T11 can decide from `llm:eval`. A batch is estimated at 5–15¢, up to
+   about 25¢ with revisions; T6 records real figures.
+7. **The cuisine and exploration lists** (T2): reviewed in its PR.
+8. **The AI line's wording:** settled in T8's review.
+9. **Kroger's answers** (C1): assumed yes to item names, no to product descriptions, until they reply.
+
+## Findings
+
+Each task adds its own section here ("From the … work (Tn, date)"), as in Phases 4 and 5: what it found for later
+tasks (with their numbers), and where the build differs from this doc.
