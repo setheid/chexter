@@ -693,23 +693,23 @@ describe("ingredientDeals", () => {
   });
 
   it("gives an untyped product named as the item the item's type, so the user's setting brings its deals back", () => {
-    const loin = product({ description: "Example Pork Tenderloin", brand: "Example", categories: ["Example Aisle"] });
-    expect(toDealProduct(loin).productTypeKey).toBeNull();
-    expect(run([loin], ["pork tenderloin"]).size).toBe(0);
+    const shank = product({ description: "Example Lamb Shank", brand: "Example", categories: ["Example Aisle"] });
+    expect(toDealProduct(shank).productTypeKey).toBeNull();
+    expect(run([shank], ["lamb shank"]).size).toBe(0);
 
-    const settings = [{ itemKey: "pork tenderloin", productTypeKey: "pork" }];
-    expect(ids(run([loin], ["pork tenderloin"], { settings }).get("pork tenderloin"))).toEqual([loin.productId]);
+    const settings = [{ itemKey: "lamb shank", productTypeKey: "beef" }];
+    expect(ids(run([shank], ["lamb shank"], { settings }).get("lamb shank"))).toEqual([shank.productId]);
     // Only an exact match takes the item's type: a longer untyped name stays unknown.
     const rub = product({
-      description: "Example Pork Tenderloin Rub",
+      description: "Example Lamb Shank Rub",
       brand: "Example",
       categories: ["Example Aisle"],
     });
-    expect(run([rub], ["pork tenderloin"], { settings }).size).toBe(0);
+    expect(run([rub], ["lamb shank"], { settings }).size).toBe(0);
     // And a setting to a type that doesn't count leaves it out.
-    expect(
-      run([loin], ["pork tenderloin"], { settings: [{ itemKey: "pork tenderloin", productTypeKey: "spice" }] }).size,
-    ).toBe(0);
+    expect(run([shank], ["lamb shank"], { settings: [{ itemKey: "lamb shank", productTypeKey: "spice" }] }).size).toBe(
+      0,
+    );
   });
 });
 

@@ -94,6 +94,18 @@
       "import": "./src/recipe-deals.ts",
       "require": "./dist/recipe-deals.js",
       "default": "./dist/recipe-deals.js"
+    },
+    "./meal-ideas": {
+      "types": "./src/meal-ideas.ts",
+      "import": "./src/meal-ideas.ts",
+      "require": "./dist/meal-ideas.js",
+      "default": "./dist/meal-ideas.js"
+    },
+    "./tastes": {
+      "types": "./src/tastes.ts",
+      "import": "./src/tastes.ts",
+      "require": "./dist/tastes.js",
+      "default": "./dist/tastes.js"
     }
   },
   "scripts": {
