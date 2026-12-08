@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   servingsCeiling,
   type CreateRecipeRequest,
-  type MealSlot,
+  type RecipeType,
   type Recipe,
   type UpdateRecipeRequest,
 } from "@todo-app/shared";
@@ -12,7 +12,7 @@ import type { Deal } from "@todo-app/shared/recipe-deals";
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
 import type { RecipeDealsState } from "../hooks/useRecipeDeals";
-import { SLOTS, slotLabel } from "../lib/mealPlanLabels";
+import { RECIPE_TYPES, slotLabel } from "../lib/mealPlanLabels";
 import type { RecipeMarks } from "../lib/recipeMarks";
 import { Dialog } from "./Dialog";
 import { FormField, SelectField, TextAreaField } from "./FormField";
@@ -49,17 +49,33 @@ type IngredientDraft = {
 type RecipeForm = {
   name: string;
   servings: string;
-  slot: MealSlot | "";
+  slot: RecipeType | "";
   ingredients: IngredientDraft[];
   steps: string[];
 };
 
-const slotOptions: Array<{ value: MealSlot | ""; label: string }> = [
-  { value: "", label: "No suggested slot" },
-  ...SLOTS.map(({ slot, label }) => ({ value: slot, label })),
+const typeOptions: Array<{ value: RecipeType | ""; label: string }> = [
+  { value: "", label: "No type" },
+  ...RECIPE_TYPES.map(({ type, label }) => ({ value: type, label })),
 ];
 
-const FOCUS_ORDER = ["name"] as const;
+const FOCUS_ORDER = ["name", "ingredients"] as const;
+
+/**
+ * What a half-filled ingredient row is missing: a name, or an amount (either
+ * one; it's used for both). The recipe can't keep it as it is, so a save
+ * says so rather than dropping it. A row with neither is left out.
+ */
+function ingredientError(ingredient: IngredientDraft): { field: "name" | "quantity"; message: string } | null {
+  const hasName = Boolean(ingredient.name.trim());
+  const hasAmount = Boolean(ingredient.quantity.trim() || ingredient.storeQuantity.trim());
+  if (hasName === hasAmount) {
+    return null;
+  }
+  return hasName
+    ? { field: "quantity", message: "Enter a recipe amount or an amount to buy" }
+    : { field: "name", message: "Enter the ingredient, or clear its amounts" };
+}
 
 /**
  * For an ingredient's fields and Bulk box: Enter there would submit the recipe
@@ -126,7 +142,18 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     target?.()?.focus();
   }, [ingredientCount, stepCount]);
 
-  const { errors, showErrors, clearErrors } = useFormErrors(FOCUS_ORDER, { name: nameRef });
+  // The first field of the first ingredient row with an error, for focus to go to.
+  const ingredientErrorRef = useRef<HTMLElement | null>(null);
+  const { errors, showErrors, clearErrors } = useFormErrors(FOCUS_ORDER, {
+    name: nameRef,
+    ingredients: ingredientErrorRef,
+  });
+  // After a save stopped by one, each ingredient row that was half-filled then
+  // says what it's missing, as the row is now: filling it in clears its error.
+  // A row added or started since says nothing until the next save looks at it.
+  // Rows are by index, so removing one moves the later ones' marks up with them.
+  const [refusedRows, setRefusedRows] = useState<ReadonlySet<number>>(new Set());
+  const rowsWithErrors = errors.ingredients ? refusedRows : null;
 
   const viewingRecipe = recipes.find((recipe) => recipe.id === viewingId) ?? null;
   const viewingMarks = viewingRecipe ? deals?.marks.get(viewingRecipe.id) : undefined;
@@ -209,6 +236,9 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   function removeIngredientRow(index: number) {
     pendingFocus.current = () => addIngredientRef.current;
     setForm((current) => ({ ...current, ingredients: current.ingredients.filter((_, i) => i !== index) }));
+    setRefusedRows(
+      (rows) => new Set([...rows].filter((row) => row !== index).map((row) => (row > index ? row - 1 : row))),
+    );
   }
 
   function updateStep(index: number, value: string) {
@@ -244,13 +274,24 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
       return;
     }
     const name = form.name.trim();
-    if (!name) {
-      showErrors({ name: "Enter a recipe name" });
+    const badRow = form.ingredients.findIndex((ingredient) => ingredientError(ingredient));
+    if (!name || badRow >= 0) {
+      const bad = badRow >= 0 ? ingredientError(form.ingredients[badRow]) : null;
+      ingredientErrorRef.current = bad && document.getElementById(`${fieldId}-ingredient-${badRow}-${bad.field}`);
+      setRefusedRows(
+        new Set(form.ingredients.flatMap((ingredient, index) => (ingredientError(ingredient) ? [index] : []))),
+      );
+      showErrors({
+        name: name ? undefined : "Enter a recipe name",
+        // Not shown itself: it turns on the refused rows' own errors (rowsWithErrors).
+        ingredients: bad ? "An ingredient is missing its name or amount" : undefined,
+      });
       return;
     }
 
+    // A row with neither a name nor an amount is left out.
     const ingredients = form.ingredients
-      .filter((ingredient) => ingredient.name.trim() && (ingredient.quantity.trim() || ingredient.storeQuantity.trim()))
+      .filter((ingredient) => ingredient.name.trim())
       .map((ingredient) => ({
         name: ingredient.name.trim(),
         quantity: ingredient.quantity.trim() || ingredient.storeQuantity.trim(),
@@ -479,12 +520,12 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
             </div>
             <SelectField
               id={`${fieldId}-slot`}
-              label="Suggested slot"
+              label="Type"
               fieldClassName="field-stack"
               value={form.slot}
-              onChange={(event) => setForm((current) => ({ ...current, slot: event.target.value as MealSlot | "" }))}
+              onChange={(event) => setForm((current) => ({ ...current, slot: event.target.value as RecipeType | "" }))}
             >
-              {slotOptions.map((option) => (
+              {typeOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
@@ -492,65 +533,99 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
             </SelectField>
           </div>
 
-          <p className="detail-section-label">Ingredients</p>
-          {form.ingredients.map((ingredient, index) => {
-            const n = index + 1;
-            const id = `${fieldId}-ingredient-${index}`;
-            return (
-              <div key={index} className="ingredient-editor-row">
-                <FormField
-                  id={`${id}-name`}
-                  label={`Ingredient ${n} name`}
-                  hideLabel
-                  fieldClassName="ingredient-field ingredient-name"
-                  value={ingredient.name}
-                  onChange={(event) => updateIngredient(index, { name: event.target.value })}
-                  onKeyDown={ignoreEnter}
-                  placeholder="Chicken thighs"
-                />
-                <FormField
-                  id={`${id}-quantity`}
-                  label={`Ingredient ${n} quantity`}
-                  hideLabel
-                  fieldClassName="ingredient-field ingredient-qty"
-                  value={ingredient.quantity}
-                  onChange={(event) => updateIngredient(index, { quantity: event.target.value })}
-                  onKeyDown={ignoreEnter}
-                  placeholder="8 thighs"
-                />
-                <FormField
-                  id={`${id}-store-quantity`}
-                  label={`Ingredient ${n} store quantity`}
-                  hideLabel
-                  fieldClassName="ingredient-field ingredient-qty"
-                  value={ingredient.storeQuantity}
-                  onChange={(event) => updateIngredient(index, { storeQuantity: event.target.value })}
-                  onKeyDown={ignoreEnter}
-                  placeholder="2 lbs"
-                />
-                <label
-                  className="bulk-toggle"
-                  title="Buy once regardless of how many recipes call for it (spices, oil, milk, etc.)"
-                >
-                  <input
-                    type="checkbox"
-                    checked={ingredient.bulk}
-                    onChange={(event) => updateIngredient(index, { bulk: event.target.checked })}
+          <p id={`${fieldId}-ingredients`} className="detail-section-label">
+            Ingredients
+          </p>
+          <p id={`${fieldId}-ingredients-help`} className="field-hint ingredient-help">
+            The recipe amount is what the recipe calls for (3 tbsp); the amount to buy goes on the shopping list (1
+            bottle). Fill in one and it&apos;s used for both. Tick Bulk for pantry staples like oil and spices, so the
+            list doesn&apos;t add them up across recipes.
+          </p>
+          {/* Each field's label names its row too, for a screen reader; the visible part names the column. */}
+          <div
+            className="ingredient-editor-list"
+            role="group"
+            aria-labelledby={`${fieldId}-ingredients`}
+            aria-describedby={`${fieldId}-ingredients-help`}
+          >
+            {form.ingredients.map((ingredient, index) => {
+              const n = index + 1;
+              const id = `${fieldId}-ingredient-${index}`;
+              const problem = rowsWithErrors?.has(index) ? ingredientError(ingredient) : null;
+              const errorId = `${id}-error`;
+              const nameErrorId = problem?.field === "name" ? errorId : undefined;
+              const amountErrorId = problem?.field === "quantity" ? errorId : undefined;
+              return (
+                <div key={index} className="ingredient-editor-row">
+                  <FormField
+                    id={`${id}-name`}
+                    label={
+                      <>
+                        Ingredient <span className="sr-only">{n} name</span>
+                      </>
+                    }
+                    fieldClassName="ingredient-field ingredient-name"
+                    errorId={nameErrorId}
+                    value={ingredient.name}
+                    onChange={(event) => updateIngredient(index, { name: event.target.value })}
                     onKeyDown={ignoreEnter}
                   />
-                  <span className="sr-only">Ingredient {n}</span> Bulk
-                </label>
-                <button
-                  type="button"
-                  className="remove-row-button"
-                  onClick={() => removeIngredientRow(index)}
-                  aria-label={`Remove ingredient ${n}`}
-                >
-                  ×
-                </button>
-              </div>
-            );
-          })}
+                  <FormField
+                    id={`${id}-quantity`}
+                    label={
+                      <>
+                        <span className="sr-only">Ingredient {n}</span> Recipe amount
+                      </>
+                    }
+                    fieldClassName="ingredient-field ingredient-qty"
+                    errorId={amountErrorId}
+                    value={ingredient.quantity}
+                    onChange={(event) => updateIngredient(index, { quantity: event.target.value })}
+                    onKeyDown={ignoreEnter}
+                  />
+                  <FormField
+                    id={`${id}-store-quantity`}
+                    label={
+                      <>
+                        <span className="sr-only">Ingredient {n}</span> Amount to buy
+                      </>
+                    }
+                    fieldClassName="ingredient-field ingredient-qty"
+                    errorId={amountErrorId}
+                    value={ingredient.storeQuantity}
+                    onChange={(event) => updateIngredient(index, { storeQuantity: event.target.value })}
+                    onKeyDown={ignoreEnter}
+                  />
+                  <label
+                    className="bulk-toggle"
+                    title="Buy once regardless of how many recipes call for it (spices, oil, milk, etc.)"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={ingredient.bulk}
+                      onChange={(event) => updateIngredient(index, { bulk: event.target.checked })}
+                      onKeyDown={ignoreEnter}
+                    />
+                    <span className="sr-only">Ingredient {n}</span> Bulk
+                  </label>
+                  <button
+                    type="button"
+                    className="remove-row-button"
+                    onClick={() => removeIngredientRow(index)}
+                    aria-label={`Remove ingredient ${n}`}
+                  >
+                    ×
+                  </button>
+                  {/* Under the whole row: a missing amount is either field's to fix. */}
+                  {problem ? (
+                    <p id={errorId} className="field-error ingredient-row-error">
+                      {problem.message}
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
           <button ref={addIngredientRef} type="button" className="dashed-add-line" onClick={addIngredientRow}>
             + Add ingredient
           </button>

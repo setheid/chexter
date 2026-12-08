@@ -115,7 +115,7 @@ type UnannouncedMoves = { moved: Todo[]; orderedIds: string[] };
  * cascades to its todos, grouping views join the two) — plus every derived
  * view of them. Mutations report failures through `onError` and never throw;
  * ones a caller needs to branch on return `null` on failure. Each success is
- * announced through `useAnnouncer` ("Bucket Errands created"); a failure is
+ * announced through `useAnnouncer` ("List Errands created"); a failure is
  * read from the error banner, a `role="alert"` in App.tsx.
  */
 export function useTodos(enabled: boolean, onError: ErrorReporter) {
@@ -314,7 +314,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   }
 
   function createTodo(input: CreateTodoRequest): Promise<Todo | null> {
-    return addTodo(input, (created) => `Task ${created.title} created`, "Unable to create task");
+    return addTodo(input, (created) => `${created.title} added`, "Unable to add that");
   }
 
   /** Creates a task and adds it to the list, read out with `describe`; null if it failed (reported as `failure`) or the session changed. */
@@ -348,10 +348,10 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       }
       setBuckets((current) => [...current, created].sort((left, right) => left.sortOrder - right.sortOrder));
       onError(null);
-      announce(`Bucket ${created.name} created`);
+      announce(`List ${created.name} created`);
       return created;
     } catch (error) {
-      reportFor(token, toErrorMessage(error, "Unable to create bucket"));
+      reportFor(token, toErrorMessage(error, "Unable to create the list"));
       return null;
     }
   }
@@ -415,7 +415,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
         return current.filter((id) => id !== todo.id);
       });
     } catch (error) {
-      reportFor(token, toErrorMessage(error, "Unable to update task"));
+      reportFor(token, toErrorMessage(error, "Unable to update that"));
     }
   }
 
@@ -442,7 +442,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       },
       (added) =>
         `${added.title} repeats ${describeRepeat(rule).toLowerCase()}. Next one due ${formatDueLabel(added.dueDate)}.`,
-      "Unable to make the task repeat",
+      "Unable to make that repeat",
     );
     if (created) {
       setRepeatOffer((current) => (current === offer ? null : current));
@@ -484,10 +484,10 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       }
       setTodos((current) => current.map((item) => (item.id === todo.id ? updated : item)));
       onError(null);
-      announce(`Task ${updated.title} saved`);
+      announce(`${updated.title} saved`);
       return updated;
     } catch (error) {
-      reportFor(token, toErrorMessage(error, "Unable to save task"));
+      reportFor(token, toErrorMessage(error, "Unable to save that"));
       return null;
     }
   }
@@ -558,7 +558,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
         setSessionCompletedFlaggedIds((current) => current.filter((id) => id !== todo.id));
       }
     } catch (error) {
-      reportFor(token, toErrorMessage(error, "Unable to update task"));
+      reportFor(token, toErrorMessage(error, "Unable to update that"));
     }
   }
 
@@ -573,9 +573,9 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       setSessionCompletedFlaggedIds((current) => current.filter((id) => id !== todo.id));
       onError(null);
       // An active repeating task is the series' only live occurrence, so deleting it ends the series.
-      announce(`Task ${todo.title} deleted${todo.recurrence && todo.status === "active" ? ". It won't repeat." : ""}`);
+      announce(`${todo.title} deleted${todo.recurrence && todo.status === "active" ? ". It won't repeat." : ""}`);
     } catch (error) {
-      reportFor(token, toErrorMessage(error, "Unable to delete task"));
+      reportFor(token, toErrorMessage(error, "Unable to delete that"));
     }
   }
 
@@ -589,9 +589,9 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       setBuckets((current) => current.filter((item) => item.id !== bucket.id));
       setTodos((current) => current.filter((todo) => todo.bucketId !== bucket.id));
       onError(null);
-      announce(`Bucket ${bucket.name} deleted`);
+      announce(`List ${bucket.name} deleted`);
     } catch (error) {
-      reportFor(token, toErrorMessage(error, "Unable to delete bucket"));
+      reportFor(token, toErrorMessage(error, "Unable to delete the list"));
     }
   }
 

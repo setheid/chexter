@@ -1,5 +1,5 @@
 /**
- * "Add from a list" on Purchase history (Phase 4 T11): the common items
+ * "Add several" on Purchase history (Phase 4 T11): the common items
  * ticked, or a pasted receipt's rows as the user corrected them, turned into
  * the bulk add's entries. Only the lazy Purchase history screen imports this
  * module, so the receipt parser loads with that screen.

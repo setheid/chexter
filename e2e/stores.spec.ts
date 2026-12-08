@@ -16,7 +16,7 @@ async function setStore(page: Page, store: string) {
   await groceryCard(page)
     .getByRole("button", { name: `Edit ${SEEDED_INGREDIENT}` })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  const dialog = page.getByRole("dialog", { name: "Edit", exact: true });
   await dialog.getByRole("combobox", { name: "Where you buy it" }).fill(store);
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(dialog).toBeHidden();

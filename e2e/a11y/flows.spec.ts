@@ -21,7 +21,7 @@ test("flag a task from its bucket, with the keyboard only", async ({ adminPage: 
     await openMenu(page, { keyboard: true });
     await pressEnterOn(
       page,
-      page.getByRole("navigation", { name: "Buckets" }).getByRole("button", { name: bucketName }),
+      page.getByRole("navigation", { name: "Lists", exact: true }).getByRole("button", { name: bucketName }),
     );
     await expect(page.getByRole("heading", { level: 2, name: bucketName })).toBeFocused();
   });

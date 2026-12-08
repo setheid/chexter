@@ -82,7 +82,7 @@ export function Sidebar({
   // session on the server, so the app would be signed in again on reconnect.
   const canWrite = useCanWrite();
 
-  // The form and the "+ New bucket" button replace each other, so focus
+  // The form and the "+ New list" button replace each other, so focus
   // follows: into the name field on open, and back to the button on Cancel or
   // Esc. Not after a save, which opens the new bucket and so moves focus to
   // its page title (App's useFocusOnChange).
@@ -121,7 +121,7 @@ export function Sidebar({
   }
 
   return (
-    <aside ref={drawerRef} id="app-sidebar" className="sidebar" aria-label="Navigation and buckets">
+    <aside ref={drawerRef} id="app-sidebar" className="sidebar" aria-label="Navigation and lists">
       <div className="brand-row">
         <h1 className="brand">
           <BrandLogo className="brand-logo" />
@@ -156,8 +156,8 @@ export function Sidebar({
         ))}
       </nav>
 
-      <p className="eyebrow">Buckets</p>
-      <nav className="sidebar-buckets" aria-label="Buckets">
+      <p className="eyebrow">Lists</p>
+      <nav className="sidebar-buckets" aria-label="Lists">
         {groupedByBucket.map(({ bucket, todos: bucketTodos }) => {
           const isSelected = view === "bucket" && selectedBucketId === bucket.id;
           return (
@@ -196,7 +196,7 @@ export function Sidebar({
           <FormField
             ref={bucketNameInputRef}
             id="sidebar-bucket-name"
-            label="Bucket name"
+            label="List name"
             fieldClassName="field-stack"
             required
             value={newBucketName}
@@ -221,7 +221,7 @@ export function Sidebar({
           disabled={!canWrite}
           onClick={() => setIsCreatingBucket(true)}
         >
-          + New bucket
+          + New list
         </button>
       )}
 

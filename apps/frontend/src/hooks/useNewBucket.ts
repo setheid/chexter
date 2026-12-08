@@ -37,7 +37,7 @@ export function useNewBucket(onCreateBucket: (name: string, color: string) => Pr
     }
     const trimmed = name.trim();
     if (!trimmed) {
-      showErrors({ name: "Enter a bucket name" });
+      showErrors({ name: "Enter a list name" });
       return null;
     }
 

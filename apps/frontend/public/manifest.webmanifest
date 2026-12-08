@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Chexter",
   "short_name": "Chexter",
-  "description": "To-dos, priorities, recipes and weekly meal plans, with a shopping list.",
+  "description": "Lists, priorities, recipes and weekly meal plans, with a shopping list.",
   "lang": "en",
   "start_url": "/",
   "scope": "/",

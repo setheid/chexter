@@ -1,5 +1,5 @@
 /**
- * "Add from a list" on Purchase history (Phase 4 T11): many purchases at
+ * "Add several" on Purchase history (Phase 4 T11): many purchases at
  * once, from the common items or a pasted receipt, each counting as one
  * purchase today. Two tabs; the receipt is two steps, paste then check, so
  * the rows get the whole dialog. Ticks, brands, the text and the rows are

@@ -107,7 +107,7 @@ function viewButton(name: string) {
 }
 
 function bucketButton(name: RegExp) {
-  return within(screen.getByRole("navigation", { name: "Buckets" })).getByRole("button", { name });
+  return within(screen.getByRole("navigation", { name: "Lists" })).getByRole("button", { name });
 }
 
 describe("page title", () => {
@@ -175,9 +175,9 @@ describe("landmarks and skip link", () => {
   it("labels the sidebar and its two navigation lists", async () => {
     await renderApp();
 
-    expect(screen.getByRole("complementary", { name: "Navigation and buckets" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Navigation and lists" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Views" })).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Buckets" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Lists" })).toBeInTheDocument();
     // The page header sits inside <main>, so it is not a banner landmark.
     expect(screen.getByRole("main")).toContainElement(screen.getByRole("heading", { level: 2, name: "Priorities" }));
   });
@@ -228,12 +228,12 @@ describe("current view and bucket", () => {
     expect(screen.queryByText("Loading meal planning…")).not.toBeInTheDocument();
   });
 
-  it("names the views without their icons and gives bucket counts a unit", async () => {
+  it("names the views without their icons and gives list counts a unit", async () => {
     await renderApp();
 
     expect(viewButton("Priorities")).toHaveAccessibleName("Priorities");
-    expect(bucketButton(/^Errands/)).toHaveAccessibleName("Errands 2 tasks");
-    expect(bucketButton(/^Garden/)).toHaveAccessibleName("Garden 1 task");
+    expect(bucketButton(/^Errands/)).toHaveAccessibleName("Errands 2 on the list");
+    expect(bucketButton(/^Garden/)).toHaveAccessibleName("Garden 1 on the list");
   });
 });
 
@@ -265,7 +265,7 @@ describe("focus on view change", () => {
     render(<App inviteToken="tok" />);
     const user = userEvent.setup();
 
-    await user.click(await screen.findByRole("button", { name: "Go to my to-dos" }));
+    await user.click(await screen.findByRole("button", { name: "Go to my lists" }));
     expect(screen.getByRole("heading", { level: 2, name: "Priorities" })).toHaveFocus();
   });
 });
@@ -305,7 +305,7 @@ describe("the narrow layout's menu", () => {
     expect(closeButton()).toHaveFocus();
     expect(document.getElementById("main")).toHaveAttribute("inert");
     expect(document.querySelector(".mobile-bar")).toHaveAttribute("inert");
-    expect(screen.getByRole("complementary", { name: "Navigation and buckets" })).not.toHaveAttribute("inert");
+    expect(screen.getByRole("complementary", { name: "Navigation and lists" })).not.toHaveAttribute("inert");
   });
 
   it("makes every other part of the shell inert, the offline banner included", async () => {
@@ -365,10 +365,10 @@ describe("the narrow layout's menu", () => {
 
   it("stays open when Esc cancels the new-bucket form", async () => {
     const user = await openMenu();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
     await user.keyboard("{Escape}");
 
-    expect(screen.getByRole("button", { name: "+ New bucket" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "+ New list" })).toHaveFocus();
     expect(closeButton()).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
@@ -377,13 +377,13 @@ describe("the narrow layout's menu", () => {
 
   it("stays open when Esc cancels the new-bucket form from a control past the name", async () => {
     const user = await openMenu();
-    await user.click(screen.getByRole("button", { name: "+ New bucket" }));
-    await user.type(screen.getByRole("textbox", { name: /Bucket name/ }), "Garage");
+    await user.click(screen.getByRole("button", { name: "+ New list" }));
+    await user.type(screen.getByRole("textbox", { name: /List name/ }), "Garage");
     screen.getByRole("button", { name: PRESET_BUCKET_COLORS[1].name }).focus();
     await user.keyboard("{Escape}");
 
-    expect(screen.queryByRole("textbox", { name: /Bucket name/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ New bucket" })).toHaveFocus();
+    expect(screen.queryByRole("textbox", { name: /List name/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ New list" })).toHaveFocus();
     expect(closeButton()).toBeInTheDocument();
   });
 
@@ -394,7 +394,7 @@ describe("the narrow layout's menu", () => {
       window.history.replaceState(null, "", "/signup#invite=abc");
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    await user.click(screen.getByRole("button", { name: "Go to my to-dos" }));
+    await user.click(screen.getByRole("button", { name: "Go to my lists" }));
 
     expect(menuButton()).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "Close menu" })).not.toBeInTheDocument();

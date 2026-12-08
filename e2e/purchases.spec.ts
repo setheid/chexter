@@ -92,7 +92,10 @@ test("a completed Groceries task shows as bought once, and reopening it takes th
 
   await test.step("reopen the task: the purchase is gone", async () => {
     await openMenu(page);
-    await page.getByRole("navigation", { name: "Buckets" }).getByRole("button", { name: "Groceries" }).click();
+    await page
+      .getByRole("navigation", { name: "Lists", exact: true })
+      .getByRole("button", { name: "Groceries" })
+      .click();
     await groceryTask.getByRole("checkbox").click();
     await expect(groceryTask.getByRole("checkbox")).not.toBeChecked();
     await openHistory(page);
@@ -119,7 +122,7 @@ test("add a purchase by hand", async ({ freshMember: { page, api } }) => {
 test("start from common items: tick three, and the history shows three", async ({ freshMember: { page, api } }) => {
   await openWith(page, api, () => Promise.resolve());
   await page.getByRole("button", { name: "Start from common items" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add from a list" });
+  const dialog = page.getByRole("dialog", { name: "Add several" });
   await dialog.getByRole("checkbox", { name: "Eggs", exact: true }).check();
   await dialog.getByRole("textbox", { name: "Brand of Eggs (optional)" }).fill("Simple Truth");
   await dialog.getByRole("checkbox", { name: "Bananas", exact: true }).check();
@@ -136,8 +139,8 @@ test("start from common items: tick three, and the history shows three", async (
 
 test("paste a receipt, fix a name, and add what's ticked", async ({ freshMember: { page, api } }) => {
   await openWith(page, api, () => api.addPurchase("Milk"));
-  await page.getByRole("button", { name: "Add from a list" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add from a list" });
+  await page.getByRole("button", { name: "Add several" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add several" });
   await dialog.getByRole("tab", { name: "Paste a receipt" }).click();
   await dialog.getByRole("textbox", { name: "Receipt text" }).fill(ORDER_RECEIPT);
   await dialog.getByRole("button", { name: "Read the receipt" }).click();

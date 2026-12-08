@@ -28,7 +28,7 @@ export function DeskHeader({ title, titleRef, remainingCount, showActions, onCre
         <div className="header-actions">
           {remainingCount !== null ? <span className="remaining-pill">{remainingCount} left</span> : null}
           <button type="button" className="new-todo-button" disabled={!canWrite} onClick={onCreateNewTodo}>
-            + New to-do
+            + Add
           </button>
         </div>
       ) : null}

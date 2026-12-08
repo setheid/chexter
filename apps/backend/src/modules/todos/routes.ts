@@ -38,7 +38,7 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
 
     const created = await createTodo(sessionUserId(request), body);
     if (created === "bucket-not-found") {
-      return sendNotFound(reply, "Bucket not found");
+      return sendNotFound(reply, "List not found");
     }
     if (created === "limit-reached") {
       return sendLimitReached(reply, "todos");
@@ -62,7 +62,7 @@ export async function registerTodoRoutes(app: FastifyInstance): Promise<void> {
       return sendNotFound(reply, "Todo not found");
     }
     if (updated === "bucket-not-found") {
-      return sendNotFound(reply, "Bucket not found");
+      return sendNotFound(reply, "List not found");
     }
     if ("error" in updated) {
       return sendError(reply, 400, updated.message);

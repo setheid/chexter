@@ -129,6 +129,22 @@ describe("recipes routes", () => {
     expect(response.json<Recipe>().slot).toBe("dinner");
   });
 
+  it("accepts a side or a dessert, and keeps it", async () => {
+    for (const slot of ["side", "dessert"] as const) {
+      const created = await app.inject({
+        method: "POST",
+        headers: originHeaders,
+        url: "/api/recipes",
+        cookies,
+        payload: recipePayload({ name: `A ${slot}`, slot }),
+      });
+      expect(created.statusCode).toBe(201);
+      expect(created.json<Recipe>().slot).toBe(slot);
+    }
+    const listed = (await app.inject({ method: "GET", url: "/api/recipes", cookies })).json<{ recipes: Recipe[] }>();
+    expect(listed.recipes.map((recipe) => recipe.slot).sort()).toEqual(["dessert", "side"]);
+  });
+
   it("rejects invalid recipe payloads", async () => {
     const response = await app.inject({
       method: "POST",

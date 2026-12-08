@@ -41,10 +41,10 @@ function storedDueDay(dueDate: Date | null): string | null {
 /** Why a create or update that sets a repeat was refused: a 400 with `message`. */
 export type RecurrenceError = { error: "recurrence"; message: string };
 
-const NEEDS_DUE_DATE: RecurrenceError = { error: "recurrence", message: "A repeating task needs a due date" };
+const NEEDS_DUE_DATE: RecurrenceError = { error: "recurrence", message: "Something that repeats needs a due date" };
 const NEEDS_DUE_DATE_SCOPE: RecurrenceError = {
   error: "recurrence",
-  message: "Choose whether the new due date is for this task only or for this and later ones",
+  message: "Choose whether the new due date is for this one only or for this and later ones",
 };
 
 const COMPLETED_DUE_TODO_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;

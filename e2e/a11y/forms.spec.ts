@@ -23,15 +23,17 @@ test("composer: a task in a new bucket, with the keyboard only", async ({ adminP
 
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
-  await pressEnterOn(page, page.getByRole("button", { name: "+ New to-do" }));
+  await pressEnterOn(page, page.getByRole("button", { name: "+ Add", exact: true }));
 
-  const composer = page.getByRole("dialog", { name: "Create a task" });
-  const task = composer.getByRole("textbox", { name: "Task" });
+  // Its name says which list it adds to, so it changes below.
+  const composer = page.getByRole("dialog");
+  const task = composer.getByRole("textbox", { name: "Title" });
 
   await test.step("Enter with no task says so on the field", async () => {
+    await expect(composer).toHaveAccessibleName("Add something");
     await expect(task).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(composer.getByText("Enter a task")).toBeVisible();
+    await expect(composer.getByText("Enter a title")).toBeVisible();
     await expect(task).toHaveAttribute("aria-invalid", "true");
     await expect(task).toBeFocused();
   });
@@ -42,21 +44,22 @@ test("composer: a task in a new bucket, with the keyboard only", async ({ adminP
   });
 
   await test.step("create a green bucket from the builder", async () => {
-    await pressEnterOn(page, composer.getByRole("button", { name: "+ Create a new bucket" }));
-    await typeInto(page, composer.getByRole("textbox", { name: "Bucket name" }), bucketName);
+    await pressEnterOn(page, composer.getByRole("button", { name: "+ New list" }));
+    await typeInto(page, composer.getByRole("textbox", { name: "List name" }), bucketName);
     const green = composer.getByRole("button", { name: "Green", exact: true });
     await pressEnterOn(page, green);
     await expect(green).toHaveAttribute("aria-pressed", "true");
-    await pressEnterOn(page, composer.getByRole("button", { name: "Save bucket" }));
+    await pressEnterOn(page, composer.getByRole("button", { name: "Save list" }));
 
     // The builder closes; focus is on the select, which now shows the new bucket.
-    const bucketSelect = composer.getByRole("combobox", { name: "Bucket" });
+    const bucketSelect = composer.getByRole("combobox", { name: "List", exact: true });
     await expect(bucketSelect).toBeFocused();
     await expect(bucketSelect.locator("option:checked")).toHaveText(bucketName);
+    await expect(composer).toHaveAccessibleName(`Add to ${bucketName}`);
   });
 
   await test.step("add the task", async () => {
-    await pressEnterOn(page, composer.getByRole("button", { name: "Add task" }));
+    await pressEnterOn(page, composer.getByRole("button", { name: "Add", exact: true }));
     await expect(composer).toBeHidden();
   });
 
@@ -77,28 +80,28 @@ test("repeating task: create, edit, repeat and scope, with the keyboard only", a
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
 
   await test.step("a weekly task: choosing the repeat sets the due date", async () => {
-    await pressEnterOn(page, page.getByRole("button", { name: "+ New to-do" }));
-    const composer = page.getByRole("dialog", { name: "Create a task" });
-    await expect(composer.getByRole("textbox", { name: "Task" })).toBeFocused();
+    await pressEnterOn(page, page.getByRole("button", { name: "+ Add", exact: true }));
+    const composer = page.getByRole("dialog", { name: "Add something" });
+    await expect(composer.getByRole("textbox", { name: "Title" })).toBeFocused();
     await page.keyboard.type(title);
     const repeat = composer.getByRole("combobox", { name: "Repeat" });
     await tabTo(page, repeat);
     // Typing a letter picks the first option it starts.
     await page.keyboard.type("W");
     await expect(repeat).toHaveValue("weekly");
-    await expect(repeat).toHaveAccessibleDescription("Due date set to today: a repeating task needs one.");
-    await pressEnterOn(page, composer.getByRole("button", { name: "Add task" }));
+    await expect(repeat).toHaveAccessibleDescription("Due date set to today: something that repeats needs one.");
+    await pressEnterOn(page, composer.getByRole("button", { name: "Add", exact: true }));
     await expect(composer).toBeHidden();
-    await expect(announcer).toHaveText(`Task ${title} created`);
+    await expect(announcer).toHaveText(`${title} added`);
   });
 
   const created = (await api.listTodos()).find((todo) => todo.title === title);
   expect(created?.recurrence).toMatchObject({ freq: "weekly", interval: 1, byWeekday: null });
 
-  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  const dialog = page.getByRole("dialog", { name: "Edit", exact: true });
   async function openEdit() {
     await pressEnterOn(page, page.getByRole("button", { name: `Edit ${title}` }));
-    await expect(dialog.getByRole("textbox", { name: "Task" })).toBeFocused();
+    await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
   }
 
   await test.step("open it from the Due date board", async () => {
@@ -114,7 +117,7 @@ test("repeating task: create, edit, repeat and scope, with the keyboard only", a
     // A date field's arrows step the part with focus.
     await page.keyboard.press("ArrowUp");
     await expect(due).not.toHaveValue(created?.recurrence?.anchor ?? "");
-    const choice = dialog.getByRole("group", { name: "This task repeats" });
+    const choice = dialog.getByRole("group", { name: "This repeats" });
     const onlyThis = choice.getByRole("radio", { name: "Change only this one" });
     await expect(onlyThis).toBeChecked();
     await tabTo(page, onlyThis);
@@ -122,7 +125,7 @@ test("repeating task: create, edit, repeat and scope, with the keyboard only", a
     await expect(choice.getByRole("radio", { name: "Change this and later ones" })).toBeChecked();
     await pressEnterOn(page, dialog.getByRole("button", { name: "Save changes" }));
     await expect(dialog).toBeHidden();
-    await expect(announcer).toHaveText(`Task ${title} saved`);
+    await expect(announcer).toHaveText(`${title} saved`);
     // The card moved to Upcoming; focus is on its Edit button there, not lost.
     await expect(page.getByRole("button", { name: `Edit ${title}` })).toBeFocused();
   });
@@ -163,17 +166,20 @@ test("edit dialog: a task moved out of the view leaves focus on the page's title
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
   await openMenu(page, { keyboard: true });
-  await pressEnterOn(page, page.getByRole("navigation", { name: "Buckets" }).getByRole("button", { name: bucketName }));
+  await pressEnterOn(
+    page,
+    page.getByRole("navigation", { name: "Lists", exact: true }).getByRole("button", { name: bucketName }),
+  );
   const heading = page.getByRole("heading", { level: 2, name: bucketName });
   await expect(heading).toBeFocused();
 
   await pressEnterOn(page, page.getByRole("button", { name: `Edit ${title}` }));
-  const dialog = page.getByRole("dialog", { name: "Edit task" });
-  const bucketSelect = dialog.getByRole("combobox", { name: "Bucket" });
+  const dialog = page.getByRole("dialog", { name: "Edit", exact: true });
+  const bucketSelect = dialog.getByRole("combobox", { name: "List", exact: true });
   await tabTo(page, bucketSelect);
   // Typing a letter picks the first option it starts.
   await page.keyboard.type("N");
-  await expect(bucketSelect.locator("option:checked")).toHaveText("No bucket");
+  await expect(bucketSelect.locator("option:checked")).toHaveText("Not on a list");
   await pressEnterOn(page, dialog.getByRole("button", { name: "Save changes" }));
   await expect(dialog).toBeHidden();
 
@@ -195,14 +201,14 @@ test("edit dialog: where you buy a Groceries item, with the keyboard only", asyn
   await openMenu(page, { keyboard: true });
   await pressEnterOn(
     page,
-    page.getByRole("navigation", { name: "Buckets" }).getByRole("button", { name: "Groceries" }),
+    page.getByRole("navigation", { name: "Lists", exact: true }).getByRole("button", { name: "Groceries" }),
   );
   await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeFocused();
   const card = page.locator("article", { hasText: title });
 
   await test.step("type a store and save", async () => {
     await pressEnterOn(page, page.getByRole("button", { name: `Edit ${title}` }));
-    const dialog = page.getByRole("dialog", { name: "Edit task" });
+    const dialog = page.getByRole("dialog", { name: "Edit", exact: true });
     const store = dialog.getByRole("combobox", { name: "Where you buy it" });
     await typeInto(page, store, "Costco");
     // Enter in a text field submits the form.
@@ -396,7 +402,7 @@ test("purchase history: add from the common items and a pasted receipt, with the
   freshMember: { page, api },
 }) => {
   const announcer = page.getByTestId("announcer");
-  const list = page.getByRole("dialog", { name: "Add from a list" });
+  const list = page.getByRole("dialog", { name: "Add several" });
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
   await openMenu(page, { keyboard: true });
@@ -420,7 +426,7 @@ test("purchase history: add from the common items and a pasted receipt, with the
   });
 
   await test.step("from the toolbar, arrow to the receipt tab and read a pasted receipt", async () => {
-    await pressEnterOn(page, page.getByRole("button", { name: "Add from a list" }));
+    await pressEnterOn(page, page.getByRole("button", { name: "Add several" }));
     await expect(list.getByRole("checkbox", { name: "Eggs in your history" })).toBeFocused();
     await tabTo(page, list.getByRole("tab", { name: "Common items" }), { shift: true });
     await page.keyboard.press("ArrowRight");
@@ -443,11 +449,11 @@ test("purchase history: add from the common items and a pasted receipt, with the
   });
 
   await test.step("Esc closes it without adding", async () => {
-    await pressEnterOn(page, page.getByRole("button", { name: "Add from a list" }));
+    await pressEnterOn(page, page.getByRole("button", { name: "Add several" }));
     await expect(list).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(list).toBeHidden();
-    await expect(page.getByRole("button", { name: "Add from a list" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Add several" })).toBeFocused();
   });
 
   expect(await api.listPurchaseItems()).toEqual(
@@ -504,12 +510,12 @@ test("sidebar: a new bucket, with the keyboard only", async ({ adminPage: page, 
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
   await openMenu(page, { keyboard: true });
-  await pressEnterOn(page, page.getByRole("button", { name: "+ New bucket" }));
+  await pressEnterOn(page, page.getByRole("button", { name: "+ New list" }));
 
-  const name = page.getByRole("textbox", { name: "Bucket name" });
+  const name = page.getByRole("textbox", { name: "List name" });
   await expect(name).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Enter a bucket name")).toBeVisible();
+  await expect(page.getByText("Enter a list name")).toBeVisible();
   await expect(name).toBeFocused();
 
   await page.keyboard.type(bucketName);
@@ -545,14 +551,14 @@ test("recipe editor: a new recipe, with the keyboard only", async ({ adminPage: 
 
   await test.step("two ingredients and a step", async () => {
     await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrots");
-    await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 quantity" }), "3 each");
-    await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 store quantity" }), "1 bag");
+    await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 Recipe amount" }), "3 each");
+    await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 Amount to buy" }), "1 bag");
 
     await pressEnterOn(page, editor.getByRole("button", { name: "+ Add ingredient" }));
     // Focus moves into the new row.
     await expect(editor.getByRole("textbox", { name: "Ingredient 2 name" })).toBeFocused();
     await page.keyboard.type("Onion");
-    await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 2 quantity" }), "1 each");
+    await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 2 Recipe amount" }), "1 each");
 
     await typeInto(page, editor.getByRole("textbox", { name: "Step 1" }), "Chop everything");
   });

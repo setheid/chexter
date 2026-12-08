@@ -438,7 +438,7 @@ input:disabled {
   }
 
   /* Pinned the same way. With the update bar there too, it heads main
-     instead, so the two never cover each other. */
+     instead, so the two never cover each other (below). */
   .content-shell > .repeat-suggestion {
     position: fixed;
     left: 0;
@@ -450,11 +450,22 @@ input:disabled {
     border-bottom: 0;
   }
 
+  /*
+   * Heading main, it's what starts below --main-clear (see .app-shell
+   * below), not the page header. The Menu button stays where it always is,
+   * so it's over the strip's top right corner: the strip keeps its text clear
+   * of the button, as .desk-heading does, and is tall enough to hold it.
+   */
   .content-shell > .update-banner ~ .repeat-suggestion {
     position: static;
-    padding: 10px 16px;
+    min-height: calc(var(--header-top) + 2px + 44px + 10px);
+    padding: calc(10px + var(--main-clear)) 80px 10px 16px;
     border-top: 0;
     border-bottom: 2.5px solid var(--line);
+  }
+
+  .content-shell > .update-banner ~ .repeat-suggestion ~ .desk-header {
+    padding-top: 20px;
   }
 
   /* Only while it's pinned: with the update bar there, that one's rule holds. */
@@ -1122,17 +1133,45 @@ code {
     overflow: visible;
   }
 
-  /* Whatever is at the top of the screen keeps clear of the notch: the offline banner if it's showing, otherwise the page header. */
+  /*
+   * Whatever is at the top of the screen starts below --top-clear: the
+   * offline banner if it's showing, otherwise the top of main, which starts
+   * below --main-clear (the page header, or the repeat suggestion heading
+   * main, above). --top-clear is the safe area, clear of the notch, or more
+   * in the installed app on an iPhone (below). The Menu button, the drawer's
+   * Close button and the skip link keep clear of it too.
+   */
   .app-shell {
-    --header-top: calc(20px + var(--safe-top));
+    --top-clear: var(--safe-top);
+    --main-clear: var(--top-clear);
+    --header-top: calc(20px + var(--main-clear));
   }
 
+  /* The banner keeps clear of the top, so main needn't. */
   .app-shell:has(> .offline-banner) {
-    --header-top: 20px;
+    --main-clear: 0px;
   }
 
   .offline-banner {
-    padding: calc(10px + var(--safe-top)) max(24px, var(--safe-right)) 10px max(24px, var(--safe-left));
+    padding: calc(10px + var(--top-clear)) max(24px, var(--safe-right)) 10px max(24px, var(--safe-left));
+  }
+
+  /*
+   * The installed app on an iPhone (-webkit-touch-callout is iOS only): iOS
+   * blurs the top of the page under the status bar, further down than the
+   * safe area reaches, and would blur the date and the Menu button.
+   * Scrolled, the page still passes under the blur. The drawer, fixed over
+   * the page, isn't blurred, but starts as far down all the same, so its
+   * Close button lands in the Menu button's place. Nothing tells the page
+   * how far the blur reaches, so the 32px is a judgment: raise it if the
+   * blur still reaches the date.
+   */
+  @media (display-mode: standalone) {
+    @supports (-webkit-touch-callout: none) {
+      .app-shell {
+        --top-clear: calc(var(--safe-top) + 32px);
+      }
+    }
   }
 
   /* Clear of the notch and the rounded corners, which nothing frames now. */
@@ -1167,7 +1206,7 @@ code {
     z-index: 30;
     display: flex;
     width: min(320px, 86vw);
-    padding: calc(22px + var(--safe-top)) calc(24px + var(--safe-right)) max(18px, var(--safe-bottom)) 24px;
+    padding: calc(22px + var(--top-clear)) calc(24px + var(--safe-right)) max(18px, var(--safe-bottom)) 24px;
     overflow-y: auto;
     overscroll-behavior: contain;
     border-right: 0;
@@ -1356,10 +1395,14 @@ input.check-box:checked {
   border: 0;
 }
 
-/* The app shell's first Tab stop: hidden by the .sr-only rule above until it has focus. Clear of the notch. */
+/*
+ * The app shell's first Tab stop: hidden by the .sr-only rule above until it
+ * has focus. Clear of the notch, and in the narrow layout of the rest of
+ * --top-clear (the installed app's blur on an iPhone).
+ */
 .skip-link {
   position: absolute;
-  top: max(24px, var(--safe-top));
+  top: max(24px, var(--top-clear, var(--safe-top)));
   left: max(24px, var(--safe-left));
   z-index: 100;
   padding: 10px 16px;

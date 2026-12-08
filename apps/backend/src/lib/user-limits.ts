@@ -39,10 +39,10 @@ import { sendError } from "./http";
  * (app.ts) keeps that to a handful.
  */
 export const USER_LIMITS = {
-  buckets: { max: 200, noun: "buckets" },
+  buckets: { max: 200, noun: "lists" },
   recipes: { max: 500, noun: "recipes" },
   mealPlanEntries: { max: 20_000, noun: "planned meals" },
-  todos: { max: 50_000, noun: "tasks" },
+  todos: { max: 50_000, noun: "things" },
   purchaseEvents: { max: 50_000, noun: "purchases" },
   itemSettings: { max: 10_000, noun: "item settings" },
 } as const;
