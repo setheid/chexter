@@ -26,7 +26,7 @@ const signedIn: MeResponse = {
   authenticated: true,
   user: { id: "u1", email: "ada@example.com", displayName: "Ada", role: "member" },
   expiresAt: "2026-12-01T00:00:00.000Z",
-  features: { kroger: false },
+  features: { kroger: false, llm: false },
 };
 
 /** setServiceWorkerSession calls that wait until the test lets them finish, as a worker's reply would. */

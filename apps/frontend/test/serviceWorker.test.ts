@@ -555,7 +555,7 @@ describe("setServiceWorkerSession", () => {
     authenticated: true as const,
     user: { id: "u1", email: "ada@example.com", displayName: "Ada", role: "member" as const },
     expiresAt: "2026-12-01T00:00:00.000Z",
-    features: { kroger: false },
+    features: { kroger: false, llm: false },
   };
 
   /** A controller that answers a SESSION message on the port it was sent, as src/sw.ts does. */

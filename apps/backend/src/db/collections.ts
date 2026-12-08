@@ -387,6 +387,33 @@ export type KrogerUsageDocument = {
 /** How long a day's Kroger call counts are kept. */
 export const KROGER_USAGE_TTL_SECONDS = 35 * 24 * 60 * 60;
 
+/**
+ * What the model cost (Phase 6 T1): per UTC month, one row per user and one
+ * for the whole app (`userId: null`), written by the LLM adapter's usage.ts
+ * after every call, failed ones included. Counts and estimated dollars only:
+ * never a prompt, an answer or what a call was about. Rows go 400 days after
+ * the month's first call (TTL on `createdAt`), so a year's months can be
+ * compared.
+ */
+export type LlmUsageDocument = {
+  _id?: ObjectId;
+  /** "2026-12": the UTC month. */
+  month: string;
+  /** The user's id; null on the app's total row. */
+  userId: ObjectId | null;
+  /** Calls by kind (`LlmKind`), failed ones included. */
+  calls: Partial<Record<string, number>>;
+  inputTokens: number;
+  outputTokens: number;
+  /** Estimated cost in micro-dollars, by `LLM_PRICES`. */
+  costMicros: number;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+/** How long a month's model usage is kept. */
+export const LLM_USAGE_TTL_SECONDS = 400 * 24 * 60 * 60;
+
 export function sessionsCollection(): Collection<SessionDocument> {
   return getDb().collection<SessionDocument>("sessions");
 }
@@ -437,6 +464,10 @@ export function taskCompletionsCollection(): Collection<TaskCompletionDocument> 
 
 export function krogerUsageCollection(): Collection<KrogerUsageDocument> {
   return getDb().collection<KrogerUsageDocument>("krogerUsage");
+}
+
+export function llmUsageCollection(): Collection<LlmUsageDocument> {
+  return getDb().collection<LlmUsageDocument>("llmUsage");
 }
 
 export type UserOwned = { _id?: ObjectId; userId: ObjectId };
@@ -574,5 +605,8 @@ export async function ensureIndexes(): Promise<void> {
     // One row per day per endpoint: the usage counter's budget check relies on it.
     krogerUsageCollection().createIndex({ day: 1, endpoint: 1 }, { unique: true }),
     krogerUsageCollection().createIndex({ createdAt: 1 }, { expireAfterSeconds: KROGER_USAGE_TTL_SECONDS }),
+    // One row per month per user, and one for the app's total (userId null).
+    llmUsageCollection().createIndex({ month: 1, userId: 1 }, { unique: true }),
+    llmUsageCollection().createIndex({ createdAt: 1 }, { expireAfterSeconds: LLM_USAGE_TTL_SECONDS }),
   ]);
 }

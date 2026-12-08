@@ -18,6 +18,7 @@ import Fastify, {
 
 import { env, isProduction } from "./config/env";
 import { createKrogerClient, type KrogerClient } from "./lib/adapters/kroger";
+import { createLlmClient, type LlmClient } from "./lib/adapters/llm";
 import { registerApiCacheHeaders } from "./lib/cache-headers";
 import { sendError } from "./lib/http";
 import { isQuietRequest, loggerOptions } from "./lib/request-log";
@@ -62,6 +63,11 @@ export type BuildAppOptions = {
    * Unset, KROGER_MODE picks one (lib/adapters/kroger).
    */
   kroger?: KrogerClient | null;
+  /**
+   * The model client, as a test seam: a FakeLlmClient, or null for off.
+   * Unset, LLM_MODE picks one (lib/adapters/llm).
+   */
+  llm?: LlmClient | null;
   /** Test seams for `GET /api/recipe-deals`: its time limit, clock and savings flag. */
   recipeDeals?: RecipeDealsOptions;
   /** Test seam for the API-wide rate limit. Defaults to API_RATE_LIMITS. */
@@ -92,6 +98,8 @@ declare module "fastify" {
   interface FastifyInstance {
     /** The one way to reach Kroger; null when KROGER_MODE is off, and every Kroger route 404s. */
     kroger: KrogerClient | null;
+    /** The one way to reach a model; null when LLM_MODE is off, and every model feature is hidden. */
+    llm: LlmClient | null;
   }
 }
 
@@ -248,6 +256,29 @@ export function buildApp(options: BuildAppOptions = {}) {
           app.log,
         ),
   );
+  app.decorate(
+    "llm",
+    options.llm !== undefined
+      ? options.llm
+      : createLlmClient(
+          {
+            mode: env.LLM_MODE,
+            apiKey: env.ANTHROPIC_API_KEY,
+            models: {
+              generation: env.LLM_MODEL_GENERATION,
+              extraction: env.LLM_MODEL_EXTRACTION,
+              receipts: env.LLM_MODEL_RECEIPTS ?? env.LLM_MODEL_EXTRACTION,
+            },
+            userMonthlyBudgetUsd: env.LLM_USER_MONTHLY_BUDGET_USD,
+            totalMonthlyBudgetUsd: env.LLM_TOTAL_MONTHLY_BUDGET_USD,
+          },
+          app.log,
+        ),
+  );
+  // Aborts the calls in flight, so none outlives the server (or the Mongo connection that meters it).
+  app.addHook("onClose", () => {
+    app.llm?.close();
+  });
 
   // Security headers on every response: the CSP above, no framing, nosniff,
   // HSTS. The referrer policy matches index.html's: "no-referrer" (helmet's

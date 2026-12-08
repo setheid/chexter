@@ -1,6 +1,7 @@
 import { config } from "dotenv";
 import { z } from "zod";
 
+import { hasPrices } from "../lib/adapters/llm/prices";
 import { mongoEnvSchema } from "./mongo-env";
 
 config();
@@ -10,6 +11,11 @@ export const EXAMPLE_COOKIE_SECRET = "replace-with-a-long-random-string";
 /** The Kroger credentials .env.example ships with; `real` mode refuses them. */
 export const EXAMPLE_KROGER_CLIENT_ID = "replace-with-your-client-id";
 export const EXAMPLE_KROGER_CLIENT_SECRET = "replace-with-your-client-secret";
+/** The Anthropic key .env.example ships with; `real` mode refuses it. */
+export const EXAMPLE_ANTHROPIC_API_KEY = "replace-with-your-api-key";
+
+const modelId = z.string().trim().min(1);
+const dollars = z.coerce.number().positive().max(10_000);
 
 export const envSchema = mongoEnvSchema
   .extend({
@@ -49,8 +55,50 @@ export const envSchema = mongoEnvSchema
     KROGER_LOCATIONS_DAILY_BUDGET: z.coerce.number().int().positive().default(1200),
     // Phase 7's sign-in with Kroger. Unused until then.
     KROGER_REDIRECT_URI: z.string().optional(),
+    // Which model client the server uses (Phase 6 T1): "real" calls the
+    // Anthropic API, "fake" answers from invented responses, "off" hides every
+    // model feature. Off by default, so a deploy calls the API only once it is
+    // set on purpose.
+    LLM_MODE: z.enum(["real", "fake", "off"]).default("off"),
+    // Required in real mode (checked below). Never logged.
+    ANTHROPIC_API_KEY: z.string().optional(),
+    // The models, by job. Each must have prices in LLM_PRICES in real mode.
+    LLM_MODEL_GENERATION: modelId.default("claude-sonnet-5-5"),
+    LLM_MODEL_EXTRACTION: modelId.default("claude-haiku-5-5"),
+    // Unset means the extraction model.
+    LLM_MODEL_RECEIPTS: modelId.optional(),
+    // What model calls may cost a UTC month, in estimated US dollars: one
+    // user's, and every user's together. Past either, calls are refused until
+    // the month turns.
+    LLM_USER_MONTHLY_BUDGET_USD: dollars.default(3),
+    LLM_TOTAL_MONTHLY_BUDGET_USD: dollars.default(20),
   })
   .superRefine((value, ctx) => {
+    if (value.LLM_MODE === "real") {
+      if (!value.ANTHROPIC_API_KEY) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ANTHROPIC_API_KEY"],
+          message: "ANTHROPIC_API_KEY is required when LLM_MODE is real",
+        });
+      } else if (value.ANTHROPIC_API_KEY === EXAMPLE_ANTHROPIC_API_KEY) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["ANTHROPIC_API_KEY"],
+          message: "ANTHROPIC_API_KEY is still the example value",
+        });
+      }
+      const models = [
+        ["LLM_MODEL_GENERATION", value.LLM_MODEL_GENERATION],
+        ["LLM_MODEL_EXTRACTION", value.LLM_MODEL_EXTRACTION],
+        ["LLM_MODEL_RECEIPTS", value.LLM_MODEL_RECEIPTS],
+      ] as const;
+      for (const [name, model] of models) {
+        if (model !== undefined && !hasPrices(model)) {
+          ctx.addIssue({ code: "custom", path: [name], message: `${name} has no prices in LLM_PRICES` });
+        }
+      }
+    }
     if (value.KROGER_MODE !== "real") return;
     const credentials = [
       ["KROGER_CLIENT_ID", value.KROGER_CLIENT_ID, EXAMPLE_KROGER_CLIENT_ID],
