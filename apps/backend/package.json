@@ -14,11 +14,14 @@
     "kroger:auth-probe": "tsx scripts/kroger-auth-probe.ts",
     "kroger:promos": "tsx scripts/kroger-promos.ts",
     "kroger:smoke": "tsx scripts/kroger-smoke.ts",
+    "llm:smoke": "tsx scripts/llm-smoke.ts",
+    "llm:eval": "tsx scripts/llm-eval.ts",
     "create-admin": "tsx scripts/create-admin.ts",
     "reset-password": "tsx scripts/reset-password.ts",
     "e2e:seed": "tsx scripts/e2e-seed.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "@fastify/compress": "^9.3.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/helmet": "^13.2.0",

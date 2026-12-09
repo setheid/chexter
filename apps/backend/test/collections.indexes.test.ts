@@ -11,6 +11,8 @@ import {
   itemSettingsCollection,
   KROGER_USAGE_TTL_SECONDS,
   krogerUsageCollection,
+  LLM_USAGE_TTL_SECONDS,
+  llmUsageCollection,
   mealPlansCollection,
   pendingEffectsFilter,
   pendingUsersFilter,
@@ -367,6 +369,32 @@ describe("ensureIndexes", () => {
     const row = { day: "2026-12-02", endpoint: "products" as const, count: 1, createdAt: new Date() };
     await krogerUsageCollection().insertOne({ ...row });
     await expect(krogerUsageCollection().insertOne({ ...row })).rejects.toMatchObject({ code: DUPLICATE_KEY });
+  });
+
+  it("keeps one model usage row per month per user and one for the app, and lets them go after 400 days", async () => {
+    expect(await findIndex(llmUsageCollection(), { month: 1, userId: 1 })).toMatchObject({ unique: true });
+    expect(await findIndex(llmUsageCollection(), { createdAt: 1 })).toMatchObject({
+      expireAfterSeconds: LLM_USAGE_TTL_SECONDS,
+    });
+    expect(LLM_USAGE_TTL_SECONDS).toBe(400 * 24 * 60 * 60);
+    const at = new Date();
+    const row = {
+      month: "2026-12",
+      calls: {},
+      inputTokens: 0,
+      outputTokens: 0,
+      costMicros: 0,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const userId = new ObjectId();
+    await llmUsageCollection().insertOne({ ...row, userId });
+    await expect(llmUsageCollection().insertOne({ ...row, userId })).rejects.toMatchObject({ code: DUPLICATE_KEY });
+    // The app's total is one row a month too.
+    await llmUsageCollection().insertOne({ ...row, userId: null });
+    await expect(llmUsageCollection().insertOne({ ...row, userId: null })).rejects.toMatchObject({
+      code: DUPLICATE_KEY,
+    });
   });
 
   it("puts no TTL on invites, so expired rows stay for the admin list", async () => {

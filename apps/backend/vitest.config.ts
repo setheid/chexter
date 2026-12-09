@@ -23,6 +23,9 @@ export default defineConfig({
       // Pinned so a developer's .env can't turn on the real client: a test that
       // needs Kroger passes a fake to buildApp({ kroger }).
       KROGER_MODE: "off",
+      // Pinned so a developer's .env can't turn on the real model: a test that
+      // needs one passes a FakeLlmClient to buildApp({ llm }).
+      LLM_MODE: "off",
     },
   },
 });

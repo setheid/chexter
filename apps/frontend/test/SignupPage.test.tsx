@@ -21,7 +21,7 @@ const session: MeResponse = {
   authenticated: true,
   user: { id: "u2", email: "friend@example.com", displayName: "Friend", role: "member" },
   expiresAt: "2026-12-01T00:00:00.000Z",
-  features: { kroger: false },
+  features: { kroger: false, llm: false },
 };
 
 function renderSignup(inviteToken: string | null = "invite-token") {

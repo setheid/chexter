@@ -31,10 +31,11 @@ export const loginRequestSchema = z.object({
 /**
  * What the server has turned on, for a signed-in user. `kroger` (Phase 5 T3)
  * is false while KROGER_MODE is off, and the screens hide the store section
- * and every on-sale mark. A session cached before the field existed reads as
- * all off.
+ * and every on-sale mark. `llm` (Phase 6 T1) is false while LLM_MODE is off,
+ * and the screens hide every model feature. A session cached before a field
+ * existed reads it as off.
  */
-export const sessionFeaturesSchema = z.object({ kroger: z.boolean() });
+export const sessionFeaturesSchema = z.object({ kroger: z.boolean(), llm: z.boolean().default(false) });
 
 // Every session belongs to a user, so `user` is present exactly when
 // `authenticated` is true. Also the shape POST /auth/logout returns.
@@ -44,7 +45,7 @@ export const meResponseSchema = z.discriminatedUnion("authenticated", [
     authenticated: z.literal(true),
     user: userSchema,
     expiresAt: z.iso.datetime(),
-    features: sessionFeaturesSchema.default({ kroger: false }),
+    features: sessionFeaturesSchema.default({ kroger: false, llm: false }),
   }),
 ]);
 
