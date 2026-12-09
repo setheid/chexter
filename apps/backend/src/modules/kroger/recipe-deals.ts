@@ -6,10 +6,12 @@
  *
  * Each request searches Kroger then, through the adapter's in-memory cache,
  * for the main ingredients of the user's recipes (`selectRecipeTerms`), and
- * answers within DEALS_TIME_LIMIT_MS with what's found (searches.ts). Nothing
- * it finds is written anywhere: the deal math is pure (`@todo-app/shared/deals`),
- * the reply is no-store, and the logs carry counts only. Only the adapter's
- * usage counter writes, as every Kroger call does.
+ * answers within DEALS_TIME_LIMIT_MS with what's found (searches.ts). Its
+ * runs are the sale checks' (sale-checks.ts), which the idea writer's sale
+ * list shares (Phase 6 T4). Nothing it finds is written anywhere: the deal
+ * math is pure (`@todo-app/shared/deals`), the reply is no-store, and the
+ * logs carry counts only. Only the adapter's usage counter writes, as every
+ * Kroger call does.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
@@ -32,7 +34,8 @@ import { getProfile } from "../profile/service";
 import { listPurchaseItems } from "../purchases/service";
 import { listRecipes } from "../recipes/service";
 import { PER_USER, sendKrogerFailure } from "./replies";
-import { DEALS_TIME_LIMIT_MS, runSearches, type SearchRun, type SearchRunHandle } from "./searches";
+import type { SaleChecks } from "./sale-checks";
+import { DEALS_TIME_LIMIT_MS, type SearchRun } from "./searches";
 
 export type RecipeDealsOptions = {
   /** When the answer goes with what's found; DEALS_TIME_LIMIT_MS by default. A test seam. */
@@ -43,7 +46,7 @@ export type RecipeDealsOptions = {
   showSavings?: boolean;
 };
 
-export type RecipeDealsRoutesOptions = RecipeDealsOptions & { kroger: KrogerClient };
+export type RecipeDealsRoutesOptions = RecipeDealsOptions & { kroger: KrogerClient; saleChecks: SaleChecks };
 
 /**
  * Meal planning asks on each visit and after each recipe save (T7), and the
@@ -63,50 +66,10 @@ export async function registerRecipeDealsRoutes(
   app: FastifyInstance,
   options: RecipeDealsRoutesOptions,
 ): Promise<void> {
-  const { kroger } = options;
+  const { kroger, saleChecks } = options;
   const timeLimitMs = options.timeLimitMs ?? DEALS_TIME_LIMIT_MS;
   const now = options.now ?? (() => new Date());
   const showSavings = options.showSavings ?? SHOW_SAVINGS;
-
-  /**
-   * One run per user, store and set of terms while any of its searches is in
-   * flight, answered or not: a second request joins it rather than searching
-   * again, and takes its own answer, with whatever the run has found by then.
-   * Each request still reads the user's own data and does its own math, so
-   * an edit saved meanwhile still shows in its ranking.
-   */
-  const running = new Map<string, SearchRunHandle>();
-
-  // Searches still running after their answer stop starting new ones when the server closes.
-  // Each run has its own signal, so one never collects every in-flight search's listener.
-  const stoppers = new Set<AbortController>();
-  app.addHook("onClose", () => {
-    for (const stopper of stoppers) stopper.abort();
-  });
-
-  function searchesFor(request: FastifyRequest, locationId: string, terms: string[]): SearchRunHandle {
-    // By the set of terms: a recipe save can reorder the same set, which is ranked by how many recipes use each.
-    const key = JSON.stringify([sessionUserId(request).toHexString(), locationId, [...terms].sort()]);
-    let run = running.get(key);
-    if (!run) {
-      const stopper = new AbortController();
-      stoppers.add(stopper);
-      run = runSearches({
-        kroger,
-        locationId,
-        terms,
-        now: () => now().getTime(),
-        signal: stopper.signal,
-        log: app.log,
-      });
-      running.set(key, run);
-      void run.done.finally(() => {
-        running.delete(key);
-        stoppers.delete(stopper);
-      });
-    }
-    return run;
-  }
 
   registerNoStore(app);
   app.addHook("onRequest", requireSession);
@@ -144,8 +107,10 @@ export async function registerRecipeDealsRoutes(
     ]);
     const { terms, ingredientItems } = selectRecipeTerms({ recipes, settings });
 
-    // 3. The searches.
-    const run = await searchesFor(request, store.locationId, terms).answer(timeLimitMs);
+    // 3. The searches. A request joins the user's run for the same terms while any of its searches is in
+    // flight, answered or not, and takes its own answer. It still reads the user's own data and does its own
+    // math, so an edit saved meanwhile still shows in its ranking.
+    const run = await saleChecks.searches(userId, store.locationId, terms).answer(timeLimitMs);
     if (terms.length > 0 && run.termsChecked === 0) {
       return sendNothingChecked(request, reply, run);
     }

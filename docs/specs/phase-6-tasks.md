@@ -1,6 +1,6 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08; in progress (T2 built 2026-12-08). Eleven tasks in five batches, one PR per task, plus three checks the owner
+**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T4 2026-12-09). Eleven tasks in five batches, one PR per task, plus three checks the owner
 runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
 ([Decided with the owner](#decided-with-the-owner-2026-12-08)). The open questions at the end each have a recommended
 answer, and none blocks work.
@@ -868,3 +868,34 @@ tasks (with their numbers), and where the build differs from this doc.
   - **T6, T9:** a recipe saved from an idea is one `ideaSaved` signal, not also a `recipeSaved` (see `TasteSignal`).
   - **T9:** `tastes.ts` imports the deal math (`ingredientCounts`), so it's for the server. Preferences' response
     contract should live in a module of its own, or in `meal-ideas.ts`, not in `tastes.ts`.
+
+### From the sales-for-ideas work (T4, 2026-12-09)
+
+- **Built as planned:** `modules/kroger/sale-checks.ts`, decorated on the app as `app.saleChecks`. `searches(userId,
+  locationId, terms)` is the per-user run sharing the recipe-deals plugin held (one run per user, store and set of
+  terms while any of its searches is in flight), and the route now takes its runs from there. Phase 5's recipe-deals
+  and search tests pass unchanged. `saleItemsFor(userId, { exploration })` answers as this doc says, with item keys
+  only, and logs one line of counts ("Sale items checked").
+- **Where it differs from this doc, or adds to it:**
+  - **Two runs, not one.** The recipe terms go through the run keyed exactly as the route's, so a sale check made
+    while Meal planning's searches are still in flight joins them instead of searching again. The exploration terms
+    are a run of their own. Both are answered within the one time limit. Two runs can't double what Kroger sees: the
+    real adapter keeps at most 4 requests in flight across the process.
+  - **Always decorated.** With `KROGER_MODE=off`, `app.saleChecks` still exists and `saleItemsFor` answers `off`, so T6
+    calls it without checking the mode. `searches` throws without a client, and no route calls it then.
+  - **`failed`** covers both a store lookup that fails and a check where not one search finished. A run cut short
+    by the time limit with some searches done is `ok`, with `termsSkipped` saying how many weren't.
+  - **Never throws for Kroger.** A Kroger failure is a status. A database error or a bug still throws, and T6 treats
+    that as a failed sale check (`off`).
+  - **Test seams:** `buildApp({ recipeDeals: { timeLimitMs, now } })` sets the sale checks' time limit and clock too,
+    and `saleItemsFor` takes an optional `log` so T6 can pass its request's logger.
+  - **The order** among items with the same best discount is the terms' order (items in the most recipes first).
+- **For later tasks:**
+  - **T6:** once the profile has `neverSuggest`, pass it to `selectExplorationTerms` in `saleItemsFor` (it takes the
+    list already; the profile doesn't have it yet).
+  - **T6:** search the ideas' extra terms in recipe-deals as a run of their own next to the recipe terms' run, as
+    `saleItemsFor` does with exploration. Adding them to the recipe terms' set would give it a new key, and the idea
+    writer's sale check could no longer join it.
+  - **T10:** the ambiguous-match check belongs in `saleItemsFor` and the route's math alike. Both call
+    `ingredientDeals` on a run's products, so the check can sit between the runs' answers and `ingredientDeals` in
+    one helper the two share.
