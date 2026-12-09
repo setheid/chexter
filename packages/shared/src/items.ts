@@ -132,10 +132,19 @@ const DESCRIPTORS = [
 const withPluralS = (words: readonly string[]) => words.flatMap((word) => [word, `${word}s`]);
 const alternation = (words: readonly string[]) =>
   words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+")).join("|");
+// No lookbehind in these patterns: Safari before 16.4 can't parse it, so the
+// first item key the app worked out there threw a SyntaxError. A pattern that
+// must not follow some character matches the character before it instead, as
+// group 1 (empty at the start), and is replaced with "$1 " to keep it. A match
+// ends in a letter or ".", never a character group 1 accepts, so a match can't
+// use up the character the next one needs.
+const NOT_AFTER_WORD = "(^|[^\\p{L}\\p{N}-])";
+const NOT_AFTER_NUMBER = "(^|[^\\p{L}\\p{N}.])";
+
 // A word, as these patterns match one: not inside a longer word, number or
 // hyphenated compound ("medium" isn't removed from "medium-grain").
 const wordPattern = (words: readonly string[]) =>
-  new RegExp(`(?<![\\p{L}\\p{N}-])(?:${alternation(words)})(?![\\p{L}\\p{N}-])`, "gu");
+  new RegExp(`${NOT_AFTER_WORD}(?:${alternation(words)})(?![\\p{L}\\p{N}-])`, "gu");
 
 function buildPatterns() {
   const size = `(?:${SIZE_NUMBER}\\s*(?:-|–|to)\\s*)?${SIZE_NUMBER}\\s*-?\\s*${SIZE_UNIT}\\.?(?![\\p{L}\\p{N}])`;
@@ -154,8 +163,8 @@ function buildPatterns() {
     /** With no amount, a unit only when "of" follows ("bunch of cilantro"). */
     leadingUnitOf: new RegExp(`^${unit}\\s+of\\s+`, "u"),
     /** A size and the package word after it, at the end ("16 fl. oz. Bottle"). */
-    sizedTrailingPackage: new RegExp(`(?<![\\p{L}\\p{N}.])${size}\\s*${packageWord}$`, "u"),
-    sizeToken: new RegExp(`(?<![\\p{L}\\p{N}.])${size}`, "gu"),
+    sizedTrailingPackage: new RegExp(`${NOT_AFTER_NUMBER}${size}\\s*${packageWord}$`, "u"),
+    sizeToken: new RegExp(`${NOT_AFTER_NUMBER}${size}`, "gu"),
     sizeWords: wordPattern(withPluralS(SIZE_WORDS)),
     descriptors: wordPattern(withPluralS(DESCRIPTORS)),
   };
@@ -277,8 +286,8 @@ function normalizeOnce(text: string): string {
   // 3. Sizes (a leading one counts as the amount, and a trailing one takes its
   // package word), then the leading amount, its descriptors and its unit.
   const p = patterns();
-  value = value.replace(p.leadingSize, "1 ").replace(p.sizedTrailingPackage, " ");
-  value = value.replace(p.sizeToken, " ").replace(p.sizeWords, " ").replace(/\s+/g, " ").trim();
+  value = value.replace(p.leadingSize, "1 ").replace(p.sizedTrailingPackage, "$1 ");
+  value = value.replace(p.sizeToken, "$1 ").replace(p.sizeWords, "$1 ").replace(/\s+/g, " ").trim();
   value = value.replace(RANGE, "$1");
   if (LEADING_AMOUNT.test(value)) {
     // Every leading amount, so "2 3 eggs" doesn't keep a number for the next pass.
@@ -290,7 +299,7 @@ function normalizeOnce(text: string): string {
   }
 
   // 4. Descriptors.
-  value = value.replace(p.descriptors, " ");
+  value = value.replace(p.descriptors, "$1 ");
 
   // 5–6. Tidy, singularize the last word, alias. (7, the length cap, is normalizeItem's.)
   const words = value
