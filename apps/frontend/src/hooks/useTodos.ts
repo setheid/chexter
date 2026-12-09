@@ -16,7 +16,7 @@ import type { ItemSetting } from "@todo-app/shared/item-settings";
 import * as api from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 import { formatDueLabel } from "../lib/format";
-import { itemStores } from "../lib/itemStores";
+import { defaultStoreName, itemStores } from "../lib/itemStores";
 import { describeCadence, describeRepeat } from "../lib/repeat";
 import { useAnnouncer } from "./useAnnouncer";
 import { useToday } from "./useToday";
@@ -118,7 +118,8 @@ type UnannouncedMoves = { moved: Todo[]; orderedIds: string[] };
  * announced through `useAnnouncer` ("List Errands created"); a failure is
  * read from the error banner, a `role="alert"` in App.tsx.
  */
-export function useTodos(enabled: boolean, onError: ErrorReporter) {
+/** `kroger`: whether an item with no store is bought at Kroger (ItemStores' `kroger`). */
+export function useTodos(enabled: boolean, onError: ErrorReporter, kroger = true) {
   const [todos, setTodos] = useState<Todo[]>([]);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
   // What the user has said about each item; the store labels read it (Phase 4 T13).
@@ -252,7 +253,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   );
   const bucketMap = useMemo(() => new Map(buckets.map((bucket) => [bucket.id, bucket])), [buckets]);
   const activeBuckets = useMemo(() => buckets.filter((bucket) => bucket.archivedAt === null), [buckets]);
-  const stores = useMemo(() => itemStores(itemSettings), [itemSettings]);
+  const stores = useMemo(() => itemStores(itemSettings, kroger), [itemSettings, kroger]);
   const groceriesId = buckets.find(isGroceriesBucket)?.id;
   /** Where a Groceries task's item is bought, or null: Kroger, or not a Groceries task. */
   const storeOfTodo = useCallback(
@@ -493,7 +494,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
   }
 
   /**
-   * Saves where the item `name` names is bought (null: Kroger), for every
+   * Saves where the item `name` names is bought (null: the usual store), for every
    * task and list that has it from now on. False if it failed.
    */
   async function setItemStore(name: string, store: string | null): Promise<boolean> {
@@ -506,7 +507,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter) {
       settingsSaves.current += 1;
       setItemSettings((current) => [...current.filter((item) => item.itemKey !== saved.itemKey), saved]);
       onError(null);
-      announce(`${name}: bought at ${saved.store ?? "Kroger"} from now on`);
+      announce(`${name}: bought at ${saved.store ?? defaultStoreName(stores.kroger)} from now on`);
       return true;
     } catch (error) {
       reportFor(token, toErrorMessage(error, "Unable to save where you buy it"));

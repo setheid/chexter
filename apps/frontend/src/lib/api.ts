@@ -67,6 +67,8 @@ import {
   type UpdateItemSettingRequest,
 } from "@todo-app/shared/item-settings";
 
+import { z } from "zod";
+
 import { CACHED_AT_HEADER } from "../sw/apiCache";
 import { isOffline, reportResponseSource } from "./connectivity";
 import { OFFLINE_SIGN_IN_MESSAGE } from "./errors";
@@ -282,6 +284,30 @@ export async function completeTodo(id: string, input: CompleteTodoRequest): Prom
  */
 export async function dismissRecurrence(titleKey: string): Promise<void> {
   await requestJson("/profile/recurrence-dismissals", { method: "POST", body: JSON.stringify({ titleKey }) });
+}
+
+/**
+ * The one profile field the whole app reads: whether the user turned Kroger
+ * off. Read with this small schema, not the profile module's, which stays in
+ * the lazy Preferences chunk; missing is false, as the profile schema says.
+ */
+const krogerChoiceSchema = z.object({ krogerOptOut: z.boolean().default(false) });
+
+/** Whether the user turned Kroger off (`GET /api/profile`). */
+export async function getKrogerOptOut(): Promise<boolean> {
+  return (await request("/profile", { method: "GET" }, krogerChoiceSchema)).krogerOptOut;
+}
+
+/**
+ * Turns Kroger off for the user, or back on; resolves to what the profile now
+ * holds. Then asks for the profile once, not waiting for it, so the service
+ * worker's cached copy (which an offline start reads) holds the new choice.
+ */
+export async function setKrogerOptOut(krogerOptOut: boolean): Promise<boolean> {
+  const body = JSON.stringify({ krogerOptOut });
+  const saved = (await request("/profile", { method: "PATCH", body }, krogerChoiceSchema)).krogerOptOut;
+  requestJson("/profile", { method: "GET" }).catch(() => undefined);
+  return saved;
 }
 
 /** Reopens a task; a repeating one's next occurrence is taken back if it was still to do. */

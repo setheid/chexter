@@ -149,9 +149,28 @@ type Props = {
   onError: ErrorReporter;
   /** The session's `features.kroger`: shows the store section. */
   krogerEnabled: boolean;
+  /**
+   * Whether the user turned Kroger off, as the app holds it (useKrogerChoice),
+   * so every screen agrees; null until known, when the profile's copy stands in.
+   */
+  krogerOptOut: boolean | null;
+  /** Saves it, for the whole app; resolves to whether it saved. */
+  onKrogerOptOutChange: (optOut: boolean) => Promise<boolean>;
+  /**
+   * useKrogerChoice's `observe`: this screen's profile load is handed to the
+   * app's copy, so a fresher answer here (the app's load failed, or another
+   * tab changed it) wins there too and the two agree.
+   */
+  observeKrogerOptOut?: () => (optOut: boolean) => void;
 };
 
-export default function PreferencesView({ onError, krogerEnabled }: Props) {
+export default function PreferencesView({
+  onError,
+  krogerEnabled,
+  krogerOptOut,
+  onKrogerOptOutChange,
+  observeKrogerOptOut,
+}: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // Bumped to load the profile again after a failure.
@@ -166,10 +185,15 @@ export default function PreferencesView({ onError, krogerEnabled }: Props) {
   const canWrite = useCanWrite();
   const { announce } = useAnnouncer();
 
+  const observeChoice = useEffectEvent(() => observeKrogerOptOut?.());
+
   useEffect(() => {
     let current = true;
+    const observed = observeChoice();
     getProfile().then(
       (loaded) => {
+        // Applied even if the screen has closed: it's still the newest answer.
+        observed?.(loaded.krogerOptOut);
         if (!current) return;
         latest.current = loaded;
         setProfile(loaded);
@@ -259,6 +283,8 @@ export default function PreferencesView({ onError, krogerEnabled }: Props) {
       <KrogerStoreSection
         enabled={krogerEnabled}
         locationId={profile.krogerLocationId}
+        optOut={krogerOptOut ?? profile.krogerOptOut}
+        onOptOutChange={onKrogerOptOutChange}
         onChange={(krogerLocationId) => {
           // Saved by the store routes, not PATCH: kept in step here for the next save to build on.
           const changed = { ...(latest.current ?? profile), krogerLocationId };

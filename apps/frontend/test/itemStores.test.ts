@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ItemSetting } from "@todo-app/shared/item-settings";
 
-import { itemStores } from "../src/lib/itemStores";
+import { defaultStoreName, itemStores } from "../src/lib/itemStores";
 
 function setting(itemKey: string, fields: Partial<ItemSetting> = {}): ItemSetting {
   return {
@@ -78,5 +78,16 @@ describe("itemStores", () => {
     ]);
 
     expect(stores.stores).toEqual(["Kroger", "Aldi", "Trader Joe's"]);
+    expect(stores.kroger).toBe(true);
+  });
+
+  it("with Kroger off, suggests only the stores used, and an item with none is at the usual store", () => {
+    const stores = itemStores([setting("milk", { store: "Aldi" }), setting("tea")], false);
+
+    expect(stores.stores).toEqual(["Aldi"]);
+    expect(stores.kroger).toBe(false);
+    expect(stores.storeOf("Tea")).toBeNull();
+    expect(defaultStoreName(stores.kroger)).toBe("your usual store");
+    expect(defaultStoreName(true)).toBe("Kroger");
   });
 });

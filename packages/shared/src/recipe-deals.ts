@@ -24,6 +24,12 @@ export const SHOW_SAVINGS = true;
 /** How many recipes "Good this week" shows, from the top of the ranking. */
 export const GOOD_THIS_WEEK_MAX = 4;
 
+/**
+ * The message of the 409 sent when the user turned Kroger off. The app tells
+ * it apart from the other 409 (no store chosen) by it.
+ */
+export const KROGER_TURNED_OFF_MESSAGE = "Kroger is turned off in your preferences";
+
 const productTagKeySchema = z.enum(PRODUCT_TAGS.map((tag) => tag.key) as [ProductTag, ...ProductTag[]]);
 
 /**

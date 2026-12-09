@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -99,7 +99,8 @@ function purchase(id: string, itemKey: string, fields: Partial<PurchaseEvent> = 
 async function renderView({
   items = ITEMS,
   settings = [setting("chicken thigh", { store: "Costco" })],
-}: { items?: PurchaseItem[]; settings?: ItemSetting[] } = {}) {
+  kroger = true,
+}: { items?: PurchaseItem[]; settings?: ItemSetting[]; kroger?: boolean } = {}) {
   mocked.listPurchaseItems.mockResolvedValue(items);
   mocked.listPurchaseEvents.mockResolvedValue([]);
   const onError = vi.fn();
@@ -109,7 +110,7 @@ async function renderView({
     <LiveAnnouncer>
       <PurchaseHistoryView
         onError={onError}
-        itemStores={itemStores(settings)}
+        itemStores={itemStores(settings, kroger)}
         onItemSettingsChanged={onItemSettingsChanged}
       />
     </LiveAnnouncer>,
@@ -259,6 +260,21 @@ describe("PurchaseHistoryView details", () => {
     expect(purchases[0]).toHaveTextContent("Groceries list · Simple Truth");
     expect(purchases[1]).toHaveTextContent("Added by you · as “chicken thigh”");
     expectEveryFieldNamed();
+  });
+
+  it("says empty is Kroger, or with Kroger off the usual store", async () => {
+    const { user } = await renderView({ settings: [] });
+    await user.click(row("Chicken thighs"));
+    const store = screen.getByRole("combobox", { name: "Where you buy it" });
+    expect(store).toHaveAccessibleDescription("Leave empty for Kroger.");
+    expect(store).toHaveAttribute("placeholder", "Kroger");
+    cleanup();
+
+    const off = await renderView({ settings: [], kroger: false });
+    await off.user.click(row("Chicken thighs"));
+    const offStore = screen.getByRole("combobox", { name: "Where you buy it" });
+    expect(offStore).toHaveAccessibleDescription("Leave empty, or enter Kroger, for your usual store.");
+    expect(offStore).toHaveAttribute("placeholder", "Your usual store");
   });
 
   it("saves only what changed, then reloads the settings so every store label follows", async () => {
@@ -625,6 +641,22 @@ describe("PurchaseHistoryView add from a list", () => {
     expect(within(listDialog()).getByRole("textbox", { name: "Receipt text" })).toBeInTheDocument();
     await user.keyboard("{Home}");
     expect(within(listDialog()).getByRole("checkbox", { name: "Butter" })).toBeChecked();
+  });
+
+  it("says where Kroger keeps a receipt, or with Kroger off, where any store does", async () => {
+    const { user } = await renderView({ items: [] });
+    await user.click(await screen.findByRole("button", { name: "Paste a receipt" }));
+    expect(within(listDialog()).getByRole("textbox", { name: "Receipt text" })).toHaveAccessibleDescription(
+      /^On Kroger's website, go to Purchase History/,
+    );
+    cleanup();
+
+    const off = await renderView({ items: [], kroger: false });
+    await off.user.click(await screen.findByRole("button", { name: "Paste a receipt" }));
+    expect(within(listDialog()).getByRole("textbox", { name: "Receipt text" })).toHaveAccessibleDescription(
+      "Copy the text of a receipt or an online order from your store's website or app, and paste it here. " +
+        "You can fix the names on the next step.",
+    );
   });
 
   it("reads a pasted receipt into rows to correct, and adds the ones ticked", async () => {

@@ -20,7 +20,7 @@ import {
   toDealProduct,
   type Deal,
 } from "@todo-app/shared/deals";
-import { recipeDealsResponseSchema, SHOW_SAVINGS } from "@todo-app/shared/recipe-deals";
+import { KROGER_TURNED_OFF_MESSAGE, recipeDealsResponseSchema, SHOW_SAVINGS } from "@todo-app/shared/recipe-deals";
 
 import { type KrogerClient, KrogerError } from "../../lib/adapters/kroger";
 import { registerNoStore } from "../../lib/cache-headers";
@@ -117,6 +117,10 @@ export async function registerRecipeDealsRoutes(
 
     // 1. The user's store, through the cache.
     const profile = await getProfile(userId, onSkipped);
+    // The screens don't ask when Kroger is off; one that does (a stale tab) searches nothing.
+    if (profile.krogerOptOut) {
+      return sendError(reply, 409, KROGER_TURNED_OFF_MESSAGE);
+    }
     if (profile.krogerLocationId === null) {
       return sendError(reply, 409, NO_STORE_CHOSEN);
     }

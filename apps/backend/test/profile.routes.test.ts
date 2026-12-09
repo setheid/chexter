@@ -118,6 +118,26 @@ describe("PATCH /api/profile", () => {
     expect(response.json<Profile>()).toMatchObject({ defaultQualityTier: null, weeknightTimeBudgetMinutes: 45 });
   });
 
+  it("turns Kroger off and on again, keeping the chosen store", async () => {
+    await profilesCollection().insertOne({ userId, krogerLocationId: "00000001", createdAt: new Date() });
+
+    const off = await patch({ krogerOptOut: true });
+
+    expect(off.statusCode, off.body).toBe(200);
+    expect(off.json<Profile>()).toMatchObject({ krogerOptOut: true, krogerLocationId: "00000001" });
+    expect((await patch({ krogerOptOut: false })).json<Profile>()).toMatchObject({
+      krogerOptOut: false,
+      krogerLocationId: "00000001",
+    });
+  });
+
+  it("refuses a krogerOptOut that isn't true or false", async () => {
+    const response = await patch({ krogerOptOut: "yes" });
+
+    expect(response.statusCode).toBe(400);
+    expect(await profilesCollection().countDocuments()).toBe(0);
+  });
+
   it("refuses an invalid rule with the shared validator's message on its field", async () => {
     const response = await patch({
       productTypeRules: [{ productTypeKey: "pasta", preferBrands: ["Barilla"], avoidBrands: ["barilla"] }],
@@ -220,6 +240,15 @@ describe("a stored profile with old or malformed values", () => {
     });
     expect(skipped.sort()).toEqual(["profile rule 1", "profile rule 2", "profile rule 3", "profile servingsDefault"]);
     expect((await get()).statusCode).toBe(200);
+  });
+
+  it("reads a missing krogerOptOut as false, and reports and defaults one that isn't a boolean", async () => {
+    await getDb().collection("profiles").insertOne({ userId, krogerOptOut: "no", createdAt: new Date() });
+    const skipped: string[] = [];
+
+    expect((await getProfile(userId, ({ kind }) => skipped.push(kind))).krogerOptOut).toBe(false);
+    expect(skipped).toEqual(["profile krogerOptOut"]);
+    expect(mapProfile({ _id: new ObjectId(), userId, createdAt: new Date() }, () => {}).krogerOptOut).toBe(false);
   });
 
   it("keeps the first 100 rules of more than a profile holds", async () => {

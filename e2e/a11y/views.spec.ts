@@ -513,6 +513,19 @@ test.describe(() => {
   });
 });
 
+test("member: Kroger turned off, on Meal planning and in Preferences", async ({ freshMember: { page } }) => {
+  await page.goto("/");
+  await openMenu(page);
+  await page.getByRole("button", { name: "Meal planning" }).click();
+  await page.getByRole("button", { name: "Turn Kroger off" }).click();
+  await expect(page.locator(".deals-note")).toHaveText("Kroger is off. You can turn it back on in Preferences.");
+  await checkState(page, "meal planning sales: Kroger turned off");
+
+  await page.locator(".deals-note").getByRole("button", { name: "Preferences" }).click();
+  await expect(page.getByRole("button", { name: "Turn Kroger on" })).toBeVisible();
+  await checkState(page, "preferences, Kroger off");
+});
+
 /** An abbreviated paper receipt (invented): a header, item lines with prices and tax flags, a weighed item, totals. */
 const PAPER_RECEIPT = [
   "KROGER",

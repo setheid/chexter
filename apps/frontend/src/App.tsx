@@ -22,6 +22,7 @@ import { UpdateBanner, useAnnounceUpdate } from "./components/UpdateBanner";
 import { useAuth } from "./hooks/useAuth";
 import { useCanWrite, useConnectivity } from "./hooks/useConnectivity";
 import { useFocusOnChange } from "./hooks/useFocusOnChange";
+import { useKrogerChoice } from "./hooks/useKrogerChoice";
 import { useMealPlanning } from "./hooks/useMealPlanning";
 import { useNavMenu } from "./hooks/useNavMenu";
 import { usePageTitle } from "./hooks/usePageTitle";
@@ -82,7 +83,14 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const auth = useAuth(reportError);
   const { session } = auth;
   const isAuthenticated = session.state === "authenticated";
-  const todoStore = useTodos(isAuthenticated, reportError);
+  const serverKroger = session.state === "authenticated" && session.features.kroger;
+  // Whether this user turned Kroger off, asked only while the server has it on.
+  const krogerChoice = useKrogerChoice(serverKroger ? session.user.id : null, reportError);
+  // Off on the server or for the user: no sales, and an item with no store is
+  // bought at "your usual store". Until the choice is known it reads as on,
+  // as it did before the setting, but Meal planning waits to ask for sales.
+  const krogerOn = serverKroger && krogerChoice.optOut !== true;
+  const todoStore = useTodos(isAuthenticated, reportError, krogerOn);
   const mealPlanning = useMealPlanning(isAuthenticated, reportError, todoStore.refresh);
   const isAdmin = session.state === "authenticated" && session.user.role === "admin";
   // A task deleted meanwhile keeps the copy it was opened on: the save reports it.
@@ -111,6 +119,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     if (wasSignedIn && checked?.authenticated !== false) {
       void todoStore.refresh();
       void mealPlanning.refresh();
+      krogerChoice.refresh();
     }
   });
   useEffect(() => onReconnect(() => void reloadAfterReconnect()), []);
@@ -448,8 +457,10 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
                 onGenerate={mealPlanning.generateShoppingList}
                 onNavigateToGroceries={handleSelectBucket}
                 storeOfKey={todoStore.itemStores.storeOfKey}
-                krogerEnabled={session.features.kroger}
+                krogerEnabled={serverKroger && krogerChoice.optOut === false}
                 onOpenPreferences={() => handleViewChange("preferences")}
+                onTurnOffKroger={serverKroger ? () => krogerChoice.setOptOut(true) : undefined}
+                onKrogerTurnedOff={krogerChoice.refresh}
               />
             )}
           </ScreenLoader>
@@ -483,7 +494,15 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
               reportError("The Preferences screen couldn't load. Check your connection, then try again.");
             }}
           >
-            {(PreferencesView) => <PreferencesView onError={reportError} krogerEnabled={session.features.kroger} />}
+            {(PreferencesView) => (
+              <PreferencesView
+                onError={reportError}
+                krogerEnabled={session.features.kroger}
+                krogerOptOut={krogerChoice.optOut}
+                onKrogerOptOutChange={krogerChoice.setOptOut}
+                observeKrogerOptOut={krogerChoice.observe}
+              />
+            )}
           </ScreenLoader>
         ) : null}
 

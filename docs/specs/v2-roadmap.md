@@ -652,6 +652,8 @@ these three parts when the reply comes, and before Phase 7 starts if it hasn't. 
    the week's Groceries tasks (structured quantities from 4d). It takes every active Groceries task whose item is
    bought at Kroger, which is any item with no store set. The store is remembered per item, not per recipe
    (decided 2026-11-23; [phase-4-tasks.md](phase-4-tasks.md) T13). A toggle includes the other stores' items too.
+   Not offered to a user who turned Kroger off (the profile's `krogerOptOut`, 2026-12-09): for them an item with no
+   store is bought at their usual store, not Kroger.
 2. **Matching:** ingredient → product by live search at the user's store, through Phase 5's cached adapter, with
    Phase 5's `matchProductToItem` and `productTags` (see the [cart-builder spec](agent-shopping-spec.md)'s "What
    Phase 5 built for this"); unit and package-size math.

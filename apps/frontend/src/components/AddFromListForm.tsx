@@ -35,6 +35,8 @@ type Props = {
   initialTab: AddFromListTab;
   /** Whether an item of this name is already in the history. */
   isBought: (name: string) => boolean;
+  /** Whether the user shops at Kroger (ItemStores' `kroger`): the receipt hint says where Kroger keeps one. */
+  kroger: boolean;
   /** Adds them; false when that failed (reported), and the form stays as it was. */
   onAdd: (request: BulkPurchaseRequest, from: AddFromListTab) => Promise<boolean>;
   onCancel: () => void;
@@ -48,11 +50,14 @@ const TABS: Array<[AddFromListTab, string]> = [
 const RECEIPT_TEXT_ID = "add-list-receipt-text";
 const CHANGE_TEXT_ID = "add-list-change-text";
 
-const RECEIPT_HINT =
+const KROGER_RECEIPT_HINT =
   "On Kroger's website, go to Purchase History, open a purchase's details and choose Receipt. Select all of it, " +
   "copy, and paste it here. You can fix the names on the next step.";
+const RECEIPT_HINT =
+  "Copy the text of a receipt or an online order from your store's website or app, and paste it here. " +
+  "You can fix the names on the next step.";
 
-export function AddFromListForm({ initialTab, isBought, onAdd, onCancel }: Props) {
+export function AddFromListForm({ initialTab, isBought, kroger, onAdd, onCancel }: Props) {
   const [tab, setTab] = useState(initialTab);
   const [ticked, setTicked] = useState<Record<string, string>>({});
   const [text, setText] = useState("");
@@ -167,7 +172,7 @@ export function AddFromListForm({ initialTab, isBought, onAdd, onCancel }: Props
             id={RECEIPT_TEXT_ID}
             label="Receipt text"
             fieldClassName="field-stack"
-            hint={RECEIPT_HINT}
+            hint={kroger ? KROGER_RECEIPT_HINT : RECEIPT_HINT}
             rows={10}
             maxLength={RECEIPT_TEXT_MAX_LENGTH}
             value={text}

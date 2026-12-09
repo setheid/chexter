@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Recipe } from "@todo-app/shared";
-import type { RecipeDealsResponse } from "@todo-app/shared/recipe-deals";
+import { KROGER_TURNED_OFF_MESSAGE, type RecipeDealsResponse } from "@todo-app/shared/recipe-deals";
 
 import { LiveAnnouncer } from "../src/components/LiveAnnouncer";
 import MealPlanningView from "../src/components/MealPlanningView";
@@ -273,6 +273,81 @@ describe("Meal planning's sale states", () => {
     await expectAnnounced("Choose your Kroger store in Preferences to see which ingredients are on sale.");
     await user.click(link);
     expect(given.onOpenPreferences).toHaveBeenCalled();
+  });
+
+  it("with no store, offers to turn Kroger off; once off, says how to turn it back on, with focus there", async () => {
+    api.getRecipeDeals.mockRejectedValue(new ApiError(409, "Choose a Kroger store first"));
+    // As App does: Kroger is off for the screen before the save's promise resolves.
+    let turnOff: () => void = () => {};
+    const onTurnOffKroger = vi.fn(() => {
+      turnOff();
+      return Promise.resolve(true);
+    });
+    const view = renderView({ onTurnOffKroger });
+    turnOff = () => view.rerender({ krogerEnabled: false, onTurnOffKroger });
+    const button = await screen.findByRole("button", { name: "Turn Kroger off" });
+    expect(button.parentElement).toHaveTextContent("No Kroger near you? Turn Kroger off.");
+
+    await view.user.click(button);
+
+    expect(onTurnOffKroger).toHaveBeenCalledTimes(1);
+    const preferences = await screen.findByRole("button", { name: "Preferences" });
+    expect(preferences.parentElement).toHaveTextContent("Kroger is off. You can turn it back on in Preferences.");
+    expect(preferences).toHaveFocus();
+    await expectAnnounced("Kroger is off. You can turn it back on in Preferences.");
+    expect(screen.queryByRole("button", { name: "Choose your Kroger store in Preferences" })).not.toBeInTheDocument();
+    await view.user.click(preferences);
+    expect(view.props.onOpenPreferences).toHaveBeenCalled();
+    expect(api.getRecipeDeals).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the no-store line when turning Kroger off fails, and ignores a second press while it saves", async () => {
+    api.getRecipeDeals.mockRejectedValue(new ApiError(409, "Choose a Kroger store first"));
+    const save = deferred<boolean>();
+    const onTurnOffKroger = vi.fn(() => save.promise);
+    const { user } = renderView({ onTurnOffKroger });
+    await user.click(await screen.findByRole("button", { name: "Turn Kroger off" }));
+    const pending = screen.getByRole("button", { name: "Turning Kroger off…" });
+    expect(pending).toHaveAttribute("aria-disabled", "true");
+    await user.click(pending);
+    expect(onTurnOffKroger).toHaveBeenCalledTimes(1);
+
+    await act(() => Promise.resolve(save.resolve(false)));
+
+    expect(screen.getByRole("button", { name: "Turn Kroger off" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("button", { name: "Choose your Kroger store in Preferences" })).toBeInTheDocument();
+  });
+
+  it("sends one save for two presses before the next render", async () => {
+    api.getRecipeDeals.mockRejectedValue(new ApiError(409, "Choose a Kroger store first"));
+    const onTurnOffKroger = vi.fn(() => new Promise<boolean>(() => {}));
+    renderView({ onTurnOffKroger });
+    const button = await screen.findByRole("button", { name: "Turn Kroger off" });
+
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    expect(onTurnOffKroger).toHaveBeenCalledTimes(1);
+  });
+
+  it("with Kroger off on the server for this user, shows no line and has the app load the choice again", async () => {
+    api.getRecipeDeals.mockRejectedValue(new ApiError(409, KROGER_TURNED_OFF_MESSAGE));
+    const onKrogerTurnedOff = vi.fn();
+    renderView({ onKrogerTurnedOff, onTurnOffKroger: vi.fn(() => Promise.resolve(true)) });
+
+    await waitFor(() => expect(onKrogerTurnedOff).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Choose your Kroger store in Preferences" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn Kroger off" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Checking sales at your store…")).not.toBeInTheDocument();
+  });
+
+  it("doesn't offer to turn Kroger off without a way to", async () => {
+    api.getRecipeDeals.mockRejectedValue(new ApiError(409, "Choose a Kroger store first"));
+    renderView();
+    await screen.findByRole("button", { name: "Choose your Kroger store in Preferences" });
+    expect(screen.queryByRole("button", { name: "Turn Kroger off" })).not.toBeInTheDocument();
   });
 
   it("partial: the marks found, and a note under the heading", async () => {

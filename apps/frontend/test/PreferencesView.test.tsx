@@ -41,7 +41,7 @@ async function renderView(profile: Profile = profileWith()) {
   const user = userEvent.setup();
   render(
     <LiveAnnouncer>
-      <PreferencesView onError={onError} krogerEnabled={false} />
+      <PreferencesView onError={onError} krogerEnabled={false} krogerOptOut={null} onKrogerOptOutChange={vi.fn()} />
     </LiveAnnouncer>,
   );
   await screen.findByRole("heading", { name: "Shopping defaults" });
@@ -260,7 +260,7 @@ describe("PreferencesView", () => {
     const onError = vi.fn();
     render(
       <LiveAnnouncer>
-        <PreferencesView onError={onError} krogerEnabled={false} />
+        <PreferencesView onError={onError} krogerEnabled={false} krogerOptOut={null} onKrogerOptOutChange={vi.fn()} />
       </LiveAnnouncer>,
     );
 
@@ -384,7 +384,7 @@ describe("PreferencesView", () => {
     const user = userEvent.setup();
     render(
       <LiveAnnouncer>
-        <PreferencesView onError={onError} krogerEnabled={false} />
+        <PreferencesView onError={onError} krogerEnabled={false} krogerOptOut={null} onKrogerOptOutChange={vi.fn()} />
       </LiveAnnouncer>,
     );
     expect(await screen.findByText("Your preferences couldn't load.")).toBeInTheDocument();
