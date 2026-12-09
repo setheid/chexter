@@ -763,3 +763,60 @@ Each has a recommended answer that the plan assumes. None blocks a task.
 
 Each task adds its own section here ("From the … work (Tn, date)"), as in Phases 4 and 5: what it found for later
 tasks (with their numbers), and where the build differs from this doc.
+
+### From the model adapter work (T1, 2026-12-08)
+
+- **Built as planned:** the adapter in `apps/backend/src/lib/adapters/llm` (`client.ts`, `prices.ts`, `usage.ts`,
+  `metered.ts`, `real.ts`, `fake.ts`, `fake-responders.ts`, and `index.ts`, which picks a client by `LLM_MODE`), the
+  env settings, `llmUsage`, `features.llm`, and `pnpm llm:smoke` and `pnpm llm:eval` (in the backend package, as
+  `kroger:smoke` is). `buildApp({ llm })` takes a client or `null`, the app holds it as `app.llm`, and `preClose`
+  aborts its calls. Nothing calls it yet.
+- **Where it differs from this doc, or adds to it:**
+  - **Sent with `beta.messages.create`, not `parse`.** The SDK's `parse` helper throws on a refusal or a cut-off
+    answer before the usage can be read, and a failed call is metered too. So the request sends the schema's JSON
+    format (`betaZodOutputFormat`), the transport checks `stop_reason` and parses the JSON itself, and the metered
+    client checks the answer against the request's schema, the same check for the real model and the fake.
+  - **A transport behind one metered client.** `LlmTransport` (real.ts, fake.ts) only sends. `createMeteredLlmClient`
+    holds the lock, the budget check, the time limit, the schema check, the metering and the log, so the fake runs
+    every one of them. `FakeLlmClient` is the metered client over the fake transport, with its controls (`respond`,
+    `failNext`, `setDelay`, `calls`). The task adding a kind adds its responder to `FAKE_RESPONDERS`; a kind with
+    none fails as `unavailable`.
+  - **`LlmClient` also has `worstCaseMicros(request)`**, for a route to pass to `budgetLeft` in `onRequest` (T5, T6)
+    and for the cuisine sweep's per-user check (T3).
+  - **The refusal fallback** is `fallbacks: "default"` with the `server-side-fallback-2026-07-01` beta, on generation
+    requests only. For Sonnet 5.5 it retries `cyber` and `frontier_llm` refusals on Claude Sonnet 5, so
+    `LLM_PRICES` has a row for `claude-sonnet-5`; Haiku 5.5 has no server-side fallback. Each model's tokens come
+    from `usage.iterations` and are priced as that model: the requested model's attempts as the id sent (the API
+    can leave an attempt's `model` null, and the top-level `model` is whichever model answered), a fallback's as
+    the id it reports. The answer is the text after the last `fallback` block.
+  - **The worst case** also counts the output schema the request sends (its JSON's characters ÷ 3), and for a
+    generation call the dearest model its refusal fallback can run (`REFUSAL_FALLBACKS`), which bills the prompt
+    and up to `maxTokens` again on top. Opus 5.5's fallbacks (Opus 5 and Opus 4.8) have rows too. In `real` mode
+    the generation model must be in `REFUSAL_FALLBACKS`, so its worst case can't leave the fallback out.
+  - **A call cut off part way** (its time limit, the caller's signal, the server closing) may already be billed
+    but reports no usage, so it's metered at its worst case, with no tokens, and logged with `costEstimated`. So is
+    a call whose transport throws. An error the API answered (a 4xx, or a 5xx or 429 after retries) costs nothing.
+  - **`close()` runs in `preClose`**, not `onClose`: Fastify runs `onClose` only once every request in flight has
+    finished, so it could never abort a call a request is waiting on. Each call has its own `AbortController`, so
+    no long-lived signal collects every call's listener.
+  - **Prices** were read from Anthropic's pricing page on 2026-12-08: Sonnet 5.5 $2 / $10, Sonnet 5 $2 / $10,
+    Haiku 5.5 $0.10 / $0.50, and Opus 5.5 $4 / $20 per million tokens in and out, each with its cache rates. Haiku
+    5.5 costs more past 100,000 prompt tokens ($0.50 / $2.50), and the table carries that tier. A model the API
+    reports that isn't in the table is priced at the dearest row, so it's never under-counted; a dated snapshot of
+    a model in the table (`claude-haiku-5-5-20261101`) is priced as that model. Cache reads are 0.05x input on
+    Opus 5.5 and Sonnet 5.5 and 0.1x on the others, as the page says.
+  - **Errors:** a `stop_reason` other than `end_turn` and `refusal` (`max_tokens`, a full context window) is
+    `invalid`, and another 4xx from the API is `unavailable`. A failure to read the month's spending fails the call
+    as `unavailable`, so `call` fails only with an `LlmError`. A failure to record usage is logged and doesn't fail
+    the call; the Console's spend limit (C2) backs it.
+  - **Rows' `inputTokens`** include cache reads and writes.
+  - **The key** goes only from `ANTHROPIC_API_KEY`: the client is built with `authToken: null`, so no token or
+    profile on the machine is used. (SDK 1.18 sends it as `Authorization: Bearer`.)
+  - **`features.llm`** defaults to `false` on the field itself, so a session the service worker cached as
+    `{ kroger: true }` still parses.
+  - **`llm:eval`** stops a run at `--max-usd` (default 2; anything but a positive number is refused) and prints the
+    cost of every call, failed ones included. The suites live in `scripts/llm-evals.ts`.
+  - **Env:** a budget is a positive number of dollars (at most 10,000). Models are checked against `LLM_PRICES` in
+    `real` mode only. A blank `LLM_MODEL_*` means unset, as the scripts read it. vitest pins `LLM_MODE=off`, and the
+    e2e server runs `fake`.
+- **Not yet done:** `llm:smoke` against the real API is the owner's, with their own key (T1's done-when).

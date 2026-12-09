@@ -30,4 +30,6 @@ export const serverEnv = {
   TRUST_PROXY_HOPS: "0",
   // The invented catalog: e2e never calls Kroger.
   KROGER_MODE: "fake",
+  // The fake model: e2e never calls Anthropic.
+  LLM_MODE: "fake",
 };

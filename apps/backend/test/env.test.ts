@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   envSchema,
+  EXAMPLE_ANTHROPIC_API_KEY,
   EXAMPLE_COOKIE_SECRET,
   EXAMPLE_KROGER_CLIENT_ID,
   EXAMPLE_KROGER_CLIENT_SECRET,
@@ -69,5 +70,87 @@ describe("Kroger settings", () => {
     });
     expect(parsed.KROGER_PRODUCTS_DAILY_BUDGET).toBe(100);
     expect(errors({ KROGER_PRODUCTS_DAILY_BUDGET: "0" })).not.toBeNull();
+  });
+});
+
+describe("model settings", () => {
+  const withSecret = { ...base, COOKIE_SECRET: "a-generated-secret-of-some-length" };
+  const errors = (env: Record<string, string>) => {
+    const parsed = envSchema.safeParse({ ...withSecret, ...env });
+    return parsed.success ? null : parsed.error.flatten().fieldErrors;
+  };
+
+  it("defaults to off, with the default models and budgets, and needs nothing", () => {
+    expect(envSchema.parse(withSecret)).toMatchObject({
+      LLM_MODE: "off",
+      LLM_MODEL_GENERATION: "claude-sonnet-5-5",
+      LLM_MODEL_EXTRACTION: "claude-haiku-5-5",
+      LLM_USER_MONTHLY_BUDGET_USD: 3,
+      LLM_TOTAL_MONTHLY_BUDGET_USD: 20,
+    });
+    expect(errors({ LLM_MODE: "fake" })).toBeNull();
+    expect(envSchema.parse(withSecret).LLM_MODEL_RECEIPTS).toBeUndefined();
+    // Off and fake don't check models against the price table.
+    expect(errors({ LLM_MODE: "fake", LLM_MODEL_GENERATION: "claude-unpriced" })).toBeNull();
+  });
+
+  it("refuses a mode it doesn't know, and a budget that isn't a positive amount", () => {
+    expect(Object.keys(errors({ LLM_MODE: "live" }) ?? {})).toEqual(["LLM_MODE"]);
+    expect(Object.keys(errors({ LLM_USER_MONTHLY_BUDGET_USD: "0" }) ?? {})).toEqual(["LLM_USER_MONTHLY_BUDGET_USD"]);
+    expect(Object.keys(errors({ LLM_TOTAL_MONTHLY_BUDGET_USD: "lots" }) ?? {})).toEqual([
+      "LLM_TOTAL_MONTHLY_BUDGET_USD",
+    ]);
+  });
+
+  it("stops real mode without a key, or with .env.example's", () => {
+    expect(errors({ LLM_MODE: "real" })?.ANTHROPIC_API_KEY).toEqual([
+      "ANTHROPIC_API_KEY is required when LLM_MODE is real",
+    ]);
+    expect(errors({ LLM_MODE: "real", ANTHROPIC_API_KEY: EXAMPLE_ANTHROPIC_API_KEY })?.ANTHROPIC_API_KEY).toEqual([
+      "ANTHROPIC_API_KEY is still the example value",
+    ]);
+  });
+
+  it("stops real mode with a model that has no prices", () => {
+    const found = errors({
+      LLM_MODE: "real",
+      ANTHROPIC_API_KEY: "a-key",
+      LLM_MODEL_GENERATION: "claude-unpriced",
+      LLM_MODEL_RECEIPTS: "claude-also-unpriced",
+    });
+    expect(Object.keys(found ?? {}).sort()).toEqual(["LLM_MODEL_GENERATION", "LLM_MODEL_RECEIPTS"]);
+  });
+
+  it("stops real mode with a generation model whose refusal fallbacks it doesn't know", () => {
+    // Priced, but not in REFUSAL_FALLBACKS: its worst case couldn't count the fallback.
+    expect(
+      errors({ LLM_MODE: "real", ANTHROPIC_API_KEY: "a-key", LLM_MODEL_GENERATION: "claude-sonnet-5" })
+        ?.LLM_MODEL_GENERATION,
+    ).toEqual(["LLM_MODEL_GENERATION has no entry in REFUSAL_FALLBACKS"]);
+  });
+
+  it("reads a blank model setting as unset, as the llm scripts do", () => {
+    const parsed = envSchema.parse({
+      ...withSecret,
+      LLM_MODEL_GENERATION: "",
+      LLM_MODEL_EXTRACTION: " ",
+      LLM_MODEL_RECEIPTS: "",
+    });
+    expect(parsed).toMatchObject({
+      LLM_MODEL_GENERATION: "claude-sonnet-5-5",
+      LLM_MODEL_EXTRACTION: "claude-haiku-5-5",
+    });
+    expect(parsed.LLM_MODEL_RECEIPTS).toBeUndefined();
+  });
+
+  it("accepts real mode with a key and priced models, and budgets as numbers", () => {
+    const parsed = envSchema.parse({
+      ...withSecret,
+      LLM_MODE: "real",
+      ANTHROPIC_API_KEY: "a-key",
+      LLM_MODEL_RECEIPTS: "claude-sonnet-5-5",
+      LLM_USER_MONTHLY_BUDGET_USD: "1.5",
+    });
+    expect(parsed).toMatchObject({ LLM_MODEL_RECEIPTS: "claude-sonnet-5-5", LLM_USER_MONTHLY_BUDGET_USD: 1.5 });
   });
 });
