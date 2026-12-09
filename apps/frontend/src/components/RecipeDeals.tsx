@@ -3,7 +3,7 @@
  * "Good this week" at the top of the Recipes tab in each of its states.
  * Sales show as notes on the user's own recipes, never as products to browse.
  */
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { GOOD_THIS_WEEK_MAX } from "@todo-app/shared/recipe-deals";
 import type { Recipe } from "@todo-app/shared";
@@ -24,6 +24,13 @@ type GoodThisWeekProps = {
   marks: ReadonlyMap<string, RecipeMarks>;
   onOpenRecipe: (recipeId: string) => void;
   onOpenPreferences: () => void;
+  /**
+   * Turns Kroger off for the user, from the no-store line; resolves to whether
+   * it saved. Absent: the line doesn't offer it.
+   */
+  onTurnOff?: () => Promise<boolean>;
+  /** Kroger was turned off from here this visit: the line says how to turn it back on. */
+  turnedOff?: boolean;
 };
 
 function DealsNote({ children }: { children: ReactNode }) {
@@ -31,14 +38,61 @@ function DealsNote({ children }: { children: ReactNode }) {
 }
 
 /**
+ * "Kroger is off", after it was turned off from the no-store line. Focus moves
+ * to its button, since the one that was pressed went with the line.
+ */
+function TurnedOffNote({ onOpenPreferences }: { onOpenPreferences: () => void }) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => buttonRef.current?.focus(), []);
+  return (
+    <DealsNote>
+      Kroger is off. You can turn it back on in{" "}
+      <button ref={buttonRef} type="button" className="text-link" onClick={onOpenPreferences}>
+        Preferences
+      </button>
+      .
+    </DealsNote>
+  );
+}
+
+/**
  * The best recipes this week, or one line in their place: no store, checking,
  * couldn't check. Nothing at all when Kroger is off, when offline (the app's
- * banner says so), or when nothing is on sale.
+ * banner says so), or when nothing is on sale. With no store, the line also
+ * offers to turn Kroger off, for someone with no Kroger near them; once they
+ * do, it says how to turn it back on, for the rest of the visit.
  */
-export function GoodThisWeek({ state, recipes, marks, onOpenRecipe, onOpenPreferences }: GoodThisWeekProps) {
+export function GoodThisWeek({
+  state,
+  recipes,
+  marks,
+  onOpenRecipe,
+  onOpenPreferences,
+  onTurnOff,
+  turnedOff = false,
+}: GoodThisWeekProps) {
   const headingId = useId();
+  const [turningOff, setTurningOff] = useState(false);
+  // Set at once, so a second press before the next render sends nothing.
+  const turningOffRef = useRef(false);
+
+  async function turnOff() {
+    // aria-disabled, not disabled, while it saves: focus stays on the button.
+    if (!onTurnOff || turningOffRef.current) return;
+    turningOffRef.current = true;
+    setTurningOff(true);
+    try {
+      await onTurnOff();
+    } finally {
+      turningOffRef.current = false;
+      setTurningOff(false);
+    }
+  }
+
   switch (state.status) {
     case "off":
+    case "opted-out":
+      return turnedOff ? <TurnedOffNote onOpenPreferences={onOpenPreferences} /> : null;
     case "offline":
       return null;
     case "no-store":
@@ -48,6 +102,21 @@ export function GoodThisWeek({ state, recipes, marks, onOpenRecipe, onOpenPrefer
             Choose your Kroger store in Preferences
           </button>{" "}
           to see which ingredients are on sale.
+          {onTurnOff ? (
+            <>
+              {" "}
+              No Kroger near you?{" "}
+              <button
+                type="button"
+                className="text-link"
+                aria-disabled={turningOff || undefined}
+                onClick={() => void turnOff()}
+              >
+                {turningOff ? "Turning Kroger off…" : "Turn Kroger off"}
+              </button>
+              .
+            </>
+          ) : null}
         </DealsNote>
       );
     case "loading":

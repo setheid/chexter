@@ -21,7 +21,7 @@ import { STORE_NAME_MAX_LENGTH } from "@todo-app/shared/item-settings";
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
 import { useNewBucket } from "../hooks/useNewBucket";
-import { type ItemStores } from "../lib/itemStores";
+import { emptyStoreHint, type ItemStores } from "../lib/itemStores";
 import { draftOf, ruleOf, WEEK, WEEKDAY_NAMES, withChoice, type RepeatChoice, type RepeatDraft } from "../lib/repeat";
 import { BucketColorField } from "./BucketColorField";
 import { Dialog } from "./Dialog";
@@ -53,7 +53,7 @@ type TodoComposerProps = {
   onUpdateTodo?: (todo: Todo, changes: UpdateTodoRequest) => Promise<Todo | null>;
   /** Where items are bought, for a Groceries task's "Where you buy it" (Phase 4 T13). Edit only. */
   itemStores?: ItemStores;
-  /** Saves where the item `name` names is bought (null: Kroger): the item's setting, not the task's. False if it failed. */
+  /** Saves where the item `name` names is bought (null: the usual store): the item's setting, not the task's. False if it failed. */
   onSetItemStore?: (name: string, store: string | null) => Promise<boolean>;
 };
 
@@ -509,7 +509,7 @@ export function TodoComposer({
                   maxLength={STORE_NAME_MAX_LENGTH}
                   autoComplete="off"
                   value={store}
-                  hint="Leave empty for Kroger. Applies to this item from now on, in every week's list."
+                  hint={`${emptyStoreHint(itemStores?.kroger ?? true)} Applies to this item from now on, in every week's list.`}
                   onChange={(event) => setStore(event.target.value)}
                 />
                 <datalist id="composer-stores">

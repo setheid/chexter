@@ -105,6 +105,7 @@ export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped)
       stored.krogerLocationId,
       profile.krogerLocationId,
     ),
+    krogerOptOut: field("krogerOptOut", fields.krogerOptOut, stored.krogerOptOut, profile.krogerOptOut),
     updatedAt: updatedAtIsValid ? storedUpdatedAt.toISOString() : null,
   };
 }

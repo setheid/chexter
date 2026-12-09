@@ -39,12 +39,19 @@ type MealPlanningViewProps = {
   onDeleteEntry: (entryId: string) => Promise<void>;
   onGenerate: (overrides: Omit<GenerateShoppingListRequest, "weekOf">) => Promise<void>;
   onNavigateToGroceries: (bucket: Bucket) => void;
-  /** Where a pending line's item (by its `itemKey`) is bought, or null for Kroger (Phase 4 T13). */
+  /** Where a pending line's item (by its `itemKey`) is bought, or null for the usual store (Phase 4 T13). */
   storeOfKey?: (itemKey: string) => string | null;
-  /** The server's `features.kroger`: on, the screen marks recipes with ingredients on sale (Phase 5 T7). */
+  /**
+   * The server's `features.kroger`, and the user hasn't turned Kroger off: on,
+   * the screen marks recipes with ingredients on sale (Phase 5 T7).
+   */
   krogerEnabled: boolean;
   /** Opens Preferences, where the Kroger store is chosen. */
   onOpenPreferences: () => void;
+  /** Turns Kroger off for the user; resolves to whether it saved. Absent: not offered. */
+  onTurnOffKroger?: () => Promise<boolean>;
+  /** The server said the user had turned Kroger off: the app loads the choice again. */
+  onKrogerTurnedOff?: () => void;
 };
 
 const NO_MARKS: ReadonlyMap<string, RecipeMarks> = new Map();
@@ -77,20 +84,45 @@ export default function MealPlanningView({
   storeOfKey,
   krogerEnabled,
   onOpenPreferences,
+  onTurnOffKroger,
+  onKrogerTurnedOff,
 }: MealPlanningViewProps) {
   const [tab, setTab] = useState<Tab>("recipes");
-  const { state: dealsState, refresh: refreshDeals } = useRecipeDeals(krogerEnabled);
+  const { state: dealsState, refresh: refreshDeals } = useRecipeDeals(krogerEnabled, onKrogerTurnedOff);
   const response = dealsState.status === "ready" ? dealsState.response : null;
   const marks = useMemo(() => (response ? marksByRecipe(recipes, response) : NO_MARKS), [recipes, response]);
-  const deals: RecipeLibraryDeals | undefined = krogerEnabled
-    ? { state: dealsState, marks, dealsByItem: response?.deals ?? {}, onOpenPreferences }
-    : undefined;
+  // Turned off from the no-store line this visit: the line stays, saying how to turn it back on.
+  const [turnedOff, setTurnedOff] = useState(false);
+  const { announce } = useAnnouncer();
+
+  async function turnOffKroger() {
+    if (!onTurnOffKroger) return false;
+    // Set first, so the line stays mounted when the save turns `krogerEnabled` off.
+    setTurnedOff(true);
+    if (!(await onTurnOffKroger())) {
+      setTurnedOff(false);
+      return false;
+    }
+    announce("Kroger is off. You can turn it back on in Preferences.");
+    return true;
+  }
+
+  const deals: RecipeLibraryDeals | undefined =
+    krogerEnabled || turnedOff
+      ? {
+          state: dealsState,
+          marks,
+          dealsByItem: response?.deals ?? {},
+          onOpenPreferences,
+          onTurnOff: onTurnOffKroger ? turnOffKroger : undefined,
+          turnedOff: turnedOff && !krogerEnabled,
+        }
+      : undefined;
 
   // Announced once a visit each: that sales are being checked, then what the
   // visit's first answer found. A later answer (after a save or a reconnect)
   // isn't announced: it would talk over "Recipe … saved". The refs keep
   // StrictMode's second effect run from repeating them.
-  const { announce } = useAnnouncer();
   const announcedChecking = useRef(false);
   const announcedAnswer = useRef(false);
   const checking = dealsState.status === "loading";

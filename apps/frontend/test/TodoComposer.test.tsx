@@ -841,7 +841,11 @@ const settingAt = (itemKey: string, store: string | null) => ({
 type SetItemStore = NonNullable<ComponentProps<typeof TodoComposer>["onSetItemStore"]>;
 
 /** The edit dialog open on a Groceries task, with where items are bought (Phase 4 T13). */
-function openGroceryEdit(todo: Todo = milk, stores = [settingAt("milk", "Costco"), settingAt("egg", "Aldi")]) {
+function openGroceryEdit(
+  todo: Todo = milk,
+  stores = [settingAt("milk", "Costco"), settingAt("egg", "Aldi")],
+  kroger = true,
+) {
   const user = userEvent.setup();
   const onUpdateTodo = vi
     .fn<UpdateTodo>()
@@ -856,7 +860,7 @@ function openGroceryEdit(todo: Todo = milk, stores = [settingAt("milk", "Costco"
       onCreateBucket={vi.fn<CreateBucket>()}
       onCreateTodo={vi.fn<CreateTodo>()}
       onUpdateTodo={onUpdateTodo}
-      itemStores={itemStores(settings)}
+      itemStores={itemStores(settings, kroger)}
       onSetItemStore={onSetItemStore}
     />
   );
@@ -884,6 +888,20 @@ describe("TodoComposer where you buy it", () => {
       "Costco",
     ]);
     expectEveryFieldNamed();
+  });
+
+  it("with Kroger off, says empty is the usual store, and doesn't suggest Kroger", () => {
+    openGroceryEdit(milk, undefined, false);
+    const store = screen.getByRole("combobox", STORE);
+
+    expect(store).toHaveAccessibleDescription(
+      "Leave empty, or enter Kroger, for your usual store. Applies to this item from now on, in every week's list.",
+    );
+    const suggestions = document.getElementById(store.getAttribute("list") ?? "");
+    expect([...(suggestions?.querySelectorAll("option") ?? [])].map((option) => option.value)).toEqual([
+      "Aldi",
+      "Costco",
+    ]);
   });
 
   it("is empty for an item bought at Kroger", () => {

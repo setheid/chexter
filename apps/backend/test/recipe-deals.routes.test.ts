@@ -184,6 +184,16 @@ describe("GET /api/recipe-deals", () => {
       expect(searches()).toEqual([]);
     });
 
+    it("is a 409 when the user turned Kroger off, without asking Kroger, though a store is saved", async () => {
+      await saveRecipe(alice, "Thighs", ["chicken thighs"]);
+      await setKrogerLocationId(alice.userId, NEW_YORK.locationId);
+      expect((await as(alice).patch("/api/profile", { krogerOptOut: true })).statusCode).toBe(200);
+      const response = await recipeDeals(alice);
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ message: "Kroger is turned off in your preferences" });
+      expect(fake.calls).toEqual([]);
+    });
+
     it("is a 503 when the store can't be looked up", async () => {
       await setKrogerLocationId(alice.userId, NEW_YORK.locationId);
       fake.failNext({ kind: "unavailable" });

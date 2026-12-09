@@ -53,6 +53,11 @@ The roadmap left these open, or planned them in a way that didn't fit once the d
 - **"Not for me" hides the card**, with no replacement. The next batch takes the feedback into account.
 - **Cuisine on saved recipes:** the small model tags each recipe's cuisine when it's saved, once per version, and the
   user can change it (T3).
+- **Kroger can be off for one user (2026-12-09).** Someone with no Kroger near them turns it off from Meal planning's
+  no-store line or in Preferences (the profile's `krogerOptOut`). For them, "Kroger off" above applies as it does when
+  the server has Kroger off: T4's `saleItemsFor` answers `off` without searching, T6 writes ideas without sales, and
+  T8 shows neither marks nor the "Choose your Kroger store" line ("No store, Kroger on" needs Kroger on for the user
+  too). `GET /api/recipe-deals` already refuses them with a 409 and asks Kroger nothing.
 
 ## Decisions (made in this plan; challenge them in review, not mid-task)
 
@@ -154,7 +159,8 @@ nothing from a Kroger response reaches the adapter except as listed above.
 - **Profile** ([profile.ts](../../packages/shared/src/profile.ts)): product-type rules (`describeRule` phrases one;
   its comment says Phase 6 puts it in the prompt), `defaultQualityTier`, `servingsDefault`,
   `weeknightTimeBudgetMinutes` (both "Phase 6's suggestions read it"), empty and unwritable `likes` and `dislikes`,
-  `recurrenceDismissals` (written by its own POST, not PATCH), and `krogerLocationId`.
+  `recurrenceDismissals` (written by its own POST, not PATCH), `krogerLocationId`, and `krogerOptOut` (written by
+  PATCH; App reads it at sign-in through `useKrogerChoice`, and passes it to the screens).
 - **Ledger and items:** `purchaseItems` with `stapleScore`, `lapsed` and `topStaples(items, n)`
   ([ledger.ts](../../apps/backend/src/modules/purchases/ledger.ts)). `PATCH /api/items` sets a user's name, type,
   store and `mergeInto` for an item, and `resolveItemKey` follows merges.
@@ -174,7 +180,7 @@ nothing from a Kroger response reaches the adapter except as listed above.
 - **Sweeps:** `startSweep` ([sweep.ts](../../apps/backend/src/lib/sweep.ts)) runs one at startup and on an interval.
 - **Tests:** the isolation suite runs every endpoint as two users; `collections.indexes.test.ts` checks
   `ensureIndexes`; Playwright runs offline on fake adapters, with the axe scan and keyboard-only specs. The entry's JS
-  was 126.00 kB of its 128.00 kB budget at Phase 5's close.
+  was 126.00 kB of its 128.00 kB budget at Phase 5's close, and 127.37 kB after the per-user Kroger switch.
 
 ## How the work is batched
 

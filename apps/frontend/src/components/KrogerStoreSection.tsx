@@ -1,6 +1,8 @@
 /**
  * "Your Kroger store" (Phase 5 T5): the first section of Preferences, shown
- * when the server's `features.kroger` is on. The chosen store's id is on the
+ * when the server's `features.kroger` is on. It also turns Kroger off for
+ * someone with none near them, and back on: off, it says so, keeps the saved
+ * store (turning Kroger on again brings it back) and looks nothing up. The chosen store's id is on the
  * profile, which the screen already loads; its name and address come from
  * `GET /api/kroger/store` each time, since Kroger's data isn't kept. That
  * reply also carries the id the profile holds now, which wins over the copy
@@ -36,12 +38,16 @@ type Props = {
   enabled: boolean;
   /** The profile's `krogerLocationId`. */
   locationId: string | null;
+  /** The profile's `krogerOptOut`: the user turned Kroger off. */
+  optOut: boolean;
+  /** Saves `optOut`; resolves to whether it saved (a failure is reported). */
+  onOptOutChange: (optOut: boolean) => Promise<boolean>;
   /** Called after a save or a removal, or a lookup that found the profile changed, with what it now holds. */
   onChange: (locationId: string | null) => void;
   onError: ErrorReporter;
 };
 
-export function KrogerStoreSection({ enabled, locationId, onChange, onError }: Props) {
+export function KrogerStoreSection({ enabled, locationId, optOut, onOptOutChange, onChange, onError }: Props) {
   const canWrite = useCanWrite();
   const { announce } = useAnnouncer();
   // The ref mirrors the state, for the lookup effect to see what's already known.
@@ -55,8 +61,14 @@ export function KrogerStoreSection({ enabled, locationId, onChange, onError }: P
   // save or removal finished after it was sent: those know better.
   const lookups = useRef(0);
   const [removing, setRemoving] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  // Set at once, so a second press before the next render sends nothing.
+  const switchingRef = useRef(false);
+  // After a switch saved: the choice it saved, until the section shows it and focus moves.
+  const focusAfterSwitch = useRef<boolean | null>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const removeRef = useRef<HTMLButtonElement>(null);
+  const turnOnRef = useRef<HTMLButtonElement>(null);
 
   const [open, setOpen] = useState(false);
   const [zip, setZip] = useState("");
@@ -80,7 +92,7 @@ export function KrogerStoreSection({ enabled, locationId, onChange, onError }: P
   const catchUp = useEffectEvent((serverId: string | null) => onChange(serverId));
 
   useEffect(() => {
-    if (!enabled || !locationId) return;
+    if (!enabled || optOut || !locationId) return;
     const lookupKey = `${locationId}:${attempt}`;
     // Already known: a save answered with it, or a lookup found the profile had moved to it.
     if (lookupRef.current?.key === lookupKey) return;
@@ -113,7 +125,7 @@ export function KrogerStoreSection({ enabled, locationId, onChange, onError }: P
     return () => {
       current = false;
     };
-  }, [enabled, locationId, attempt]);
+  }, [enabled, optOut, locationId, attempt]);
 
   function lookUpStore() {
     attemptRef.current += 1;
@@ -128,7 +140,7 @@ export function KrogerStoreSection({ enabled, locationId, onChange, onError }: P
 
   // Back online: look the store up again unless it's already showing.
   const lookUpAgain = useEffectEvent(() => {
-    if (enabled && locationId && !(lookup?.key === key && lookup.status === "found")) lookUpStore();
+    if (enabled && !optOut && locationId && !(lookup?.key === key && lookup.status === "found")) lookUpStore();
   });
   useEffect(() => onReconnect(() => lookUpAgain()), []);
 
@@ -219,7 +231,61 @@ export function KrogerStoreSection({ enabled, locationId, onChange, onError }: P
     }
   }
 
+  /**
+   * Turns Kroger off or on. aria-disabled, not disabled, while it saves, so
+   * focus stays on the button; then focus goes to the button that takes its
+   * place (Turn Kroger on, or the store's own button), once the effect below
+   * sees `optOut` show the saved choice. That comes from the app's state,
+   * which may render after this resumes.
+   */
+  async function switchKroger(next: boolean) {
+    if (switchingRef.current) return;
+    switchingRef.current = true;
+    setSwitching(true);
+    let saved = false;
+    try {
+      saved = await onOptOutChange(next);
+    } finally {
+      switchingRef.current = false;
+      setSwitching(false);
+    }
+    if (!saved) return;
+    announce(next ? "Kroger is off" : "Kroger is on");
+    focusAfterSwitch.current = next;
+  }
+
+  // After every render: the switch's new button may come with this one, or a later one.
+  useEffect(() => {
+    if (focusAfterSwitch.current === null || focusAfterSwitch.current !== optOut || open) return;
+    focusAfterSwitch.current = null;
+    (optOut ? turnOnRef : primaryRef).current?.focus();
+  });
+
   if (!enabled && !open) return null;
+
+  if (optOut && !open) {
+    return (
+      <section className="card pref-section" aria-labelledby="pref-store-heading">
+        <h3 id="pref-store-heading">Kroger</h3>
+        <p className="muted">
+          Kroger is off: Meal planning doesn&apos;t check sales, and an item with no store set is bought at your usual
+          store. Turn it on to choose a Kroger store.
+        </p>
+        <div className="store-actions">
+          <button
+            ref={turnOnRef}
+            type="button"
+            className="primary-button"
+            disabled={!canWrite}
+            aria-disabled={switching || undefined}
+            onClick={() => void switchKroger(false)}
+          >
+            {switching ? "Turning Kroger on…" : "Turn Kroger on"}
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   const shown = lookup?.key === key ? lookup : null;
   const offline = !canWrite;
@@ -288,6 +354,18 @@ export function KrogerStoreSection({ enabled, locationId, onChange, onError }: P
           </button>
         ) : null}
       </div>
+      <p className="muted store-opt-out">
+        No Kroger near you?{" "}
+        <button
+          type="button"
+          className="text-link"
+          disabled={!canWrite || removing}
+          aria-disabled={switching || undefined}
+          onClick={() => void switchKroger(true)}
+        >
+          {switching ? "Turning Kroger off…" : "Turn Kroger off"}
+        </button>
+      </p>
 
       <StorePickerDialog
         open={open}

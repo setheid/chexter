@@ -271,6 +271,14 @@ export const profileSchema = z.object({
    * cached before this field existed still parses offline.
    */
   krogerLocationId: krogerLocationIdSchema.nullable().default(null),
+  /**
+   * The user said they don't shop at Kroger: the screens hide every Kroger
+   * feature and stop asking them to choose a store, and an item with no store
+   * is bought at their usual store rather than Kroger. False (the default)
+   * with no store chosen is undecided, and Meal planning asks. Defaults to
+   * false so a profile stored or cached before this field existed still parses.
+   */
+  krogerOptOut: z.boolean().default(false),
   /** Null until the profile is first saved. */
   updatedAt: z.string().datetime().nullable(),
 });
@@ -294,6 +302,7 @@ export const updateProfileRequestSchema = z.strictObject({
   defaultQualityTier: qualityTierSchema.nullable().optional(),
   servingsDefault: servingsDefaultSchema.optional(),
   weeknightTimeBudgetMinutes: weeknightTimeBudgetSchema.optional(),
+  krogerOptOut: z.boolean().optional(),
 });
 
 export type Weighted = z.infer<typeof weightedSchema>;
@@ -316,6 +325,7 @@ export function emptyProfile(): Profile {
     dislikes: [],
     recurrenceDismissals: [],
     krogerLocationId: null,
+    krogerOptOut: false,
     updatedAt: null,
   };
 }

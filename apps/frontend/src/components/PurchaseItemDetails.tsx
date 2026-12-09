@@ -13,7 +13,7 @@ import type { PurchaseEvent, PurchaseItem } from "@todo-app/shared/purchases";
 import { useCanWrite } from "../hooks/useConnectivity";
 import { toErrorMessage } from "../lib/errors";
 import { focusNearest } from "../lib/focus";
-import type { ItemStores } from "../lib/itemStores";
+import { emptyStoreHint, type ItemStores } from "../lib/itemStores";
 import { combineTarget, formatPurchaseDay, productTypeName, SOURCE_LABELS } from "../lib/purchaseSummary";
 import { listPurchaseEvents } from "../lib/purchasesApi";
 import { FormField, SelectField } from "./FormField";
@@ -205,9 +205,9 @@ export function PurchaseItemDetails({
                   list={`${id}-stores`}
                   autoComplete="off"
                   maxLength={STORE_NAME_MAX_LENGTH}
-                  placeholder="Kroger"
+                  placeholder={itemStores.kroger ? "Kroger" : "Your usual store"}
                   value={storeText}
-                  hint="Leave empty for Kroger."
+                  hint={emptyStoreHint(itemStores.kroger)}
                   disabled={Boolean(combineWith)}
                   onChange={(event) => setStoreText(event.target.value)}
                 />

@@ -229,6 +229,8 @@ export type ProfileDocument = {
   recurrenceDismissals?: string[];
   /** The chosen Kroger store's id (Phase 5 T3); null or missing for none. Written only by the store routes. */
   krogerLocationId?: string | null;
+  /** The user doesn't shop at Kroger; missing is false. */
+  krogerOptOut?: boolean;
   createdAt: Date;
   /** The last save of the preferences. Missing on a profile a repeat dismissal created. */
   updatedAt?: Date;

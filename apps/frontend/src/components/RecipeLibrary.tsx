@@ -27,6 +27,10 @@ export type RecipeLibraryDeals = {
   /** By item key: the deals behind each mark. */
   dealsByItem: Readonly<Record<string, Deal[]>>;
   onOpenPreferences: () => void;
+  /** Turns Kroger off for the user, from the no-store line (GoodThisWeek). */
+  onTurnOff?: () => Promise<boolean>;
+  /** Kroger was turned off from that line this visit. */
+  turnedOff?: boolean;
 };
 
 type RecipeLibraryProps = {
@@ -356,6 +360,8 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
           marks={deals.marks}
           onOpenRecipe={openRecipe}
           onOpenPreferences={deals.onOpenPreferences}
+          onTurnOff={deals.onTurnOff}
+          turnedOff={deals.turnedOff}
         />
       ) : null}
 

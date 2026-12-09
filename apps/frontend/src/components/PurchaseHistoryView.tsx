@@ -528,6 +528,7 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
             key={listOpening}
             initialTab={addingFrom}
             isBought={isBought}
+            kroger={itemStores.kroger}
             onAdd={addFromList}
             onCancel={() => setAddingFrom(null)}
           />

@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -62,19 +63,60 @@ function saved(store: KrogerStoreChoice | KrogerStore): SavedKrogerStoreResponse
   return { locationId: store.locationId, store: shown };
 }
 
-async function renderView({ locationId = null as string | null, krogerEnabled = true } = {}) {
+/**
+ * Preferences as App renders it: the Kroger choice is App's (useKrogerChoice),
+ * stood in for here by state that `saveOptOut` (resolving to whether it saved)
+ * changes when it saves.
+ */
+function WithChoice({
+  enabled,
+  initialOptOut,
+  saveOptOut,
+  late,
+  onError,
+}: {
+  enabled: boolean;
+  initialOptOut: boolean | null;
+  saveOptOut: (optOut: boolean) => Promise<boolean>;
+  /** The choice renders only after the save's promise resolves, as App's state can in a browser. */
+  late: boolean;
+  onError: (message: string | null) => void;
+}) {
+  const [optOut, setOptOut] = useState(initialOptOut);
+  return (
+    <PreferencesView
+      onError={onError}
+      krogerEnabled={enabled}
+      krogerOptOut={optOut}
+      onKrogerOptOutChange={async (next) => {
+        const saved = await saveOptOut(next);
+        if (saved && late) setTimeout(() => setOptOut(next), 0);
+        else if (saved) setOptOut(next);
+        return saved;
+      }}
+    />
+  );
+}
+
+async function renderView({
+  locationId = null as string | null,
+  krogerEnabled = true,
+  optOut = false,
+  saveOptOut = vi.fn<(optOut: boolean) => Promise<boolean>>(() => Promise.resolve(true)),
+  late = false,
+} = {}) {
   const profile: Profile = { ...emptyProfile(), krogerLocationId: locationId };
   profiles.getProfile.mockResolvedValue(profile);
   const onError = vi.fn();
   const user = userEvent.setup();
   const view = (enabled: boolean) => (
     <LiveAnnouncer>
-      <PreferencesView onError={onError} krogerEnabled={enabled} />
+      <WithChoice enabled={enabled} initialOptOut={optOut} saveOptOut={saveOptOut} late={late} onError={onError} />
     </LiveAnnouncer>
   );
   const { rerender } = render(view(krogerEnabled));
   await screen.findByRole("heading", { name: "Shopping defaults" });
-  return { user, onError, setKrogerEnabled: (enabled: boolean) => rerender(view(enabled)) };
+  return { user, onError, saveOptOut, setKrogerEnabled: (enabled: boolean) => rerender(view(enabled)) };
 }
 
 function section() {
@@ -310,6 +352,103 @@ describe("the store section", () => {
     expect(dialog).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("region", { name: "Your Kroger store" })).not.toBeInTheDocument();
+  });
+});
+
+describe("turning Kroger off", () => {
+  function offSection() {
+    return screen.getByRole("region", { name: "Kroger" });
+  }
+
+  it("turns it off from the store section, announces it, and puts focus on Turn Kroger on", async () => {
+    const { user, saveOptOut } = await renderView();
+    await user.click(within(section()).getByRole("button", { name: "Turn Kroger off" }));
+
+    expect(saveOptOut).toHaveBeenCalledWith(true);
+    await expectAnnounced("Kroger is off");
+    expect(screen.queryByRole("region", { name: "Your Kroger store" })).not.toBeInTheDocument();
+    expect(within(offSection()).getByText(/Kroger is off: Meal planning doesn't check sales/)).toBeVisible();
+    expect(within(offSection()).getByRole("button", { name: "Turn Kroger on" })).toHaveFocus();
+  });
+
+  it("off, keeps the saved store without looking it up, and turning it on shows it again", async () => {
+    kroger.getStore.mockResolvedValue(saved(EXAMPLETON));
+    const { user, saveOptOut } = await renderView({ locationId: EXAMPLETON.locationId, optOut: true });
+    expect(within(offSection()).queryByRole("button", { name: "Change store" })).not.toBeInTheDocument();
+    expect(kroger.getStore).not.toHaveBeenCalled();
+
+    await user.click(within(offSection()).getByRole("button", { name: "Turn Kroger on" }));
+
+    expect(saveOptOut).toHaveBeenCalledWith(false);
+    await expectAnnounced("Kroger is on");
+    expect(await within(section()).findByText(EXAMPLETON.name)).toBeVisible();
+    expect(within(section()).getByRole("button", { name: "Change store" })).toHaveFocus();
+    expect(kroger.getStore).toHaveBeenCalledTimes(1);
+  });
+
+  it("while the save runs, keeps focus on the button and sends nothing more", async () => {
+    let finish: (saved: boolean) => void = () => {};
+    const saveOptOut = vi.fn<(optOut: boolean) => Promise<boolean>>(() => new Promise((resolve) => (finish = resolve)));
+    const { user } = await renderView({ saveOptOut });
+    await user.click(within(section()).getByRole("button", { name: "Turn Kroger off" }));
+    const pending = within(section()).getByRole("button", { name: "Turning Kroger off…" });
+
+    expect(pending).toHaveAttribute("aria-disabled", "true");
+    expect(pending).toHaveFocus();
+    await user.click(pending);
+    expect(saveOptOut).toHaveBeenCalledTimes(1);
+
+    await act(() => Promise.resolve(finish(true)));
+    expect(within(offSection()).getByRole("button", { name: "Turn Kroger on" })).toHaveFocus();
+  });
+
+  it("moves focus once the app's choice renders, though it renders after the save resolves", async () => {
+    const { user } = await renderView({ late: true });
+    await user.click(within(section()).getByRole("button", { name: "Turn Kroger off" }));
+
+    await waitFor(() => expect(within(offSection()).getByRole("button", { name: "Turn Kroger on" })).toHaveFocus());
+  });
+
+  it("sends one save for two presses before the next render", async () => {
+    const { saveOptOut } = await renderView();
+    const button = within(section()).getByRole("button", { name: "Turn Kroger off" });
+
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    expect(saveOptOut).toHaveBeenCalledTimes(1);
+    await screen.findByRole("region", { name: "Kroger" });
+  });
+
+  it("stays on when the save fails, with the button back", async () => {
+    const { user } = await renderView({
+      saveOptOut: vi.fn<(optOut: boolean) => Promise<boolean>>(() => Promise.resolve(false)),
+    });
+    await user.click(within(section()).getByRole("button", { name: "Turn Kroger off" }));
+
+    expect(await within(section()).findByRole("button", { name: "Turn Kroger off" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+    expect(screen.queryByRole("region", { name: "Kroger" })).not.toBeInTheDocument();
+  });
+
+  it("reads the profile's choice until the app's is known", async () => {
+    profiles.getProfile.mockResolvedValue({ ...emptyProfile(), krogerOptOut: true });
+    render(
+      <LiveAnnouncer>
+        <PreferencesView onError={vi.fn()} krogerEnabled krogerOptOut={null} onKrogerOptOutChange={vi.fn()} />
+      </LiveAnnouncer>,
+    );
+    expect(await screen.findByRole("region", { name: "Kroger" })).toBeVisible();
+  });
+
+  it("is off offline", async () => {
+    await renderView();
+    goOffline();
+    expect(within(section()).getByRole("button", { name: "Turn Kroger off" })).toBeDisabled();
+    goOnline();
   });
 });
 
