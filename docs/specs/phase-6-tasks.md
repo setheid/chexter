@@ -1,6 +1,6 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08, not started. Eleven tasks in five batches, one PR per task, plus three checks the owner
+**Status:** planned 2026-12-08; in progress (T2 built 2026-12-08). Eleven tasks in five batches, one PR per task, plus three checks the owner
 runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
 ([Decided with the owner](#decided-with-the-owner-2026-12-08)). The open questions at the end each have a recommended
 answer, and none blocks work.
@@ -402,7 +402,8 @@ the matcher.
   - familiarity;
   - `draftToRecipeRequest`: its result passes `createRecipeRequestSchema`.
 
-**Done when:** the tests pass, and the cuisine and exploration lists have been reviewed. No app behavior changes.
+**Done when:** the tests pass, and the cuisine and exploration lists have been reviewed. The only app behavior that
+changes is from the item-map additions (see the T2 findings).
 
 ## Batch 2 — Inputs
 
@@ -820,3 +821,44 @@ tasks (with their numbers), and where the build differs from this doc.
     `real` mode only. A blank `LLM_MODEL_*` means unset, as the scripts read it. vitest pins `LLM_MODE=off`, and the
     e2e server runs `fake`.
 - **Not yet done:** `llm:smoke` against the real API is the owner's, with their own key (T1's done-when).
+
+### From the idea contracts work (T2, 2026-12-08)
+
+- **Built as planned:** `@todo-app/shared/meal-ideas` (cuisines, exploration items, the draft and output schemas,
+  `checkDraft`, `draftToRecipeRequest`, the API contracts and constants) and `@todo-app/shared/tastes`
+  (`recipeTraits`, `learnedTastes`, `describeTaste`, `familiarity`), with a table of cases for each. Nothing calls
+  them yet; the item-map additions below are the one change to live behavior.
+- **Where it differs from this doc, or adds to it:**
+  - **The item map types ten more items** (`product-types.ts`): artichoke, bok choy, chard, fennel, okra and parsnip
+    (produce), gnocchi (pasta), pork tenderloin (pork), catfish and halibut (seafood), so every exploration item is a
+    main ingredient. This closes Phase 5's "pork tenderloin has no type" for that item; "chicken breast tenderloin" and
+    "pork shoulder roast" are still untyped. Phase 5's test of an untyped product named as its item moved to "lamb
+    shank". **This changes live behavior:** recipe lines with these items now count as main ingredients, so they're
+    searched for deals (under the 40-term cap) and Kroger products with those names take the type ahead of their
+    category. "ground fennel" and "fennel seed" are listed as spice and "marinated artichoke" as canned, so the new
+    produce keys don't catch them.
+  - **The exploration list** has 40 items: 20 produce, 15 proteins, 5 pastas. Each is its own key, a usable search
+    term and typed as a deal ingredient, which a test checks.
+  - **`selectExplorationTerms`** also leaves out the user's never-suggest ingredients, and takes `now` (for "the last 6
+    months", `RECENT_PURCHASE_DAYS` = 182). `explorationSeed(userId, now)` makes the seed from the UTC week's Monday.
+  - **An idea's ingredient line requires `bulk`** (`ideaIngredientSchema`), so the model decides it rather than
+    leaving it out.
+  - **"Names an item"** in `checkDraft` is `normalizeItem(name) !== ""`, as `selectRecipeTerms` skips a line:
+    `groceryItemKey` is never empty, since it falls back to the name itself.
+  - **With no sales given, `checkDraft` drops a draft's anchors** rather than refusing it.
+  - **`familiarity(traits, purchaseItems, now)`** takes `now`, as the other functions do, to stay pure.
+  - **`TASTE_FLOOR` is 1.5** (open question 1): one planned meal isn't a like and two are; one "Not for me" naming an
+    ingredient or cuisine (−2) is a dislike for about five weeks. Tuned from the production check.
+  - **The never-suggest entry's shape** (`neverSuggestEntrySchema`, `{ kind: "ingredient" | "cuisine", key }`) is
+    defined here, for T6 to add to the profile.
+  - **The feedback request** refuses a `trait` or `never` on "Takes too long" or "Something else", and needs a
+    `trait` for an ingredient or the cuisine. The server still checks that the trait is one of the idea's (T6).
+  - **Response schemas read loosely** the values that may grow: an idea's `cuisine`, a batch's `saleContext` and
+    feedback's `reason` are strings. `status` and an idea's `kind` stay enums.
+  - **`ideaRefSchema`** takes the batch's ObjectId and an idea id of at most 64 characters.
+- **For later tasks:**
+  - **T6:** the prompt should ask for an ingredient's `name` as the item alone ("fennel", with "1 bulb" as its
+    quantity): "1 bulb fennel" keys as `bulb fennel`, so its anchor "fennel" fails the check and costs a revision.
+  - **T6, T9:** a recipe saved from an idea is one `ideaSaved` signal, not also a `recipeSaved` (see `TasteSignal`).
+  - **T9:** `tastes.ts` imports the deal math (`ingredientCounts`), so it's for the server. Preferences' response
+    contract should live in a module of its own, or in `meal-ideas.ts`, not in `tastes.ts`.

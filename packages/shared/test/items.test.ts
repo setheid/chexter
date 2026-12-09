@@ -160,6 +160,11 @@ describe("product types", () => {
     expect(productTypeKeyFor("freshly cracked black pepper")).toBe("spice");
     expect(productTypeKeyFor("crushed red pepper flake")).toBe("spice");
     expect(productTypeKeyFor("spicy chicken sausage")).toBe("chicken");
+    expect(productTypeKeyFor("fennel")).toBe("produce");
+    expect(productTypeKeyFor("ground fennel")).toBe("spice");
+    expect(productTypeKeyFor("fennel seed")).toBe("spice");
+    expect(productTypeKeyFor("artichoke")).toBe("produce");
+    expect(productTypeKeyFor("marinated artichoke")).toBe("canned");
     expect(productTypeKeyFor("unknown thing")).toBeNull();
   });
 
