@@ -549,6 +549,14 @@ test("recipe editor: a new recipe, with the keyboard only", async ({ adminPage: 
     await expect(editor.getByRole("group", { name: "Serves" }).locator("output")).toHaveText("5");
   });
 
+  await test.step("a cuisine", async () => {
+    const cuisine = editor.getByRole("combobox", { name: "Cuisine" });
+    await tabTo(page, cuisine);
+    // Typing a letter picks the first option it starts.
+    await page.keyboard.type("K");
+    await expect(cuisine).toHaveValue("korean");
+  });
+
   await test.step("two ingredients and a step", async () => {
     await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 name" }), "Carrots");
     await typeInto(page, editor.getByRole("textbox", { name: "Ingredient 1 Recipe amount" }), "3 each");
@@ -571,7 +579,7 @@ test("recipe editor: a new recipe, with the keyboard only", async ({ adminPage: 
   await test.step("its viewer shows what was typed", async () => {
     await pressEnterOn(page, page.getByRole("button", { name: recipeName }));
     const viewer = page.getByRole("dialog", { name: recipeName });
-    await expect(viewer).toContainText("serves 5");
+    await expect(viewer).toHaveAccessibleDescription("Meal · Korean · serves 5");
     for (const text of ["Carrots", "1 bag", "Onion", "1 each", "Chop everything"]) {
       await expect(viewer).toContainText(text);
     }

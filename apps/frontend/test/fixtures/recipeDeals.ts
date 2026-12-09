@@ -15,6 +15,8 @@ export function recipe(id: string, name: string, lines: Line[], overrides: Parti
     name,
     servings: 4,
     slot: "dinner",
+    cuisine: null,
+    cuisineSource: null,
     color: "#ffc23d",
     instructions: ["Cook it."],
     createdAt: T0,

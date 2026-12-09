@@ -35,6 +35,7 @@ import { createSaleChecks, type SaleChecks } from "./modules/kroger/sale-checks"
 import { registerMealPlanRoutes } from "./modules/meal-plans/routes";
 import { registerProfileRoutes } from "./modules/profile/routes";
 import { registerPurchaseRoutes } from "./modules/purchases/routes";
+import { createCuisineTagger, type CuisineTagger } from "./modules/recipes/cuisine";
 import { registerRecipeRoutes } from "./modules/recipes/routes";
 import { registerTodoRoutes } from "./modules/todos/routes";
 
@@ -106,6 +107,8 @@ declare module "fastify" {
     llm: LlmClient | null;
     /** Kroger searches shared by Meal planning's marks and the idea writer; answers `off` while Kroger is off. */
     saleChecks: SaleChecks;
+    /** Tags saved recipes' cuisines (Phase 6 T3); null while the model is off. */
+    cuisineTagger: CuisineTagger | null;
   }
 }
 
@@ -290,10 +293,12 @@ export function buildApp(options: BuildAppOptions = {}) {
       now: options.recipeDeals?.now,
     }),
   );
+  app.decorate("cuisineTagger", app.llm ? createCuisineTagger({ llm: app.llm, log: app.log }) : null);
   // Aborts the calls in flight as soon as the server starts closing. onClose would be too late: Fastify
   // runs it only once every in-flight request has finished, so shutdown would wait out each call's
   // time limit. Aborted calls are metered while their requests still run, before Mongo closes.
   app.addHook("preClose", (done) => {
+    app.cuisineTagger?.close();
     app.llm?.close();
     done();
   });
@@ -361,7 +366,7 @@ export function buildApp(options: BuildAppOptions = {}) {
         api.register(registerInviteRoutes, { prefix: "/invites", frontendOrigin });
       }
       api.register(registerBucketRoutes, { prefix: "/buckets" });
-      api.register(registerRecipeRoutes, { prefix: "/recipes" });
+      api.register(registerRecipeRoutes, { prefix: "/recipes", cuisineTagger: app.cuisineTagger });
       api.register(registerMealPlanRoutes, { prefix: "/meal-plans" });
       api.register(registerTodoRoutes, { prefix: "/todos" });
       api.register(registerProfileRoutes, { prefix: "/profile" });

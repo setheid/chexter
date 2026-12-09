@@ -15,6 +15,8 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
     instructions: ["Simmer"],
     ingredients: [],
     slot: null,
+    cuisine: null,
+    cuisineSource: null,
     color: "#FF6B3D",
     createdAt: "2026-06-01T00:00:00.000Z",
     updatedAt: "2026-06-01T00:00:00.000Z",

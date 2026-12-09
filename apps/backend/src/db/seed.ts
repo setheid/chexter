@@ -5,7 +5,7 @@ import { isOnlyDuplicateKeyErrors } from "../lib/mongo-errors";
 import { recipesCollection, mealPlansCollection, type MealPlanEntryDocument, type RecipeDocument } from "./collections";
 
 type SeedIngredient = { name: string; quantity: string; storeQuantity: string };
-type SeedRecipe = {
+export type SeedRecipe = {
   key: string;
   name: string;
   servings: number;
@@ -22,7 +22,7 @@ type SeedPlanEntry = {
 
 // PRD §1: seed data so the feature is never seen empty — 6 realistic recipes
 // plus a sample week, mirroring the design prototype.
-const SEED_RECIPES: SeedRecipe[] = [
+export const SEED_RECIPES: SeedRecipe[] = [
   {
     key: "sheet-pan-chicken",
     name: "Sheet-Pan Chicken Thighs",

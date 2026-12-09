@@ -1,6 +1,6 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T4 2026-12-09). Eleven tasks in five batches, one PR per task, plus three checks the owner
+**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09). Eleven tasks in five batches, one PR per task, plus three checks the owner
 runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
 ([Decided with the owner](#decided-with-the-owner-2026-12-08)). The open questions at the end each have a recommended
 answer, and none blocks work.
@@ -868,6 +868,50 @@ tasks (with their numbers), and where the build differs from this doc.
   - **T6, T9:** a recipe saved from an idea is one `ideaSaved` signal, not also a `recipeSaved` (see `TasteSignal`).
   - **T9:** `tastes.ts` imports the deal math (`ingredientCounts`), so it's for the server. Preferences' response
     contract should live in a module of its own, or in `meal-ideas.ts`, not in `tastes.ts`.
+
+### From the cuisine tags work (T3, 2026-12-09)
+
+- **Built as planned:** `cuisine` (a string, or null) and `cuisineSource` on recipes, with the enum on the create and
+  update requests; the tagger in `modules/recipes/cuisine.ts` (its prompt in `cuisine-prompt.ts`), asked once a save
+  has answered and writing only onto the version it asked about; the hourly sweep (`startCuisineSweep`, 50 a pass);
+  the editor's **Cuisine** select and the cuisine in the details' line under the name; the fake's keywords; and
+  `llm:eval -- --kind cuisine` (the 6 seeded recipes and 20 invented ones, each with the cuisines that count as right).
+- **Where it differs from this doc, or adds to it:**
+  - **A rename is asked about again.** The doc defines the hash as the name and ingredient names, and also tests that
+    "a rename-only edit isn't" tagged again; the two can't both hold. The name is the strongest clue the model has,
+    so it stays in the hash. What isn't asked about again: an edit to amounts, steps, servings or type, a rename that
+    changes only case or spacing, and the same ingredients in another order.
+  - **A cleared cuisine is the user's too.** `cuisine: null` in a request is the user saying "none", so it's
+    `cuisineSource: "user"` and the model leaves it. The editor sends a cuisine only when the select was changed, so
+    saving a recipe the model tagged doesn't make the model's tag the user's.
+  - **Stored:** `cuisineInputHash` (written by every save) and `cuisineTaggedHash` (the version the model's tag is
+    for). A recipe saved before T3 has neither, and their absence is the version check for the sweep's write. The model
+    may answer null (nothing names a dish), which is stored as its tag, so the recipe isn't asked about again.
+  - **One call per user at a time,** in turn: the tagger queues a user's tags rather than letting the adapter refuse
+    the second as `busy`. A recipe already waiting isn't queued twice, and each reads the recipe when its turn comes.
+  - **A tag doesn't change `updatedAt`,** so Phase 5's marks, matched to a recipe's version, stay valid. The screen
+    sees a tag on its next load of recipes: the save's own answer comes before the tag.
+  - **The sweep** takes the longest unchanged first (`updatedAt`), and passes over a user whose budget is spent for
+    the rest of the pass, so their recipes can't use up its 50. Stopping it aborts its call in flight. It has no
+    index: it filters with `$expr`, once an hour, over a collection of at most 500 recipes a user.
+  - **The cuisine list is split** in `@todo-app/shared`: the keys and `cuisineSchema` in `cuisines.ts`, in the main
+    entry, since the recipe contract takes them; the words (`CUISINES`, `cuisineLabel`) in `cuisine-labels.ts`, a
+    subpath of their own (`@todo-app/shared/cuisine-labels`) that `meal-ideas` re-exports as before. `CUISINES` is now
+    built from `CUISINE_KEYS`. The
+    shared package isn't marked free of side effects, so a module its main entry exports lands in the app's entry
+    chunk, used or not; with the words there too the entry grew 0.41 kB. **Entry JS: 127.37 → 127.57 kB** of 128, the
+    keys that the recipe requests are checked against before sending. That's more than the "entry gains only
+    `features.llm`" decision allows, but the plan also has request schemas take the enum.
+  - **A prompt change doesn't re-tag.** `CUISINE_PROMPT_VERSION` isn't stored with a tag, so tags the fake wrote in a
+    local database stay after a switch to `real`. T11 can add it to the tagged hash if that's wanted.
+- **For later tasks:**
+  - **T6:** `fromIdea` on `createRecipeRequestSchema` lands in the entry chunk for the same reason: measure it, and
+    consider moving the recipe request schemas into a module of their own that only Meal planning loads.
+  - **T6, T8:** sending an idea's cuisine when it's saved would make it the user's. Either leave it out and let the
+    tagger tag the new recipe, or have the `fromIdea` save store the idea's cuisine as `model`.
+  - **T9:** a recipe's taste traits read `cuisine` whoever set it; the user's choice is the better signal anyway.
+  - **Local e2e:** `recipe-deals.spec.ts` fails on mobile WebKit on this machine at "renaming the recipe hides its
+    chip" (the card isn't focused after the save), on `main` as well. CI passes it.
 
 ### From the sales-for-ideas work (T4, 2026-12-09)
 

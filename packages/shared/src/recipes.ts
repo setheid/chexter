@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { cuisineSchema } from "./cuisines";
+
 export const INGREDIENT_NAME_MAX_LENGTH = 120;
 export const STORE_QUANTITY_MAX_LENGTH = 120;
 /**
@@ -80,6 +82,14 @@ export const ingredientInputSchema = z.object({
   bulk: z.boolean().optional(),
 });
 
+/**
+ * Who set a recipe's cuisine (Phase 6 T3): the extraction model, or the user
+ * in the editor. The model never replaces one the user set, a cleared one
+ * included.
+ */
+export const CUISINE_SOURCES = ["model", "user"] as const;
+export type CuisineSource = (typeof CUISINE_SOURCES)[number];
+
 export const recipeSchema = z.object({
   id: z.string(),
   name: z.string().min(1).max(160),
@@ -89,6 +99,10 @@ export const recipeSchema = z.object({
   slot: recipeTypeSchema
     .nullable()
     .describe("The recipe's type for its card tag (a meal, a side or a dessert); null when not set."),
+  // A plain string, so a cuisine added later can't break an older tab. Both default for an answer cached before T3.
+  // The cuisine's key (`CUISINE_KEYS`); null when not set.
+  cuisine: z.string().nullable().default(null),
+  cuisineSource: z.enum(CUISINE_SOURCES).nullable().default(null),
   color: z.string(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -100,6 +114,8 @@ export const createRecipeRequestSchema = z.object({
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientInputSchema).max(100),
   slot: recipeTypeSchema.nullable().optional(),
+  /** Sent only when the user chose one (null for none): it's theirs, and the model leaves it. Absent, the model tags it. */
+  cuisine: cuisineSchema.nullable().optional(),
 });
 
 export const updateRecipeRequestSchema = z.object({
@@ -109,6 +125,8 @@ export const updateRecipeRequestSchema = z.object({
   instructions: z.array(z.string().min(1).max(2000)).max(100).optional(),
   ingredients: z.array(ingredientInputSchema).max(100).optional(),
   slot: recipeTypeSchema.nullable().optional(),
+  /** As on create: sent only when the user changed it, which makes it theirs. */
+  cuisine: cuisineSchema.nullable().optional(),
 });
 
 export const listRecipesResponseSchema = z.object({
