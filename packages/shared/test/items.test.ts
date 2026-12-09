@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as shared from "../src";
 import { ITEM_ALIASES, normalizeItem, NORMALIZED_INGREDIENT_NAME_MAX_LENGTH, splitBrand } from "../src";
@@ -189,5 +189,58 @@ describe("product types", () => {
   it("isn't exported from the package index, so the entry chunk doesn't carry it", () => {
     expect("PRODUCT_TYPES" in shared).toBe(false);
     expect("productTypeKeyFor" in shared).toBe(false);
+  });
+});
+
+describe("on Safari before 16.4, which can't parse lookbehind", () => {
+  // The frontend builds for Safari 15.5 (vite.config.ts). A regex built at
+  // runtime reaches the browser as written, so a lookbehind in one throws a
+  // SyntaxError there the first time it is built. This stands in for that
+  // engine: a RegExp that throws as Safari 15 does, and a fresh copy of the
+  // module, so its patterns are built again with it. (A regex literal with
+  // lookbehind would fail to parse; the frontend build refuses one.)
+  const NativeRegExp = RegExp;
+  const hasLookbehind = (pattern: unknown) =>
+    /\(\?<[=!]/.test(pattern instanceof NativeRegExp ? pattern.source : String(pattern));
+  const SafariRegExp = new Proxy(NativeRegExp, {
+    construct(target, args: [unknown, string?], newTarget) {
+      if (hasLookbehind(args[0])) throw new SyntaxError("Invalid regular expression: invalid group specifier name");
+      return Reflect.construct(target, args, newTarget) as object;
+    },
+    apply(target, thisArg, args: [unknown, string?]) {
+      if (hasLookbehind(args[0])) throw new SyntaxError("Invalid regular expression: invalid group specifier name");
+      return Reflect.apply(target, thisArg, args) as unknown;
+    },
+  });
+
+  const loadOnSafari = async () => {
+    vi.resetModules();
+    vi.stubGlobal("RegExp", SafariRegExp);
+    return import("../src/items.js");
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("stands in for Safari: refuses a lookbehind, built with or without new", () => {
+    vi.stubGlobal("RegExp", SafariRegExp);
+    expect(() => new RegExp("(?<!a)b", "u")).toThrow(SyntaxError);
+    expect(() => RegExp("(?<=a)b")).toThrow(SyntaxError);
+    expect(new RegExp("(?<name>a)b").test("ab")).toBe(true);
+  });
+
+  it("gives every fixture line its key", async () => {
+    const items = await loadOnSafari();
+    for (const [line, key] of ALL_LINES) {
+      expect(items.normalizeItem(line)).toBe(key);
+    }
+  });
+
+  it("gives a grocery line its key", async () => {
+    const items = await loadOnSafari();
+    expect(items.groceryItemKey("2 lbs boneless chicken thighs, diced")).toBe("chicken thigh");
+    expect(items.groceryItemKey("  2 LBS ")).toBe("2 lbs");
   });
 });

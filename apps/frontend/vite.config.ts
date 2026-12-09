@@ -2,9 +2,12 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
+import { noSyntaxNewerThanTargets, SUPPORTED_BROWSERS } from "./browserSupport";
+
 export default defineConfig({
   plugins: [
     react(),
+    noSyntaxNewerThanTargets(),
     // Builds src/sw.ts into dist/sw.js with the precache manifest injected
     // (Phase 3 T3). See the README's "Service worker" for what it caches, how
     // updates reach users, and the kill switch (`selfDestroying: true`).
@@ -35,6 +38,9 @@ export default defineConfig({
     }),
   ],
   build: {
+    // The oldest browsers the build supports; browserSupport.ts says why each.
+    // cssTarget follows this.
+    target: SUPPORTED_BROWSERS,
     // .vite/manifest.json in dist: the chunk graph scripts/check-bundle-size.mts
     // reads. The backend doesn't serve it (@fastify/static skips dot-folders).
     manifest: true,
