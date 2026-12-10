@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ObjectId } from "mongodb";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { KrogerProduct } from "@todo-app/shared/kroger";
 import {
   EXPLORATION_ITEMS,
   EXPLORATION_TERMS_MAX,
@@ -17,6 +19,7 @@ import { seedMealPlanningData } from "../src/db/seed";
 import { withKrogerCache } from "../src/lib/adapters/kroger/cache";
 import { FAKE_STORE_WITH_OTHER_PROMOS, FAKE_STORES } from "../src/lib/adapters/kroger/fake-catalog";
 import { FakeKrogerClient } from "../src/lib/adapters/kroger/fake";
+import { SEARCH_CONCURRENCY } from "../src/modules/kroger/searches";
 import { setKrogerLocationId } from "../src/modules/profile/service";
 import {
   createUserSession,
@@ -44,18 +47,32 @@ const OPEN_EXPLORATION = [
   "cod",
 ];
 
+/** Every other exploration item, as bulk lines: in a recipe, so not explored, but not recipe terms. */
+const PINNED_EXPLORATION = EXPLORATION_ITEMS.filter((item) => !OPEN_EXPLORATION.includes(item)).map((item) => ({
+  name: item,
+  bulk: true,
+}));
+
+/** The fake's one ground turkey on sale, which a search for "turkey" finds too. */
+const TURKEY_ON_SALE = "Meadowbrook 93% Lean Ground Turkey";
+
+type SearchQuery = { term: string; locationId: string; limit?: number };
+
 /** The fake, with searches a test can hold back until it releases them. A held search is logged once released. */
 class HeldFake extends FakeKrogerClient {
   held = new Set<string>();
   /** Held searches started, released or not: a second search for a held term shows here. */
   started = 0;
+  /** Every search's term, held or not, as it started. */
+  begun: string[] = [];
   private releases: (() => void)[] = [];
 
   release(): void {
     for (const release of this.releases.splice(0)) release();
   }
 
-  override async searchProducts(query: { term: string; locationId: string; limit?: number }, signal?: AbortSignal) {
+  override async searchProducts(query: SearchQuery, signal?: AbortSignal) {
+    this.begun.push(query.term);
     if (this.held.has(query.term)) {
       this.started++;
       await new Promise<void>((resolve) => this.releases.push(resolve));
@@ -69,10 +86,60 @@ class HeldFake extends FakeKrogerClient {
 class CatalogFake extends FakeKrogerClient {
   hidden = new Set<string>();
 
-  override async searchProducts(query: { term: string; locationId: string; limit?: number }, signal?: AbortSignal) {
+  override async searchProducts(query: SearchQuery, signal?: AbortSignal) {
     const products = await super.searchProducts(query, signal);
     return products.filter((product) => !this.hidden.has(product.description));
   }
+}
+
+/** The fake, saying when each search was read from Kroger, as the cache does: a term in `reads` is dated and edited. */
+class DatedFake extends FakeKrogerClient {
+  reads = new Map<string, { readAt: number; edit?: (products: KrogerProduct[]) => KrogerProduct[] }>();
+
+  async searchProductsWithTime(query: SearchQuery, signal?: AbortSignal) {
+    const products = await this.searchProducts(query, signal);
+    const read = this.reads.get(query.term);
+    return { products: read?.edit?.(products) ?? products, readAt: read?.readAt ?? 0 };
+  }
+}
+
+/** The fake, with searches that never answer: each fails only once its signal aborts, as the real client's do. */
+class HangingFake extends FakeKrogerClient {
+  override searchProducts(query: SearchQuery, signal?: AbortSignal): Promise<KrogerProduct[]> {
+    this.calls.push({ method: "searchProducts", term: query.term, locationId: query.locationId });
+    return new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
+    });
+  }
+}
+
+/** The fake, with a store lookup that never answers, whatever its signal. */
+class StuckStoreFake extends FakeKrogerClient {
+  override getStore(): Promise<null> {
+    return new Promise(() => {});
+  }
+}
+
+/** The fake, with searches that fail as a bug would, quoting the term in the error's message. */
+class BuggyFake extends FakeKrogerClient {
+  buggy = false;
+
+  override async searchProducts(query: SearchQuery, signal?: AbortSignal) {
+    if (this.buggy) throw new TypeError(`No search for ${query.term}`);
+    return super.searchProducts(query, signal);
+  }
+}
+
+/** A log stream a test reads back. No `base`: pino's hostname could hold any word a test looks for. */
+function capturedLogger() {
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      lines.push(chunk.toString());
+      callback();
+    },
+  });
+  return { lines, logger: { level: "trace", stream, base: null } };
 }
 
 let app: FastifyInstance;
@@ -202,6 +269,22 @@ describe("saleItemsFor", () => {
       expect(searched()).toEqual([]);
     });
 
+    it("failed: by the time limit when the store lookup never answers, without searching", async () => {
+      const stuck = new StuckStoreFake();
+      const limited = await otherApp({ kroger: stuck, recipeDeals: { timeLimitMs: 50 } });
+      try {
+        const user = await createUserSession(limited);
+        await setKrogerLocationId(user.userId, NEW_YORK.locationId);
+        await saveRecipe(user, "Thighs", ["chicken thighs"], limited);
+        const startedAt = performance.now();
+        expect(await saleItemsFor(user, true, limited)).toMatchObject({ status: "failed", yours: [], exploration: [] });
+        expect(performance.now() - startedAt).toBeLessThan(2000);
+        expect(searched(stuck)).toEqual([]);
+      } finally {
+        await limited.close();
+      }
+    });
+
     it("failed: when not one search finishes", async () => {
       await setKrogerLocationId(alice.userId, NEW_YORK.locationId);
       await saveRecipe(alice, "Thighs", ["chicken thighs"]);
@@ -303,8 +386,7 @@ describe("saleItemsFor", () => {
 
     it("searches the week's exploration items and lists their sales apart from the user's", async () => {
       // Every exploration item but ten is in a recipe (as a bulk line, so it isn't a recipe term): those ten are left.
-      const pinned = EXPLORATION_ITEMS.filter((item) => !OPEN_EXPLORATION.includes(item));
-      await saveRecipe(alice, "Everything", ["chicken thighs", ...pinned.map((item) => ({ name: item, bulk: true }))]);
+      await saveRecipe(alice, "Everything", ["chicken thighs", ...PINNED_EXPLORATION]);
 
       const items = await saleItemsFor(alice, true);
       expect(items.status).toBe("ok");
@@ -352,17 +434,22 @@ describe("saleItemsFor", () => {
     });
 
     it("leaves out an item the user bought lately", async () => {
-      const pinned = EXPLORATION_ITEMS.filter((item) => !OPEN_EXPLORATION.includes(item));
-      await saveRecipe(
-        alice,
-        "Everything",
-        pinned.map((item) => ({ name: item, bulk: true })),
-      );
+      await saveRecipe(alice, "Everything", PINNED_EXPLORATION);
       const bought = await as(alice).post("/api/purchases/bulk", {
         requestId: randomUUID(),
         entries: [{ name: "zucchini" }],
       });
       expect(bought.statusCode, bought.body).toBe(201);
+
+      const items = await saleItemsFor(alice, true);
+      expect(searched()).not.toContain("zucchini");
+      expect(items.exploration).toEqual(["ground turkey", "tofu", "shrimp", "salmon"]);
+    });
+
+    it("leaves out an item the user buys at another store", async () => {
+      await saveRecipe(alice, "Everything", PINNED_EXPLORATION);
+      const elsewhere = await as(alice).patch("/api/items", { itemKey: "zucchini", store: "Costco" });
+      expect(elsewhere.statusCode, elsewhere.body).toBe(200);
 
       const items = await saleItemsFor(alice, true);
       expect(searched()).not.toContain("zucchini");
@@ -437,6 +524,126 @@ describe("saleItemsFor", () => {
     });
   });
 
+  describe("two runs", () => {
+    let dated: DatedFake;
+    let datedApp: FastifyInstance;
+    let user: TestUserSession;
+
+    beforeEach(async () => {
+      dated = new DatedFake();
+      datedApp = await otherApp({ kroger: dated });
+      user = await createUserSession(datedApp);
+      await setKrogerLocationId(user.userId, NEW_YORK.locationId);
+      // "turkey" is the one recipe term, and ground turkey one of the ten exploration items: both find the same products.
+      await saveRecipe(user, "Everything", ["turkey", ...PINNED_EXPLORATION], datedApp);
+    });
+
+    afterEach(async () => {
+      await datedApp.close();
+    });
+
+    it("takes a product both runs found as the newer read has it, so an older one can't bring back a gone sale", async () => {
+      // Read just now for "turkey", with the sale over; read earlier for "ground turkey", still on sale.
+      const saleOver = (products: KrogerProduct[]) =>
+        products.map((product) => ({ ...product, price: product.price && { ...product.price, promo: null } }));
+      dated.reads.set("turkey", { readAt: 2000, edit: saleOver });
+      dated.reads.set("ground turkey", { readAt: 1000 });
+
+      const items = await saleItemsFor(user, true, datedApp);
+      expect(items).toMatchObject({ status: "ok", yours: [], termsChecked: 11 });
+      expect(items.exploration).toEqual(["zucchini", "tofu", "shrimp", "salmon"]);
+    });
+
+    it("lists a recipe item by its own search's products only, as Meal planning marks it", async () => {
+      // The "turkey" search doesn't find the ground turkey on sale; the "ground turkey" search does.
+      dated.reads.set("turkey", {
+        readAt: 0,
+        edit: (products) => products.filter((product) => product.description !== TURKEY_ON_SALE),
+      });
+
+      const items = await saleItemsFor(user, true, datedApp);
+      expect(items).toMatchObject({ status: "ok", yours: [] });
+      expect(items.exploration).toEqual(["zucchini", "ground turkey", "tofu", "shrimp", "salmon"]);
+
+      const deals = await as(user, datedApp).get("/api/recipe-deals");
+      expect(deals.statusCode, deals.body).toBe(200);
+      expect(deals.json()).toMatchObject({ recipes: [], deals: {} });
+    });
+  });
+
+  it("starts the exploration searches once the recipe run has started its last, so Meal planning's go first", async () => {
+    const held = new HeldFake();
+    const limited = await otherApp({ kroger: held, recipeDeals: { timeLimitMs: 50 } });
+    try {
+      const user = await createUserSession(limited);
+      await setKrogerLocationId(user.userId, NEW_YORK.locationId);
+      // One more recipe term than a run keeps in flight, each held until released.
+      const recipeTerms = ["chicken thigh", "lemon", "onion", "salmon", "spaghetti"];
+      await saveRecipe(user, "Five", ["chicken thighs", "lemon", "onion", "salmon", "spaghetti"], limited);
+      for (const term of recipeTerms) held.held.add(term);
+
+      // By the time limit, four recipe searches have started, and not one exploration search.
+      expect(await saleItemsFor(user, true, limited)).toMatchObject({
+        status: "failed",
+        termsChecked: 0,
+        termsSkipped: recipeTerms.length + EXPLORATION_TERMS_MAX,
+      });
+      expect(held.begun).toHaveLength(SEARCH_CONCURRENCY);
+
+      // Once one is done, the fifth starts, and only then the exploration searches, which carry on after the answer.
+      held.release();
+      await vi.waitFor(() => expect(held.begun).toHaveLength(recipeTerms.length + EXPLORATION_TERMS_MAX));
+      expect(held.begun.slice(0, recipeTerms.length).sort()).toEqual(recipeTerms);
+    } finally {
+      held.release();
+      await limited.close();
+    }
+  });
+
+  describe("closing", () => {
+    it("stops its runs before the cache closes: no search fails, and none starts after", async () => {
+      const { lines, logger } = capturedLogger();
+      const hanging = new HangingFake();
+      const closing = buildApp({ kroger: withKrogerCache(hanging), logger });
+      // Another hook that takes a moment to close, as a later task's may: the runs must stop first all the same.
+      closing.addHook("onClose", async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+      });
+      await closing.ready();
+      const terms = ["chicken thigh", "lemon", "onion", "salmon", "spaghetti"];
+      const run = closing.saleChecks.searches(new ObjectId(), NEW_YORK.locationId, terms);
+      expect(searched(hanging)).toHaveLength(SEARCH_CONCURRENCY);
+
+      await closing.close();
+      await run.done;
+      expect(searched(hanging)).toHaveLength(SEARCH_CONCURRENCY);
+      expect(await run.answer(0)).toMatchObject({ termsChecked: 0, termsSkipped: terms.length });
+      expect(lines.join("\n")).not.toContain("search failed");
+    });
+
+    it("starts no search once closed, and answers failed", async () => {
+      const afterClose = new FakeKrogerClient();
+      const closing = await otherApp({ kroger: afterClose });
+      const user = await createUserSession(closing);
+      await setKrogerLocationId(user.userId, NEW_YORK.locationId);
+      await saveRecipe(user, "Thighs", ["chicken thighs"], closing);
+      await closing.close();
+      afterClose.calls.length = 0;
+
+      expect(await saleItemsFor(user, true, closing)).toEqual({
+        status: "failed",
+        yours: [],
+        exploration: [],
+        termsChecked: 0,
+        termsSkipped: 0,
+      });
+      const run = closing.saleChecks.searches(user.userId, NEW_YORK.locationId, ["onion"]);
+      await run.done;
+      expect(await run.answer(0)).toMatchObject({ termsChecked: 0, termsSkipped: 1 });
+      expect(krogerCalls(afterClose)).toBe(0);
+    });
+  });
+
   describe("nothing kept", () => {
     it("writes nothing to Mongo but the usage counter", async () => {
       await setKrogerLocationId(alice.userId, NEW_YORK.locationId);
@@ -458,16 +665,10 @@ describe("saleItemsFor", () => {
       expect(await snapshot()).toEqual(before);
     });
 
-    it("logs counts, never a term, an item or the store id", async () => {
-      const lines: string[] = [];
-      const stream = new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          lines.push(chunk.toString());
-          callback();
-        },
-      });
-      const logFake = new FakeKrogerClient();
-      const logged = await otherApp({ kroger: logFake, logger: { level: "trace", stream } });
+    it("logs counts and which run failed, never a term, an item or the store id", async () => {
+      const { lines, logger } = capturedLogger();
+      const logFake = new BuggyFake();
+      const logged = await otherApp({ kroger: logFake, logger });
       try {
         const user = await createUserSession(logged);
         await setKrogerLocationId(user.userId, NEW_YORK.locationId);
@@ -477,11 +678,21 @@ describe("saleItemsFor", () => {
         expect((await saleItemsFor(user, true, logged)).yours.length).toBe(2);
         logFake.failNext({ kind: "badRequest" });
         expect((await saleItemsFor(user, true, logged)).status).toBe("failed");
+        // A bug in every search: each run's failures say which run they're from, and not the error's message.
+        logFake.buggy = true;
+        expect((await saleItemsFor(user, true, logged)).status).toBe("failed");
 
         const output = lines.join("\n");
         expect(output).toContain("Sale items checked");
         expect(output).toContain('"saleStatus":"ok"');
         expect(output).toContain('"krogerError":"badRequest"');
+        const parsed = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+        expect(parsed.filter((line) => line.msg === "Kroger sale search failed")).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ saleRun: "recipes", errName: "TypeError" }),
+            expect.objectContaining({ saleRun: "exploration", errName: "TypeError" }),
+          ]),
+        );
         for (const secret of ["chicken", "onion", "Thighs", ...EXPLORATION_ITEMS]) {
           expect(output).not.toContain(secret);
         }

@@ -290,10 +290,6 @@ export function buildApp(options: BuildAppOptions = {}) {
       now: options.recipeDeals?.now,
     }),
   );
-  // Searches still running after their answer stop starting new ones when the server closes.
-  app.addHook("onClose", () => {
-    app.saleChecks.close();
-  });
   // Aborts the calls in flight as soon as the server starts closing. onClose would be too late: Fastify
   // runs it only once every in-flight request has finished, so shutdown would wait out each call's
   // time limit. Aborted calls are metered while their requests still run, before Mongo closes.
@@ -373,9 +369,12 @@ export function buildApp(options: BuildAppOptions = {}) {
       api.register(registerItemRoutes, { prefix: "/items" });
       // Off means no Kroger route exists (404), as for invites above.
       if (app.kroger) {
-        // Stops the cache's shared requests, so none retries or counts against the budget after Mongo closes.
-        const { kroger } = app;
+        // Stops the sale checks' runs, so none starts a search once the server closes, then the cache's shared
+        // requests, so none retries or counts against the budget after Mongo closes. In that order, in one hook:
+        // a run that met the cache's refusal before its own stop would count the term as failed and start the next.
+        const { kroger, saleChecks } = app;
         api.addHook("onClose", () => {
+          saleChecks.close();
           kroger.close?.();
         });
         api.register(registerKrogerRoutes, { prefix: "/kroger", kroger: app.kroger });

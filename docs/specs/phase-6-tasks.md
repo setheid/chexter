@@ -879,12 +879,31 @@ tasks (with their numbers), and where the build differs from this doc.
 - **Where it differs from this doc, or adds to it:**
   - **Two runs, not one.** The recipe terms go through the run keyed exactly as the route's, so a sale check made
     while Meal planning's searches are still in flight joins them instead of searching again. The exploration terms
-    are a run of their own. Both are answered within the one time limit. Two runs can't double what Kroger sees: the
-    real adapter keeps at most 4 requests in flight across the process.
+    are a run of their own, which starts only once the recipe run has started its last search: the real adapter
+    keeps at most 4 requests in flight across the process and serves them in turn, so every recipe search is queued
+    for one before any exploration search, and Meal planning's marks are no more partial than before. On a cold
+    cache with many recipe terms, the exploration searches may not be done by the time limit; they carry on after
+    the answer, as the route's do, so the cache holds them for the next check.
+  - **Each list from its own run.** `yours` is judged by the recipe run's products only, so an item is listed when
+    Meal planning would mark it, never by a product only the exploration search found. `exploration` is judged by
+    the exploration run's. A product both runs found is taken as the newer read has it, as within one run, so an
+    older cached result can't bring back a gone sale (`SearchRun.readAt`).
+  - **One time limit for the whole check.** The store lookup and the searches share it, counted from the call; only
+    the database reads can run past it. A store lookup still going at the limit is `failed`, and the cache's shared
+    lookup carries on for the next check.
   - **Always decorated.** With `KROGER_MODE=off`, `app.saleChecks` still exists and `saleItemsFor` answers `off`, so T6
     calls it without checking the mode. `searches` throws without a client, and no route calls it then.
-  - **`failed`** covers both a store lookup that fails and a check where not one search finished. A run cut short
-    by the time limit with some searches done is `ok`, with `termsSkipped` saying how many weren't.
+  - **`failed`** covers a store lookup that fails or runs out of time, a check where not one search finished, and a
+    check made once the server has started closing. A run cut short by the time limit with some searches done is
+    `ok`, with `termsSkipped` saying how many weren't.
+  - **Closing.** `close()` stops every run and any asked for after, so none starts a search once the server closes.
+    It's called in the same `onClose` hook as the cache's `close`, just before it, so a run sees its own stop rather
+    than the cache's refusal (which it would count as a failed term, then start the next).
+  - **Exploration leaves out items bought at another store**, as `selectRecipeTerms` does, in
+    `selectExplorationTerms`, so the 10 are still filled. `IdeaItemSetting` takes `store` for it.
+  - **Logs.** A run's lines are on the app's logger with `saleRun: "recipes" | "exploration"`, not a caller's: a run
+    outlives the request that started it and answers others. Its messages are now "Kroger sale search failed" and
+    "Kroger sale searches finished after the answer", for Meal planning's runs too.
   - **Never throws for Kroger.** A Kroger failure is a status. A database error or a bug still throws, and T6 treats
     that as a failed sale check (`off`).
   - **Test seams:** `buildApp({ recipeDeals: { timeLimitMs, now } })` sets the sale checks' time limit and clock too,
