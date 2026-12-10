@@ -302,6 +302,12 @@ export function buildApp(options: BuildAppOptions = {}) {
     app.llm?.close();
     done();
   });
+  // A cuisine tag runs after its save has answered, outside any request, so closing doesn't wait for
+  // it: this does, so its aborted call is metered before Mongo closes. Tags still queued see the
+  // tagger closed and start nothing, so this settles soon.
+  app.addHook("onClose", async () => {
+    await app.cuisineTagger?.idle();
+  });
 
   // Security headers on every response: the CSP above, no framing, nosniff,
   // HSTS. The referrer policy matches index.html's: "no-referrer" (helmet's

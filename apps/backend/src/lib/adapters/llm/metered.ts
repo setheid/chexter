@@ -20,6 +20,7 @@ import type { ObjectId } from "mongodb";
 import type { z } from "zod";
 
 import {
+  type BudgetCheck,
   LlmError,
   type LlmCallContext,
   type LlmClient,
@@ -110,7 +111,7 @@ export function createMeteredLlmClient(options: MeteredClientOptions): LlmClient
       : worstCaseCostMicros(model, inputTokens, request.maxTokens);
   }
 
-  async function budgetLeft(userId: ObjectId, worstCase: number) {
+  async function budgetLeft(userId: ObjectId, worstCase: number): Promise<BudgetCheck> {
     const at = now();
     let spent: { user: number; total: number };
     try {
@@ -119,9 +120,10 @@ export function createMeteredLlmClient(options: MeteredClientOptions): LlmClient
       // `call` fails only with an LlmError, so a caller can map every failure to a message.
       throw new LlmError("unavailable", { cause: error });
     }
-    const ok =
-      spent.user + worstCase <= budgets.userMonthlyMicros && spent.total + worstCase <= budgets.totalMonthlyMicros;
-    return { ok, resetsOn: nextMonthStart(at) };
+    const resetsOn = nextMonthStart(at);
+    if (spent.total + worstCase > budgets.totalMonthlyMicros) return { ok: false, cap: "app", resetsOn };
+    if (spent.user + worstCase > budgets.userMonthlyMicros) return { ok: false, cap: "user", resetsOn };
+    return { ok: true, resetsOn };
   }
 
   async function send(request: LlmRequest<unknown>, model: string, signal: AbortSignal): Promise<TransportResult> {

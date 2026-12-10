@@ -9,7 +9,8 @@
  *
  * For tests: `respond` replaces a kind's responder, `failNext` makes the next
  * call of a kind fail as any error kind, `setDelay` holds a kind's answers
- * for loading states, and `calls` logs every request sent.
+ * for loading states, `holdNext` holds the next call of a kind until the test
+ * lets it answer, and `calls` logs every request sent.
  */
 import type { ObjectId } from "mongodb";
 
@@ -46,18 +47,23 @@ export const DEFAULT_LLM_BUDGETS: LlmBudgets = {
 
 export type FakeCall = { kind: LlmKind; model: string; request: LlmRequest<unknown> };
 
-function wait(ms: number, signal: AbortSignal): Promise<void> {
+/** Settles once `ready` has and `ms` have passed, or fails as `timeout` when `signal` aborts first. */
+function wait(ms: number, ready: Promise<void>, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new LlmError("timeout"));
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(new LlmError("timeout"));
-      },
-      { once: true },
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new LlmError("timeout"));
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    void ready.then(() => {
+      if (signal.aborted) return;
+      timer = setTimeout(() => {
+        signal.removeEventListener("abort", abort);
+        resolve();
+      }, ms);
+    });
   });
 }
 
@@ -68,6 +74,7 @@ export class FakeLlmTransport implements LlmTransport {
   );
   private readonly failures = new Map<LlmKind, LlmErrorKind[]>();
   private readonly delays = new Map<LlmKind, number>();
+  private readonly holds = new Map<LlmKind, Promise<void>[]>();
 
   respond(kind: LlmKind, responder: FakeResponder): void {
     this.responders.set(kind, responder);
@@ -79,6 +86,25 @@ export class FakeLlmTransport implements LlmTransport {
 
   setDelay(kind: LlmKind, ms: number): void {
     this.delays.set(kind, ms);
+  }
+
+  /**
+   * Holds the next call of a kind, once sent, until the returned function is
+   * called (or the call is aborted), so a test can act while it's in flight.
+   * Called twice, it holds the next two calls, each released by its own
+   * function. Released before a call has taken it, it holds none.
+   */
+  holdNext(kind: LlmKind): () => void {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    this.holds.set(kind, [...(this.holds.get(kind) ?? []), held]);
+    return () => {
+      this.holds.set(
+        kind,
+        (this.holds.get(kind) ?? []).filter((hold) => hold !== held),
+      );
+      release();
+    };
   }
 
   async send(request: LlmRequest<unknown>, model: string, signal: AbortSignal): Promise<TransportResult> {
@@ -93,7 +119,8 @@ export class FakeLlmTransport implements LlmTransport {
       },
     ];
     try {
-      await wait(this.delays.get(request.kind) ?? 0, signal);
+      const held = this.holds.get(request.kind)?.shift() ?? Promise.resolve();
+      await wait(this.delays.get(request.kind) ?? 0, held, signal);
     } catch (error) {
       // As the real transport: a call cut off part way may already be billed.
       return { ok: false, error: error as LlmError, usage: [], stopReason: null, usageUnknown: true };
@@ -153,6 +180,10 @@ export class FakeLlmClient implements LlmClient {
 
   setDelay(kind: LlmKind, ms: number): void {
     this.transport.setDelay(kind, ms);
+  }
+
+  holdNext(kind: LlmKind): () => void {
+    return this.transport.holdNext(kind);
   }
 
   call<T>(request: LlmRequest<T>, context: LlmCallContext): Promise<LlmResult<T>> {

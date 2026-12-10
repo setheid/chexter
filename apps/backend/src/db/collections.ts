@@ -207,6 +207,13 @@ export type RecipeDocument = {
   cuisineInputHash?: string;
   /** The input hash the model's cuisine was worked out from; absent or null until it has tagged one. */
   cuisineTaggedHash?: string | null;
+  /**
+   * Failed tags of this version in a row, and when it may be asked about
+   * again (see cuisineRetryDelayMs). Absent until a tag fails; cleared by a
+   * tag, and by a save that changes the version.
+   */
+  cuisineFailures?: number;
+  cuisineRetryAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 };

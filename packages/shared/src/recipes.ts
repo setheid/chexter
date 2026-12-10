@@ -99,10 +99,12 @@ export const recipeSchema = z.object({
   slot: recipeTypeSchema
     .nullable()
     .describe("The recipe's type for its card tag (a meal, a side or a dessert); null when not set."),
-  // A plain string, so a cuisine added later can't break an older tab. Both default for an answer cached before T3.
+  // Plain strings, so a cuisine or a source added later can't break an older tab: the list is parsed whole, and
+  // one recipe it can't read would fail them all. Both default for an answer cached before T3.
   // The cuisine's key (`CUISINE_KEYS`); null when not set.
   cuisine: z.string().nullable().default(null),
-  cuisineSource: z.enum(CUISINE_SOURCES).nullable().default(null),
+  // Who set it (`CUISINE_SOURCES`); null when not set.
+  cuisineSource: z.string().nullable().default(null),
   color: z.string(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),

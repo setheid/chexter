@@ -202,7 +202,11 @@ describe("the metered client", () => {
     expect(meter.rows.get(`${utcMonth(NOW)}:${alice.toHexString()}`)?.calls).toEqual({ cuisine: 1 });
     // Exactly at the cap is allowed.
     await expect(fake.budgetLeft(alice, worstCase - 1)).resolves.toEqual({ ok: true, resetsOn: "2027-01-01" });
-    await expect(fake.budgetLeft(alice, worstCase)).resolves.toEqual({ ok: false, resetsOn: "2027-01-01" });
+    await expect(fake.budgetLeft(alice, worstCase)).resolves.toEqual({
+      ok: false,
+      cap: "user",
+      resetsOn: "2027-01-01",
+    });
     // Another user's budget is their own.
     await expect(fake.call(request(), { userId: bob })).resolves.toBeDefined();
   });
@@ -217,6 +221,12 @@ describe("the metered client", () => {
       NOW,
     );
     expect((await failureOf(fake.call(request(), { userId: alice }))).kind).toBe("budget");
+    // Named as the app's, so a caller asking for several users can stop.
+    await expect(fake.budgetLeft(alice, fake.worstCaseMicros(request()))).resolves.toEqual({
+      ok: false,
+      cap: "app",
+      resetsOn: "2027-01-01",
+    });
     // A month on, both caps start again.
     await expect(
       new FakeLlmClient({

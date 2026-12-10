@@ -106,7 +106,12 @@ export async function updateRecipe(
   };
 
   const updated = mapRecipe({ ...existing, ...next });
-  await recipesCollection().updateOne({ _id: existing._id, userId }, { $set: next });
+  // Failed tags were of the version before, so a new one is asked about straight away.
+  const newVersion = next.cuisineInputHash !== existing.cuisineInputHash;
+  await recipesCollection().updateOne(
+    { _id: existing._id, userId },
+    { $set: next, ...(newVersion ? { $unset: { cuisineFailures: "", cuisineRetryAt: "" } } : {}) },
+  );
   return updated;
 }
 

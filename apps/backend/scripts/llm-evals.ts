@@ -24,7 +24,7 @@ const SEEDED_CUISINES: Record<string, string[]> = {
   "sheet-pan-chicken": ["american", "mediterranean"],
   "veggie-stir-fry": ["chinese"],
   "overnight-oats": ["american"],
-  "greek-salad": ["greek", "mediterranean"],
+  "greek-salad-bowl": ["greek", "mediterranean"],
   "turkey-chili": ["american", "tex-mex", "southern"],
   "avocado-toast": ["american"],
 };
@@ -144,9 +144,16 @@ function cuisineCase(
   };
 }
 
+/** The cuisines that count as right for a seeded recipe. A seed without any would fail whatever the model said. */
+function seededCuisines(key: string): string[] {
+  const expected = SEEDED_CUISINES[key];
+  if (!expected) throw new Error(`SEEDED_CUISINES has no entry for the seeded recipe "${key}"`);
+  return expected;
+}
+
 function cuisineCases(): EvalCase<CuisineAnswer>[] {
   return [
-    ...SEED_RECIPES.map((recipe) => cuisineCase(`seeded: ${recipe.key}`, recipe, SEEDED_CUISINES[recipe.key] ?? [])),
+    ...SEED_RECIPES.map((recipe) => cuisineCase(`seeded: ${recipe.key}`, recipe, seededCuisines(recipe.key))),
     ...INVENTED_CUISINE_CASES.map(({ name, ingredients, expected }) =>
       cuisineCase(name, { name, ingredients: ingredients.map((ingredient) => ({ name: ingredient })) }, expected),
     ),

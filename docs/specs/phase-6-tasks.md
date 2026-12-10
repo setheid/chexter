@@ -871,7 +871,8 @@ tasks (with their numbers), and where the build differs from this doc.
 
 ### From the cuisine tags work (T3, 2026-12-09)
 
-- **Built as planned:** `cuisine` (a string, or null) and `cuisineSource` on recipes, with the enum on the create and
+- **Built as planned:** `cuisine` and `cuisineSource` on recipes (each a string, or null, in the response, so a value
+  added later can't fail an older tab's whole list), with the enum on the create and
   update requests; the tagger in `modules/recipes/cuisine.ts` (its prompt in `cuisine-prompt.ts`), asked once a save
   has answered and writing only onto the version it asked about; the hourly sweep (`startCuisineSweep`, 50 a pass);
   the editor's **Cuisine** select and the cuisine in the details' line under the name; the fake's keywords; and
@@ -891,9 +892,18 @@ tasks (with their numbers), and where the build differs from this doc.
     the second as `busy`. A recipe already waiting isn't queued twice, and each reads the recipe when its turn comes.
   - **A tag doesn't change `updatedAt`,** so Phase 5's marks, matched to a recipe's version, stay valid. The screen
     sees a tag on its next load of recipes: the save's own answer comes before the tag.
-  - **The sweep** takes the longest unchanged first (`updatedAt`), and passes over a user whose budget is spent for
-    the rest of the pass, so their recipes can't use up its 50. Stopping it aborts its call in flight. It has no
+  - **A failed tag waits to be asked again,** rather than every pass: half an hour after the first failure, doubling
+    with each in a row, at most a week (`cuisineRetryDelayMs`), stored as `cuisineFailures` and `cuisineRetryAt`. A
+    recipe the model always refuses or cuts off costs its owner about a dozen calls in the first month and four a
+    month after, not 720. A tag clears them, and so does a save that changes the version, which is asked about straight
+    away. A spent budget, or a call stopped by the sweep or the server closing, isn't the recipe's failure.
+  - **The sweep** takes recipes that have never failed first, then the longest unchanged (`updatedAt`), so a few the
+    model can't tag can't use up its 50. It passes over a user whose budget is spent for the rest of the pass, and
+    ends the pass once the app's is: `budgetLeft` now says which cap refused (`cap: "user" | "app"`). Stopping it
+    aborts its call in flight, and a tag still waiting its turn behind the user's scheduled ones gives up. It has no
     index: it filters with `$expr`, once an hour, over a collection of at most 500 recipes a user.
+  - **Closing waits for the tagger** (an `onClose` hook), since a tag runs outside any request: its aborted call is
+    metered before Mongo closes.
   - **The cuisine list is split** in `@todo-app/shared`: the keys and `cuisineSchema` in `cuisines.ts`, in the main
     entry, since the recipe contract takes them; the words (`CUISINES`, `cuisineLabel`) in `cuisine-labels.ts`, a
     subpath of their own (`@todo-app/shared/cuisine-labels`) that `meal-ideas` re-exports as before. `CUISINES` is now

@@ -4,9 +4,11 @@
  * name and ingredient names. A cuisine the user chose is theirs and is never
  * replaced, and a tag is written only for the version of the recipe it was
  * asked about: a save since (another name or other ingredients) or a cuisine
- * the user chose since wins. A call that fails, is refused or is over budget
- * leaves the recipe as it was, and the hourly sweep tries again; the sweep
- * also tags recipes saved before T3.
+ * the user chose since wins. A call over budget leaves the recipe as it was,
+ * for the hourly sweep; one that fails otherwise (refused, cut off, timed
+ * out) is asked about again later, and later still after each failure in a
+ * row, so a recipe the model can't tag doesn't use up its owner's budget or
+ * the sweep's passes. The sweep also tags recipes saved before T3.
  *
  * Which version a tag is for is `cuisineInputHash`: of the name and the
  * ingredient names, in any order, ignoring case and spacing, since nothing
@@ -42,6 +44,21 @@ export const CUISINE_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 /** At most this many recipes are asked about in one sweep. */
 export const CUISINE_SWEEP_BATCH = 50;
 
+/** The wait after a first failure: half a sweep's interval, so the next pass asks again. */
+const CUISINE_RETRY_FIRST_MS = CUISINE_SWEEP_INTERVAL_MS / 2;
+const CUISINE_RETRY_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * How long after its `failures`th failed tag in a row a version is asked
+ * about again: half an hour, doubling with each failure, at most a week. A
+ * recipe the model never tags costs its owner about a dozen calls in its
+ * first month and four a month after, not one a pass; after an outage, a
+ * recipe waits about as long again as the outage lasted, a week at most.
+ */
+export function cuisineRetryDelayMs(failures: number): number {
+  return Math.min(CUISINE_RETRY_MAX_MS, CUISINE_RETRY_FIRST_MS * 2 ** Math.max(0, failures - 1));
+}
+
 /** What the model is told about a recipe: its name and its ingredient names. */
 type CuisineInput = { name: string; ingredients: readonly { name: string }[] };
 
@@ -71,23 +88,47 @@ export function cuisineRequest(recipe: CuisineInput): LlmRequest<CuisineAnswer> 
   };
 }
 
-/** A recipe whose cuisine the model should (re)work out: not the user's, and not tagged for this version. */
-export function needsCuisineTag(recipe: RecipeDocument): boolean {
+/**
+ * A recipe whose cuisine the model should (re)work out at `now`: not the
+ * user's, not tagged for this version, and not waiting to retry a failed tag.
+ */
+export function needsCuisineTag(recipe: RecipeDocument, now: Date): boolean {
   if (recipe.cuisineSource === "user") return false;
+  if (recipe.cuisineRetryAt && recipe.cuisineRetryAt > now) return false;
   return recipe.cuisineInputHash === undefined || recipe.cuisineInputHash !== recipe.cuisineTaggedHash;
 }
 
 /** `needsCuisineTag` as a query. A recipe not saved since before T3 has no input hash yet. */
-const needsCuisineTagFilter: Filter<RecipeDocument> = {
-  cuisineSource: { $ne: "user" },
-  $or: [{ cuisineInputHash: { $exists: false } }, { $expr: { $ne: ["$cuisineInputHash", "$cuisineTaggedHash"] } }],
-};
+function needsCuisineTagFilter(now: Date): Filter<RecipeDocument> {
+  return {
+    cuisineSource: { $ne: "user" },
+    // Never failed, or due again.
+    cuisineRetryAt: { $not: { $gt: now } },
+    $or: [{ cuisineInputHash: { $exists: false } }, { $expr: { $ne: ["$cuisineInputHash", "$cuisineTaggedHash"] } }],
+  };
+}
+
+/**
+ * The version of the recipe `hash` is for, and not the user's: what a tag, or
+ * a failed one, is written onto. A recipe saved before T3 has no hash until
+ * its next save writes one, so its lack is the version check.
+ */
+function sameVersionFilter(recipeId: ObjectId, userId: ObjectId, hash: string): Filter<RecipeDocument> {
+  return {
+    _id: recipeId,
+    userId,
+    cuisineSource: { $ne: "user" },
+    $or: [{ cuisineInputHash: hash }, { cuisineInputHash: { $exists: false } }],
+  };
+}
 
 /**
  * - `tagged`: the model's cuisine (or its null) is written.
  * - `stale`: the recipe changed, or the user chose a cuisine, while the model was asked; nothing written.
- * - `skipped`: nothing to do (gone, the user's, already tagged for this version, or the tagger is closed).
- * - `budget`: a monthly budget is spent. `failed`: any other failure of the call.
+ * - `skipped`: nothing to do (gone, the user's, already tagged for this version, waiting to retry, or the
+ *   tagger is closed), or the caller's signal aborted while the tag waited its turn.
+ * - `budget`: a monthly budget is spent. `failed`: any other failure of the call, noted on the recipe
+ *   (`cuisineFailures`) unless the call was stopped.
  */
 export type CuisineTagOutcome = "tagged" | "stale" | "skipped" | "budget" | "failed";
 
@@ -96,7 +137,9 @@ export type CuisineTagger = {
   schedule(userId: ObjectId, recipeId: ObjectId): void;
   /**
    * Tags the recipe as it's stored when its turn comes, and says how that went
-   * (the sweep). `signal` aborts the call, as stopping the sweep does.
+   * (the sweep). `signal` aborts the call, as stopping the sweep does, and
+   * gives up waiting for the turn: the tags ahead may be the user's scheduled
+   * ones, which nothing aborts until the server closes.
    */
   tag(userId: ObjectId, recipeId: ObjectId, signal?: AbortSignal): Promise<CuisineTagOutcome>;
   /** The most a tag of this recipe could cost, for checking a budget first. */
@@ -131,7 +174,7 @@ export function createCuisineTagger({ llm, log }: { llm: LlmClient; log: Fastify
     if (closed || signal?.aborted) return "skipped";
     // Read when its turn comes: a save or a tag while it waited is what counts.
     const recipe = await recipesCollection().findOne({ _id: recipeId, userId });
-    if (!recipe || !needsCuisineTag(recipe)) return "skipped";
+    if (!recipe || !needsCuisineTag(recipe, new Date())) return "skipped";
     const hash = recipe.cuisineInputHash ?? cuisineInputHash(recipe);
 
     let answer: CuisineAnswer;
@@ -140,20 +183,26 @@ export function createCuisineTagger({ llm, log }: { llm: LlmClient; log: Fastify
     } catch (error) {
       if (!isLlmError(error)) throw error;
       log.info({ llmError: error.kind }, "Recipe cuisine not tagged");
-      return error.kind === "budget" ? "budget" : "failed";
+      if (error.kind === "budget") return "budget";
+      // A call stopped by the sweep or the server closing isn't the recipe's failure.
+      if (closed || signal?.aborted) return "failed";
+      // Tags run one at a time per user, so the count read above is still the stored one.
+      const failures = (recipe.cuisineFailures ?? 0) + 1;
+      await recipesCollection().updateOne(sameVersionFilter(recipeId, userId, hash), {
+        $set: {
+          cuisineInputHash: hash,
+          cuisineFailures: failures,
+          cuisineRetryAt: new Date(Date.now() + cuisineRetryDelayMs(failures)),
+        },
+      });
+      return "failed";
     }
 
-    // Only onto the version asked about, and never over the user's choice. A recipe saved before T3
-    // has no hash until its next save, which writes one, so its lack is the version check.
-    const written = await recipesCollection().updateOne(
-      {
-        _id: recipeId,
-        userId,
-        cuisineSource: { $ne: "user" },
-        $or: [{ cuisineInputHash: hash }, { cuisineInputHash: { $exists: false } }],
-      },
-      { $set: { cuisine: answer.cuisine, cuisineSource: "model", cuisineInputHash: hash, cuisineTaggedHash: hash } },
-    );
+    // Only onto the version asked about, and never over the user's choice.
+    const written = await recipesCollection().updateOne(sameVersionFilter(recipeId, userId, hash), {
+      $set: { cuisine: answer.cuisine, cuisineSource: "model", cuisineInputHash: hash, cuisineTaggedHash: hash },
+      $unset: { cuisineFailures: "", cuisineRetryAt: "" },
+    });
     return written.matchedCount === 1 ? "tagged" : "stale";
   }
 
@@ -169,7 +218,22 @@ export function createCuisineTagger({ llm, log }: { llm: LlmClient; log: Fastify
     },
 
     tag(userId, recipeId, signal) {
-      return inTurn(userId, () => tagNow(userId, recipeId, signal));
+      if (!signal) return inTurn(userId, () => tagNow(userId, recipeId));
+      if (signal.aborted) return Promise.resolve("skipped");
+      return new Promise<CuisineTagOutcome>((resolve, reject) => {
+        let started = false;
+        // Once it has started, its call is aborted and answers soon; until then it may wait a long time.
+        const giveUp = () => {
+          if (!started) resolve("skipped");
+        };
+        signal.addEventListener("abort", giveUp, { once: true });
+        inTurn(userId, () => {
+          started = true;
+          return tagNow(userId, recipeId, signal);
+        })
+          .then(resolve, reject)
+          .finally(() => signal.removeEventListener("abort", giveUp));
+      });
     },
 
     worstCaseMicros(recipe) {
@@ -186,14 +250,23 @@ export function createCuisineTagger({ llm, log }: { llm: LlmClient; log: Fastify
   };
 }
 
-export type CuisineSweepSummary = { tagged: number; stale: number; failed: number; usersOverBudget: number };
+export type CuisineSweepSummary = {
+  tagged: number;
+  stale: number;
+  failed: number;
+  usersOverBudget: number;
+  /** The app's monthly budget is spent, which ended the pass. */
+  appBudgetSpent: boolean;
+};
 
 /**
- * One pass of the cuisine sweep: the recipes that need a tag, the longest
- * unchanged first, at most `limit` of them asked about. Each is counted
- * against its owner's budget; a user whose budget is spent is passed over
- * for the rest of the pass, so they don't hold up anyone else's. A recipe
- * that fails is left for the next pass.
+ * One pass of the cuisine sweep: the recipes that need a tag and aren't
+ * waiting to retry, at most `limit` of them asked about. Those that have
+ * never failed go first, so a few the model can't tag don't hold up the rest,
+ * and then the longest unchanged. Each is counted against its owner's budget;
+ * a user whose budget is spent is passed over for the rest of the pass, so
+ * they don't hold up anyone else's, and once the app's is spent the pass
+ * ends. A recipe that fails waits to be asked again (cuisineRetryDelayMs).
  */
 export async function sweepCuisines({
   tagger,
@@ -206,7 +279,7 @@ export async function sweepCuisines({
   signal?: AbortSignal;
   limit?: number;
 }): Promise<CuisineSweepSummary> {
-  const summary: CuisineSweepSummary = { tagged: 0, stale: 0, failed: 0, usersOverBudget: 0 };
+  const summary: CuisineSweepSummary = { tagged: 0, stale: 0, failed: 0, usersOverBudget: 0, appBudgetSpent: false };
   const asked: ObjectId[] = [];
   const overBudget: ObjectId[] = [];
   const isOverBudget = (userId: ObjectId) => overBudget.some((id) => id.equals(userId));
@@ -214,14 +287,16 @@ export async function sweepCuisines({
     overBudget.push(userId);
     summary.usersOverBudget += 1;
   };
+  const filter = needsCuisineTagFilter(new Date());
 
-  while (asked.length < limit && !signal?.aborted) {
+  while (asked.length < limit && !signal?.aborted && !summary.appBudgetSpent) {
     const batch = await recipesCollection()
       .find(
-        { ...needsCuisineTagFilter, _id: { $nin: asked }, userId: { $nin: overBudget } },
+        { ...filter, _id: { $nin: asked }, userId: { $nin: overBudget } },
         { projection: { _id: 1, userId: 1, name: 1, ingredients: 1 } },
       )
-      .sort({ updatedAt: 1, _id: 1 })
+      // An absent count sorts first.
+      .sort({ cuisineFailures: 1, updatedAt: 1, _id: 1 })
       .limit(limit - asked.length)
       .toArray();
     if (batch.length === 0) break;
@@ -229,8 +304,13 @@ export async function sweepCuisines({
     for (const recipe of batch) {
       if (signal?.aborted || asked.length >= limit) break;
       if (isOverBudget(recipe.userId)) continue;
-      const { ok } = await llm.budgetLeft(recipe.userId, tagger.worstCaseMicros(recipe));
-      if (!ok) {
+      const budget = await llm.budgetLeft(recipe.userId, tagger.worstCaseMicros(recipe));
+      if (!budget.ok && budget.cap === "app") {
+        // Every user's call would be refused: each recipe's worst case is much the same.
+        summary.appBudgetSpent = true;
+        break;
+      }
+      if (!budget.ok) {
         passOver(recipe.userId);
         continue;
       }
@@ -259,7 +339,7 @@ export function startCuisineSweep(
     intervalMs,
     run: async (signal) => {
       const summary = await sweepCuisines({ tagger, llm, signal });
-      if (summary.tagged + summary.stale + summary.failed + summary.usersOverBudget > 0) {
+      if (summary.tagged + summary.stale + summary.failed + summary.usersOverBudget > 0 || summary.appBudgetSpent) {
         log.info({ summary }, "Swept recipe cuisines");
       }
     },
