@@ -5,10 +5,15 @@ import type { IngredientDocument, RecipeDocument } from "../../db/collections";
 /** A stored recipe with the defaults for fields it may lack (see RecipeDocument). */
 export function withRecipeDefaults<T extends RecipeDocument>(
   recipe: T,
-): T & Required<Pick<RecipeDocument, "slot">> & { ingredients: Array<IngredientDocument & { bulk: boolean }> } {
+): T &
+  Required<Pick<RecipeDocument, "slot" | "cuisine" | "cuisineSource">> & {
+    ingredients: Array<IngredientDocument & { bulk: boolean }>;
+  } {
   return {
     ...recipe,
     slot: recipe.slot ?? null,
+    cuisine: recipe.cuisine ?? null,
+    cuisineSource: recipe.cuisineSource ?? null,
     ingredients: recipe.ingredients.map((ingredient) => ({ ...ingredient, bulk: ingredient.bulk ?? false })),
   };
 }
@@ -30,6 +35,8 @@ export function mapRecipe(stored: RecipeDocument): Recipe {
     // A `bestStore` stored before Phase 4 T13 stays in the database, unread.
     ingredients: recipe.ingredients.map(({ bestStore, ...ingredient }) => ({ ...ingredient, recipeId })),
     slot: recipe.slot,
+    cuisine: recipe.cuisine,
+    cuisineSource: recipe.cuisineSource,
     color: colorForRecipeId(recipeId),
     createdAt: recipe.createdAt.toISOString(),
     updatedAt: recipe.updatedAt.toISOString(),

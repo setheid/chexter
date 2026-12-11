@@ -32,6 +32,8 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
       },
     ],
     slot: "dinner",
+    cuisine: null,
+    cuisineSource: null,
     color: "#FF6B3D",
     createdAt: "2026-06-01T00:00:00.000Z",
     updatedAt: "2026-06-01T00:00:00.000Z",
@@ -377,6 +379,74 @@ describe("RecipeLibrary detail and edit flow", () => {
     await user.selectOptions(type, "Dessert");
     await user.click(screen.getByRole("button", { name: "Create recipe" }));
     expect(onCreateRecipe).toHaveBeenCalledWith(expect.objectContaining({ name: "Brownies", slot: "dessert" }));
+  });
+
+  describe("cuisine", () => {
+    it("offers Not set first, then the cuisines, and sends one chosen for a new recipe", async () => {
+      const user = userEvent.setup();
+      const { onCreateRecipe } = renderLibrary();
+      await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+      const cuisine = screen.getByRole("combobox", { name: "Cuisine" });
+      const options = within(cuisine)
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+      expect(options[0]).toBe("Not set");
+      expect(options).toContain("Mexican");
+      expect(options).toContain("Middle Eastern");
+      expect(cuisine).toHaveValue("");
+
+      await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Street tacos");
+      await user.selectOptions(cuisine, "Mexican");
+      await user.click(screen.getByRole("button", { name: "Create recipe" }));
+      expect(onCreateRecipe).toHaveBeenCalledWith(expect.objectContaining({ cuisine: "mexican" }));
+    });
+
+    it("leaves a new recipe's cuisine out when none is chosen, so the model can tag it", async () => {
+      const user = userEvent.setup();
+      const { onCreateRecipe } = renderLibrary();
+      await user.click(screen.getByRole("button", { name: "+ New recipe" }));
+      await user.type(screen.getByRole("textbox", { name: "Recipe name" }), "Soup");
+      await user.click(screen.getByRole("button", { name: "Create recipe" }));
+      expect(onCreateRecipe.mock.calls[0][0]).not.toHaveProperty("cuisine");
+    });
+
+    it("shows the saved cuisine, and sends it on an edit only when it was changed", async () => {
+      const user = userEvent.setup();
+      const { onUpdateRecipe } = renderLibrary({
+        recipes: [makeRecipe({ cuisine: "mexican", cuisineSource: "model" })],
+      });
+
+      await user.click(screen.getByRole("button", { name: /Tacos/ }));
+      // Under the name in the details.
+      expect(screen.getByRole("dialog", { name: "Tacos" })).toHaveAccessibleDescription("Dinner · Mexican · serves 4");
+      await user.click(screen.getByRole("button", { name: "Edit recipe" }));
+      expect(screen.getByRole("combobox", { name: "Cuisine" })).toHaveValue("mexican");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(onUpdateRecipe.mock.calls[0][1]).not.toHaveProperty("cuisine");
+
+      await user.click(screen.getByRole("button", { name: /Tacos/ }));
+      await user.click(screen.getByRole("button", { name: "Edit recipe" }));
+      await user.selectOptions(screen.getByRole("combobox", { name: "Cuisine" }), "Not set");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      expect(onUpdateRecipe.mock.calls[1][1]).toMatchObject({ cuisine: null });
+    });
+
+    it("keeps a cuisine this build doesn't know, by its key", async () => {
+      const user = userEvent.setup();
+      renderLibrary({ recipes: [makeRecipe({ cuisine: "peruvian", cuisineSource: "model" })] });
+      await user.click(screen.getByRole("button", { name: /Tacos/ }));
+      await user.click(screen.getByRole("button", { name: "Edit recipe" }));
+      const cuisine = screen.getByRole("combobox", { name: "Cuisine" });
+      expect(cuisine).toHaveValue("peruvian");
+      expect(within(cuisine).getByRole("option", { name: "peruvian" })).toBeInTheDocument();
+    });
+
+    it("says nothing about cuisine in the details when none is set", async () => {
+      const user = userEvent.setup();
+      renderLibrary({ recipes: [makeRecipe()] });
+      await user.click(screen.getByRole("button", { name: /Tacos/ }));
+      expect(screen.getByRole("dialog", { name: "Tacos" })).toHaveAccessibleDescription("Dinner · serves 4");
+    });
   });
 
   it("tags a side's card Side", () => {

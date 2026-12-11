@@ -20,6 +20,7 @@ import {
 import { refuseField, type FieldRefusal } from "../../lib/http";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
 import { wouldExceedLimit } from "../../lib/user-limits";
+import { cuisineInputHash } from "./cuisine";
 import { mapRecipe, withRecipeDefaults } from "./mapper";
 
 function buildIngredients(recipeId: string, ingredients: IngredientInput[]): IngredientDocument[] {
@@ -54,6 +55,11 @@ export async function createRecipe(userId: ObjectId, input: CreateRecipeRequest)
     instructions: input.instructions,
     ingredients: buildIngredients(recipeId.toHexString(), input.ingredients),
     slot: input.slot ?? null,
+    // A cuisine sent is the user's choice, none included; absent, the model is asked once the save has answered.
+    cuisine: input.cuisine ?? null,
+    cuisineSource: input.cuisine !== undefined ? "user" : null,
+    cuisineInputHash: cuisineInputHash(input),
+    cuisineTaggedHash: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -84,17 +90,28 @@ export async function updateRecipe(
     return refuseField("servings", servingsCeilingMessage(ceiling));
   }
 
+  const name = input.name ?? existing.name;
+  const ingredients = input.ingredients ? buildIngredients(id.toHexString(), input.ingredients) : existing.ingredients;
   const next = {
-    name: input.name ?? existing.name,
+    name,
     servings: input.servings ?? existing.servings,
     instructions: input.instructions ?? existing.instructions,
-    ingredients: input.ingredients ? buildIngredients(id.toHexString(), input.ingredients) : existing.ingredients,
+    ingredients,
     slot: input.slot !== undefined ? input.slot : existing.slot,
+    // A cuisine sent is the user's choice, none included, and the model leaves it from then on.
+    ...(input.cuisine !== undefined ? { cuisine: input.cuisine, cuisineSource: "user" as const } : {}),
+    // Which version the model's tag must be for; a tag of an earlier one is no longer written (cuisine.ts).
+    cuisineInputHash: cuisineInputHash({ name, ingredients }),
     updatedAt: new Date(),
   };
 
   const updated = mapRecipe({ ...existing, ...next });
-  await recipesCollection().updateOne({ _id: existing._id, userId }, { $set: next });
+  // Failed tags were of the version before, so a new one is asked about straight away.
+  const newVersion = next.cuisineInputHash !== existing.cuisineInputHash;
+  await recipesCollection().updateOne(
+    { _id: existing._id, userId },
+    { $set: next, ...(newVersion ? { $unset: { cuisineFailures: "", cuisineRetryAt: "" } } : {}) },
+  );
   return updated;
 }
 

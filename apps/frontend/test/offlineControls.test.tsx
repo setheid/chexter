@@ -98,6 +98,8 @@ const recipe: Recipe = {
   instructions: ["Simmer"],
   ingredients: [{ id: "i1", recipeId: "r1", name: "Carrot", quantity: "3", storeQuantity: "3", bulk: false }],
   slot: "dinner",
+  cuisine: null,
+  cuisineSource: null,
   color: "#F97316",
   createdAt: STAMP,
   updatedAt: STAMP,

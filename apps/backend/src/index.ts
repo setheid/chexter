@@ -9,6 +9,7 @@ import { closeMongo, connectMongo } from "./db/mongo";
 import { warmPasswordHasher } from "./lib/passwords";
 import { startReconcileSweep } from "./modules/invites/service";
 import { startPurchaseProjectionSweep } from "./modules/purchases/service";
+import { startCuisineSweep } from "./modules/recipes/cuisine";
 import { startTodoEffectsSweep } from "./modules/todos/effects";
 import { startTodoPurgeSweep } from "./modules/todos/service";
 import { buildApp } from "./app";
@@ -25,12 +26,19 @@ let stopSweep: (() => Promise<void>) | undefined;
 let stopTodoPurge: (() => Promise<void>) | undefined;
 let stopTodoEffects: (() => Promise<void>) | undefined;
 let stopPurchaseProjection: (() => Promise<void>) | undefined;
+let stopCuisineSweep: (() => Promise<void>) | undefined;
 let shuttingDown = false;
 
 // Stop the sweeps (the reconcile stops after its current row), close the
 // server, then the database. Safe at any point in startup: each step skips what never started.
 async function cleanup(): Promise<void> {
-  await Promise.all([stopSweep?.(), stopTodoPurge?.(), stopTodoEffects?.(), stopPurchaseProjection?.()]);
+  await Promise.all([
+    stopSweep?.(),
+    stopTodoPurge?.(),
+    stopTodoEffects?.(),
+    stopPurchaseProjection?.(),
+    stopCuisineSweep?.(),
+  ]);
   await app?.close();
   await closeMongo();
 }
@@ -82,6 +90,10 @@ async function main() {
   stopTodoEffects = startTodoEffectsSweep(app.log);
   // Rebuilds purchase items whose rebuild a process died before finishing.
   stopPurchaseProjection = startPurchaseProjectionSweep(app.log);
+  // Tags the cuisine of recipes saved before Phase 6 T3, and of any whose tag failed. Only with a model.
+  if (app.llm && app.cuisineTagger) {
+    stopCuisineSweep = startCuisineSweep(app.log, { tagger: app.cuisineTagger, llm: app.llm });
+  }
 
   await app.listen({ port: env.PORT, host: "0.0.0.0" });
 }

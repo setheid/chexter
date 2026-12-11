@@ -61,6 +61,13 @@ export type LlmResult<T> = {
   costMicros: number;
 };
 
+/**
+ * Whether a call fits both monthly caps. One that doesn't names the cap it
+ * would pass: the user's, or the app's (every user's calls together, so it
+ * refuses everyone), which is named when both would be passed.
+ */
+export type BudgetCheck = { ok: true; resetsOn: string } | { ok: false; cap: "user" | "app"; resetsOn: string };
+
 export interface LlmClient {
   call<T>(request: LlmRequest<T>, context: LlmCallContext): Promise<LlmResult<T>>;
   /**
@@ -68,7 +75,7 @@ export interface LlmClient {
    * `worstCaseMicros`, under both monthly caps: for routes that refuse in
    * `onRequest`, before any body is read (T5, T6).
    */
-  budgetLeft(userId: ObjectId, worstCaseMicros: number): Promise<{ ok: boolean; resetsOn: string }>;
+  budgetLeft(userId: ObjectId, worstCaseMicros: number): Promise<BudgetCheck>;
   /**
    * The worst case of a request, in micro-dollars: what `call` checks against
    * the budgets, and what it meters for a call whose usage is unknown.

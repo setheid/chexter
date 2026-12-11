@@ -1,4 +1,4 @@
-import type { BucketSystemRole, RecipeType, Recurrence, UserRole, UserStatus } from "@todo-app/shared";
+import type { BucketSystemRole, CuisineSource, RecipeType, Recurrence, UserRole, UserStatus } from "@todo-app/shared";
 import type { SingleAmount } from "@todo-app/shared/shopping-list";
 import type { Likes, ProductTypeRule, QualityTier, Weighted } from "@todo-app/shared/profile";
 import type { MonthlyCount, PurchaseQuantity, PurchaseSource } from "@todo-app/shared/purchases";
@@ -193,6 +193,27 @@ export type RecipeDocument = {
   instructions: string[];
   ingredients: IngredientDocument[];
   slot?: RecipeType | null;
+  /**
+   * The cuisine's key (Phase 6 T3), and who set it. Absent on a recipe saved
+   * before T3, which reads as null until the cuisine sweep tags it. A cuisine
+   * the user sets is theirs, null included, and the model never replaces it.
+   */
+  cuisine?: string | null;
+  cuisineSource?: CuisineSource | null;
+  /**
+   * `cuisineInputHash` of the name and ingredient names as saved, written on
+   * every save. Absent only on a recipe not saved since before T3.
+   */
+  cuisineInputHash?: string;
+  /** The input hash the model's cuisine was worked out from; absent or null until it has tagged one. */
+  cuisineTaggedHash?: string | null;
+  /**
+   * Failed tags of this version in a row, and when it may be asked about
+   * again (see cuisineRetryDelayMs). Absent until a tag fails; cleared by a
+   * tag, and by a save that changes the version.
+   */
+  cuisineFailures?: number;
+  cuisineRetryAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 };

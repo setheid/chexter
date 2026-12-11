@@ -34,6 +34,8 @@ const bake: Recipe = {
   instructions: [],
   ingredients: [],
   slot: "dinner",
+  cuisine: null,
+  cuisineSource: null,
   color: "#FF6B3D",
   createdAt: STAMP,
   updatedAt: STAMP,

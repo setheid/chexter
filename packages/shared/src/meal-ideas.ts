@@ -14,6 +14,8 @@
 import { z } from "zod";
 
 import { DAY_MS, daySchema, mondayOf, utcDay } from "./calendar";
+import { cuisineLabel } from "./cuisine-labels";
+import { cuisineSchema } from "./cuisines";
 import { objectIdSchema } from "./ids";
 import { followMerges } from "./item-merges";
 import { groceryItemKey, normalizeItem } from "./items";
@@ -47,47 +49,9 @@ export const RECENT_PURCHASE_DAYS = 182;
 // ---------------------------------------------------------------------------
 // Cuisines
 
-/**
- * The cuisines the tagger (T3) and the writer choose from. A closed list, so
- * tastes group; a key may be added later, which is why response schemas read
- * a cuisine as a plain string (an older tab must still parse a newer answer).
- */
-export const CUISINES = [
-  { key: "american", label: "American" },
-  { key: "southern", label: "Southern" },
-  { key: "cajun", label: "Cajun" },
-  { key: "tex-mex", label: "Tex-Mex" },
-  { key: "mexican", label: "Mexican" },
-  { key: "caribbean", label: "Caribbean" },
-  { key: "latin-american", label: "Latin American" },
-  { key: "italian", label: "Italian" },
-  { key: "french", label: "French" },
-  { key: "spanish", label: "Spanish" },
-  { key: "greek", label: "Greek" },
-  { key: "mediterranean", label: "Mediterranean" },
-  { key: "middle-eastern", label: "Middle Eastern" },
-  { key: "north-african", label: "North African" },
-  { key: "indian", label: "Indian" },
-  { key: "thai", label: "Thai" },
-  { key: "vietnamese", label: "Vietnamese" },
-  { key: "chinese", label: "Chinese" },
-  { key: "japanese", label: "Japanese" },
-  { key: "korean", label: "Korean" },
-  { key: "filipino", label: "Filipino" },
-  { key: "german", label: "German" },
-  { key: "eastern-european", label: "Eastern European" },
-  { key: "british", label: "British" },
-] as const;
-
-export type Cuisine = (typeof CUISINES)[number]["key"];
-
-/** A cuisine as a request or the model sends it: one of `CUISINES`. */
-export const cuisineSchema = z.enum(CUISINES.map((cuisine) => cuisine.key) as [Cuisine, ...Cuisine[]]);
-
-/** "Mexican" for `mexican`; a key this build doesn't know, as it is. */
-export function cuisineLabel(key: string): string {
-  return CUISINES.find((cuisine) => cuisine.key === key)?.label ?? key;
-}
+// The cuisines live in their own modules (cuisines.ts, cuisine-labels.ts), since recipes take one too (T3).
+export { CUISINES, cuisineLabel } from "./cuisine-labels";
+export { CUISINE_KEYS, cuisineSchema, type Cuisine } from "./cuisines";
 
 // ---------------------------------------------------------------------------
 // Exploration items

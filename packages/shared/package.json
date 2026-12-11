@@ -95,6 +95,12 @@
       "require": "./dist/recipe-deals.js",
       "default": "./dist/recipe-deals.js"
     },
+    "./cuisine-labels": {
+      "types": "./src/cuisine-labels.ts",
+      "import": "./src/cuisine-labels.ts",
+      "require": "./dist/cuisine-labels.js",
+      "default": "./dist/cuisine-labels.js"
+    },
     "./meal-ideas": {
       "types": "./src/meal-ideas.ts",
       "import": "./src/meal-ideas.ts",

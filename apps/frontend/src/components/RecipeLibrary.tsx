@@ -3,10 +3,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   servingsCeiling,
   type CreateRecipeRequest,
+  type Cuisine,
   type RecipeType,
   type Recipe,
   type UpdateRecipeRequest,
 } from "@todo-app/shared";
+import { CUISINES, cuisineLabel } from "@todo-app/shared/cuisine-labels";
 import type { Deal } from "@todo-app/shared/recipe-deals";
 
 import { useCanWrite } from "../hooks/useConnectivity";
@@ -54,6 +56,10 @@ type RecipeForm = {
   name: string;
   servings: string;
   slot: RecipeType | "";
+  /** A cuisine key, or "" for none. */
+  cuisine: string;
+  /** The cuisine when the editor opened: only a change is sent, since a cuisine sent becomes the user's. */
+  cuisineAsOpened: string;
   ingredients: IngredientDraft[];
   steps: string[];
 };
@@ -62,6 +68,23 @@ const typeOptions: Array<{ value: RecipeType | ""; label: string }> = [
   { value: "", label: "No type" },
   ...RECIPE_TYPES.map(({ type, label }) => ({ value: type, label })),
 ];
+
+const cuisineOptions: Array<{ value: string; label: string }> = [...CUISINES]
+  .sort((a, b) => a.label.localeCompare(b.label))
+  .map(({ key, label }) => ({ value: key, label }));
+
+/**
+ * "Not set", then the cuisines by name. A cuisine this build doesn't know (a
+ * newer server's) is listed too, so the select still shows what's saved.
+ */
+function cuisineOptionsFor(saved: string): Array<{ value: string; label: string }> {
+  const known = saved === "" || cuisineOptions.some((option) => option.value === saved);
+  return [
+    { value: "", label: "Not set" },
+    ...(known ? [] : [{ value: saved, label: cuisineLabel(saved) }]),
+    ...cuisineOptions,
+  ];
+}
 
 const FOCUS_ORDER = ["name", "ingredients"] as const;
 
@@ -97,6 +120,8 @@ function emptyForm(): RecipeForm {
     name: "",
     servings: "4",
     slot: "",
+    cuisine: "",
+    cuisineAsOpened: "",
     ingredients: [{ name: "", quantity: "", storeQuantity: "", bulk: false }],
     steps: [""],
   };
@@ -107,6 +132,8 @@ function formFromRecipe(recipe: Recipe): RecipeForm {
     name: recipe.name,
     servings: String(recipe.servings),
     slot: recipe.slot ?? "",
+    cuisine: recipe.cuisine ?? "",
+    cuisineAsOpened: recipe.cuisine ?? "",
     ingredients: recipe.ingredients.map((ingredient) => ({
       name: ingredient.name,
       quantity: ingredient.quantity,
@@ -303,8 +330,16 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
         ...(ingredient.bulk ? { bulk: true } : {}),
       }));
     const instructions = form.steps.map((step) => step.trim()).filter(Boolean);
-    // The stepper keeps servings from 1 to maxServings.
-    const payload = { name, servings: servingsCount, instructions, ingredients, slot: form.slot || null };
+    // The stepper keeps servings from 1 to maxServings. A cuisine goes only when changed here: one sent is the
+    // user's choice, which the model never replaces, so an untouched model tag stays the model's to redo.
+    const payload = {
+      name,
+      servings: servingsCount,
+      instructions,
+      ingredients,
+      slot: form.slot || null,
+      ...(form.cuisine !== form.cuisineAsOpened ? { cuisine: (form.cuisine || null) as Cuisine | null } : {}),
+    };
 
     clearErrors();
     setIsSaving(true);
@@ -411,7 +446,15 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
             </>
           ) : null
         }
-        description={viewingRecipe ? `${slotLabel(viewingRecipe.slot)} · serves ${viewingRecipe.servings}` : null}
+        description={
+          viewingRecipe
+            ? [
+                slotLabel(viewingRecipe.slot),
+                ...(viewingRecipe.cuisine ? [cuisineLabel(viewingRecipe.cuisine)] : []),
+                `serves ${viewingRecipe.servings}`,
+              ].join(" · ")
+            : null
+        }
       >
         {viewingRecipe ? (
           <>
@@ -532,6 +575,19 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
               onChange={(event) => setForm((current) => ({ ...current, slot: event.target.value as RecipeType | "" }))}
             >
               {typeOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </SelectField>
+            <SelectField
+              id={`${fieldId}-cuisine`}
+              label="Cuisine"
+              fieldClassName="field-stack"
+              value={form.cuisine}
+              onChange={(event) => setForm((current) => ({ ...current, cuisine: event.target.value }))}
+            >
+              {cuisineOptionsFor(form.cuisineAsOpened).map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
