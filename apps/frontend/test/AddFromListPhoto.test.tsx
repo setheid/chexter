@@ -235,7 +235,12 @@ describe("the Photo tab", () => {
     expect(readButton()).toHaveTextContent("Reading…");
     expect(readButton()).toHaveAttribute("aria-disabled", "true");
     expect(readButton()).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Remove part 1" })).toBeDisabled();
+    // Still focusable, so a phone's scrolling step has something to reach it by, but each press is ignored.
+    expect(chooser()).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Remove part 1" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("button", { name: "Remove part 1" }));
+    expect(screen.getAllByRole("img")).toHaveLength(2);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
     // Pressed again while reading: nothing more is sent.
     await user.click(readButton());
     expect(read).toHaveBeenCalledTimes(1);

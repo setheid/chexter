@@ -7,10 +7,11 @@
  *
  * The file input is the control, hidden as .sr-only hides, so it keeps its
  * name and keyboard focus; its label is drawn as the button, and shows the
- * input's focus. While the photos are read, Read receipt is aria-disabled
- * rather than disabled, so a keyboard user's focus stays on it. While chosen
- * photos are made ready, the input is aria-disabled the same way, and
- * ignores the press that would open the chooser.
+ * input's focus. While the photos are read, Read receipt, the input and each
+ * Remove are aria-disabled rather than disabled, and ignore their presses: a
+ * keyboard user's focus stays where it was, and the step's scrolling region
+ * (it scrolls on a phone) still holds something to reach it by. While chosen
+ * photos are made ready, the input is aria-disabled the same way.
  */
 import { RECEIPT_PHOTOS_MAX } from "@todo-app/shared/receipts";
 
@@ -36,6 +37,7 @@ export function photoRemoveId(id: number): string {
 
 export function ReceiptPhotoStep({ photos, canWrite, autofocus, onRemove, onRead, onCancel }: Props) {
   const { photos: chosen, preparing, reading, error } = photos;
+  const busy = preparing || reading;
   const status = preparing ? "Getting the photos ready…" : reading ? "Reading your receipt…" : "";
   return (
     <div className="add-list-panel" aria-busy={reading || undefined}>
@@ -52,13 +54,13 @@ export function ReceiptPhotoStep({ photos, canWrite, autofocus, onRemove, onRead
             accept="image/*"
             multiple
             className="sr-only add-list-photo-input"
-            disabled={!canWrite || reading}
-            aria-disabled={preparing || undefined}
+            disabled={!canWrite}
+            aria-disabled={busy || undefined}
             aria-describedby={HINT_ID}
             data-autofocus={autofocus || undefined}
             onClick={(event) => {
-              // Photos chosen now would wait on the ones being made ready; the label's press comes here too.
-              if (preparing) event.preventDefault();
+              // Photos chosen now would wait on the ones being made ready or read; the label's press comes here too.
+              if (busy) event.preventDefault();
             }}
             onChange={(event) => {
               const files = Array.from(event.target.files ?? []);
@@ -80,9 +82,11 @@ export function ReceiptPhotoStep({ photos, canWrite, autofocus, onRemove, onRead
                   id={photoRemoveId(photo.id)}
                   type="button"
                   className="ghost-button pref-small-button"
-                  disabled={reading}
+                  aria-disabled={reading || undefined}
                   aria-label={`Remove part ${index + 1}`}
-                  onClick={() => onRemove(photo.id)}
+                  onClick={() => {
+                    if (!reading) onRemove(photo.id);
+                  }}
                 >
                   Remove
                 </button>

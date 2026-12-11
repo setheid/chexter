@@ -244,9 +244,10 @@
   cursor: not-allowed;
 }
 
-/* While photos are made ready: muted as .move-button:disabled is, with no
-   opacity, since the contrast check counts an aria-disabled control as enabled. */
-.add-list-photo-input[aria-disabled="true"] + .add-list-photo-button {
+/* While photos are made ready or read: muted as .move-button:disabled is, with
+   no opacity, since the contrast check counts an aria-disabled control as enabled. */
+.add-list-photo-input[aria-disabled="true"] + .add-list-photo-button,
+.add-list-photo .ghost-button[aria-disabled="true"] {
   background: var(--cream);
   color: var(--muted);
   border-color: var(--muted);

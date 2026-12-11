@@ -1056,9 +1056,10 @@ the build contradicts, so no one builds on the task's text alone.
     photo that can't be decoded says so at once. It's drawn on white (a screenshot's clear pixels would turn black in
     a JPEG), and if it's over 1.5 MB at 0.85 it's tried at 0.7 and 0.55 before being refused. Choosing more than four
     takes what fits and says how many weren't added, alongside any photo it couldn't decode. While chosen photos are
-    made ready the chooser is `aria-disabled` and ignores the press, so a photo chosen then isn't lost, and each
-    preview shows its rows' errors only after an Add on its own tab. The tab's hint says the photos are read by AI and
-    aren't kept.
+    made ready, or read, the chooser is `aria-disabled` and ignores the press, so a photo chosen then isn't lost; while
+    they're read each Remove is too. Neither is `disabled`: on a phone the step scrolls, and axe's
+    `scrollable-region-focusable` needs something in it a keyboard can reach. Each preview shows its rows' errors only
+    after an Add on its own tab. The tab's hint says the photos are read by AI and aren't kept.
   - **Invented images:** `apps/backend/test/fixtures/receipt-images/`, three receipts (a paper receipt, two
     overlapping screenshots of an order, a photo of a crumpled receipt at an angle) drawn by `pnpm receipts:render`
     (a root script, on Playwright's Chromium) from the text in `receipts.json`, with each one's right answer. The
