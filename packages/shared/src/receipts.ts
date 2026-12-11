@@ -5,11 +5,17 @@
  * saved: store receipts abbreviate ("KRO 2% MLK GAL"), and one receipt text
  * can be several products, so the text alone can't name the product.
  *
+ * Receipt photos (Phase 6 T5) come into the same rows: the model reads the
+ * items off the photos (`ReceiptPhotoItem`), and `receiptPhotoRows` names
+ * them as a pasted line is named. The photo route's contract is here too.
+ *
  * Pure and line by line. Its own module, imported as
  * `@todo-app/shared/receipts`: only the lazy Purchase history screen needs it.
  */
+import { z } from "zod";
+
 import { KROGER_OWN_BRANDS, normalizeItem, splitBrand } from "./items";
-import { purchaseQuantitySchema, type PurchaseQuantity } from "./purchases";
+import { PURCHASE_BRAND_MAX_LENGTH, purchaseQuantitySchema, type PurchaseQuantity } from "./purchases";
 import { isKroger } from "./stores";
 
 /** The most text the paste box takes. A long online order is about 10,000 characters. */
@@ -170,6 +176,11 @@ function expandAbbreviations(text: string): string {
   });
 }
 
+/** The item a receipt's text names, its shortened words spelled out; "" when it names none ("$0.89", "1 gal"). */
+function itemOf(text: string): string {
+  return /\p{L}/u.test(text) ? normalizeItem(expandAbbreviations(text)) : "";
+}
+
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -243,8 +254,7 @@ export function parseReceipt(text: string): ReceiptRow[] {
       rest = rest.slice(0, qty.index);
     }
     const { brand, rest: itemText } = takeBrand(rest.replace(SOLD_BY, "").trim());
-    // Text with no letters left ("$0.89") names no item.
-    const key = /\p{L}/u.test(itemText) ? normalizeItem(expandAbbreviations(itemText)) : "";
+    const key = itemOf(itemText);
 
     if (!key) {
       // A quantity on its own line is the row above's.
@@ -259,6 +269,142 @@ export function parseReceipt(text: string): ReceiptRow[] {
       quantity,
       price,
       upc: null,
+    });
+  }
+  return rows;
+}
+
+/** The most photos one reading takes (T5): a long receipt in a few photos, or a few screenshots of an order. */
+export const RECEIPT_PHOTOS_MAX = 4;
+/** The most one photo may be, as the JPEG sent. The browser's scaling keeps a photo well under it. */
+export const RECEIPT_PHOTO_MAX_BYTES = 1_500_000;
+/** The longest a photo's base64 may be: `RECEIPT_PHOTO_MAX_BYTES` encoded. */
+export const RECEIPT_PHOTO_MAX_BASE64_LENGTH = Math.ceil(RECEIPT_PHOTO_MAX_BYTES / 3) * 4;
+/** The browser scales each photo to at most this many pixels on its long edge before sending it… */
+export const RECEIPT_PHOTO_MAX_EDGE = 2000;
+/** …and encodes it as JPEG at this quality, which also drops its metadata (its location included). */
+export const RECEIPT_PHOTO_QUALITY = 0.85;
+
+/**
+ * `POST /api/purchases/receipt-photo`: the photos of one receipt, or
+ * screenshots of one order, each a base64 JPEG. The server checks each is a
+ * JPEG and no bigger than `RECEIPT_PHOTO_MAX_BYTES`.
+ */
+export const receiptPhotoRequestSchema = z.strictObject({
+  images: z
+    .array(
+      z
+        .base64("Send each photo as base64")
+        .min(4)
+        .max(RECEIPT_PHOTO_MAX_BASE64_LENGTH, "Each photo can be at most 1.5 MB"),
+    )
+    .min(1, "Choose a photo")
+    .max(RECEIPT_PHOTOS_MAX, `Choose at most ${RECEIPT_PHOTOS_MAX} photos`),
+});
+export type ReceiptPhotoRequest = z.infer<typeof receiptPhotoRequestSchema>;
+
+export const receiptRowSchema = z.object({
+  rawText: z.string(),
+  name: z.string(),
+  brand: z.string().nullable(),
+  quantity: purchaseQuantitySchema.nullable(),
+  price: z.number().nullable(),
+  upc: z.string().nullable(),
+});
+
+/** The rows read from the photos, as a paste's are: the user checks them before they're added. */
+export const receiptPhotoResponseSchema = z.object({ rows: z.array(receiptRowSchema) });
+export type ReceiptPhotoResponse = z.infer<typeof receiptPhotoResponseSchema>;
+
+/**
+ * An item as the model reads it off a receipt's photos. `text` is the item
+ * as printed, without its price; `quantity` and `unit` are what the receipt
+ * prints ("2.31", "lb"; "2", null for a count), and `code` its UPC or PLU.
+ */
+export type ReceiptPhotoItem = {
+  text: string;
+  brand: string | null;
+  quantity: number | null;
+  unit: string | null;
+  code: string | null;
+};
+
+/** How a receipt prints a unit, as a purchase's quantity says it: "lbs" is "lb", and a count has none. */
+const PHOTO_UNITS: Readonly<Record<string, string>> = {
+  lb: "lb",
+  lbs: "lb",
+  pound: "lb",
+  pounds: "lb",
+  oz: "oz",
+  ounce: "oz",
+  ounces: "oz",
+  kg: "kg",
+  g: "g",
+  ea: "",
+  each: "",
+  ct: "",
+  count: "",
+};
+
+function photoQuantity(quantity: number | null, unit: string | null): PurchaseQuantity | null {
+  if (quantity === null) return null;
+  const printed = (unit ?? "").trim().toLowerCase().replace(/\.$/, "");
+  return quantityOf(quantity, Object.hasOwn(PHOTO_UNITS, printed) ? PHOTO_UNITS[printed] : printed);
+}
+
+/** `text` after `brand` at its start, as whole words ("Fair" isn't at the start of "Fairlife Milk"); else null. */
+function afterBrand(text: string, brand: string): string | null {
+  if (!text.toLowerCase().startsWith(brand.toLowerCase())) return null;
+  const rest = text.slice(brand.length);
+  return /^(?:$|[\s®™,.-])/.test(rest) ? rest.replace(/^[\s®™,.-]+/, "") : null;
+}
+
+/**
+ * The brand and the rest of the item's text. A brand the model read is
+ * taken as a paste's would be (a shortened one spelled out, Kroger's own
+ * spelled as Kroger spells them) and left off the front of the text; without
+ * one, the text's own is found as a paste's is.
+ */
+function photoBrand(text: string, read: string | null): { brand: string | null; rest: string } {
+  const found = takeBrand(text);
+  const printed = read?.replace(/[®™]/g, "").replace(/\s+/g, " ").trim();
+  if (!printed) return found;
+  const brand = Object.hasOwn(BRAND_ABBREVIATIONS, printed.toLowerCase())
+    ? BRAND_ABBREVIATIONS[printed.toLowerCase()]
+    : printed;
+  const own = KROGER_OWN_BRANDS.find((name) => name.toLowerCase() === brand.toLowerCase());
+  const rest = afterBrand(text, printed) ?? afterBrand(text, brand) ?? (found.brand ? found.rest : text);
+  // A product called by its brand alone ("Example Cola") is still that product.
+  return { brand: own ?? brand, rest: /\p{L}/u.test(rest) ? rest : text };
+}
+
+/**
+ * The model's items as a paste's rows (T5): each named as a pasted line is
+ * (the brand off the front, shortened words spelled out, `normalizeItem`, a
+ * capital first letter), and an item naming none dropped. A code is kept
+ * when it's a UPC or PLU's digits.
+ */
+export function receiptPhotoRows(items: readonly ReceiptPhotoItem[]): ReceiptRow[] {
+  const rows: ReceiptRow[] = [];
+  for (const item of items) {
+    const text = item.text.replace(/\s+/g, " ").trim();
+    const { brand, rest } = photoBrand(text, item.brand);
+    // The model is told to leave the price off; one it kept is dropped all the same.
+    const priced = rest.match(TRAILING_PRICE);
+    const itemText = (priced && !priced[1] && !priced[3] ? rest.slice(0, priced.index) : rest)
+      .replace(APPROX, "")
+      .replace(SOLD_BY, "")
+      .trim();
+    const key = itemOf(itemText);
+    if (!key) continue;
+    const code = item.code?.replace(/\D/g, "") ?? "";
+    rows.push({
+      rawText: text.slice(0, RAW_TEXT_MAX_LENGTH),
+      name: capitalize(key),
+      brand: brand?.slice(0, PURCHASE_BRAND_MAX_LENGTH) ?? null,
+      quantity: photoQuantity(item.quantity, item.unit),
+      price: null,
+      upc: /^\d{4,14}$/.test(code) ? code : null,
     });
   }
   return rows;

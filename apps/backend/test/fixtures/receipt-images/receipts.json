@@ -1,0 +1,168 @@
+{
+  "about": "Invented receipts (Phase 6 T5): an invented store, invented items and codes. `pnpm receipts:render` draws each image from its lines; the e2e specs choose them, and `pnpm llm:eval -- --kind receipt` reads them with the real model and checks its items against `items`, the right answer. No real receipt, store or purchase.",
+  "receipts": [
+    {
+      "name": "paper receipt",
+      "style": "paper",
+      "images": [
+        {
+          "file": "paper-receipt.jpg",
+          "lines": [
+            "EXAMPLE MARKET",
+            "STORE 000",
+            "100 SAMPLE ST",
+            "ANYTOWN ZZ 00000",
+            "(000) 000-0000",
+            "",
+            "KRO 2% RF MLK GAL          3.49 F",
+            "BANANAS",
+            "  2.31 lb @ 0.59 /lb       1.36 F",
+            "GRND BEEF 80/20            5.99 F",
+            "LEMONS",
+            "  2 @ 0.89                 1.78 F",
+            "BNLS SKNLS CHKN BRST       8.47 F",
+            "ROMA TOMATOES",
+            "  1.12 lb @ 1.49 /lb       1.67 F",
+            "YLW ONIONS 3 LB            2.99 F",
+            "SHARP CHEDDAR 8 OZ         2.50 F",
+            "SOUR CREAM 16 OZ           1.99 F",
+            "  COUPON SOUR CREAM        0.50-",
+            "",
+            "SUBTOTAL                  29.74",
+            "TAX                        0.00",
+            "TOTAL                     29.74",
+            "VISA ************0000     29.74",
+            "CHANGE                     0.00",
+            "",
+            "EXAMPLE REWARDS ******0000",
+            "YOU SAVED                  0.50",
+            "01/01/2026 12:00 PM  REG 00  TRN 0000",
+            "THANK YOU FOR SHOPPING"
+          ]
+        }
+      ],
+      "items": [
+        { "text": "KRO 2% RF MLK GAL", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "BANANAS", "brand": null, "quantity": 2.31, "unit": "lb", "code": null },
+        { "text": "GRND BEEF 80/20", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "LEMONS", "brand": null, "quantity": 2, "unit": null, "code": null },
+        { "text": "BNLS SKNLS CHKN BRST", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "ROMA TOMATOES", "brand": null, "quantity": 1.12, "unit": "lb", "code": null },
+        { "text": "YLW ONIONS 3 LB", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "SHARP CHEDDAR 8 OZ", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "SOUR CREAM 16 OZ", "brand": null, "quantity": null, "unit": null, "code": null }
+      ]
+    },
+    {
+      "name": "two overlapping screenshots of an order",
+      "style": "order",
+      "images": [
+        {
+          "file": "order-screenshot-1.jpg",
+          "lines": [
+            "# Example Market",
+            "## Order receipt",
+            "Pickup order · Store 000",
+            "Order #0000000000",
+            "---",
+            "Kroger® Whole Milk, 1 gal",
+            "Qty 1 · $3.29",
+            "UPC: 0000000000201",
+            "---",
+            "Simple Truth Organic® Large Brown Eggs, 12 ct",
+            "Qty 1 · $4.49",
+            "UPC: 0000000000202",
+            "---",
+            "Fresh Yellow Onion, 1 ct",
+            "Qty 3 · $0.79 each",
+            "UPC: 0000000004093",
+            "---",
+            "Banana",
+            "1.09 lbs x $0.59 each (approx.)",
+            "UPC: 0000000004011",
+            "---",
+            "Private Selection® Basil Pesto, 6.7 oz",
+            "Qty 2 · $4.99 each",
+            "UPC: 0000000000205"
+          ]
+        },
+        {
+          "file": "order-screenshot-2.jpg",
+          "lines": [
+            "Banana",
+            "1.09 lbs x $0.59 each (approx.)",
+            "UPC: 0000000004011",
+            "---",
+            "Private Selection® Basil Pesto, 6.7 oz",
+            "Qty 2 · $4.99 each",
+            "UPC: 0000000000205",
+            "---",
+            "Example Farms Sharp Cheddar Cheese, 8 oz",
+            "Qty 1 · $2.79",
+            "UPC: 0000000000206",
+            "---",
+            "Honeycrisp Apple",
+            "1.52 lbs x $2.49 each (approx.)",
+            "UPC: 0000000003283",
+            "---",
+            "Kroger® Unsalted Butter Sticks, 4 ct",
+            "Qty 1 · $3.99",
+            "UPC: 0000000000208",
+            "---",
+            "## Order summary",
+            "Item subtotal · $39.71",
+            "Savings · -$1.00",
+            "Estimated tax · $0.00",
+            "Total · $38.71",
+            "Paid with Visa ending in 0000",
+            "Rewards card ending in 0000"
+          ]
+        }
+      ],
+      "items": [
+        { "text": "Kroger® Whole Milk, 1 gal", "brand": "Kroger", "quantity": null, "unit": null, "code": "0000000000201" },
+        { "text": "Simple Truth Organic® Large Brown Eggs, 12 ct", "brand": "Simple Truth Organic", "quantity": null, "unit": null, "code": "0000000000202" },
+        { "text": "Fresh Yellow Onion, 1 ct", "brand": null, "quantity": 3, "unit": null, "code": "0000000004093" },
+        { "text": "Banana", "brand": null, "quantity": 1.09, "unit": "lb", "code": "0000000004011" },
+        { "text": "Private Selection® Basil Pesto, 6.7 oz", "brand": "Private Selection", "quantity": 2, "unit": null, "code": "0000000000205" },
+        { "text": "Example Farms Sharp Cheddar Cheese, 8 oz", "brand": "Example Farms", "quantity": null, "unit": null, "code": "0000000000206" },
+        { "text": "Honeycrisp Apple", "brand": null, "quantity": 1.52, "unit": "lb", "code": "0000000003283" },
+        { "text": "Kroger® Unsalted Butter Sticks, 4 ct", "brand": "Kroger", "quantity": null, "unit": null, "code": "0000000000208" }
+      ]
+    },
+    {
+      "name": "a photo of a crumpled receipt, at an angle",
+      "style": "photo",
+      "images": [
+        {
+          "file": "receipt-photo.jpg",
+          "lines": [
+            "EXAMPLE MARKET",
+            "STORE 000",
+            "",
+            "CARROTS 2 LB               1.49 F",
+            "CELERY                     1.99 F",
+            "PEANUT BUTTER 16 OZ        3.29 F",
+            "WHT BRD                    2.49 F",
+            "CHOC CHIP COOKIES          3.99 F",
+            "OAT MLK 64 OZ              3.79 F",
+            "  2 @ 3.79                 7.58 F",
+            "",
+            "SUBTOTAL                  20.83",
+            "TOTAL                     20.83",
+            "DEBIT ************0000    20.83",
+            "01/02/2026 09:30 AM"
+          ]
+        }
+      ],
+      "items": [
+        { "text": "CARROTS 2 LB", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "CELERY", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "PEANUT BUTTER 16 OZ", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "WHT BRD", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "CHOC CHIP COOKIES", "brand": null, "quantity": null, "unit": null, "code": null },
+        { "text": "OAT MLK 64 OZ", "brand": null, "quantity": 2, "unit": null, "code": null }
+      ]
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import {
   expect,
   offerRepeatOnComplete,
   openMenu,
+  RECEIPT_IMAGES,
   SEEDED_INGREDIENT,
   SEEDED_RECIPE,
   tapOrClick,
@@ -599,4 +600,68 @@ test("member: purchase history, empty and with items, and its dialogs", async ({
   await sriracha.getByRole("textbox", { name: "Name" }).fill("Hot sauce");
   await expect(sriracha.getByRole("status")).toBeVisible();
   await checkState(page, "purchase details dialog, combine warning");
+});
+
+test.describe(() => {
+  // Reading and a failed reading hold or answer the photo request with page.route, which doesn't see
+  // requests a service worker handles.
+  test.use({ serviceWorkers: "block" });
+
+  test("member: a receipt's photos, in each state", async ({ freshMember: { page } }) => {
+    await page.goto("/");
+    await openMenu(page);
+    await page.getByRole("button", { name: "Purchase history" }).click();
+    await page.getByRole("button", { name: "Start from common items" }).click();
+    const list = page.getByRole("dialog", { name: "Add several" });
+    await list.getByRole("tab", { name: "Photo" }).click();
+    await expect(list.getByText("Choose photos")).toBeVisible();
+    await checkState(page, "add from a list, photo tab empty");
+
+    // A file that isn't an image: the browser can't decode it.
+    await list.getByLabel("Choose photos").setInputFiles({
+      name: "receipt.jpg",
+      mimeType: "image/jpeg",
+      buffer: Buffer.from("not an image"),
+    });
+    await expect(list.getByRole("alert")).toHaveText(/can't be read here/);
+    await checkState(page, "add from a list, a photo that can't be read");
+
+    await list.getByLabel("Choose photos").setInputFiles([RECEIPT_IMAGES.paper, RECEIPT_IMAGES.order]);
+    await expect(list.getByRole("list", { name: "Chosen photos" }).getByRole("img")).toHaveCount(2);
+    await checkState(page, "add from a list, photos chosen");
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(
+      "**/api/purchases/receipt-photo",
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await list.getByRole("button", { name: "Read receipt" }).click();
+      await expect(list.getByRole("status")).toHaveText("Reading your receipt…");
+      await checkState(page, "add from a list, reading the photos");
+    } finally {
+      release();
+    }
+    await expect(list.getByRole("group", { name: /^Found 4 items/ })).toBeVisible();
+    await checkState(page, "add from a list, the photos' rows");
+
+    await list.getByRole("button", { name: "← Change the photos" }).click();
+    await page.route(
+      "**/api/purchases/receipt-photo",
+      (route) =>
+        route.fulfill({
+          status: 429,
+          json: { message: "This month's budget for reading receipts is used up. It comes back on January 1." },
+        }),
+      { times: 1 },
+    );
+    await list.getByRole("button", { name: "Read receipt" }).click();
+    await expect(list.getByRole("alert")).toHaveText(/budget for reading receipts is used up/);
+    await checkState(page, "add from a list, photos not read");
+  });
 });

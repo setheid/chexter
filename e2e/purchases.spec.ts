@@ -1,6 +1,18 @@
+import { readFileSync } from "node:fs";
+
 import type { Page } from "@playwright/test";
 
-import { expect, openMenu, SEEDED_INGREDIENT, SEEDED_RECIPE, test, type Api } from "./fixtures";
+import {
+  expect,
+  FAKE_RECEIPT_ROWS,
+  jpegSize,
+  openMenu,
+  RECEIPT_IMAGES,
+  SEEDED_INGREDIENT,
+  SEEDED_RECIPE,
+  test,
+  type Api,
+} from "./fixtures";
 
 /**
  * Purchase history (Phase 4 T9): the ledger fills from completed Groceries
@@ -161,6 +173,49 @@ test("paste a receipt, fix a name, and add what's ticked", async ({ freshMember:
         itemKey: "onion",
         displayName: "Onions",
         products: [expect.objectContaining({ upc: "0000000000101" })],
+      }),
+    ]),
+  );
+});
+
+test("read two photos of a receipt, fix a name, and add what's ticked", async ({ freshMember: { page, api } }) => {
+  await openWith(page, api, () => Promise.resolve());
+  await page.getByRole("button", { name: "Start from common items" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add several" });
+  await dialog.getByRole("tab", { name: "Photo" }).click();
+  await dialog.getByLabel("Choose photos").setInputFiles([RECEIPT_IMAGES.paper, RECEIPT_IMAGES.order]);
+
+  // Made ready in the browser: each a JPEG thumbnail, a blob: URL the page's CSP allows.
+  const thumbnails = dialog.getByRole("list", { name: "Chosen photos" }).getByRole("img");
+  await expect(thumbnails).toHaveCount(2);
+  for (const thumbnail of await thumbnails.all()) {
+    await expect(thumbnail).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  }
+  const sent = page.waitForRequest("**/api/purchases/receipt-photo");
+  await dialog.getByRole("button", { name: "Read receipt" }).click();
+  // Each photo went as a JPEG of at most 2,000 px on its long edge: the paper receipt's photo is taller, so scaled.
+  const { images } = (await sent).postDataJSON() as { images: string[] };
+  const [paper, order] = images.map(jpegSize);
+  expect(paper?.height).toBe(2000);
+  expect(order).toEqual(jpegSize(readFileSync(RECEIPT_IMAGES.order).toString("base64")));
+
+  await expect(dialog.getByRole("group", { name: "Found 4 items · 4 ticked" })).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: `Name for ${FAKE_RECEIPT_ROWS[0]}` })).toBeFocused();
+  await dialog.getByRole("textbox", { name: `Name for ${FAKE_RECEIPT_ROWS[3]}` }).fill("Lean ground beef");
+  await dialog.getByRole("checkbox", { name: "Add Banana" }).uncheck();
+  await dialog.getByRole("button", { name: "Add 3 purchases" }).click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("announcer")).toHaveText("Added 3 purchases from the receipt");
+  await expect(row(page, "Lean ground beef")).toContainText("Bought 1× · most recently today");
+  await expect(row(page, "2% reduced fat milk")).toContainText("usually Kroger");
+  await expect(page.getByText("3 items", { exact: true })).toBeVisible();
+  expect(await api.listPurchaseItems()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        itemKey: "brown egg",
+        products: [expect.objectContaining({ upc: "0000000000123", brand: "Example Farms" })],
       }),
     ]),
   );

@@ -109,6 +109,7 @@ async function renderView({
   render(
     <LiveAnnouncer>
       <PurchaseHistoryView
+        receiptPhotos={false}
         onError={onError}
         itemStores={itemStores(settings, kroger)}
         onItemSettingsChanged={onItemSettingsChanged}
@@ -142,7 +143,12 @@ describe("PurchaseHistoryView list", () => {
     const user = userEvent.setup();
     render(
       <LiveAnnouncer>
-        <PurchaseHistoryView onError={vi.fn()} itemStores={itemStores([])} onItemSettingsChanged={vi.fn()} />
+        <PurchaseHistoryView
+          receiptPhotos={false}
+          onError={vi.fn()}
+          itemStores={itemStores([])}
+          onItemSettingsChanged={vi.fn()}
+        />
       </LiveAnnouncer>,
     );
     await user.click(screen.getByRole("button", { name: "Add a purchase" }));
@@ -202,7 +208,12 @@ describe("PurchaseHistoryView list", () => {
     mocked.listPurchaseItems.mockReturnValue(new Promise(() => {}));
     render(
       <LiveAnnouncer>
-        <PurchaseHistoryView onError={vi.fn()} itemStores={itemStores([])} onItemSettingsChanged={vi.fn()} />
+        <PurchaseHistoryView
+          receiptPhotos={false}
+          onError={vi.fn()}
+          itemStores={itemStores([])}
+          onItemSettingsChanged={vi.fn()}
+        />
       </LiveAnnouncer>,
     );
     expect(screen.getByRole("searchbox", { name: "Search purchases" })).toBeInTheDocument();
@@ -226,7 +237,12 @@ describe("PurchaseHistoryView list", () => {
     const user = userEvent.setup();
     render(
       <LiveAnnouncer>
-        <PurchaseHistoryView onError={onError} itemStores={itemStores([])} onItemSettingsChanged={vi.fn()} />
+        <PurchaseHistoryView
+          receiptPhotos={false}
+          onError={onError}
+          itemStores={itemStores([])}
+          onItemSettingsChanged={vi.fn()}
+        />
       </LiveAnnouncer>,
     );
     await user.click(await screen.findByRole("button", { name: "Try again" }));

@@ -75,7 +75,11 @@ const SIGNED_OUT: MeResponse = meResponseSchema.parse({ authenticated: false, us
 export async function registerAuthRoutes(app: FastifyInstance, options: AuthRoutesOptions): Promise<void> {
   registerNoStore(app);
   const failedLogins = new FailedLoginThrottle();
-  const features: SessionFeatures = { kroger: app.kroger !== null, llm: app.llm !== null };
+  const features: SessionFeatures = {
+    kroger: app.kroger !== null,
+    llm: app.llm !== null,
+    receiptPhotos: app.receiptReader !== null,
+  };
 
   app.get("/session", async (request, reply) => {
     reply.header("cache-control", PRIVATE_CACHE_CONTROL);

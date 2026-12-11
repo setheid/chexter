@@ -15,6 +15,7 @@ import {
   type PurchaseEvent,
   type PurchaseItem,
 } from "@todo-app/shared/purchases";
+import { receiptPhotoRequestSchema, receiptPhotoResponseSchema, type ReceiptRow } from "@todo-app/shared/receipts";
 import { z } from "zod";
 
 import { request } from "./api";
@@ -56,4 +57,20 @@ export async function removePurchaseEvent(id: string): Promise<void> {
 export async function removePurchaseItem(itemKey: string): Promise<void> {
   const query = new URLSearchParams({ itemKey });
   await request(`/purchases/items?${query}`, { method: "DELETE" }, noContent);
+}
+
+/**
+ * The items on a receipt's photos (Phase 6 T5): base64 JPEGs of one receipt,
+ * in order, read by the model into rows for the user to check, as a pasted
+ * receipt's are. Nothing is added until they're sent to `addPurchases`.
+ */
+export async function readReceiptPhotos(images: string[]): Promise<ReceiptRow[]> {
+  const body = receiptPhotoRequestSchema.parse({ images });
+  return (
+    await request(
+      "/purchases/receipt-photo",
+      { method: "POST", body: JSON.stringify(body) },
+      receiptPhotoResponseSchema,
+    )
+  ).rows;
 }

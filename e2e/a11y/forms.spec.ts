@@ -1,9 +1,12 @@
 import {
   expect,
   MEMBER_PASSWORD,
+  FAKE_RECEIPT_ROWS,
   offerRepeatOnComplete,
   openMenu,
   pressEnterOn,
+  RECEIPT_IMAGES,
+  tabKey,
   tabTo,
   test,
   typeInto,
@@ -461,6 +464,64 @@ test("purchase history: add from the common items and a pasted receipt, with the
       expect.objectContaining({ itemKey: "egg", totalPurchases: 1 }),
       expect.objectContaining({ itemKey: "meyer lemon", displayName: "Meyer lemons", totalPurchases: 1 }),
       expect.objectContaining({ itemKey: "whole milk", totalPurchases: 1 }),
+    ]),
+  );
+});
+
+test("purchase history: read a receipt's photos, with the keyboard only", async ({ freshMember: { page, api } }) => {
+  const announcer = page.getByTestId("announcer");
+  const list = page.getByRole("dialog", { name: "Add several" });
+  const chooser = list.getByLabel(/^Choose (more )?photos$/);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
+  await pressEnterOn(
+    page,
+    page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Purchase history" }),
+  );
+  await expect(page.getByRole("heading", { level: 2, name: "Purchase history" })).toBeFocused();
+
+  await test.step("arrow from the first tab round to Photo, and Tab to the choose button", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Start from common items" }));
+    await tabTo(page, list.getByRole("tab", { name: "Common items" }), { shift: true });
+    await page.keyboard.press("ArrowLeft");
+    await expect(list.getByRole("tab", { name: "Photo" })).toBeFocused();
+    await page.keyboard.press(tabKey(page));
+    await expect(chooser).toBeFocused();
+  });
+
+  await test.step("Space opens the chooser; two photos are chosen", async () => {
+    const opened = page.waitForEvent("filechooser");
+    await page.keyboard.press("Space");
+    await (await opened).setFiles([RECEIPT_IMAGES.paper, RECEIPT_IMAGES.order]);
+    await expect(list.getByRole("list", { name: "Chosen photos" }).getByRole("img")).toHaveCount(2);
+  });
+
+  await test.step("Remove the second with Enter: focus goes to the first's Remove", async () => {
+    await tabTo(page, list.getByRole("button", { name: "Remove part 2" }));
+    await page.keyboard.press("Enter");
+    await expect(list.getByRole("button", { name: "Remove part 1" })).toBeFocused();
+    await expect(list.getByRole("img")).toHaveCount(1);
+  });
+
+  await test.step("read it with Enter: focus goes to the first row's name", async () => {
+    await tabTo(page, list.getByRole("button", { name: "Read receipt" }));
+    await page.keyboard.press("Enter");
+    await expect(list.getByRole("textbox", { name: `Name for ${FAKE_RECEIPT_ROWS[0]}` })).toBeFocused();
+  });
+
+  await test.step("fix the first name and add with Enter", async () => {
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("Milk");
+    await page.keyboard.press("Enter");
+    await expect(list).toBeHidden();
+    await expect(announcer).toHaveText("Added 4 purchases from the receipt");
+  });
+
+  expect(await api.listPurchaseItems()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ itemKey: "milk", displayName: "Milk", totalPurchases: 1 }),
+      expect.objectContaining({ itemKey: "banana", totalPurchases: 1 }),
     ]),
   );
 });

@@ -3,7 +3,16 @@ import { describe, expect, it } from "vitest";
 import { COMMON_ITEMS } from "../src/common-items";
 import { normalizeItem } from "../src/items";
 import { PURCHASE_BULK_MAX, bulkPurchaseRequestSchema } from "../src/purchases";
-import { parseReceipt, RECEIPT_TEXT_MAX_LENGTH } from "../src/receipts";
+import {
+  parseReceipt,
+  RECEIPT_PHOTO_MAX_BASE64_LENGTH,
+  RECEIPT_PHOTO_MAX_BYTES,
+  RECEIPT_PHOTOS_MAX,
+  RECEIPT_TEXT_MAX_LENGTH,
+  receiptPhotoRequestSchema,
+  receiptPhotoRows,
+  type ReceiptPhotoItem,
+} from "../src/receipts";
 import { ONLINE_ORDER, ORDER_RECEIPT, PAPER_RECEIPT } from "./fixtures/receipts";
 
 describe("parseReceipt", () => {
@@ -152,6 +161,153 @@ describe("parseReceipt", () => {
   it(`reads only the first ${RECEIPT_TEXT_MAX_LENGTH} characters`, () => {
     const text = `${"Lemons\n".repeat(RECEIPT_TEXT_MAX_LENGTH / 7)}Limes`;
     expect(parseReceipt(text).some((row) => row.name === "Lime")).toBe(false);
+  });
+});
+
+describe("receiptPhotoRows", () => {
+  const item = (text: string, rest: Partial<ReceiptPhotoItem> = {}): ReceiptPhotoItem => ({
+    text,
+    brand: null,
+    quantity: null,
+    unit: null,
+    code: null,
+    ...rest,
+  });
+
+  it("names each item as a pasted line is named", () => {
+    expect(
+      receiptPhotoRows([
+        item("KRO 2% RF MLK GAL"),
+        item("SIMPLE TRUTH ORG BANANAS", { quantity: 2.31, unit: "lbs", code: "4011" }),
+        item("Kroger® Large Brown Eggs", { brand: "Kroger", code: "0001111060903" }),
+        item("Example Farms Sharp Cheddar 8 oz", { brand: "Example Farms" }),
+      ]),
+    ).toEqual([
+      {
+        rawText: "KRO 2% RF MLK GAL",
+        name: "2% reduced fat milk",
+        brand: "Kroger",
+        quantity: null,
+        price: null,
+        upc: null,
+      },
+      {
+        rawText: "SIMPLE TRUTH ORG BANANAS",
+        name: "Banana",
+        brand: "Simple Truth",
+        quantity: { numeric: 2.31, unit: "lb" },
+        price: null,
+        upc: "4011",
+      },
+      {
+        rawText: "Kroger® Large Brown Eggs",
+        name: "Brown egg",
+        brand: "Kroger",
+        quantity: null,
+        price: null,
+        upc: "0001111060903",
+      },
+      {
+        rawText: "Example Farms Sharp Cheddar 8 oz",
+        name: "Sharp cheddar",
+        brand: "Example Farms",
+        quantity: null,
+        price: null,
+        upc: null,
+      },
+    ]);
+  });
+
+  it("drops an item that names nothing", () => {
+    expect(receiptPhotoRows([item("$0.89"), item("1 gal"), item("   ")])).toEqual([]);
+  });
+
+  it("leaves a price the model kept, and how an order says it's sold, out of the name", () => {
+    expect(receiptPhotoRows([item("SOUR CREAM 3.49 F"), item("Lemons - Each")])).toMatchObject([
+      { name: "Sour cream", rawText: "SOUR CREAM 3.49 F" },
+      { name: "Lemon" },
+    ]);
+  });
+
+  it("spells a brand read on its own as Kroger spells its own, and keeps a product named by its brand", () => {
+    expect(receiptPhotoRows([item("Private Selection Pesto", { brand: "PRIVATE SELECTION" })])).toMatchObject([
+      { name: "Pesto", brand: "Private Selection" },
+    ]);
+    expect(receiptPhotoRows([item("Example Cola", { brand: "Example Cola" })])).toMatchObject([
+      { name: "Example cola", brand: "Example Cola" },
+    ]);
+    expect(receiptPhotoRows([item("Large Brown Eggs", { brand: "Example Farms" })])).toMatchObject([
+      { name: "Brown egg", brand: "Example Farms" },
+    ]);
+  });
+
+  it("spells out a shortened brand the model read, as a pasted line's", () => {
+    const [pasted] = parseReceipt("KRO 2% RF MLK GAL");
+    for (const brand of ["KRO", "Kroger"]) {
+      expect(receiptPhotoRows([item("KRO 2% RF MLK GAL", { brand })])).toMatchObject([
+        { name: pasted.name, brand: "Kroger" },
+      ]);
+    }
+  });
+
+  it("leaves a brand off the front only as whole words", () => {
+    expect(receiptPhotoRows([item("Brightdale Whole Milk", { brand: "Bright" })])).toMatchObject([
+      { name: expect.stringMatching(/^Brightdale /) as string, brand: "Bright" },
+    ]);
+    expect(receiptPhotoRows([item("Example Farms - Large Brown Eggs", { brand: "Example Farms" })])).toMatchObject([
+      { name: "Brown egg", brand: "Example Farms" },
+    ]);
+  });
+
+  it.each([
+    ["a weight", 1.09, "lb", { numeric: 1.09, unit: "lb" }],
+    ["ounces", 12, "OZ.", { numeric: 12, unit: "oz" }],
+    ["a count", 2, null, { numeric: 2, unit: "" }],
+    ["a count said as each", 3, "ea", { numeric: 3, unit: "" }],
+    ["none", null, null, null],
+    ["nothing bought", 0, null, null],
+  ])("reads the quantity: %s", (_label, quantity, unit, expected) => {
+    expect(receiptPhotoRows([item("Lemons", { quantity, unit })])[0].quantity).toEqual(expected);
+  });
+
+  it.each([
+    ["a UPC with spaces", "0 11110 41700 0", "011110417000"],
+    ["a PLU", "4053", "4053"],
+    ["too short", "123", null],
+    ["too long", "123456789012345", null],
+    ["no digits", "n/a", null],
+  ])("keeps a code's digits: %s", (_label, code, upc) => {
+    expect(receiptPhotoRows([item("Lemons", { code })])[0].upc).toBe(upc);
+  });
+
+  it("keeps a long item's text to 240 characters, and its brand to 60", () => {
+    const [row] = receiptPhotoRows([item(`Lemons ${"x".repeat(300)}`, { brand: "B".repeat(80) })]);
+    expect(row.rawText).toHaveLength(240);
+    expect(row.brand).toHaveLength(60);
+  });
+});
+
+describe("receiptPhotoRequestSchema", () => {
+  const photo = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0));
+
+  it(`takes 1 to ${RECEIPT_PHOTOS_MAX} photos`, () => {
+    expect(receiptPhotoRequestSchema.safeParse({ images: [] }).success).toBe(false);
+    expect(receiptPhotoRequestSchema.safeParse({ images: [photo] }).success).toBe(true);
+    expect(receiptPhotoRequestSchema.safeParse({ images: Array(RECEIPT_PHOTOS_MAX).fill(photo) }).success).toBe(true);
+    expect(receiptPhotoRequestSchema.safeParse({ images: Array(RECEIPT_PHOTOS_MAX + 1).fill(photo) }).success).toBe(
+      false,
+    );
+  });
+
+  it("takes base64 of up to 1.5 MB a photo", () => {
+    // Base64 of RECEIPT_PHOTO_MAX_BYTES zero bytes: every 3 bytes are 4 "A"s.
+    expect(RECEIPT_PHOTO_MAX_BASE64_LENGTH).toBe((RECEIPT_PHOTO_MAX_BYTES / 3) * 4);
+    const largest = "A".repeat(RECEIPT_PHOTO_MAX_BASE64_LENGTH);
+    expect(receiptPhotoRequestSchema.safeParse({ images: [largest] }).success).toBe(true);
+    const larger = "A".repeat(RECEIPT_PHOTO_MAX_BASE64_LENGTH + 4);
+    expect(receiptPhotoRequestSchema.safeParse({ images: [larger] }).success).toBe(false);
+    expect(receiptPhotoRequestSchema.safeParse({ images: ["not base64!"] }).success).toBe(false);
+    expect(receiptPhotoRequestSchema.safeParse({ images: [photo], extra: 1 }).success).toBe(false);
   });
 });
 

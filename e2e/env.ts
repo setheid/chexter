@@ -32,4 +32,5 @@ export const serverEnv = {
   KROGER_MODE: "fake",
   // The fake model: e2e never calls Anthropic.
   LLM_MODE: "fake",
+  LLM_RECEIPT_PHOTOS: "on",
 };

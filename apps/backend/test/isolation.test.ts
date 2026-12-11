@@ -22,6 +22,7 @@ import type { ListPurchaseEventsResponse, ListPurchaseItemsResponse, PurchaseEve
 import {
   bucketsCollection,
   itemSettingsCollection,
+  llmUsageCollection,
   mealPlansCollection,
   profilesCollection,
   purchaseEventsCollection,
@@ -29,7 +30,10 @@ import {
   taskCompletionsCollection,
   todosCollection,
 } from "../src/db/collections";
+import { buildApp } from "../src/app";
 import { FakeKrogerClient } from "../src/lib/adapters/kroger/fake";
+import { FakeLlmClient } from "../src/lib/adapters/llm/fake";
+import { utcMonth } from "../src/lib/adapters/llm/usage";
 import {
   createUserSession,
   originHeaders,
@@ -529,6 +533,68 @@ describe("purchases", () => {
     expect((await as(alice).get("/api/purchases")).body).not.toContain("userId");
     expect((await as(alice).get("/api/purchases/events?itemKey=milk")).body).not.toContain("userId");
     expect(await purchaseEventsCollection().countDocuments({ userId: alice.userId })).toBe(1);
+  });
+});
+
+describe("receipt photos", () => {
+  // The model is off in the suite's app, so the photo route has an app of its own, on the same database.
+  let photos: FastifyInstance;
+  const llm = new FakeLlmClient();
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).toString("base64");
+
+  beforeAll(async () => {
+    photos = buildApp({ llm, receiptPhotos: true });
+    await photos.ready();
+  });
+
+  afterAll(async () => {
+    await photos.close();
+  });
+
+  function read(user: TestUserSession) {
+    return photos.inject({
+      method: "POST",
+      url: "/api/purchases/receipt-photo",
+      headers: originHeaders,
+      cookies: user.cookies,
+      payload: { images: [image] },
+    });
+  }
+
+  it("meters each user's reading against their own budget, and adds to no one's history", async () => {
+    const now = new Date();
+    await llmUsageCollection().insertOne({
+      month: utcMonth(now),
+      userId: bob.userId,
+      calls: {},
+      inputTokens: 0,
+      outputTokens: 0,
+      costMicros: 3_000_000,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const alices = await read(alice);
+    expect(alices.statusCode, alices.body).toBe(200);
+    expect(alices.body).not.toContain("userId");
+    // Bob's spent budget is his alone.
+    expect((await read(bob)).statusCode).toBe(429);
+
+    expect(await llmUsageCollection().findOne({ userId: alice.userId })).toMatchObject({ calls: { receipt: 1 } });
+    expect(await llmUsageCollection().findOne({ userId: bob.userId })).toMatchObject({ calls: {} });
+    expect(await purchaseEventsCollection().countDocuments({})).toBe(0);
+  });
+
+  it("lets another user read while one user's reading runs", async () => {
+    const sent = llm.calls.length;
+    const release = llm.holdNext("receipt");
+    const alices = read(alice);
+    // Alice's call has taken the hold before Bob's is sent.
+    await expect.poll(() => llm.calls.length).toBe(sent + 1);
+
+    expect((await read(bob)).statusCode).toBe(200);
+    release();
+    expect((await alices).statusCode).toBe(200);
   });
 });
 

@@ -345,7 +345,10 @@ describe("PUT and DELETE /api/kroger/store", () => {
 describe("KROGER_MODE", () => {
   it("names the Kroger feature on in the session while a client is set", async () => {
     const response = await as(alice).get("/api/auth/session");
-    expect(response.json<MeResponse>()).toMatchObject({ authenticated: true, features: { kroger: true, llm: false } });
+    expect(response.json<MeResponse>()).toMatchObject({
+      authenticated: true,
+      features: { kroger: true, llm: false, receiptPhotos: false },
+    });
   });
 
   it("off: every Kroger route is a 404, and the session says the feature is off", async () => {
@@ -362,7 +365,7 @@ describe("KROGER_MODE", () => {
       expect((await send("DELETE", "/api/kroger/store")).statusCode).toBe(404);
       expect((await send("GET", "/api/auth/session")).json<MeResponse>()).toMatchObject({
         authenticated: true,
-        features: { kroger: false, llm: false },
+        features: { kroger: false, llm: false, receiptPhotos: false },
       });
     } finally {
       await off.close();
