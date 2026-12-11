@@ -31,6 +31,7 @@ import { registerInviteRoutes } from "./modules/invites/routes";
 import { registerItemRoutes } from "./modules/items/routes";
 import { registerRecipeDealsRoutes, type RecipeDealsOptions } from "./modules/kroger/recipe-deals";
 import { registerKrogerRoutes } from "./modules/kroger/routes";
+import { createSaleChecks, type SaleChecks } from "./modules/kroger/sale-checks";
 import { registerMealPlanRoutes } from "./modules/meal-plans/routes";
 import { registerProfileRoutes } from "./modules/profile/routes";
 import { registerPurchaseRoutes } from "./modules/purchases/routes";
@@ -68,7 +69,10 @@ export type BuildAppOptions = {
    * Unset, LLM_MODE picks one (lib/adapters/llm).
    */
   llm?: LlmClient | null;
-  /** Test seams for `GET /api/recipe-deals`: its time limit, clock and savings flag. */
+  /**
+   * Test seams for `GET /api/recipe-deals` (its time limit, clock and savings
+   * flag) and the sale checks behind it (`app.saleChecks`: the same time limit and clock).
+   */
   recipeDeals?: RecipeDealsOptions;
   /** Test seam for the API-wide rate limit. Defaults to API_RATE_LIMITS. */
   apiRateLimits?: ApiRateLimits;
@@ -100,6 +104,8 @@ declare module "fastify" {
     kroger: KrogerClient | null;
     /** The one way to reach a model; null when LLM_MODE is off, and every model feature is hidden. */
     llm: LlmClient | null;
+    /** Kroger searches shared by Meal planning's marks and the idea writer; answers `off` while Kroger is off. */
+    saleChecks: SaleChecks;
   }
 }
 
@@ -275,6 +281,15 @@ export function buildApp(options: BuildAppOptions = {}) {
           app.log,
         ),
   );
+  app.decorate(
+    "saleChecks",
+    createSaleChecks({
+      kroger: app.kroger,
+      log: app.log,
+      timeLimitMs: options.recipeDeals?.timeLimitMs,
+      now: options.recipeDeals?.now,
+    }),
+  );
   // Aborts the calls in flight as soon as the server starts closing. onClose would be too late: Fastify
   // runs it only once every in-flight request has finished, so shutdown would wait out each call's
   // time limit. Aborted calls are metered while their requests still run, before Mongo closes.
@@ -354,15 +369,19 @@ export function buildApp(options: BuildAppOptions = {}) {
       api.register(registerItemRoutes, { prefix: "/items" });
       // Off means no Kroger route exists (404), as for invites above.
       if (app.kroger) {
-        // Stops the cache's shared requests, so none retries or counts against the budget after Mongo closes.
-        const { kroger } = app;
+        // Stops the sale checks' runs, so none starts a search once the server closes, then the cache's shared
+        // requests, so none retries or counts against the budget after Mongo closes. In that order, in one hook:
+        // a run that met the cache's refusal before its own stop would count the term as failed and start the next.
+        const { kroger, saleChecks } = app;
         api.addHook("onClose", () => {
+          saleChecks.close();
           kroger.close?.();
         });
         api.register(registerKrogerRoutes, { prefix: "/kroger", kroger: app.kroger });
         api.register(registerRecipeDealsRoutes, {
           prefix: "/recipe-deals",
           kroger: app.kroger,
+          saleChecks: app.saleChecks,
           ...options.recipeDeals,
         });
       }

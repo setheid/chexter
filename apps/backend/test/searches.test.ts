@@ -5,7 +5,7 @@ import type { KrogerProduct } from "@todo-app/shared/kroger";
 import { type KrogerClient, KrogerError } from "../src/lib/adapters/kroger";
 import { FAKE_STORES } from "../src/lib/adapters/kroger/fake-catalog";
 import { FakeKrogerClient } from "../src/lib/adapters/kroger/fake";
-import { runSearches } from "../src/modules/kroger/searches";
+import { runSearches, SEARCH_CONCURRENCY, type RunSearchesOptions } from "../src/modules/kroger/searches";
 
 const STORE = FAKE_STORES[0].locationId;
 const quiet = { info: () => {}, warn: () => {} };
@@ -22,7 +22,7 @@ function stub(search: NonNullable<KrogerClient["searchProductsWithTime"]>): Krog
   };
 }
 
-function run(kroger: KrogerClient, terms: string[]) {
+function start(kroger: KrogerClient, terms: string[], options: Partial<RunSearchesOptions> = {}) {
   return runSearches({
     kroger,
     locationId: STORE,
@@ -30,8 +30,32 @@ function run(kroger: KrogerClient, terms: string[]) {
     now: () => 0,
     signal: new AbortController().signal,
     log: quiet,
-  }).answer(1000);
+    ...options,
+  });
 }
+
+function run(kroger: KrogerClient, terms: string[]) {
+  return start(kroger, terms).answer(1000);
+}
+
+/** A client whose searches find nothing, each answered only when the test says, and the terms in the order they started. */
+function waiting() {
+  const started: string[] = [];
+  const pending: (() => void)[] = [];
+  const kroger = stub(
+    ({ term }) =>
+      new Promise((resolve) => {
+        started.push(term);
+        pending.push(() => resolve({ products: [], readAt: 0 }));
+      }),
+  );
+  const answerAll = () => {
+    for (const answer of pending.splice(0)) answer();
+  };
+  return { kroger, started, pending, answerAll };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("runSearches", () => {
   it("lists a product two terms found once, as the newer read has it", async () => {
@@ -45,6 +69,7 @@ describe("runSearches", () => {
     // The older read's term comes last, where a plain "last one wins" would keep it.
     const answer = await run(kroger, ["onion", "red onion"]);
     expect(answer.products).toEqual([newer]);
+    expect(answer.readAt).toEqual(new Map([[onion.productId, 200]]));
     expect(answer).toMatchObject({ termsChecked: 2, oldestReadAt: 100 });
   });
 
@@ -61,5 +86,56 @@ describe("runSearches", () => {
 
     const refused = stub(() => Promise.reject(new KrogerError("badRequest")));
     expect(await run(refused, ["onion", "garlic"])).toMatchObject({ everyTermFailedWith: "badRequest" });
+  });
+
+  it("settles allStarted once its last search has started, before that search is done", async () => {
+    const { kroger, started, pending, answerAll } = waiting();
+    const terms = Array.from({ length: SEARCH_CONCURRENCY + 1 }, (_, index) => `term ${index}`);
+    const handle = start(kroger, terms);
+    let allStarted = false;
+    void handle.allStarted.then(() => {
+      allStarted = true;
+    });
+
+    await tick();
+    expect(started).toHaveLength(SEARCH_CONCURRENCY);
+    expect(allStarted).toBe(false);
+
+    pending.shift()?.();
+    await tick();
+    expect(started).toEqual(terms);
+    expect(allStarted).toBe(true);
+
+    answerAll();
+    await handle.done;
+  });
+
+  it("waits its turn behind `after`, answering meanwhile with nothing found", async () => {
+    const { kroger, started, answerAll } = waiting();
+    let open = () => {};
+    const after = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const handle = start(kroger, ["onion", "garlic"], { after });
+
+    expect(await handle.answer(10)).toMatchObject({ termsChecked: 0, termsSkipped: 2, everyTermFailedWith: null });
+    expect(started).toEqual([]);
+
+    open();
+    await tick();
+    expect(started).toEqual(["onion", "garlic"]);
+    answerAll();
+    expect(await handle.answer(1000)).toMatchObject({ termsChecked: 2, termsSkipped: 0 });
+  });
+
+  it("stops waiting its turn when stopped, and starts nothing", async () => {
+    const { kroger, started } = waiting();
+    const stopper = new AbortController();
+    const handle = start(kroger, ["onion"], { signal: stopper.signal, after: new Promise<void>(() => {}) });
+
+    stopper.abort();
+    await handle.done;
+    await handle.allStarted;
+    expect(started).toEqual([]);
   });
 });

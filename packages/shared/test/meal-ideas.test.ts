@@ -102,9 +102,9 @@ describe("exploration items", () => {
     expect(new Set(terms).size).toBe(terms.length);
   });
 
-  it("leaves out the user's recipe items, recent purchases and never-suggest list, through merges", () => {
+  it("leaves out the user's recipe items, recent purchases, never-suggest list and other stores', through merges", () => {
     const everything = select({ seed: "fixed" });
-    const [inRecipe, bought, never, merged] = everything;
+    const [inRecipe, bought, never, merged, elsewhere, mergedElsewhere, atKroger] = everything;
     const terms = selectExplorationTerms({
       recipes: [{ ingredients: [{ name: `2 lbs ${inRecipe}` }, { name: "my special veg" }] }],
       purchaseItems: [
@@ -112,12 +112,23 @@ describe("exploration items", () => {
         // Bought, but long ago: still new to them.
         { itemKey: "kale", lastPurchasedAt: daysAgo(400) },
       ],
-      settings: [{ itemKey: merged, mergeInto: "my special veg" }],
+      settings: [
+        { itemKey: merged, mergeInto: "my special veg" },
+        { itemKey: elsewhere, store: "Costco" },
+        // Merged into an item bought at another store.
+        { itemKey: mergedElsewhere, mergeInto: "farm stand veg" },
+        { itemKey: "farm stand veg", store: "Farmers market" },
+        // A null store is Kroger: still searched.
+        { itemKey: atKroger, store: null },
+      ],
       neverSuggest: [{ kind: "ingredient", key: never }],
       seed: "fixed",
       now: NOW,
     });
-    for (const item of [inRecipe, bought, never, merged]) expect(terms).not.toContain(item);
+    for (const item of [inRecipe, bought, never, merged, elsewhere, mergedElsewhere]) {
+      expect(terms).not.toContain(item);
+    }
+    expect(terms).toContain(atKroger);
     expect(terms).toHaveLength(EXPLORATION_TERMS_MAX);
   });
 

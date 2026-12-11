@@ -1,6 +1,7 @@
 /**
- * The searches behind one recipe-deals answer (Phase 5 T6): each term at the
- * user's store, through the adapter (and so its cache), a few at a time.
+ * The searches behind one sale check (Phase 5 T6, shared by Phase 6 T4's
+ * sale-checks.ts): each term at the user's store, through the adapter (and
+ * so its cache), a few at a time.
  *
  * The answer can't wait for all of them: T1 measured 40 cold searches at
  * 8–15 s with 4 in flight. So the run answers at its time limit with the
@@ -17,6 +18,7 @@ import type { KrogerProduct } from "@todo-app/shared/kroger";
 
 import { type KrogerClient, type KrogerError, type KrogerErrorKind, isKrogerError } from "../../lib/adapters/kroger";
 import type { KrogerLog } from "../../lib/adapters/kroger/client";
+import { untilAborted } from "../../lib/adapters/kroger/util";
 
 /** How many searches one run keeps in flight. */
 export const SEARCH_CONCURRENCY = 4;
@@ -35,6 +37,8 @@ export type SearchRun = {
    * read has it, so an older cached result can't bring back a gone sale.
    */
   products: KrogerProduct[];
+  /** When each of `products` was read from Kroger (epoch ms), by product id: for merging two runs' answers. */
+  readAt: ReadonlyMap<string, number>;
   /** When the oldest result used was read from Kroger (epoch ms); null when none finished. */
   oldestReadAt: number | null;
   termsChecked: number;
@@ -57,6 +61,12 @@ export type SearchRunHandle = {
    * once `timeLimitMs` passes, whichever is first. Never rejects.
    */
   answer(timeLimitMs: number): Promise<SearchRun>;
+  /**
+   * Settles once the run will start no further search: every term's has
+   * started, or the run was stopped. What a run waiting its turn (`after`)
+   * waits for. Never rejects.
+   */
+  allStarted: Promise<void>;
   /** Settles when none of the run's searches is left in flight, answered or not. Never rejects. */
   done: Promise<void>;
 };
@@ -72,7 +82,19 @@ export type RunSearchesOptions = {
    * listens on it.
    */
   signal: AbortSignal;
+  /**
+   * Where a failed search and a run finishing after its answer are logged.
+   * A run outlives the request that started it and answers others too, so
+   * this is the app's logger, labeled with what the run is for, never one
+   * caller's.
+   */
   log: KrogerLog;
+  /**
+   * Starts no search until this settles, or the run is stopped: a run that
+   * waits its turn behind another's (`allStarted`). It can still be answered
+   * meanwhile, with nothing found.
+   */
+  after?: Promise<void>;
 };
 
 /**
@@ -80,7 +102,15 @@ export type RunSearchesOptions = {
  * once. Whatever is left when a request takes its answer keeps going unless
  * the run was stopped. A failure skips its term.
  */
-export function runSearches({ kroger, locationId, terms, now, signal, log }: RunSearchesOptions): SearchRunHandle {
+export function runSearches({
+  kroger,
+  locationId,
+  terms,
+  now,
+  signal,
+  log,
+  after,
+}: RunSearchesOptions): SearchRunHandle {
   const startedAt = now();
   const results: (KrogerProduct[] | undefined)[] = new Array<KrogerProduct[] | undefined>(terms.length);
   const readAt: number[] = new Array<number>(terms.length);
@@ -95,6 +125,11 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
   let markSettled!: () => void;
   const settled = new Promise<void>((resolve) => {
     markSettled = resolve;
+  });
+  // Resolved once no further search will start.
+  let markAllStarted!: () => void;
+  const allStarted = new Promise<void>((resolve) => {
+    markAllStarted = resolve;
   });
 
   // The run as it stands: later results don't change an answer already given.
@@ -115,6 +150,7 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
     }
     return {
       products: [...newest.values()].map(({ product }) => product),
+      readAt: new Map([...newest].map(([productId, kept]) => [productId, kept.readAt])),
       oldestReadAt,
       termsChecked,
       termsSkipped: terms.length - termsChecked,
@@ -135,8 +171,11 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
   }
 
   async function worker() {
+    // Waiting its turn: stopping the run ends the wait, and the loop below then starts nothing.
+    if (after) await untilAborted(after, signal).catch(() => {});
     while (stoppedBy === null && !signal.aborted && next < terms.length) {
       const index = next++;
+      if (next === terms.length) markAllStarted();
       try {
         const found = await search(terms[index]);
         results[index] = found.products;
@@ -149,11 +188,12 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
           if (error.kind === "budget" || error.kind === "rateLimited") {
             stoppedBy ??= error;
             markSettled();
+            markAllStarted();
           }
         } else {
           // A bug, not Kroger: its name only, since a message could quote the request.
           noteFailure("unavailable");
-          log.warn({ errName: error instanceof Error ? error.name : typeof error }, "Recipe deal search failed");
+          log.warn({ errName: error instanceof Error ? error.name : typeof error }, "Kroger sale search failed");
         }
       }
     }
@@ -163,6 +203,7 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
   const done = Promise.all(workers).then(() => {
     allDone = true;
     markSettled();
+    markAllStarted();
     // Counts only: never a term or the store.
     if (answeredEarly) {
       log.info(
@@ -172,7 +213,7 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
           termsNotStarted: terms.length - next,
           durationMs: now() - startedAt,
         },
-        "Recipe deal searches finished after the answer",
+        "Kroger sale searches finished after the answer",
       );
     }
   });
@@ -192,5 +233,5 @@ export function runSearches({ kroger, locationId, terms, now, signal, log }: Run
     });
   }
 
-  return { answer, done };
+  return { answer, allStarted, done };
 }

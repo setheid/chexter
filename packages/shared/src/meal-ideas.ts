@@ -145,7 +145,7 @@ export const EXPLORATION_ITEMS = [
 ] as const;
 
 /** What the user has said about an item, as far as ideas care (`itemSettings`). */
-export type IdeaItemSetting = { itemKey: string; mergeInto?: string | null };
+export type IdeaItemSetting = { itemKey: string; mergeInto?: string | null; store?: string | null };
 
 /**
  * The longest trait a request names: an item key of an idea's line (its name
@@ -189,10 +189,12 @@ export function explorationSeed(userId: string, now: Date): string {
 
 /**
  * The exploration items to search for one user this week: those not in their
- * recipes, not bought in the last `RECENT_PURCHASE_DAYS`, and not on their
- * never-suggest list, each compared through the user's merges. Ordered by a
- * hash of `seed` (`explorationSeed`) and the item, so a user gets the same
- * ones all week, and capped at `EXPLORATION_TERMS_MAX`.
+ * recipes, not bought in the last `RECENT_PURCHASE_DAYS`, not on their
+ * never-suggest list, and not bought at another store (a Kroger sale is no
+ * reason to try one, as `selectRecipeTerms` has it), each compared through
+ * the user's merges. Ordered by a hash of `seed` (`explorationSeed`) and the
+ * item, so a user gets the same ones all week, and capped at
+ * `EXPLORATION_TERMS_MAX`.
  */
 export function selectExplorationTerms({
   recipes,
@@ -226,7 +228,10 @@ export function selectExplorationTerms({
     if (entry.kind === "ingredient") known.add(resolve(entry.key));
   }
 
-  return EXPLORATION_ITEMS.filter((item) => !known.has(resolve(item)))
+  return EXPLORATION_ITEMS.filter((item) => {
+    const itemKey = resolve(item);
+    return !known.has(itemKey) && !settingOf(itemKey)?.store;
+  })
     .map((item) => ({ item, order: hash(`${seed}\u0000${item}`) }))
     .sort((a, b) => a.order - b.order || (a.item < b.item ? -1 : 1))
     .slice(0, EXPLORATION_TERMS_MAX)
