@@ -252,6 +252,12 @@ page. Compare each row with the receipt.
 ## Batch 1 — Groundwork
 
 ### T1 — Model adapter, metering and budget
+
+> **Built differently in places:** see [T1's findings](#from-the-model-adapter-work-t1-2026-12-08), which win where they
+> and this section disagree. Chiefly: calls are sent with `beta.messages.create`, not `parse`; a transport (real or
+> fake) sits behind one metered client; `LlmClient` also has `worstCaseMicros`; and `close()` runs in `preClose`, not
+> `onClose`.
+
 The testing seam the roadmap names (`SuggestionModel` there; `LlmClient` here, since it serves more than
 suggestions), the env, metering and the budget. Nothing calls it until batch 2.
 - **Dependency:** `@anthropic-ai/sdk` in the backend only.
@@ -312,7 +318,8 @@ suggestions), the env, metering and the budget. Nothing calls it until batch 2.
     (unset means the extraction model).
   - `LLM_USER_MONTHLY_BUDGET_USD` (3) and `LLM_TOTAL_MONTHLY_BUDGET_USD` (20).
   - `buildApp({ llm })` takes a client, as a test seam. The e2e server runs with `LLM_MODE=fake`.
-  - `close()` runs in `onClose`, aborting calls in flight.
+  - `close()` runs in `onClose`, aborting calls in flight. *Built: in `preClose`, since `onClose` waits for requests in
+    flight ([findings](#from-the-model-adapter-work-t1-2026-12-08)).*
 - **`features.llm`** on `GET /api/auth/session`: `true` unless the mode is `off`. `sessionFeaturesSchema` defaults it to
   `false`.
 - **Scripts:** `pnpm llm:smoke` makes one tiny call on each tier with the real key and prints model, tokens, cost and
@@ -333,6 +340,12 @@ suggestions), the env, metering and the budget. Nothing calls it until batch 2.
 the adapter yet.
 
 ### T2 — Idea contracts and taste math (shared, pure)
+
+> **Built differently in places:** see [T2's findings](#from-the-idea-contracts-work-t2-2026-12-08), which win where
+> they and this section disagree. Chiefly: the item map types ten more items, which changes live deal searches; the
+> exploration list has 40 items; an idea's ingredient line requires `bulk`; with no sales given, `checkDraft` drops a
+> draft's anchors rather than refusing it; and `TASTE_FLOOR` is 1.5.
+
 Everything about an idea and a taste that can be a pure function, with tables of cases. In
 `packages/shared/src/meal-ideas.ts` (the subpath `@todo-app/shared/meal-ideas`, the contract the Meal planning chunk
 imports) and `tastes.ts` (`@todo-app/shared/tastes`), kept apart from `deals` so the screen's contract doesn't pull in
@@ -415,6 +428,12 @@ changes is from the item-map additions (see the T2 findings).
 ## Batch 2 — Inputs
 
 ### T3 — Cuisine tags on recipes
+
+> **Built differently in places:** see [T3's findings](#from-the-cuisine-tags-work-t3-2026-12-09), which win where they
+> and this section disagree. Chiefly: a rename is tagged again, so the test below that a rename-only edit isn't doesn't
+> hold; a cleared cuisine (`cuisine: null`) is the user's; a tag doesn't change `updatedAt`; and a failed tag waits
+> longer each time instead of being retried every pass, with the sweep taking recipes that never failed first.
+
 - **The fields:** `cuisine: string | null` and `cuisineSource: "model" | "user" | null` on `recipeSchema` (null on
   recipes saved before this); `cuisine` (the enum, or null) optional on the create and update requests. One the user
   sends is `user`, and the model never replaces it.
@@ -424,19 +443,27 @@ changes is from the item-map additions (see the T2 findings).
   failed, refused or budget-refused call leaves it as it was, for the sweep.
 - **Backfill sweep** (`startSweep`, hourly): recipes whose hash differs from the one last tagged, at most 50 a run,
   oldest first, each counted against its owner's budget, skipping a user whose budget is spent. It covers existing
-  recipes once and retries failures.
+  recipes once and retries failures. *Built: recipes that never failed first, and a failed one waits half an hour,
+  doubling, at most a week ([findings](#from-the-cuisine-tags-work-t3-2026-12-09)).*
 - **Screen:** the recipe editor gets a **Cuisine** select ("Not set" first); the details dialog shows the cuisine
   under the name. Choosing one in the editor makes it the user's. With the model off, the select still works.
 - **Fake:** tags by keywords (tortilla or taco: Mexican; pasta or parmesan: Italian; soy sauce or ginger: Chinese;
   otherwise American).
 - **Eval cases** (`llm:eval -- --kind cuisine`): the seeded recipes and 20 invented ones with their expected cuisine.
 - **Tests:** a new recipe is tagged; an edit that changes ingredients is tagged again and a rename-only edit isn't
-  (the hash); a user-set cuisine is never replaced; a tag for a version since edited isn't written; the sweep's
-  backfill, cap and budget; the model off; a recipe saved before this reads `null`; the editor's field; isolation.
+  (the hash; *built: a rename is tagged again, see [findings](#from-the-cuisine-tags-work-t3-2026-12-09)*); a user-set
+  cuisine is never replaced; a tag for a version since edited isn't written; the sweep's backfill, cap and budget; the
+  model off; a recipe saved before this reads `null`; the editor's field; isolation.
 
 **Done when:** the tests pass; in fake mode, saving a recipe tags its cuisine and the user can change it.
 
 ### T4 — Sales for ideas
+
+> **Built differently in places:** see [T4's findings](#from-the-sales-for-ideas-work-t4-2026-12-09), which win where
+> they and this section disagree. Chiefly: the recipe terms and the exploration terms are two runs, not one, and each
+> list is judged by its own run; one time limit covers the store lookup and the searches; and `app.saleChecks` is
+> decorated even with Kroger off, answering `off`.
+
 What T6 needs to know about sales, without going through the screen's route. No model.
 - **A shared search service** (`modules/kroger/sale-checks.ts`, decorated on the app): the per-user run sharing moves
   out of the recipe-deals plugin, so the route and the idea writer share runs as well as the cache. The route behaves
@@ -444,7 +471,9 @@ What T6 needs to know about sales, without going through the screen's route. No 
 - **`saleItemsFor(userId, { exploration: true })`** → `{ status: "off" | "noStore" | "unlisted" | "failed" | "ok",
   yours: itemKey[], exploration: itemKey[], termsChecked, termsSkipped }`:
   - the user's recipe terms (`selectRecipeTerms`) and the exploration terms (`selectExplorationTerms`, at most 10),
-    through the shared run, within Phase 5's time limit;
+    through the shared run, within Phase 5's time limit; *built: two runs, the exploration one starting after the recipe
+    run's last search, under one time limit for the whole check
+    ([findings](#from-the-sales-for-ideas-work-t4-2026-12-09))*;
   - `ingredientDeals` over what's found, with the user's rules, purchases and settings, so a rule-failing, avoided or
     out-of-stock product never counts;
   - `yours`: items from the user's recipes with a deal, best discount first; `exploration`: exploration items with a
@@ -458,13 +487,20 @@ What T6 needs to know about sales, without going through the screen's route. No 
 on the fake adapter.
 
 ### T5 — Receipt photos and screenshots
+
+> **Built differently in places:** see [T5's findings](#from-the-receipt-photos-work-t5-2026-12-11), which win where
+> they and this section disagree. Chiefly: receipt photos have a switch of their own, `LLM_RECEIPT_PHOTOS` (default
+> off), as well as `LLM_MODE`, and the Photo tab follows `features.receiptPhotos`; one reading at a time is the route's
+> own 409, refused in `onRequest`; and closing the dialog doesn't stop a reading.
+
 The roadmap's section (moved from Phase 4 T11): rows from a photo of a paper receipt, or screenshots of Kroger's
 receipt page, into the same preview and save as a paste.
-- **Screen:** "Add several" gains a **Photo** tab when `features.llm` is on. The user chooses up to 4 photos or
-  screenshots (`<input type="file" accept="image/*" multiple>`; on a phone it offers the camera too). Each shows as a
-  thumbnail with Remove. **Read receipt** sends them, and the rows come into the same preview as a paste, then
-  `POST /api/purchases/bulk` as before. States: reading ("Reading your receipt…", announced), an error, no items
-  found, and a spent budget.
+- **Screen:** "Add several" gains a **Photo** tab when `features.llm` is on (*built: `features.receiptPhotos`, true only
+  with `LLM_RECEIPT_PHOTOS` on as well; see [findings](#from-the-receipt-photos-work-t5-2026-12-11)*). The user chooses
+  up to 4 photos or screenshots (`<input type="file" accept="image/*" multiple>`; on a phone it offers the camera too).
+  Each shows as a thumbnail with Remove. **Read receipt** sends them, and the rows come into the same preview as a
+  paste, then `POST /api/purchases/bulk` as before. States: reading ("Reading your receipt…", announced), an error, no
+  items found, and a spent budget.
 - **In the browser, before sending:** each image is decoded (`createImageBitmap`), scaled to at most 2,000 px on its
   long edge and encoded as JPEG (quality 0.85) on a canvas. That:
   - turns HEIC into JPEG where the browser can decode it (iOS Safari can). Where it can't (desktop Chrome), the user
@@ -476,10 +512,12 @@ receipt page, into the same preview and save as a paste.
 - **Route:** `POST /api/purchases/receipt-photo` `{ images: string[] }`: base64 JPEG, 1–4 images, each at most 1.5 MB
   decoded.
   - Its own body limit (8 MB), since four photos don't fit the app-wide 1 MB.
-  - Refused before the body is read (CLAUDE.md), in `onRequest`: no session, the model off (404), a spent budget, and
-    the route's rate limit, 10 an hour per user. The limit is a `createRateLimit` check keyed through
-    `getSessionIdentity`, not `PER_USER`, whose `preHandler` runs after the 8 MB is read.
-  - Each image must start with JPEG's bytes. One reading at a time per user.
+  - Refused before the body is read (CLAUDE.md), in `onRequest`: no session, the model off (404; *built: or
+    `LLM_RECEIPT_PHOTOS` off*), a spent budget, and the route's rate limit, 10 an hour per user. The limit is a
+    `createRateLimit` check keyed through `getSessionIdentity`, not `PER_USER`, whose `preHandler` runs after the 8 MB
+    is read.
+  - Each image must start with JPEG's bytes. One reading at a time per user (*built: a 409, refused in `onRequest`
+    before the body is read; see [findings](#from-the-receipt-photos-work-t5-2026-12-11)*).
   - Answers `{ rows: ReceiptRow[] }`, `no-store`.
 - **The call** (`receipt` kind, `LLM_MODEL_RECEIPTS`): the images, treated as one receipt, and an instruction to list
   the items bought (name as printed, brand when shown, quantity, UPC or PLU when printed) and to leave out the store,
@@ -771,7 +809,9 @@ Each has a recommended answer that the plan assumes. None blocks a task.
 ## Findings
 
 Each task adds its own section here ("From the … work (Tn, date)"), as in Phases 4 and 5: what it found for later
-tasks (with their numbers), and where the build differs from this doc.
+tasks (with their numbers), and where the build differs from this doc. Each departure is also linked from the task's
+own section: a note under its heading naming the departures and linking its section here, and a mark on any bullet
+the build contradicts, so no one builds on the task's text alone.
 
 ### From the model adapter work (T1, 2026-12-08)
 
@@ -998,8 +1038,8 @@ tasks (with their numbers), and where the build differs from this doc.
   - **One reading at a time** is the route's own check (a 409), before the adapter's: the adapter's `busy` also means
     the API is rate limited or overloaded, which is a 503. It's taken in `onRequest`, so a second reading is refused
     before its 8 MB is read, and let go only by the request holding it: when its response is sent (a 400 or 413
-    included), when its handler finishes, or when it's aborted before its handler starts. The other failures: refused or invalid is a 422 ("Those
-    photos couldn't be read…"), a timeout a 504, unavailable a 503.
+    included), when its handler finishes, or when it's aborted before its handler starts. The other failures: refused or
+    invalid is a 422 ("Those photos couldn't be read…"), a timeout a 504, unavailable a 503.
   - **Sizes.** 1.5 MB is 1,500,000 bytes, so four photos in base64 (2,000,000 characters each) fit the 8 MiB body.
     The shared request schema bounds each photo's base64; the route checks the decoded size and JPEG's start bytes, at
     the photo's place (`images.1`).
@@ -1017,14 +1057,15 @@ tasks (with their numbers), and where the build differs from this doc.
     a JPEG), and if it's over 1.5 MB at 0.85 it's tried at 0.7 and 0.55 before being refused. Choosing more than four
     takes what fits and says how many weren't added, alongside any photo it couldn't decode. While chosen photos are
     made ready the chooser is `aria-disabled` and ignores the press, so a photo chosen then isn't lost, and each
-    preview shows its rows' errors only after an Add on its own tab. The tab's hint says the photos are read by AI and aren't kept.
+    preview shows its rows' errors only after an Add on its own tab. The tab's hint says the photos are read by AI and
+    aren't kept.
   - **Invented images:** `apps/backend/test/fixtures/receipt-images/`, three receipts (a paper receipt, two
     overlapping screenshots of an order, a photo of a crumpled receipt at an angle) drawn by `pnpm receipts:render`
     (a root script, on Playwright's Chromium) from the text in `receipts.json`, with each one's right answer. The
     paper receipt is drawn 2,127 px tall, so the e2e spec checks it's sent scaled to 2,000. An eval case passes when
     its rows name exactly the receipt's items, each as often as bought.
-  - **Entry JS: 127.57 → 127.59 kB** of 128 (App passes `features.receiptPhotos` to Purchase history). Everything else is in
-    the Purchase history chunk.
+  - **Entry JS: 127.57 → 127.59 kB** of 128 (App passes `features.receiptPhotos` to Purchase history). Everything else
+    is in the Purchase history chunk.
   - **Local e2e:** on this machine every mobile WebKit spec times out at the Menu click, on `main` as well; all 70
     Chromium specs pass. CI runs WebKit.
 - **Eval against the real model** (the owner's run, 2026-12-11): `llm:eval -- --kind receipt` passed 3 of 3, 0
