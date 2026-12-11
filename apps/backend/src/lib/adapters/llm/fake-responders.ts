@@ -31,6 +31,30 @@ function fakeCuisine(request: LlmRequest<unknown>): { cuisine: string } {
   return { cuisine: FAKE_CUISINE_KEYWORDS.find(([pattern]) => pattern.test(text))?.[1] ?? "american" };
 }
 
+/**
+ * The receipt reader's canned items (T5), whatever the photos: invented
+ * products, as printed, with one by weight and one with a UPC. Named by the
+ * route as a paste's lines are: Kroger 2% reduced fat milk, Bananas (2.31
+ * lb), Example Farms brown eggs (UPC 0000000000123) and ground beef.
+ */
+export const FAKE_RECEIPT_ITEMS = [
+  { text: "KRO 2% RF MLK GAL", brand: null, quantity: null, unit: null, code: null },
+  { text: "BANANAS", brand: null, quantity: 2.31, unit: "lb", code: "4011" },
+  {
+    text: "Example Farms Large Brown Eggs 12 ct",
+    brand: "Example Farms",
+    quantity: null,
+    unit: null,
+    code: "0000000000123",
+  },
+  { text: "GRND BEEF 80/20", brand: null, quantity: 2, unit: null, code: null },
+] as const;
+
+function fakeReceipt(): { items: (typeof FAKE_RECEIPT_ITEMS)[number][] } {
+  return { items: [...FAKE_RECEIPT_ITEMS] };
+}
+
 export const FAKE_RESPONDERS: Partial<Record<LlmKind, FakeResponder>> = {
   cuisine: fakeCuisine,
+  receipt: fakeReceipt,
 };

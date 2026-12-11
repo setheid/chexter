@@ -70,6 +70,8 @@ export type BuildAppOptions = {
    * Unset, LLM_MODE picks one (lib/adapters/llm).
    */
   llm?: LlmClient | null;
+  /** Reading receipt photos, while the model is on. Defaults to LLM_RECEIPT_PHOTOS. */
+  receiptPhotos?: boolean;
   /**
    * Test seams for `GET /api/recipe-deals` (its time limit, clock and savings
    * flag) and the sale checks behind it (`app.saleChecks`: the same time limit and clock).
@@ -109,6 +111,8 @@ declare module "fastify" {
     saleChecks: SaleChecks;
     /** Tags saved recipes' cuisines (Phase 6 T3); null while the model is off. */
     cuisineTagger: CuisineTagger | null;
+    /** Reads receipt photos (Phase 6 T5): the model, while both it and LLM_RECEIPT_PHOTOS are on; else null. */
+    receiptReader: LlmClient | null;
   }
 }
 
@@ -135,10 +139,12 @@ export function trustProxyHops(hops: number): false | ((address: string, hop: nu
 
 /**
  * The page loads only its own origin: the bundle, its stylesheet, and the
- * self-hosted font files. React sets `style` props through the DOM, which
- * style-src does not govern, so no 'unsafe-inline' is needed. worker-src and
- * manifest-src would fall back to default-src; they are spelled out so a later
- * change there can't silently break the service worker or the manifest.
+ * self-hosted font files, plus images the page makes itself (`data:`, and
+ * `blob:` for receipt photos' thumbnails). React sets `style` props through
+ * the DOM, which style-src does not govern, so no 'unsafe-inline' is needed.
+ * worker-src and manifest-src would fall back to default-src; they are
+ * spelled out so a later change there can't silently break the service worker
+ * or the manifest.
  */
 export function contentSecurityPolicy(production: boolean) {
   return {
@@ -148,7 +154,7 @@ export function contentSecurityPolicy(production: boolean) {
       scriptSrc: ["'self'"],
       styleSrc: ["'self'"],
       fontSrc: ["'self'"],
-      imgSrc: ["'self'", "data:"],
+      imgSrc: ["'self'", "data:", "blob:"],
       connectSrc: ["'self'"],
       workerSrc: ["'self'"],
       manifestSrc: ["'self'"],
@@ -294,6 +300,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     }),
   );
   app.decorate("cuisineTagger", app.llm ? createCuisineTagger({ llm: app.llm, log: app.log }) : null);
+  app.decorate("receiptReader", (options.receiptPhotos ?? env.LLM_RECEIPT_PHOTOS === "on") ? app.llm : null);
   // Aborts the calls in flight as soon as the server starts closing. onClose would be too late: Fastify
   // runs it only once every in-flight request has finished, so shutdown would wait out each call's
   // time limit. Aborted calls are metered while their requests still run, before Mongo closes.
@@ -376,7 +383,7 @@ export function buildApp(options: BuildAppOptions = {}) {
       api.register(registerMealPlanRoutes, { prefix: "/meal-plans" });
       api.register(registerTodoRoutes, { prefix: "/todos" });
       api.register(registerProfileRoutes, { prefix: "/profile" });
-      api.register(registerPurchaseRoutes, { prefix: "/purchases" });
+      api.register(registerPurchaseRoutes, { prefix: "/purchases", receiptReader: app.receiptReader });
       api.register(registerItemRoutes, { prefix: "/items" });
       // Off means no Kroger route exists (404), as for invites above.
       if (app.kroger) {

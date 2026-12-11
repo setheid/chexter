@@ -12,6 +12,7 @@ import {
   purchaseItemQuerySchema,
 } from "@todo-app/shared/purchases";
 
+import type { LlmClient } from "../../lib/adapters/llm";
 import { type IdParams, type InputIssue, parseInput, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
 import { sendLimitReached } from "../../lib/user-limits";
@@ -24,9 +25,23 @@ import {
   listPurchaseEvents,
   listPurchaseItems,
 } from "./service";
+import { registerReceiptPhotoRoute } from "./receipt-photo";
 
-export async function registerPurchaseRoutes(app: FastifyInstance): Promise<void> {
+export type PurchaseRoutesOptions = {
+  /**
+   * The model client, to read receipt photos (`app.receiptReader`). Null
+   * while the model or LLM_RECEIPT_PHOTOS is off, and the photo route doesn't
+   * exist (404).
+   */
+  receiptReader: LlmClient | null;
+};
+
+export async function registerPurchaseRoutes(app: FastifyInstance, options: PurchaseRoutesOptions): Promise<void> {
   app.addHook("onRequest", requireSession);
+
+  if (options.receiptReader) {
+    registerReceiptPhotoRoute(app, options.receiptReader);
+  }
 
   app.get("/", async (request, reply) => {
     const items = await listPurchaseItems(sessionUserId(request), logSkipped(request));

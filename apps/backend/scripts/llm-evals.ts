@@ -5,8 +5,15 @@
  * receipt or product), and a case's check reads the answer; the runner
  * prints counts, costs and times only, never an answer.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { receiptPhotoRows, type ReceiptPhotoItem } from "@todo-app/shared/receipts";
+
 import { SEED_RECIPES } from "../src/db/seed";
 import type { LlmKind, LlmRequest } from "../src/lib/adapters/llm/client";
+import { type ReceiptAnswer, receiptRequest } from "../src/modules/purchases/receipt-photo";
 import { type CuisineAnswer, cuisineRequest } from "../src/modules/recipes/cuisine";
 
 export type EvalCase<T> = {
@@ -160,7 +167,41 @@ function cuisineCases(): EvalCase<CuisineAnswer>[] {
   ];
 }
 
+/**
+ * Receipts (T5): the invented receipts in test/fixtures/receipt-images, drawn
+ * by `pnpm receipts:render` from the text beside them. A case passes when the
+ * rows the model's items become name exactly the items the receipt lists,
+ * each as often as it's bought: none missed, none invented (the store, a
+ * total, a card or a coupon), and an item two screenshots both show listed
+ * once.
+ */
+const RECEIPT_IMAGES = join(dirname(fileURLToPath(import.meta.url)), "../test/fixtures/receipt-images");
+
+type ReceiptFixture = { name: string; images: { file: string }[]; items: ReceiptPhotoItem[] };
+
+/** The rows' names, sorted, so two lists of rows compare as multisets. */
+function rowNames(items: readonly ReceiptPhotoItem[]): string[] {
+  return receiptPhotoRows(items)
+    .map((row) => row.name.toLowerCase())
+    .sort();
+}
+
+function receiptCases(): EvalCase<ReceiptAnswer>[] {
+  const { receipts } = JSON.parse(readFileSync(join(RECEIPT_IMAGES, "receipts.json"), "utf8")) as {
+    receipts: ReceiptFixture[];
+  };
+  return receipts.map(({ name, images, items }) => {
+    const expected = rowNames(items);
+    return {
+      name,
+      request: receiptRequest(images.map(({ file }) => readFileSync(join(RECEIPT_IMAGES, file)).toString("base64"))),
+      check: (answer) => JSON.stringify(rowNames(answer.items)) === JSON.stringify(expected),
+    };
+  });
+}
+
 /** Each kind's cases, built when asked for. */
 export const EVAL_SUITES: Partial<Record<LlmKind, () => EvalCase<unknown>[]>> = {
   cuisine: cuisineCases as () => EvalCase<unknown>[],
+  receipt: receiptCases as () => EvalCase<unknown>[],
 };

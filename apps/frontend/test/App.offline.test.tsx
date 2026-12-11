@@ -39,7 +39,7 @@ const signedInAdmin: MeResponse = {
   authenticated: true,
   user: { id: "u1", email: "ada@example.com", displayName: "Ada", role: "admin" },
   expiresAt: "2026-12-01T00:00:00.000Z",
-  features: { kroger: false, llm: false },
+  features: { kroger: false, llm: false, receiptPhotos: false },
 };
 
 const STAMP = "2026-11-01T00:00:00.000Z";

@@ -1,6 +1,6 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09). Eleven tasks in five batches, one PR per task, plus three checks the owner
+**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11). Eleven tasks in five batches, one PR per task, plus three checks the owner
 runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
 ([Decided with the owner](#decided-with-the-owner-2026-12-08)). The open questions at the end each have a recommended
 answer, and none blocks work.
@@ -237,7 +237,8 @@ Until Kroger answers, the plan assumes yes to the first and no to the second, so
 - An API key for production, kept only in Railway's variables, and a separate key for local development.
 - A monthly spend limit on the production key's workspace, a little above the app's $20 cap (say $25), so the app
   refuses first and the Console stops anything the app misses.
-- Read the account's terms for how long API inputs are kept, before receipt photos are turned on in production (T5).
+- Read the account's terms for how long API inputs are kept, before receipt photos are turned on in production (T5,
+  `LLM_RECEIPT_PHOTOS`).
   Note in Findings what they say, in a sentence.
 
 ### C3 — Receipt accuracy (local, after T5)
@@ -706,7 +707,8 @@ recipe.
   marked as such.
 - **C3's outcome:** keep `LLM_MODEL_RECEIPTS` or move it, and record the counts.
 - **README:**
-  - "Configuration": the `LLM_*` settings, `ANTHROPIC_API_KEY`, `IDEAS_SALE_CONTEXT`, `LLM_PRODUCT_CHECK`.
+  - "Configuration": the `LLM_*` settings (`LLM_RECEIPT_PHOTOS` among them), `ANTHROPIC_API_KEY`,
+    `IDEAS_SALE_CONTEXT`, `LLM_PRODUCT_CHECK`.
   - A "Meal ideas and the model" section: what goes to Anthropic and what doesn't, what's stored, the budgets and
     their refusals, the switches, the fake, and where the code is.
   - "Purchase history": photos and suggested combines. "Testing" and "Accessibility scan": the new specs and states.
@@ -972,3 +974,67 @@ tasks (with their numbers), and where the build differs from this doc.
   - **T10:** the ambiguous-match check belongs in `saleItemsFor` and the route's math alike. Both call
     `ingredientDeals` on a run's products, so the check can sit between the runs' answers and `ingredientDeals` in
     one helper the two share.
+
+### From the receipt photos work (T5, 2026-12-11)
+
+- **Built as planned:** the Photo tab on "Add several" (`ReceiptPhotoStep.tsx`, with `useReceiptPhotos` and
+  `lib/receiptPhotos.ts`), `POST /api/purchases/receipt-photo` (`modules/purchases/receipt-photo.ts`, its prompt in
+  `receipt-prompt.ts`), the `receipt` kind's fake answer, `blob:` in the CSP's `img-src`, and
+  `llm:eval -- --kind receipt`. The photos' rows go into the same preview and bulk add as a paste's.
+- **Where it differs from this doc, or adds to it:**
+  - **A switch of its own, `LLM_RECEIPT_PHOTOS`** (`on | off`, default `off`), as well as `LLM_MODE`, as
+    `LLM_PRODUCT_CHECK` is planned: the photos carry store addresses and card digits, so they stay off in production
+    until C2's read of how long the API keeps inputs, while T3's and T4's model features can be on. The session's
+    `features.receiptPhotos` is true when both are on, and the Photo tab follows it rather than `features.llm`.
+    `.env.example` and the e2e server turn it on; the backend tests pin it off, and a test that reads photos passes
+    `buildApp({ receiptPhotos: true })`.
+  - **The route exists only with both on.** Off, it isn't registered, so the `/api` scope's unmatched-path hook
+    answers 404 before the body is read, signed in or not, as Kroger's routes do.
+  - **What `onRequest` refuses, in order:** no session (the purchases plugin's `requireSession`), then the route's
+    limit (10 an hour, a `createRateLimit` check keyed through `getSessionIdentity`), then the budget. The body isn't
+    read yet, so the budget is checked against the largest reading's worst case (four images): $0.0073 on Haiku 5.5,
+    $0.145 on Sonnet 5.5. A spent budget is a 429, "This month's budget for reading receipts is used up. It comes back
+    on January 1."; the rate limit is a 429 with `Retry-After`. Last, a reading of the user's already in flight.
+  - **One reading at a time** is the route's own check (a 409), before the adapter's: the adapter's `busy` also means
+    the API is rate limited or overloaded, which is a 503. It's taken in `onRequest`, so a second reading is refused
+    before its 8 MB is read, and let go only by the request holding it: when its response is sent (a 400 or 413
+    included), when its handler finishes, or when it's aborted before its handler starts. The other failures: refused or invalid is a 422 ("Those
+    photos couldn't be read…"), a timeout a 504, unavailable a 503.
+  - **Sizes.** 1.5 MB is 1,500,000 bytes, so four photos in base64 (2,000,000 characters each) fit the 8 MiB body.
+    The shared request schema bounds each photo's base64; the route checks the decoded size and JPEG's start bytes, at
+    the photo's place (`images.1`).
+  - **The model's answer is read loosely** (`receiptAnswerSchema`: strings unbounded, any quantity), and the rows are
+    made in `@todo-app/shared/receipts` (`receiptPhotoRows`), the paste's naming steps factored out to share. One
+    overlong line can't fail a whole reading: a line is cut to 240 characters and a brand to 60, a quantity of 0 or
+    below is dropped, and a code is kept when its digits are a UPC or PLU (4–14). A brand the model reads is taken as
+    a paste's would be ("KRO" spelled out as Kroger, Kroger's own spelled as Kroger spells them) and left off the
+    front of the name only as whole words, so a brand "Fair" leaves "Fairlife" whole. The model isn't asked for prices,
+    so a row's `price` is null.
+  - **The call:** at most 12,000 tokens out, 90 seconds, effort `low`. Closing the dialog doesn't stop it: the call
+    finishes and is metered at its real cost, and a new reading is a 409 until it has.
+  - **In the browser:** each photo is made ready when it's chosen, so the thumbnail is the JPEG that will be sent and a
+    photo that can't be decoded says so at once. It's drawn on white (a screenshot's clear pixels would turn black in
+    a JPEG), and if it's over 1.5 MB at 0.85 it's tried at 0.7 and 0.55 before being refused. Choosing more than four
+    takes what fits and says how many weren't added, alongside any photo it couldn't decode. While chosen photos are
+    made ready the chooser is `aria-disabled` and ignores the press, so a photo chosen then isn't lost, and each
+    preview shows its rows' errors only after an Add on its own tab. The tab's hint says the photos are read by AI and aren't kept.
+  - **Invented images:** `apps/backend/test/fixtures/receipt-images/`, three receipts (a paper receipt, two
+    overlapping screenshots of an order, a photo of a crumpled receipt at an angle) drawn by `pnpm receipts:render`
+    (a root script, on Playwright's Chromium) from the text in `receipts.json`, with each one's right answer. The
+    paper receipt is drawn 2,127 px tall, so the e2e spec checks it's sent scaled to 2,000. An eval case passes when
+    its rows name exactly the receipt's items, each as often as bought.
+  - **Entry JS: 127.57 → 127.59 kB** of 128 (App passes `features.receiptPhotos` to Purchase history). Everything else is in
+    the Purchase history chunk.
+  - **Local e2e:** on this machine every mobile WebKit spec times out at the Menu click, on `main` as well; all 70
+    Chromium specs pass. CI runs WebKit.
+- **Eval against the real model** (the owner's run, 2026-12-11): `llm:eval -- --kind receipt` passed 3 of 3, 0
+  errors, $0.0018 and 11.3 s for the three receipts.
+- **Not yet done:** C2's read of how long the API keeps inputs, before `LLM_RECEIPT_PHOTOS` goes on in production;
+  C3, which can now run.
+- **For later tasks:**
+  - **T7:** `PurchaseHistoryView` takes `receiptPhotos`, not `features.llm`; the combines need a prop of their own.
+  - **T11:** the README has no Phase 6 section yet. For T5 it needs the Photo tab, `pnpm receipts:render`, and the
+    tests: `purchases.receipt-photo.test.ts` (backend), `AddFromListPhoto.test.tsx` and `receiptPhotos.test.ts`
+    (frontend), the photo specs in `purchases.spec.ts`, `a11y/views.spec.ts` and `a11y/forms.spec.ts`.
+  - **T11:** `RECEIPT_PROMPT_VERSION` is stored nowhere (nothing a reading makes is kept); C3's outcome may move
+    `LLM_MODEL_RECEIPTS`, which raises the worst case above by about 20 times.

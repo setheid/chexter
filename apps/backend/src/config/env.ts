@@ -75,6 +75,10 @@ export const envSchema = mongoEnvSchema
     // the month turns.
     LLM_USER_MONTHLY_BUDGET_USD: dollars.default(3),
     LLM_TOTAL_MONTHLY_BUDGET_USD: dollars.default(20),
+    // Reading receipt photos (Phase 6 T5), as well as LLM_MODE: the photos
+    // carry store addresses and card digits. Off by default, so a deploy sends
+    // them only once the owner has checked how long the API keeps inputs (C2).
+    LLM_RECEIPT_PHOTOS: z.enum(["on", "off"]).default("off"),
   })
   .superRefine((value, ctx) => {
     if (value.LLM_MODE === "real") {

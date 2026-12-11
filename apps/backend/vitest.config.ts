@@ -26,6 +26,8 @@ export default defineConfig({
       // Pinned so a developer's .env can't turn on the real model: a test that
       // needs one passes a FakeLlmClient to buildApp({ llm }).
       LLM_MODE: "off",
+      // Pinned for the same reason: a test that reads photos passes buildApp({ receiptPhotos: true }).
+      LLM_RECEIPT_PHOTOS: "off",
     },
   },
 });

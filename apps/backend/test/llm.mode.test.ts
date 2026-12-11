@@ -45,7 +45,7 @@ describe("LLM mode", () => {
         [new FakeLlmClient(), true],
         [null, false],
       ] as const) {
-        const app = buildApp({ llm });
+        const app = buildApp({ llm, receiptPhotos: true });
         try {
           await app.ready();
           expect(app.llm).toBe(llm);
@@ -56,7 +56,10 @@ describe("LLM mode", () => {
             cookies: user.cookies,
             headers: originHeaders,
           });
-          expect(response.json<MeResponse>()).toMatchObject({ authenticated: true, features: { llm: expected } });
+          expect(response.json<MeResponse>()).toMatchObject({
+            authenticated: true,
+            features: { llm: expected, receiptPhotos: expected },
+          });
         } finally {
           await app.close();
         }

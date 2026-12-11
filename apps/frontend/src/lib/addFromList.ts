@@ -21,7 +21,12 @@ export type EditableRow = ReceiptRow & { id: number; include: boolean };
 
 /** The receipt's rows, each included, its name and brand cut to what the fields take. */
 export function rowsFrom(text: string): EditableRow[] {
-  return parseReceipt(text).map((row, id) => ({
+  return editableRows(parseReceipt(text));
+}
+
+/** Rows read from a receipt, by paste or by photo, ready for the preview. */
+export function editableRows(rows: readonly ReceiptRow[]): EditableRow[] {
+  return rows.map((row, id) => ({
     ...row,
     name: row.name.slice(0, ITEM_DISPLAY_NAME_MAX_LENGTH),
     brand: row.brand?.slice(0, PURCHASE_BRAND_MAX_LENGTH) ?? null,

@@ -480,6 +480,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
                 onError={reportError}
                 itemStores={todoStore.itemStores}
                 onItemSettingsChanged={todoStore.reloadItemSettings}
+                receiptPhotos={session.features.receiptPhotos}
               />
             )}
           </ScreenLoader>

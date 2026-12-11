@@ -28,6 +28,39 @@ export const MEMBER_PASSWORD = "correct horse battery staple";
 export const SEEDED_RECIPE = "Sheet-Pan Chicken Thighs";
 export const SEEDED_INGREDIENT = "Chicken thighs";
 
+/**
+ * Invented receipt images (Phase 6 T5), drawn by `pnpm receipts:render` from
+ * the text beside them, to choose on "Add several"'s Photo tab. The fake
+ * model answers the same items whatever the photos show.
+ */
+export const RECEIPT_IMAGES = {
+  paper: "apps/backend/test/fixtures/receipt-images/paper-receipt.jpg",
+  order: "apps/backend/test/fixtures/receipt-images/order-screenshot-1.jpg",
+} as const;
+
+/** A JPEG's size in pixels, from its frame header, or null when it has none. */
+export function jpegSize(base64: string): { width: number; height: number } | null {
+  const bytes = Buffer.from(base64, "base64");
+  let at = 2;
+  while (at + 9 < bytes.length && bytes[at] === 0xff) {
+    const marker = bytes[at + 1] ?? 0;
+    // A start-of-frame marker (C0–CF, but for C4, C8 and CC) holds the height, then the width.
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return { height: bytes.readUInt16BE(at + 5), width: bytes.readUInt16BE(at + 7) };
+    }
+    at += 2 + bytes.readUInt16BE(at + 2);
+  }
+  return null;
+}
+
+/** What the fake model reads off any receipt's photos (FAKE_RECEIPT_ITEMS), as the preview names the rows. */
+export const FAKE_RECEIPT_ROWS = [
+  "KRO 2% RF MLK GAL",
+  "BANANAS",
+  "Example Farms Large Brown Eggs 12 ct",
+  "GRND BEEF 80/20",
+];
+
 /** The fields of the API's responses the specs use. */
 export type Bucket = { id: string; name: string; color: string };
 export type Todo = {

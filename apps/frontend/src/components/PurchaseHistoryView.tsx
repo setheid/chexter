@@ -3,9 +3,10 @@
  * and how recently, from the purchase ledger (T7). Each item opens a dialog
  * to rename or combine it, set its product type and where it's bought, and
  * remove purchases or the item; purchases the app missed can be added by
- * hand, one at a time or many from a list (the common items, or a pasted
- * receipt: T11). A lazy chunk: App loads it with React.lazy, and the ledger's schemas
- * and the product types load with it. Offline it shows what the worker
+ * hand, one at a time or many from a list (the common items or a pasted
+ * receipt, T11, or a receipt's photos, Phase 6 T5). A lazy chunk: App loads
+ * it with React.lazy, and the ledger's schemas and the product types load
+ * with it. Offline it shows what the worker
  * cached, with every change turned off.
  */
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -47,6 +48,8 @@ type Props = {
   itemStores: ItemStores;
   /** After a save to an item's settings: loads them again, so every store label follows. */
   onItemSettingsChanged: () => Promise<void>;
+  /** The session's `features.receiptPhotos`: "Add several" can read a receipt's photos. */
+  receiptPhotos: boolean;
 };
 
 const SORTS: Array<[PurchaseSort, string]> = [
@@ -81,7 +84,7 @@ function LoadingRows() {
   );
 }
 
-export default function PurchaseHistoryView({ onError, itemStores, onItemSettingsChanged }: Props) {
+export default function PurchaseHistoryView({ onError, itemStores, onItemSettingsChanged, receiptPhotos }: Props) {
   const [items, setItems] = useState<PurchaseItem[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // Bumped to load the history again after a failure.
@@ -322,7 +325,7 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
     onError(null);
     await reloadItems();
     setAddingFrom(null);
-    announce(`Added ${purchaseCount(bulk.entries.length)}${from === "receipt" ? " from the receipt" : ""}`);
+    announce(`Added ${purchaseCount(bulk.entries.length)}${from === "common" ? "" : " from the receipt"}`);
     return true;
   }
 
@@ -529,6 +532,7 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
             initialTab={addingFrom}
             isBought={isBought}
             kroger={itemStores.kroger}
+            photos={receiptPhotos}
             onAdd={addFromList}
             onCancel={() => setAddingFrom(null)}
           />
