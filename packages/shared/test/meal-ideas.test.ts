@@ -239,7 +239,7 @@ describe("checkDraft", () => {
       "an anchor not in the ingredients",
       { anchors: ["chicken thigh", "fennel"] },
       {},
-      `"fennel" is named as on sale but isn't in the ingredients.`,
+      `"fennel" is named as on sale but isn't in the ingredients: name its line "fennel", as the sale list spells it.`,
     ],
     [
       "a close idea with none of the user's items",

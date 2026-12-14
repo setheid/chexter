@@ -1209,6 +1209,12 @@ the build contradicts, so no one builds on the task's text alone.
   - **The backend's scripts build the shared package first,** as `dev` does. They load it from its compiled `dist`,
     so a stale build gave the owner's second eval run an old `checkDraft` (no `codes`) and an "unexpected" error.
     An unexpected error now prints its type and where in the repo's code it was thrown, never its message.
+  - **Product rules are left to the shopping step** (prompt `ideas-2026-12-14b`). The owner's third eval run failed
+    the gluten-free household on "names an anchor it doesn't use": told that a rule of always gluten-free pasta
+    "means a gluten-free pasta", the model wrote "gluten-free spaghetti" while anchoring on "spaghetti", and the item
+    map keeps "gluten-free" in a key ("organic" it drops), so the two are different items. The prompt now says the
+    rules are applied when the groceries are bought and to name the plain item ("spaghetti"), and the reason the
+    revision prompt quotes says to name the line as the sale list spells it.
 - **Not yet done:** `llm:eval -- --kind ideas` against the real model is the owner's, with their own key.
 - **For later tasks:**
   - **T8:** `POST` answers 202 with the batch `writing` and no ideas; poll `GET` until `ready` or `failed`. Show "New
@@ -1218,3 +1224,6 @@ the build contradicts, so no one builds on the task's text alone.
   - **T9:** `tasteSignals` in `modules/meal-ideas/service.ts` builds the signals from recipes, plans and batches;
     the learned section should use it. Removing a never-suggest entry is T9's (`profile.neverSuggest`).
   - **T11:** the README's configuration needs `IDEAS_SALE_CONTEXT`, and the tests `meal-ideas.routes.test.ts`.
+  - **Not a task yet:** "gluten-free" isn't a qualifier `normalizeItem` drops, so a user's own recipe line "gluten-free
+    spaghetti" is a different item from "spaghetti": its own sale search, staple and purchase history. Dropping it
+    changes stored keys, so it needs a migration and the owner's decision.

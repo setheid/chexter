@@ -376,7 +376,10 @@ export function checkDraft(draft: IdeaDraft, context: DraftContext): DraftCheck 
       if (!yours.has(item) && !exploration.has(item)) {
         fail("anchorNotOnSale", `"${name}" isn't one of the items on sale.`);
       } else if (!lineItems.has(item)) {
-        fail("anchorNotUsed", `"${name}" is named as on sale but isn't in the ingredients.`);
+        fail(
+          "anchorNotUsed",
+          `"${name}" is named as on sale but isn't in the ingredients: name its line "${name}", as the sale list spells it.`,
+        );
       } else if (!anchors.includes(item)) {
         anchors.push(item);
       }

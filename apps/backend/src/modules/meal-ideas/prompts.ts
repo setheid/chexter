@@ -17,7 +17,7 @@
 import { CUISINES, IDEAS_CLOSE, IDEAS_PER_BATCH, type IdeaDraft } from "@todo-app/shared/meal-ideas";
 
 /** Changed with any change to the words below or the context's shape. */
-export const PROMPT_VERSION = "ideas-2026-12-14";
+export const PROMPT_VERSION = "ideas-2026-12-14b";
 
 /** The line before the context's JSON in the user turn. */
 export const CONTEXT_MARKER = "Context (JSON):";
@@ -64,11 +64,11 @@ export const IDEAS_SYSTEM_PROMPT = [
   "- Prefer items not in `sales.usedThisWeek`: those were the anchors of this week's earlier ideas.",
   "Every idea:",
   "- serves `servings`, and takes no longer than `weeknightMinutes` in total when that is set;",
-  "- follows the product rules (a rule of always gluten-free pasta means a gluten-free pasta), and never uses anything in `neverSuggest` or a cuisine named there;",
+  '- suits the product rules, and never uses anything in `neverSuggest` or a cuisine named there. The rules are applied when the groceries are bought, so a pasta dish for a household whose pasta is always gluten-free is fine: its line is still just "spaghetti", bought gluten-free;',
   "- leans toward `likes` and away from `dislikes`;",
   "- is a different dish from each of `earlierIdeas`, by title and by what it is: not the same cuisine with the same main ingredients. Learn from their feedback.",
   "Ingredient lines:",
-  '- `name` is the item alone, as a shopper would look for it ("fennel", "chicken thighs"), with no amount or preparation in it.',
+  '- `name` is the item alone, as a shopper would look for it ("fennel", "chicken thighs"), with no amount, preparation or product rule in it: "spaghetti", not "gluten-free spaghetti".',
   '- `quantity` is what the recipe uses ("1 bulb, sliced"). `storeQuantity` is one amount to buy, a number and a unit: "1.5 lbs", "1 bunch", "2 cans", "1 jar".',
   "- `bulk` is true for a pantry item bought in bulk and kept on hand (oil, salt, spices, flour, rice), false otherwise.",
   `Choose the cuisine by its key: ${CUISINES.map(({ key, label }) => `${key} (${label})`).join(", ")}.`,
