@@ -114,6 +114,10 @@ export const RECIPE_LINES: readonly ItemLine[] = [
   ["1 cup quick grits", "quick grits", "grain"],
   ["2 bay leaves", "bay leaf", "spice"],
   ["2 cups fresh basil leaves", "basil leaf", "produce"],
+  // Gluten-free is a product-type rule's tag, applied when the item resolves to a product (2026-12-14).
+  ["1 lb gluten-free spaghetti", "spaghetti", "pasta"],
+  ["12 oz Gluten Free penne", "penne", "pasta"],
+  ["1 loaf gluten-free bread", "bread", "bread"],
   ["1 can (13.5 oz) coconut milk", "coconut milk", "canned"],
   ["1 cup low-sodium chicken broth", "low-sodium chicken broth", "broth"],
   ["1 jar marinara sauce", "marinara sauce", "sauce"],
