@@ -1206,6 +1206,9 @@ the build contradicts, so no one builds on the task's text alone.
     over the weeknight time limit (×2)"); a batch keeps each round's codes on the idea's `checks`, and its log line
     counts them (`checkFailures`). Labels and counts only, never the model's text. An eval case's `check` may answer
     its labels in place of a boolean.
+  - **The backend's scripts build the shared package first,** as `dev` does. They load it from its compiled `dist`,
+    so a stale build gave the owner's second eval run an old `checkDraft` (no `codes`) and an "unexpected" error.
+    An unexpected error now prints its type and where in the repo's code it was thrown, never its message.
 - **Not yet done:** `llm:eval -- --kind ideas` against the real model is the owner's, with their own key.
 - **For later tasks:**
   - **T8:** `POST` answers 202 with the batch `writing` and no ideas; poll `GET` until `ready` or `failed`. Show "New
