@@ -24,7 +24,9 @@ typecheck, lint, unit tests, a build, the e2e suite and an accessibility gate.
 - **Native `<dialog>` for modals** (focus trap, Esc, `aria-modal`, inert background and focus return come from the
   browser). React 19 renders it fine.
 - **Keep `window.confirm`** for the two destructive confirmations (delete bucket, revoke invite). It is already
-  keyboard- and screen-reader-accessible; a custom confirm dialog is not in scope.
+  keyboard- and screen-reader-accessible; a custom confirm dialog is not in scope. **Since replaced (2026-12-14, UX
+  polish):** both now ask in `components/ConfirmDialog.tsx`, built on `Dialog`, which the app can style and a browser
+  can't silence. Focus starts on Cancel; the revoke stays open, busy, until it and the list's refresh are done.
 - **e2e runs against the production topology:** one backend process serving the built frontend (`--serve-frontend`),
   as Railway runs it, not the Vite dev server.
 - **Colors may change.** The palette (`--muted`, `--danger`, white text on bucket pills) fails contrast and will be
@@ -367,6 +369,8 @@ Actions workflow that runs everything.
 - **Test data:** every spec creates its own uniquely named buckets/todos/recipes (`` `Bucket ${testInfo.testId}` ``)
   and assumes nothing about what other specs left behind.
 - **`window.confirm`:** specs that delete a bucket or revoke an invite register `page.once("dialog", d => d.accept())`.
+  **No longer (2026-12-14):** the confirmations are the app's own `ConfirmDialog` now, so a spec presses its button
+  (`getByRole("dialog", { name: "Delete the list “…”?" })`, then "Delete list"); a `dialog` handler would never fire.
 - **First spec, `e2e/smoke.spec.ts`:** the enhancement plan's deferred smoke, end to end through the UI:
   admin creates an invite on the Invites view → copy link → open it in a fresh context → sign up → create a bucket
   from the sidebar → create a task from the composer → flag it from the bucket view → a second task → reorder on
@@ -666,7 +670,7 @@ under Deferred; this task builds them, so that item is met. Specs only: no app c
 longer lists these specs.
 
 ### Deferred (don't build now)
-Custom confirm dialogs; toasts and skeleton loaders (Phase 8 polish; they land inside T3's motion rule and T6's
+Custom confirm dialogs (built 2026-12-14: `ConfirmDialog`, see the `window.confirm` decision above); toasts and skeleton loaders (Phase 8 polish; they land inside T3's motion rule and T6's
 announcer); coverage upload and ratchets (Phase 8); self-service password reset; a dark theme (would need a second
 contrast table); automated screenshot diffing (the scan keeps screenshots as artifacts, nothing compares them).
 

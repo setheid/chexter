@@ -107,7 +107,13 @@ const SURFACES: Record<string, Rgba> = {
   "form error (#fff1f2)": parseColor("#fff1f2"),
   "used invite (#d9f99d)": parseColor("#d9f99d"),
   "offline banner (--offline)": token("--offline"),
-  "on-sale chip (#bfe8cf)": parseColor("#bfe8cf"),
+};
+
+// Dark surfaces only white text sits on.
+const WHITE_TEXT_SURFACES: Record<string, Rgba> = {
+  // .new-todo-button
+  "--line": token("--line"),
+  "on-sale chip (#9b1c2c)": parseColor("#9b1c2c"),
 };
 
 // Surfaces only --ink text sits on: bucket pills in the preset colors (any
@@ -121,8 +127,7 @@ const INK_ONLY_SURFACES = Object.fromEntries(
 
 // The light surfaces secondary and error text appear on.
 const NEUTRAL_SURFACES = Object.entries(SURFACES).filter(
-  ([name]) =>
-    !name.startsWith("active controls") && !name.startsWith("used invite") && !name.startsWith("on-sale chip"),
+  ([name]) => !name.startsWith("active controls") && !name.startsWith("used invite"),
 );
 
 type Pair = { text: string; fg: Rgba; surface: string; bg: Rgba };
@@ -142,8 +147,7 @@ const TEXT_PAIRS: Pair[] = [
   })),
   ...NEUTRAL_SURFACES.map(([surface, bg]) => ({ text: "--muted", fg: token("--muted"), surface, bg })),
   ...NEUTRAL_SURFACES.map(([surface, bg]) => ({ text: "--danger", fg: token("--danger"), surface, bg })),
-  // .new-todo-button
-  { text: "white", fg: WHITE, surface: "--line", bg: token("--line") },
+  ...Object.entries(WHITE_TEXT_SURFACES).map(([surface, bg]) => ({ text: "white", fg: WHITE, surface, bg })),
   // .recipe-card-ingredients
   { text: "#6b6258", fg: parseColor("#6b6258"), surface: "white", bg: WHITE },
 ];
@@ -270,8 +274,9 @@ describe("coverage", () => {
   });
 
   it("tests every opaque background the stylesheet uses", () => {
-    const tested = new Set([...Object.values(SURFACES), ...Object.values(INK_ONLY_SURFACES)].map(key));
-    tested.add(key(token("--line")));
+    const tested = new Set(
+      [...Object.values(SURFACES), ...Object.values(INK_ONLY_SURFACES), ...Object.values(WHITE_TEXT_SURFACES)].map(key),
+    );
     const untested = declarations(/[\s;{]background(?:-color)?:\s*([^;]+);/g).filter((value) => {
       const color = parseColor(value);
       // Translucent fills are tints over a listed surface; SURFACES lists the ones text sits on.

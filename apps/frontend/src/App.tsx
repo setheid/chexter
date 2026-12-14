@@ -5,11 +5,11 @@ import type { Bucket, MeResponse, Todo } from "@todo-app/shared";
 import { AuthGate } from "./components/AuthGate";
 import { BrandLogo } from "./components/BrandLogo";
 import { BucketBoard } from "./components/BucketBoard";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ConnectivityProvider } from "./components/ConnectivityProvider";
 import { DeskHeader } from "./components/DeskHeader";
 import { DueDateBoard } from "./components/DueDateBoard";
 import { ErrorBanner, useErrorReport } from "./components/ErrorBanner";
-import { InvitesPanel } from "./components/InvitesPanel";
 import { LiveAnnouncer } from "./components/LiveAnnouncer";
 import { lazyScreen, ScreenLoader } from "./components/LazyScreen";
 import { OfflineBanner } from "./components/OfflineBanner";
@@ -20,7 +20,7 @@ import { TodoComposer } from "./components/TodoComposer";
 import { RepeatSuggestionBar } from "./components/RepeatSuggestionBar";
 import { UpdateBanner, useAnnounceUpdate } from "./components/UpdateBanner";
 import { useAuth } from "./hooks/useAuth";
-import { useCanWrite, useConnectivity } from "./hooks/useConnectivity";
+import { useCanWrite } from "./hooks/useConnectivity";
 import { useFocusOnChange } from "./hooks/useFocusOnChange";
 import { useKrogerChoice } from "./hooks/useKrogerChoice";
 import { useMealPlanning } from "./hooks/useMealPlanning";
@@ -42,6 +42,9 @@ type AppProps = {
 const mealPlanningScreen = lazyScreen(() => import("./components/MealPlanningView"));
 const preferencesScreen = lazyScreen(() => import("./components/PreferencesView"));
 const purchasesScreen = lazyScreen(() => import("./components/PurchaseHistoryView"));
+// Only admins open it. Split out to keep it out of the first load; the worker
+// still precaches its chunk on every device, as it does every screen's.
+const invitesScreen = lazyScreen(() => import("./components/InvitesPanel"));
 
 // The one live region every hook and component announces through (useAnnouncer)
 // wraps everything, the signed-out pages included, and so does the offline
@@ -73,6 +76,8 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const [editOpenedOn, setEditOpenedOn] = useState<Todo | null>(null);
   // The last task edited, for putting focus back after the dialog closes.
   const lastEditedId = useRef<string | null>(null);
+  // The list "Delete list" asks about; null when nothing is being asked.
+  const [deletingBucket, setDeletingBucket] = useState<Bucket | null>(null);
   function openEditor(todo: Todo) {
     lastEditedId.current = todo.id;
     setEditOpenedOn(todo);
@@ -101,7 +106,6 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     editingBucket && editingBucket.archivedAt !== null
       ? [...todoStore.activeBuckets, editingBucket]
       : todoStore.activeBuckets;
-  const { online } = useConnectivity();
   const canWrite = useCanWrite();
 
   // Back online. An error that only said the app was offline no longer
@@ -156,6 +160,17 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const showSignupPage = isSignupPath(pathname) && session.state !== "loading";
   const isAlreadySignedInPage = showSignupPage && session.state === "authenticated";
   const showsShell = !showSignupPage && session.state === "authenticated";
+
+  // A question asked in the shell ends with it: AppContent stays mounted
+  // through sign-out, a session that ended, and the signup page, so without
+  // this a Delete list dialog would open again when the shell came back,
+  // maybe for someone else. Reset while rendering, so it never paints.
+  const shellUserId = showsShell && session.state === "authenticated" ? session.user.id : null;
+  const [askedAsUserId, setAskedAsUserId] = useState(shellUserId);
+  if (shellUserId !== askedAsUserId) {
+    setAskedAsUserId(shellUserId);
+    setDeletingBucket(null);
+  }
 
   // Before useFocusOnChange: closing the drawer can put focus on the Menu
   // button, and a page change then moves it on to the new title.
@@ -229,13 +244,16 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     setView("bucket");
   }
 
-  function handleDeleteBucket(bucket: Bucket) {
-    if (window.confirm(`Delete the list "${bucket.name}" and everything on it?`)) {
-      void todoStore.deleteBucket(bucket);
-      if (selectedBucketId === bucket.id) {
-        setSelectedBucketId(null);
-        setView("priorities");
-      }
+  function confirmDeleteBucket() {
+    const bucket = deletingBucket;
+    setDeletingBucket(null);
+    if (!bucket) {
+      return;
+    }
+    void todoStore.deleteBucket(bucket);
+    if (selectedBucketId === bucket.id) {
+      setSelectedBucketId(null);
+      setView("priorities");
     }
   }
 
@@ -271,6 +289,10 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   if (session.state !== "authenticated") {
     return <AuthGate authState={session.state} errorMessage={error?.message ?? null} onSignIn={auth.signIn} />;
   }
+
+  const deletingTaskCount = deletingBucket
+    ? (todoStore.groupedByBucket.find((entry) => entry.bucket.id === deletingBucket.id)?.todos.length ?? 0)
+    : 0;
 
   const showHeaderActions = activeView === "priorities" || activeView === "bucket";
   const headerRemainingCount = !showHeaderActions
@@ -387,6 +409,21 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
           onSetItemStore={todoStore.setItemStore}
         />
 
+        <ConfirmDialog
+          open={deletingBucket !== null}
+          title={`Delete the list “${deletingBucket?.name ?? ""}”?`}
+          description={
+            deletingTaskCount === 0
+              ? "This can’t be undone."
+              : `${deletingTaskCount === 1 ? "Its one task" : `Its ${deletingTaskCount} tasks`} will be deleted too. This can’t be undone.`
+          }
+          confirmLabel="Delete list"
+          onConfirm={confirmDeleteBucket}
+          onCancel={() => setDeletingBucket(null)}
+          // Deleting the list takes its page, and the button that opened this, away.
+          returnFocus={() => pageTitleRef.current}
+        />
+
         {/* Every failure lands here: the data hooks' and the Invites panel's. */}
         <ErrorBanner error={error} />
 
@@ -416,7 +453,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             onToggleFlag={todoStore.toggleFlag}
             onDeleteTodo={todoStore.deleteTodo}
             onEditTodo={openEditor}
-            onDeleteBucket={handleDeleteBucket}
+            onDeleteBucket={setDeletingBucket}
             storeOfTodo={todoStore.storeOfTodo}
           />
         ) : null}
@@ -507,13 +544,18 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
           </ScreenLoader>
         ) : null}
 
-        {/* Invite requests are never cached (Phase 3 T4), so offline there is nothing to show. */}
+        {/* Mounted offline too: the panel says invites need a connection, and keeps its dialog. */}
         {activeView === "invites" ? (
-          online ? (
-            <InvitesPanel onError={reportError} />
-          ) : (
-            <p className="empty-note">Invites need a connection.</p>
-          )
+          <ScreenLoader
+            screen={invitesScreen}
+            loadingText="Loading invites…"
+            onFailed={(failure) => {
+              console.error("The Invites screen's code failed to load", failure);
+              reportError("The Invites screen couldn't load. Check your connection, then try again.");
+            }}
+          >
+            {(InvitesPanel) => <InvitesPanel onError={reportError} />}
+          </ScreenLoader>
         ) : null}
       </main>
     </div>
