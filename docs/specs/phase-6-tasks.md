@@ -77,6 +77,11 @@ The roadmap left these open, or planned them in a way that didn't fit once the d
     stays after the reset, and "New ideas" is offered again from Monday.
   - T2 built the cooldown constant and `checkDraft` before this; T6 makes the changes (see T2's note), and T8 shows
     what's left.
+- **Metrics come in Phase 8 (2026-12-14).** The owner wants an admin-only Metrics screen with app-wide totals of how
+  ideas and the models perform ([v2-roadmap.md, Owner metrics](v2-roadmap.md#owner-metrics-decided-2026-12-14)).
+  So they're easy to hook up then, each task from T7 on keeps its outcomes in what it already stores, as codes and
+  counts (as T6's batches keep their check codes and feedback), and lists under its findings the events Phase 8
+  should count ("Metrics: …"). Counts and codes only: never a title, item, prompt, answer or product.
 
 ## Decisions (made in this plan; challenge them in review, not mid-task)
 
