@@ -72,6 +72,24 @@ const client = createMeteredLlmClient({
   log: { info: () => {}, warn: () => {} },
 });
 
+/**
+ * An unexpected error as the run prints it: its type, and the first place in
+ * this repo's code it was thrown from, with the call that led there. Never
+ * its message, which may quote the model's answer.
+ */
+function whereThrown(error: unknown): string {
+  if (!(error instanceof Error)) return `a thrown ${typeof error}`;
+  const frames = (error.stack ?? "")
+    .split("\n")
+    .slice(1)
+    .map((line) => /\((.*):(\d+):\d+\)$|at (.*):(\d+):\d+$/.exec(line.trim()))
+    .flatMap((match) => (match ? [`${match[1] ?? match[3]}:${match[2] ?? match[4]}`] : []))
+    .filter((frame) => !frame.includes("node_modules") && !frame.startsWith("node:"))
+    .map((frame) => frame.replace(/^.*?\/(apps|packages)\//, "$1/"))
+    .slice(0, 3);
+  return `${error.name} at ${frames.join(" ← ") || "an unknown place"}`;
+}
+
 /** Each label once, with how often it came up, in the order first seen. */
 function tally(labels: readonly string[]): Map<string, number> {
   const counts = new Map<string, number>();
@@ -107,6 +125,7 @@ async function main(cases: NonNullable<typeof suite>) {
       }
       counts.errors += 1;
       console.log(`error: ${testCase.name} (${isLlmError(error) ? error.kind : "unexpected"})`);
+      if (!isLlmError(error)) console.log(`  - ${whereThrown(error)}`);
     }
   }
   // Failed calls included: the meter counts every call that reached the API.
