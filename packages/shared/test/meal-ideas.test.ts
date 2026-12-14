@@ -5,6 +5,7 @@ import { normalizeItem } from "../src/items";
 import {
   checkDraft,
   CUISINES,
+  DRAFT_CHECK_LABELS,
   cuisineLabel,
   cuisineSchema,
   draftToRecipeRequest,
@@ -270,11 +271,15 @@ describe("checkDraft", () => {
     const result = checkDraft(draft(draftOverrides), context(contextOverrides));
     expect(result.ok).toBe(false);
     expect(result.ok === false && result.reasons).toEqual([reason]);
+    // One code for each reason, from the labeled list.
+    expect(result.ok === false && result.codes).toHaveLength(1);
+    expect(Object.keys(DRAFT_CHECK_LABELS)).toContain(result.ok === false && result.codes[0]);
   });
 
   it("gives every reason at once", () => {
     const result = checkDraft(draft({ totalMinutes: 90, anchors: ["salmon"] }), context({ timeBudgetMinutes: 30 }));
     expect(result.ok === false && result.reasons).toHaveLength(3);
+    expect(result.ok === false && result.codes).toEqual(["overTime", "anchorNotOnSale", "closeWithoutSale"]);
   });
 
   it("needs no anchor when nothing of that kind is on sale, and drops anchors with no sales", () => {

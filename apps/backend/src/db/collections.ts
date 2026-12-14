@@ -1,6 +1,6 @@
 import type { BucketSystemRole, CuisineSource, RecipeType, Recurrence, UserRole, UserStatus } from "@todo-app/shared";
 import type { SingleAmount } from "@todo-app/shared/shopping-list";
-import type { IdeaDraft, NeverSuggestEntry, SaleContext } from "@todo-app/shared/meal-ideas";
+import type { DraftCheckCode, IdeaDraft, NeverSuggestEntry, SaleContext } from "@todo-app/shared/meal-ideas";
 import type { Likes, ProductTypeRule, QualityTier, Weighted } from "@todo-app/shared/profile";
 import type { MonthlyCount, PurchaseQuantity, PurchaseSource } from "@todo-app/shared/purchases";
 import { ObjectId, type CollationOptions, type Collection, type Filter } from "mongodb";
@@ -455,8 +455,13 @@ export type MealIdeaDocument = IdeaDraft & {
   id: string;
   /** Item keys of the sale items it's built around, as `checkDraft` found them. */
   anchors: string[];
-  /** Each round of checks that refused it before it passed: the round (1 or 2) and the reasons. */
-  checks: { round: number; reasons: string[] }[];
+  /**
+   * Each round of checks that refused it before it passed: the round, the
+   * reasons as the revision prompt quoted them, and their codes
+   * (`DRAFT_CHECK_LABELS`), for counting. A batch written before codes were
+   * kept has none.
+   */
+  checks: { round: number; reasons: string[]; codes?: DraftCheckCode[] }[];
   feedback: IdeaFeedbackDocument | null;
   savedRecipeId: ObjectId | null;
 };

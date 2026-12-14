@@ -40,6 +40,7 @@ import {
   NEVER_SUGGEST_MAX,
   explorationSeed,
   selectExplorationTerms,
+  type DraftCheckCode,
   type IdeaDraft,
   type IdeaFeedbackRequest,
   type IdeaRef,
@@ -488,7 +489,20 @@ export type MealIdeas = {
 };
 
 /** One draft through the checks: where it is, and each round that refused it. */
-type Candidate = { draft: IdeaDraft; checks: { round: number; reasons: string[] }[]; anchors: string[] | null };
+type Candidate = {
+  draft: IdeaDraft;
+  checks: { round: number; reasons: string[]; codes: DraftCheckCode[] }[];
+  anchors: string[] | null;
+};
+
+/** How many times each check failed, over every round and every draft (dropped ones included): for the log. */
+function countFailures(candidates: readonly Candidate[]): Partial<Record<DraftCheckCode, number>> {
+  const counts: Partial<Record<DraftCheckCode, number>> = {};
+  for (const code of candidates.flatMap((candidate) => candidate.checks.flatMap((check) => check.codes))) {
+    counts[code] = (counts[code] ?? 0) + 1;
+  }
+  return counts;
+}
 
 export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
   const { llm, saleChecks } = options;
@@ -574,7 +588,10 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
       const outcome = await writeIdeas(batch, call, log);
       if (outcome.ideas.length === 0) {
         await finish(batch, { status: "failed", failure: IDEAS_FAILED_MESSAGE, costMicros, ...outcome });
-        log.warn({ costMicros, revisions: outcome.revisions }, "Meal ideas failed every check");
+        log.warn(
+          { costMicros, revisions: outcome.revisions, checkFailures: outcome.checkFailures },
+          "Meal ideas failed every check",
+        );
         return;
       }
       await finish(batch, { status: "ready", failure: null, costMicros, ...outcome });
@@ -584,6 +601,8 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
           revisions: outcome.revisions,
           revised: outcome.ideas.filter((idea) => idea.checks.length > 0).length,
           dropped: outcome.dropped,
+          // Codes and counts only (`DRAFT_CHECK_LABELS`): never the model's text.
+          checkFailures: outcome.checkFailures,
           saleContext: outcome.saleContext,
           costMicros,
           ms: Math.round(performance.now() - startedAt),
@@ -639,6 +658,7 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
     explorationItems: string[];
     revisions: number;
     dropped: number;
+    checkFailures: Partial<Record<DraftCheckCode, number>>;
   }> {
     const { userId } = batch;
     const at = batch.createdAt;
@@ -725,15 +745,19 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
           recentTitles: [...draftContext.recentTitles, ...passed.map((other) => other.draft.title)],
         });
         const reasons = check.ok ? [] : [...check.reasons];
+        const codes: DraftCheckCode[] = check.ok ? [] : [...check.codes];
         const repeat = repeatedDishReason(recipeTraits(candidate.draft, settings), [
           ...weekDishes,
           ...passed.map((other) => ({ title: other.draft.title, traits: recipeTraits(other.draft, settings) })),
         ]);
-        if (repeat) reasons.push(repeat);
+        if (repeat) {
+          reasons.push(repeat);
+          codes.push("sameDish");
+        }
         if (check.ok && reasons.length === 0) {
           candidate.anchors = check.anchors;
         } else {
-          candidate.checks.push({ round, reasons });
+          candidate.checks.push({ round, reasons, codes });
           failing.push({ candidate, reasons });
         }
       }
@@ -797,6 +821,7 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
       explorationItems: newItems,
       revisions,
       dropped: candidates.length - passed.length,
+      checkFailures: countFailures(candidates),
     };
   }
 

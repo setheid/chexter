@@ -72,6 +72,13 @@ const client = createMeteredLlmClient({
   log: { info: () => {}, warn: () => {} },
 });
 
+/** Each label once, with how often it came up, in the order first seen. */
+function tally(labels: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return counts;
+}
+
 // The package builds as CommonJS, where tsx allows no top-level await.
 async function main(cases: NonNullable<typeof suite>) {
   const userId = new ObjectId();
@@ -81,11 +88,17 @@ async function main(cases: NonNullable<typeof suite>) {
     const caseStarted = Date.now();
     try {
       const result = await client.call(testCase.request, { userId });
-      if (testCase.check(result.value)) {
+      const checked = testCase.check(result.value);
+      const failures = typeof checked === "boolean" ? (checked ? [] : null) : checked;
+      if (failures?.length === 0) {
         counts.passed += 1;
       } else {
         counts.failed += 1;
         console.log(`fail: ${testCase.name} (${Date.now() - caseStarted} ms)`);
+        // Our own labels, each with how often it came up: never the model's text.
+        for (const [label, times] of tally(failures ?? [])) {
+          console.log(`  - ${label}${times > 1 ? ` (×${times})` : ""}`);
+        }
       }
     } catch (error) {
       if (isLlmError(error, "budget")) {

@@ -277,7 +277,32 @@ export type DraftContext = {
   settings: readonly IdeaItemSetting[];
 };
 
-export type DraftCheck = { ok: true; anchors: string[] } | { ok: false; reasons: string[] };
+/**
+ * Each check a draft can fail, as a code: for counting failures (the eval's
+ * output, a batch's log line and its stored checks) without quoting the
+ * model's text. `sameDish` is the week's dish check (`repeatedDishReason`
+ * in tastes.ts), and `kinds` a batch that isn't two close and one new.
+ */
+export const DRAFT_CHECK_LABELS = {
+  noItem: "a line names no ingredient",
+  amount: "an amount to buy isn't one amount and unit",
+  neverIngredient: "uses a never-suggest ingredient",
+  neverCuisine: "is a never-suggest cuisine",
+  overTime: "over the weeknight time limit",
+  anchorNotOnSale: "names an anchor that isn't on sale",
+  anchorNotUsed: "names an anchor it doesn't use",
+  closeWithoutSale: "a close idea isn't built on the user's items on sale",
+  newWithoutSale: "the new idea isn't built on a new item on sale",
+  savedTitle: "the title is one of the user's recipes",
+  recentTitle: "the title was suggested recently",
+  sameDish: "the same dish as an earlier idea",
+  kinds: "not two close ideas and one new",
+} as const;
+
+export type DraftCheckCode = keyof typeof DRAFT_CHECK_LABELS;
+
+/** On failure, each reason (a sentence for the revision prompt) with its code at the same place in `codes`. */
+export type DraftCheck = { ok: true; anchors: string[] } | { ok: false; reasons: string[]; codes: DraftCheckCode[] };
 
 /**
  * Whether a draft can be shown, and if not, why: each reason a plain
@@ -299,6 +324,11 @@ export function checkDraft(draft: IdeaDraft, context: DraftContext): DraftCheck 
   const settingOf = settingLookup(context.settings);
   const resolve = (key: string) => followMerges(key, settingOf);
   const reasons: string[] = [];
+  const codes: DraftCheckCode[] = [];
+  const fail = (code: DraftCheckCode, reason: string) => {
+    codes.push(code);
+    reasons.push(reason);
+  };
 
   const neverIngredients = new Set(
     context.neverSuggest.filter((entry) => entry.kind === "ingredient").map((entry) => resolve(entry.key)),
@@ -309,26 +339,28 @@ export function checkDraft(draft: IdeaDraft, context: DraftContext): DraftCheck 
   for (const line of draft.ingredients) {
     const item = lineItem(line.name, settingOf);
     if (!item) {
-      reasons.push(`"${line.name}" doesn't name an ingredient to buy.`);
+      fail("noItem", `"${line.name}" doesn't name an ingredient to buy.`);
       continue;
     }
     lineItems.add(item);
     if (!parseTypedQuantity(line.storeQuantity)) {
-      reasons.push(
+      fail(
+        "amount",
         `'${line.storeQuantity}' isn't an amount to buy for ${line.name}: give one amount and unit, like "2 lbs" or "1 bunch".`,
       );
     }
     if (neverIngredients.has(item)) {
-      reasons.push(`${line.name} is on the list of things never to suggest.`);
+      fail("neverIngredient", `${line.name} is on the list of things never to suggest.`);
     }
   }
 
   if (neverCuisines.has(draft.cuisine)) {
-    reasons.push(`${cuisineLabel(draft.cuisine)} dishes are on the list of things never to suggest.`);
+    fail("neverCuisine", `${cuisineLabel(draft.cuisine)} dishes are on the list of things never to suggest.`);
   }
 
   if (context.timeBudgetMinutes !== null && draft.totalMinutes > context.timeBudgetMinutes) {
-    reasons.push(
+    fail(
+      "overTime",
       `It takes ${draft.totalMinutes} minutes, over the weeknight limit of ${context.timeBudgetMinutes} minutes.`,
     );
   }
@@ -342,29 +374,32 @@ export function checkDraft(draft: IdeaDraft, context: DraftContext): DraftCheck 
     for (const name of draft.anchors) {
       const item = lineItem(name, settingOf);
       if (!yours.has(item) && !exploration.has(item)) {
-        reasons.push(`"${name}" isn't one of the items on sale.`);
+        fail("anchorNotOnSale", `"${name}" isn't one of the items on sale.`);
       } else if (!lineItems.has(item)) {
-        reasons.push(`"${name}" is named as on sale but isn't in the ingredients.`);
+        fail("anchorNotUsed", `"${name}" is named as on sale but isn't in the ingredients.`);
       } else if (!anchors.includes(item)) {
         anchors.push(item);
       }
     }
     if (draft.kind === "close" && yours.size > 0 && !anchors.some((item) => yours.has(item))) {
-      reasons.push("Build this idea around at least one of the user's own items on sale, and name it as an anchor.");
+      fail(
+        "closeWithoutSale",
+        "Build this idea around at least one of the user's own items on sale, and name it as an anchor.",
+      );
     }
     if (draft.kind === "new" && exploration.size > 0 && !anchors.some((item) => exploration.has(item))) {
-      reasons.push("Build the new idea around one of the new items on sale, and name it as an anchor.");
+      fail("newWithoutSale", "Build the new idea around one of the new items on sale, and name it as an anchor.");
     }
   }
 
   const title = ideaTitleKey(draft.title);
   if (context.savedTitles.some((saved) => ideaTitleKey(saved) === title)) {
-    reasons.push(`"${draft.title}" is already one of the user's recipes.`);
+    fail("savedTitle", `"${draft.title}" is already one of the user's recipes.`);
   } else if (context.recentTitles.some((recent) => ideaTitleKey(recent) === title)) {
-    reasons.push(`"${draft.title}" was suggested recently.`);
+    fail("recentTitle", `"${draft.title}" was suggested recently.`);
   }
 
-  return reasons.length ? { ok: false, reasons } : { ok: true, anchors };
+  return reasons.length ? { ok: false, reasons, codes } : { ok: true, anchors };
 }
 
 // ---------------------------------------------------------------------------

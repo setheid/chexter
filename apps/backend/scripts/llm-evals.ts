@@ -9,7 +9,13 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { checkDraft, type DraftContext, type IdeasOutput } from "@todo-app/shared/meal-ideas";
+import {
+  checkDraft,
+  DRAFT_CHECK_LABELS,
+  type DraftCheckCode,
+  type DraftContext,
+  type IdeasOutput,
+} from "@todo-app/shared/meal-ideas";
 import { receiptPhotoRows, type ReceiptPhotoItem } from "@todo-app/shared/receipts";
 import { recipeTraits, repeatedDishReason } from "@todo-app/shared/tastes";
 
@@ -23,8 +29,12 @@ import { type CuisineAnswer, cuisineRequest } from "../src/modules/recipes/cuisi
 export type EvalCase<T> = {
   name: string;
   request: LlmRequest<T>;
-  /** Whether the answer is right; a failing case's name is printed, never its answer. */
-  check: (value: T) => boolean;
+  /**
+   * Whether the answer is right: true or false, or what was wrong with it as
+   * labels of our own (none is right). A failing case's name and labels are
+   * printed, never its answer.
+   */
+  check: (value: T) => boolean | readonly string[];
 };
 
 /**
@@ -293,17 +303,21 @@ function ideasCase({ name, context, draft }: (typeof IDEA_HOUSEHOLDS)[number]): 
     name,
     request: ideasRequest(context),
     check: ({ ideas }) => {
+      // Each failed check as "kind: label", so the owner can see what to change: the prompt, or the case.
+      const failures: string[] = [];
       const kinds = ideas.map((idea) => idea.kind).sort();
-      if (kinds.join() !== "close,close,new") return false;
-      return ideas.every((idea, index) => {
+      if (kinds.join() !== "close,close,new") failures.push(DRAFT_CHECK_LABELS.kinds);
+      ideas.forEach((idea, index) => {
         const earlier = ideas.slice(0, index).map((other) => ({ title: other.title, traits: recipeTraits(other, []) }));
-        return (
-          checkDraft(idea, {
-            ...draftContext,
-            recentTitles: [...draftContext.recentTitles, ...earlier.map((e) => e.title)],
-          }).ok && repeatedDishReason(recipeTraits(idea, []), earlier) === null
-        );
+        const check = checkDraft(idea, {
+          ...draftContext,
+          recentTitles: [...draftContext.recentTitles, ...earlier.map((other) => other.title)],
+        });
+        const codes: DraftCheckCode[] = check.ok ? [] : [...check.codes];
+        if (repeatedDishReason(recipeTraits(idea, []), earlier)) codes.push("sameDish");
+        failures.push(...codes.map((code) => `${idea.kind}: ${DRAFT_CHECK_LABELS[code]}`));
       });
+      return failures;
     },
   };
 }

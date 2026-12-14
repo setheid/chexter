@@ -359,7 +359,9 @@ describe("checking drafts", () => {
     expect(batch!.ideas[0].ingredients[0].storeQuantity).toBe("1 lb");
     const stored = await mealIdeaBatchesCollection().findOne({ userId: alice.userId });
     const revised = stored!.ideas.find((idea) => idea.checks.length > 0)!;
-    expect(revised.checks).toEqual([{ round: 1, reasons: [expect.stringContaining("'some' isn't an amount to buy")] }]);
+    expect(revised.checks).toEqual([
+      { round: 1, reasons: [expect.stringContaining("'some' isn't an amount to buy") as string], codes: ["amount"] },
+    ]);
   });
 
   it("drops a draft that fails twice, and keeps the rest", async () => {
@@ -770,7 +772,9 @@ describe("what's kept and logged", () => {
       await suggest(user, logged);
 
       const output = lines.join("\n");
-      expect(output).toMatch(/"ideas":3,"revisions":1,"revised":1,"dropped":0,"saleContext":"sales"/);
+      expect(output).toMatch(
+        /"ideas":3,"revisions":1,"revised":1,"dropped":0,"checkFailures":\{"amount":1\},"saleContext":"sales"/,
+      );
       expect(output).toContain('"llmError":"refused"');
       for (const word of [
         "Example",

@@ -1195,6 +1195,12 @@ the build contradicts, so no one builds on the task's text alone.
   - **The eval** passes a case when the drafts are two close and one new and every one passes `checkDraft` and the
     dish check the first time. How often revisions run in practice is in each batch's log line (`revisions`,
     `revised`, `dropped`).
+  - **Check codes** (added after the owner's first eval run, 2026-12-14, failed 3 of 4 with no way to see why): each
+    check has a code and a label (`DRAFT_CHECK_LABELS`: `amount`, `overTime`, `sameDish`, `kinds` and the rest), and
+    a failed `checkDraft` returns `codes` beside `reasons`. A failed eval case prints its labels by kind ("close:
+    over the weeknight time limit (×2)"); a batch keeps each round's codes on the idea's `checks`, and its log line
+    counts them (`checkFailures`). Labels and counts only, never the model's text. An eval case's `check` may answer
+    its labels in place of a boolean.
 - **Not yet done:** `llm:eval -- --kind ideas` against the real model is the owner's, with their own key.
 - **For later tasks:**
   - **T8:** `POST` answers 202 with the batch `writing` and no ideas; poll `GET` until `ready` or `failed`. Show "New
