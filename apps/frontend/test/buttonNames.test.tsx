@@ -164,12 +164,23 @@ describe("task cards", () => {
     "a bucket": () => (
       <BucketBoard
         bucket={bucket}
-        todos={[todo]}
+        todos={[
+          todo,
+          {
+            ...todo,
+            id: "t2",
+            title: "Mail the card",
+            recurrence: null,
+            status: "completed",
+            completedAt: todo.createdAt,
+          },
+        ]}
         onToggleComplete={vi.fn()}
         onToggleFlag={vi.fn()}
         onDeleteTodo={vi.fn()}
         onEditTodo={onEditTodo}
         onDeleteBucket={vi.fn()}
+        onClearCompleted={vi.fn()}
       />
     ),
     "Due date": () => (

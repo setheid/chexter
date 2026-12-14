@@ -286,3 +286,49 @@ export async function deleteTodo(userId: ObjectId, id: ObjectId): Promise<boolea
 export async function deleteTodosInBucket(userId: ObjectId, bucketId: ObjectId): Promise<void> {
   await todosCollection().deleteMany({ userId, bucketId });
 }
+
+/**
+ * "Clear completed" on a list: deletes the completed tasks in one of the
+ * user's buckets and returns their ids, so the client drops exactly those.
+ *
+ * A task whose completion's effects are still pending (`effectsPendingSince`,
+ * see effects.ts) is kept: its next occurrence, purchase signal or completion
+ * log row may not be written yet, and the sweep only finishes the effects of a
+ * task that exists. A request's own effects finish before it answers, so this
+ * keeps only a task whose run died, for the minute until the sweep. Purchase
+ * history keeps what a cleared Groceries task recorded: ledger events outlive
+ * their tasks, as with a single delete or the 7-day purge.
+ */
+export async function deleteCompletedInBucket(
+  userId: ObjectId,
+  bucketId: ObjectId,
+): Promise<string[] | "bucket-not-found"> {
+  if (!(await userOwns(bucketsCollection(), userId, bucketId.toHexString()))) {
+    return "bucket-not-found";
+  }
+  const filter: Filter<TodoDocument> = {
+    userId,
+    bucketId,
+    status: "completed",
+    effectsPendingSince: { $not: { $type: "date" } },
+  };
+  const ids = (
+    await todosCollection()
+      .find(filter, { projection: { _id: 1 } })
+      .toArray()
+  ).map((todo) => todo._id);
+  if (!ids.length) {
+    return [];
+  }
+  const { deletedCount } = await todosCollection().deleteMany({ ...filter, _id: { $in: ids } });
+  if (deletedCount === ids.length) {
+    return ids.map((id) => id.toHexString());
+  }
+  // Some changed between the read and the delete (reopened, or completed
+  // again with effects pending): report only the ones that are gone.
+  const kept = await todosCollection()
+    .find({ _id: { $in: ids } }, { projection: { _id: 1 } })
+    .toArray();
+  const keptIds = new Set(kept.map((todo) => todo._id.toHexString()));
+  return ids.map((id) => id.toHexString()).filter((id) => !keptIds.has(id));
+}

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type { Bucket, MeResponse, Todo } from "@todo-app/shared";
+import { isGroceriesBucket, type Bucket, type MeResponse, type Todo } from "@todo-app/shared";
 
 import { AuthGate } from "./components/AuthGate";
 import { BrandLogo } from "./components/BrandLogo";
@@ -22,6 +22,7 @@ import { UpdateBanner, useAnnounceUpdate } from "./components/UpdateBanner";
 import { useAuth } from "./hooks/useAuth";
 import { useCanWrite } from "./hooks/useConnectivity";
 import { useFocusOnChange } from "./hooks/useFocusOnChange";
+import { useHeldReports } from "./hooks/useHeldReports";
 import { useKrogerChoice } from "./hooks/useKrogerChoice";
 import { useMealPlanning } from "./hooks/useMealPlanning";
 import { useNavMenu } from "./hooks/useNavMenu";
@@ -78,6 +79,12 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const lastEditedId = useRef<string | null>(null);
   // The list "Delete list" asks about; null when nothing is being asked.
   const [deletingBucket, setDeletingBucket] = useState<Bucket | null>(null);
+  // The list whose completed tasks "Clear" asks about, and the one being
+  // cleared now: the confirmation stays open, saying so, until it's done.
+  const [clearingBucket, setClearingBucket] = useState<Bucket | null>(null);
+  const [clearRunning, setClearRunning] = useState<Bucket | null>(null);
+  // What the clear says waits until its confirmation has closed, where it can be read.
+  const reportAfterClear = useHeldReports(clearingBucket !== null);
   function openEditor(todo: Todo) {
     lastEditedId.current = todo.id;
     setEditOpenedOn(todo);
@@ -163,13 +170,15 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
 
   // A question asked in the shell ends with it: AppContent stays mounted
   // through sign-out, a session that ended, and the signup page, so without
-  // this a Delete list dialog would open again when the shell came back,
-  // maybe for someone else. Reset while rendering, so it never paints.
+  // this a Delete list or Clear dialog would open again when the shell came
+  // back, maybe for someone else. Reset while rendering, so it never paints.
   const shellUserId = showsShell && session.state === "authenticated" ? session.user.id : null;
   const [askedAsUserId, setAskedAsUserId] = useState(shellUserId);
   if (shellUserId !== askedAsUserId) {
     setAskedAsUserId(shellUserId);
     setDeletingBucket(null);
+    setClearingBucket(null);
+    setClearRunning(null);
   }
 
   // Before useFocusOnChange: closing the drawer can put focus on the Menu
@@ -257,6 +266,22 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     }
   }
 
+  async function confirmClearCompleted() {
+    const bucket = clearingBucket;
+    if (!bucket || clearRunning) {
+      return;
+    }
+    setClearRunning(bucket);
+    await todoStore.clearCompleted(bucket, reportAfterClear);
+    // Done or failed (the banner says so), the dialog closes. Done, the Clear
+    // button went with the tasks, and focus goes to the page title. Unless
+    // the session ended meanwhile: then it closed already, and any dialog
+    // open now is someone else's.
+    const endThisClear = (current: Bucket | null) => (current === bucket ? null : current);
+    setClearRunning(endThisClear);
+    setClearingBucket(endThisClear);
+  }
+
   if (showSignupPage) {
     if (!isAlreadySignedInPage) {
       // Keyed so a new invite starts a fresh page rather than inheriting the old one's screen.
@@ -293,6 +318,12 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   const deletingTaskCount = deletingBucket
     ? (todoStore.groupedByBucket.find((entry) => entry.bucket.id === deletingBucket.id)?.todos.length ?? 0)
     : 0;
+  const clearingCount = clearingBucket
+    ? (todoStore.groupedByBucket
+        .find((entry) => entry.bucket.id === clearingBucket.id)
+        ?.todos.filter((todo) => todo.status === "completed").length ?? 0)
+    : 0;
+  const clearingTasks = `${clearingCount} completed ${clearingCount === 1 ? "task" : "tasks"}`;
 
   const showHeaderActions = activeView === "priorities" || activeView === "bucket";
   const headerRemainingCount = !showHeaderActions
@@ -424,6 +455,22 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
           returnFocus={() => pageTitleRef.current}
         />
 
+        <ConfirmDialog
+          open={clearingBucket !== null}
+          title={`Clear ${clearingTasks}?`}
+          description={
+            clearingBucket && isGroceriesBucket(clearingBucket)
+              ? `They’re deleted from ${clearingBucket.name}. Purchase history keeps what you bought.`
+              : `They’re deleted from ${clearingBucket?.name ?? "the list"}. This can’t be undone.`
+          }
+          confirmLabel="Clear completed"
+          busyLabel={clearRunning ? "Clearing…" : null}
+          onConfirm={() => void confirmClearCompleted()}
+          onCancel={() => setClearingBucket(null)}
+          // Clearing takes the divider, and the Clear button that opened this, away.
+          returnFocus={() => pageTitleRef.current}
+        />
+
         {/* Every failure lands here: the data hooks' and the Invites panel's. */}
         <ErrorBanner error={error} />
 
@@ -446,7 +493,9 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
         ) : null}
 
         {activeView === "bucket" && selectedBucketEntry ? (
+          // Keyed: another list is another board, with no glide or focus carried over from this one.
           <BucketBoard
+            key={selectedBucketEntry.bucket.id}
             bucket={selectedBucketEntry.bucket}
             todos={selectedBucketEntry.todos}
             onToggleComplete={todoStore.toggleComplete}
@@ -454,6 +503,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             onDeleteTodo={todoStore.deleteTodo}
             onEditTodo={openEditor}
             onDeleteBucket={setDeletingBucket}
+            onClearCompleted={setClearingBucket}
             storeOfTodo={todoStore.storeOfTodo}
           />
         ) : null}

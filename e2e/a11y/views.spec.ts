@@ -241,6 +241,14 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
   await deleteDialog.getByRole("button", { name: "Cancel" }).click();
   await expect(deleteDialog).toBeHidden();
 
+  // The completed task is under the Completed divider (scanned with "bucket"); its Clear asks first.
+  await page.getByRole("button", { name: "Clear 1 completed task" }).click();
+  const clearDialog = page.getByRole("dialog", { name: "Clear 1 completed task?" });
+  await expect(clearDialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await checkState(page, "clear completed confirmation");
+  await clearDialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(clearDialog).toBeHidden();
+
   await openMenu(page);
   await page.getByRole("button", { name: "Due date" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Due date" })).toBeVisible();

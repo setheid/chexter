@@ -71,7 +71,8 @@ body {
   outline: none;
 }
 
-/* Nothing animates yet; this fences in whatever does later. */
+/* Fences in CSS animations. A list's glide (useReorderAnimation) runs on the
+   Web Animations API, which this doesn't reach, and checks the query itself. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -800,6 +801,72 @@ html:has(.dialog[open]) {
   align-items: center;
 }
 
+/*
+ * A list's card, the same with notes or without: the title, its notes and
+ * its details (due date, chips) flow from the left, and the buttons sit at
+ * the right. When they don't fit on one line, the details and buttons wrap
+ * under the title as one row, details left and buttons right. (As a grid,
+ * notes took the middle column and pushed the details against the buttons.)
+ */
+.single-column .todo-card.compact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+}
+
+.single-column .todo-card.compact > .todo-title-row,
+.single-column .todo-card.compact > .todo-notes {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* Wraps as a whole first (lines break at its full width), then shrinks to fit, its details wrapping. */
+.single-column .todo-card.compact > .todo-footer-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The completed tasks' heading, a rule, and Clear, above them. */
+.done-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.done-divider::after {
+  content: "";
+  order: 1;
+  flex: 1;
+  border-top: 2px dashed var(--muted);
+}
+
+.done-divider-title {
+  margin: 0;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Delete list's shape, filled white so it stands out on the cream. */
+.ghost-button.done-clear-button {
+  order: 2;
+  margin-top: 0;
+  border-color: var(--line);
+  background: #fff;
+  color: var(--line);
+}
+
+.empty-note.all-done-note {
+  padding: 18px 14px;
+  border: 2px dashed var(--muted);
+  border-radius: 15px;
+}
+
 .todo-rank {
   width: 28px;
   height: 28px;
@@ -818,6 +885,11 @@ html:has(.dialog[open]) {
   gap: 12px;
   align-items: flex-start;
   font-weight: 600;
+}
+
+/* The box keeps its size beside a title that wraps. */
+.todo-title-row input {
+  flex: none;
 }
 
 .todo-main {
