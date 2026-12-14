@@ -1,11 +1,17 @@
 import type { FastifyInstance } from "fastify";
 
-import { createBucketRequestSchema, listBucketsResponseSchema, updateBucketRequestSchema } from "@todo-app/shared";
+import {
+  clearCompletedResponseSchema,
+  createBucketRequestSchema,
+  listBucketsResponseSchema,
+  updateBucketRequestSchema,
+} from "@todo-app/shared";
 
 import { type IdParams, parseInput, parseObjectId, sendError, sendNotFound } from "../../lib/http";
 import { logSkipped } from "../../lib/stored-documents";
 import { sendLimitReached } from "../../lib/user-limits";
 import { requireSession, sessionUserId } from "../auth/require-session";
+import { deleteCompletedInBucket } from "../todos/service";
 import { createBucket, deleteBucket, listBuckets, updateBucket } from "./service";
 
 const DUPLICATE_NAME_MESSAGE = "A list with that name already exists";
@@ -65,5 +71,21 @@ export async function registerBucketRoutes(app: FastifyInstance): Promise<void> 
     }
 
     return reply.code(204).send();
+  });
+
+  // "Clear completed": deletes the list's completed tasks in one request (one
+  // write against the rate limit, however many there are) and names them.
+  app.delete<{ Params: IdParams }>("/:id/completed", async (request, reply) => {
+    const id = parseObjectId(reply, request.params.id);
+    if (!id) {
+      return reply;
+    }
+
+    const deletedIds = await deleteCompletedInBucket(sessionUserId(request), id);
+    if (deletedIds === "bucket-not-found") {
+      return sendNotFound(reply, "List not found");
+    }
+
+    return reply.send(clearCompletedResponseSchema.parse({ deletedIds }));
   });
 }

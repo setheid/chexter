@@ -679,6 +679,30 @@ describe("buckets", () => {
     const bobTodos = (await as(bob).get("/api/todos")).json<ListTodosResponse>().todos;
     expect(bobTodos.map((todo) => todo.id)).toEqual([bobTodo.id]);
   });
+
+  it("clearing completed tasks is a 404 on another user's list, and clears only the owner's", async () => {
+    const aliceBucket = await createBucket(alice, "Shared name");
+    const bobBucket = await createBucket(bob, "Shared name");
+    const aliceTodo = await createTodo(alice, "A done", { bucketId: aliceBucket.id });
+    const bobTodo = await createTodo(bob, "B done", { bucketId: bobBucket.id });
+    for (const [user, todo] of [
+      [alice, aliceTodo],
+      [bob, bobTodo],
+    ] as const) {
+      expect((await as(user).post(`/api/todos/${todo.id}/complete`, { today: utcDay() })).statusCode).toBe(200);
+    }
+
+    expect((await as(bob).delete(`/api/buckets/${aliceBucket.id}/completed`)).statusCode).toBe(404);
+    expect((await as(alice).get("/api/todos")).json<ListTodosResponse>().todos.map((todo) => todo.id)).toEqual([
+      aliceTodo.id,
+    ]);
+
+    const cleared = await as(alice).delete(`/api/buckets/${aliceBucket.id}/completed`);
+    expect(cleared.json()).toEqual({ deletedIds: [aliceTodo.id] });
+    expect((await as(bob).get("/api/todos")).json<ListTodosResponse>().todos.map((todo) => todo.id)).toEqual([
+      bobTodo.id,
+    ]);
+  });
 });
 
 describe("meal plans", () => {

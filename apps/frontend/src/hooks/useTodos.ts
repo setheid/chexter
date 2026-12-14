@@ -19,6 +19,7 @@ import { formatDueLabel } from "../lib/format";
 import { defaultStoreName, itemStores } from "../lib/itemStores";
 import { describeCadence, describeRepeat } from "../lib/repeat";
 import { useAnnouncer } from "./useAnnouncer";
+import type { Report } from "./useHeldReports";
 import { useToday } from "./useToday";
 
 type ErrorReporter = (message: string | null) => void;
@@ -186,30 +187,35 @@ export function useTodos(enabled: boolean, onError: ErrorReporter, kroger = true
 
   // State is set only in the promise callbacks, never synchronously, so the
   // sign-in effect below can call this (react-hooks/set-state-in-effect
-  // misreads `await` as synchronous).
+  // misreads `await` as synchronous). Resolves to the todos it showed, or
+  // null if it failed (reported through `fail`) or a newer load overtook it.
   const load = useCallback(
-    (token: object): Promise<void> => {
+    (token: object, fail: (message: string) => void = onError): Promise<Todo[] | null> => {
       const since = saveCount.current;
       const thisLoad = ++loadCount.current;
       const thisFetch = ++settingsFetches.current;
       const isLatest = () => sessionToken.current === token && loadCount.current === thisLoad;
       return loadAppData().then(
         ([bucketResponse, todoResponse, itemResponse]) => {
-          if (isLatest()) {
-            setBuckets(bucketResponse.buckets);
-            // Kept as they are when nothing changed, so the store lookup and its
-            // cache, and every board's labels, aren't rebuilt on each refresh.
-            if (itemResponse && settingsFetches.current === thisFetch)
-              setItemSettings((current) =>
-                sameSettings(current, itemResponse.settings) ? current : itemResponse.settings,
-              );
-            setTodos(todoResponse.todos.map((todo) => withLaterSaves(todo, savedOrders.current, since)));
+          if (!isLatest()) {
+            return null;
           }
+          setBuckets(bucketResponse.buckets);
+          // Kept as they are when nothing changed, so the store lookup and its
+          // cache, and every board's labels, aren't rebuilt on each refresh.
+          if (itemResponse && settingsFetches.current === thisFetch)
+            setItemSettings((current) =>
+              sameSettings(current, itemResponse.settings) ? current : itemResponse.settings,
+            );
+          const loaded = todoResponse.todos.map((todo) => withLaterSaves(todo, savedOrders.current, since));
+          setTodos(loaded);
+          return loaded;
         },
         (error: unknown) => {
           if (isLatest()) {
-            onError(toErrorMessage(error, "Unable to load app data"));
+            fail(toErrorMessage(error, "Unable to load app data"));
           }
+          return null;
         },
       );
     },
@@ -367,9 +373,10 @@ export function useTodos(enabled: boolean, onError: ErrorReporter, kroger = true
   /**
    * Completes an active task or reopens a completed one. Completing a
    * repeating task adds its next occurrence; reopening one takes that
-   * occurrence back out if it was still to do.
+   * occurrence back out if it was still to do. True once its status
+   * changed; false if it failed (reported) or the session ended meanwhile.
    */
-  async function toggleComplete(todo: Todo): Promise<void> {
+  async function toggleComplete(todo: Todo): Promise<boolean> {
     const token = sessionToken.current;
     try {
       const since = saveCount.current;
@@ -378,7 +385,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter, kroger = true
           ? { ...(await api.reopenTodo(todo.id)), nextOccurrence: null, recurrenceSuggestion: null }
           : { ...(await api.completeTodo(todo.id, { today: localDay() })), removedOccurrenceId: null };
       if (sessionToken.current !== token) {
-        return;
+        return false;
       }
       const updated = withLaterSaves(result.todo, savedOrders.current, since);
       const added = result.nextOccurrence && withLaterSaves(result.nextOccurrence, savedOrders.current, since);
@@ -404,19 +411,19 @@ export function useTodos(enabled: boolean, onError: ErrorReporter, kroger = true
         offer ? `${describeCompletion(updated, added)}. ${describeOffer(offer)}` : describeCompletion(updated, added),
       );
 
-      if (!todo.isFlagged) {
-        return;
+      if (todo.isFlagged) {
+        setSessionCompletedFlaggedIds((current) => {
+          if (updated.status === "completed") {
+            return current.includes(todo.id) ? current : [...current, todo.id];
+          }
+
+          return current.filter((id) => id !== todo.id);
+        });
       }
-
-      setSessionCompletedFlaggedIds((current) => {
-        if (updated.status === "completed") {
-          return current.includes(todo.id) ? current : [...current, todo.id];
-        }
-
-        return current.filter((id) => id !== todo.id);
-      });
+      return true;
     } catch (error) {
       reportFor(token, toErrorMessage(error, "Unable to update that"));
+      return false;
     }
   }
 
@@ -597,6 +604,57 @@ export function useTodos(enabled: boolean, onError: ErrorReporter, kroger = true
   }
 
   /**
+   * "Clear completed" on a list: deletes its completed tasks in one request
+   * and drops the ones the server deleted. One shown here that it didn't
+   * delete was deleted, reopened or moved elsewhere (another tab or device),
+   * or its completion is still being saved (the server keeps it): then the
+   * lists load again, so what's shown is what's left, and one deleted
+   * elsewhere counts as cleared. True once done, so the confirmation can
+   * close; false if it failed.
+   *
+   * What it says (the count, a failure) goes through `report`, which App
+   * holds until its confirmation has closed (useHeldReports).
+   */
+  async function clearCompleted(bucket: Bucket, report: Report = (send) => send()): Promise<boolean> {
+    const token = sessionToken.current;
+    const shown = todos
+      .filter((todo) => todo.bucketId === bucket.id && todo.status === "completed")
+      .map((todo) => todo.id);
+    try {
+      const { deletedIds } = await api.clearCompleted(bucket.id);
+      if (!token || sessionToken.current !== token) {
+        return false;
+      }
+      const deleted = new Set(deletedIds);
+      setTodos((current) => current.filter((todo) => !deleted.has(todo.id)));
+      setSessionCompletedFlaggedIds((current) => current.filter((id) => !deleted.has(id)));
+      let cleared = deletedIds.length;
+      let failure: string | null = null;
+      const missed = shown.filter((id) => !deleted.has(id));
+      if (missed.length) {
+        const loaded = await load(token, (message) => (failure = message));
+        if (sessionToken.current !== token) {
+          return false;
+        }
+        const there = new Set(loaded?.map((todo) => todo.id));
+        cleared += loaded ? missed.filter((id) => !there.has(id)).length : 0;
+      }
+      report(() => {
+        if (sessionToken.current !== token) {
+          return;
+        }
+        onError(failure);
+        announce(`Cleared ${cleared} completed ${cleared === 1 ? "task" : "tasks"}`);
+      });
+      return true;
+    } catch (error) {
+      const message = toErrorMessage(error, "Unable to clear the completed tasks");
+      report(() => reportFor(token, message));
+      return false;
+    }
+  }
+
+  /**
    * Shows `reordered` (the flagged todos in their new order) at once and
    * queues it to be saved. `moved` is the todo the user moved, for the
    * announcement. Returns false, changing nothing, while signed out.
@@ -734,6 +792,7 @@ export function useTodos(enabled: boolean, onError: ErrorReporter, kroger = true
     toggleFlag,
     deleteTodo,
     deleteBucket,
+    clearCompleted,
     startDrag: setDraggedTodoId,
     dropOnTodo,
     moveTodo,

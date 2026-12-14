@@ -1,6 +1,7 @@
 import {
   authErrorResponseSchema,
   bucketSchema,
+  clearCompletedResponseSchema,
   completeTodoRequestSchema,
   completeTodoResponseSchema,
   createInviteResponseSchema,
@@ -30,6 +31,7 @@ import {
   updateRecipeRequestSchema,
   updateTodoRequestSchema,
   type Bucket,
+  type ClearCompletedResponse,
   type CompleteTodoRequest,
   type CompleteTodoResponse,
   type CreateBucketRequest,
@@ -251,6 +253,11 @@ export async function updateBucket(id: string, input: UpdateBucketRequest): Prom
 
 export async function deleteBucket(id: string): Promise<void> {
   await requestJson(itemPath("/buckets", id), { method: "DELETE" });
+}
+
+/** Deletes the list's completed tasks ("Clear completed"); answers the ids it deleted. */
+export async function clearCompleted(bucketId: string): Promise<ClearCompletedResponse> {
+  return request(`${itemPath("/buckets", bucketId)}/completed`, { method: "DELETE" }, clearCompletedResponseSchema);
 }
 
 export async function listTodos(): Promise<ListTodosResponse> {

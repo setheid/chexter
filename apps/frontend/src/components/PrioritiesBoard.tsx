@@ -31,7 +31,7 @@ function MoveArrow({ direction }: { direction: Direction }) {
 type PrioritiesBoardProps = {
   flaggedTodos: Todo[];
   bucketMap: Map<string, Bucket>;
-  onToggleComplete: (todo: Todo) => Promise<void>;
+  onToggleComplete: (todo: Todo) => Promise<unknown>;
   onEditTodo: (todo: Todo) => void;
   onDragStart: (todoId: string) => void;
   onDrop: (todoId: string) => void;

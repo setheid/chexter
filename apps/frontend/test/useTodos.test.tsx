@@ -26,6 +26,7 @@ vi.mock("../src/lib/api", async (importOriginal) => {
     createBucket: vi.fn(),
     deleteTodo: vi.fn(),
     deleteBucket: vi.fn(),
+    clearCompleted: vi.fn(),
   };
 });
 
@@ -377,7 +378,7 @@ describe("useTodos and responses racing a reorder", () => {
     const update = deferred<CompleteTodoResponse>();
     mocked.completeTodo.mockReturnValueOnce(update.promise);
 
-    let toggled!: Promise<void>;
+    let toggled!: Promise<boolean>;
     act(() => {
       toggled = result.current.toggleComplete(initialTodos[0]);
     });
@@ -716,7 +717,7 @@ describe("useTodos announcements", () => {
     const failed = deferred<void>();
     mocked.deleteTodo.mockReturnValue(failed.promise);
 
-    let requests: Array<Promise<void>> = [];
+    let requests: Array<Promise<unknown>> = [];
     act(() => {
       requests = [result.current.toggleComplete(todo), result.current.deleteTodo(todo)];
     });
@@ -732,6 +733,83 @@ describe("useTodos announcements", () => {
     expect(screen.getByTestId("announcer")).toBeEmptyDOMElement();
     expect(result.current.todos).toEqual([]);
     expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe("useTodos clearCompleted", () => {
+  const done = (id: string) =>
+    makeTodo(id, 9, { bucketId: errands.id, isFlagged: false, status: "completed", completedAt: STAMP });
+
+  it("drops the tasks the server deleted and announces how many, without loading again", async () => {
+    mocked.listTodos.mockResolvedValue({ todos: [...initialTodos, done("d1"), done("d2")] });
+    mocked.clearCompleted.mockResolvedValue({ deletedIds: ["d1", "d2"] });
+    const { result } = await renderTodos();
+
+    let cleared = false;
+    await act(async () => {
+      cleared = await result.current.clearCompleted(errands);
+    });
+
+    expect(cleared).toBe(true);
+    expect(mocked.clearCompleted).toHaveBeenCalledWith("bk1");
+    expect(result.current.todos.map((todo) => todo.id)).toEqual(["a", "b", "x", "c"]);
+    expect(mocked.listTodos).toHaveBeenCalledOnce();
+    await expectAnnounced("Cleared 2 completed tasks");
+  });
+
+  it("loads again when it didn't delete one it showed, counting one deleted elsewhere as cleared", async () => {
+    mocked.listTodos.mockResolvedValue({ todos: [...initialTodos, done("d1"), done("d2"), done("d3")] });
+    // Elsewhere meanwhile, d2 was deleted and d3 reopened: the server deleted only d1.
+    mocked.clearCompleted.mockResolvedValue({ deletedIds: ["d1"] });
+    const { result } = await renderTodos();
+    mocked.listTodos.mockResolvedValue({
+      todos: [...initialTodos, { ...done("d3"), status: "active", completedAt: null }],
+    });
+
+    await act(async () => {
+      await result.current.clearCompleted(errands);
+    });
+
+    expect(mocked.listTodos).toHaveBeenCalledTimes(2);
+    expect(result.current.todos.map((todo) => [todo.id, todo.status])).toEqual([
+      ["a", "active"],
+      ["b", "active"],
+      ["x", "active"],
+      ["c", "active"],
+      ["d3", "active"],
+    ]);
+    await expectAnnounced("Cleared 2 completed tasks");
+  });
+
+  it("says what happened through the report it's given, when that sends it", async () => {
+    mocked.listTodos.mockResolvedValue({ todos: [...initialTodos, done("d1")] });
+    mocked.clearCompleted.mockRejectedValue(new api.ApiError(500, "Server is down"));
+    const { result, onError } = await renderTodos();
+    onError.mockClear();
+    const held: Array<() => void> = [];
+
+    await act(async () => {
+      await result.current.clearCompleted(errands, (send) => held.push(send));
+    });
+
+    expect(onError).not.toHaveBeenCalled();
+    act(() => held.forEach((send) => send()));
+    expect(onError).toHaveBeenLastCalledWith("Server is down");
+  });
+
+  it("reports a failure and keeps every task", async () => {
+    mocked.listTodos.mockResolvedValue({ todos: [...initialTodos, done("d1")] });
+    mocked.clearCompleted.mockRejectedValue(new api.ApiError(500, "Server is down"));
+    const { result, onError } = await renderTodos();
+
+    let cleared = true;
+    await act(async () => {
+      cleared = await result.current.clearCompleted(errands);
+    });
+
+    expect(cleared).toBe(false);
+    expect(onError).toHaveBeenLastCalledWith("Server is down");
+    expect(result.current.todos.map((todo) => todo.id)).toContain("d1");
   });
 });
 

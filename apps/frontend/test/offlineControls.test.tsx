@@ -218,7 +218,7 @@ describe("offline, every write control is disabled", () => {
     }
   });
 
-  it("a bucket: the complete boxes, Prioritize and Unprioritize, Delete, and Delete bucket; Edit still opens", () => {
+  it("a bucket: the complete boxes, Prioritize and Unprioritize, Delete, Clear and Delete bucket; Edit still opens", () => {
     render(
       <BucketBoard
         bucket={bucket}
@@ -228,9 +228,11 @@ describe("offline, every write control is disabled", () => {
         onDeleteTodo={vi.fn().mockResolvedValue(undefined)}
         onEditTodo={vi.fn()}
         onDeleteBucket={vi.fn()}
+        onClearCompleted={vi.fn()}
       />,
     );
     expect(screen.getByRole("button", { name: "Unprioritize" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Clear 1 completed task" })).toBeEnabled();
     goOffline();
     expectOnlyEnabled([EDIT]);
   });

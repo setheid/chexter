@@ -47,6 +47,12 @@
 // 2026-12-13: the Invites screen, which only admins open, became a lazy chunk,
 // to make room for the app's own confirmation dialog (ConfirmDialog, in place
 // of window.confirm). With both, the entry's JS went from 127.60 to 126.74 kB.
+//
+// Raised 2026-12-14 (list completed): JS 128,000 -> 129,000. A list's
+// Completed divider, Clear and its confirmation, the cards' glide
+// (useReorderAnimation) and keeping focus in place as cards move add 1.46 kB
+// (126.74 -> 128.20). All of it is the list view, shown on first load and
+// offline, so none of it can be a lazy chunk.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,7 +60,7 @@ import { gzipSync } from "node:zlib";
 
 import { firstLoadFiles, type Kind, type ViteManifest } from "./bundle-size.mts";
 
-const BUDGET_BYTES: Record<Kind, number> = { js: 128_000, css: 7_885 };
+const BUDGET_BYTES: Record<Kind, number> = { js: 129_000, css: 7_885 };
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), "..", "apps", "frontend", "dist");
 

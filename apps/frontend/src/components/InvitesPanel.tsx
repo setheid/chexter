@@ -4,6 +4,7 @@ import type { CreateInviteResponse, InviteListStatus, InviteSummary } from "@tod
 
 import { useAnnouncer } from "../hooks/useAnnouncer";
 import { useConnectivity } from "../hooks/useConnectivity";
+import { useHeldReports } from "../hooks/useHeldReports";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ApiError, createInvite, listInvites, revokeInvite } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
@@ -53,29 +54,9 @@ export default function InvitesPanel({ onError }: { onError: (message: string | 
   // With invites turned off there's nothing left to revoke.
   const isConfirmOpen = confirmingRevoke !== null && !isUnavailable;
 
-  // showModal() makes everything behind the dialog inert, App's error banner
-  // and the announcer's region included, and a change there then isn't read,
-  // not even once the dialog closes. So what the panel says while the dialog
-  // is open waits, in order, until the effect below has seen it closed.
-  // Dialog's own effect closes it first: a child's effects run before its
-  // parent's.
-  const isConfirmShown = useRef(false);
-  const heldReports = useRef<Array<() => void>>([]);
-  const report = useCallback((send: () => void) => {
-    if (isConfirmShown.current) {
-      heldReports.current.push(send);
-    } else {
-      send();
-    }
-  }, []);
-  useEffect(() => {
-    isConfirmShown.current = isConfirmOpen;
-    if (!isConfirmOpen) {
-      for (const send of heldReports.current.splice(0)) {
-        send();
-      }
-    }
-  }, [isConfirmOpen]);
+  // What the panel says while the dialog is open waits until it has closed,
+  // where it can be read.
+  const report = useHeldReports(isConfirmOpen);
 
   // Only for list and create: when the switch is off those routes don't exist.
   // DELETE /invites/:id also returns 404 for an invite that's gone or not

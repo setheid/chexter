@@ -118,6 +118,11 @@ export const listTodosResponseSchema = z.object({
   todos: z.array(todoSchema),
 });
 
+/** `DELETE /buckets/:id/completed` ("Clear completed"): the completed tasks it deleted from the list. */
+export const clearCompletedResponseSchema = z.object({
+  deletedIds: z.array(z.string()),
+});
+
 export type Todo = z.infer<typeof todoSchema>;
 export type TodoStatus = z.infer<typeof todoStatusSchema>;
 export type DueGroup = z.infer<typeof dueGroupSchema>;
@@ -130,6 +135,7 @@ export type RecurrenceSuggestion = z.infer<typeof recurrenceSuggestionSchema>;
 export type ReopenTodoResponse = z.infer<typeof reopenTodoResponseSchema>;
 export type ReorderTodosRequest = z.infer<typeof reorderTodosRequestSchema>;
 export type ListTodosResponse = z.infer<typeof listTodosResponseSchema>;
+export type ClearCompletedResponse = z.infer<typeof clearCompletedResponseSchema>;
 
 /**
  * Which Due date board section a todo belongs in, on `today`. A caller placing

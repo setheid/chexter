@@ -54,6 +54,31 @@ test("flag a task from its bucket, with the keyboard only", async ({ adminPage: 
   await api.flagTodo(todo.id, false);
 });
 
+test("check off tasks on a list, one after another, with the keyboard only", async ({ freshMember: { page, api } }) => {
+  const bucket = await api.createBucket("Errands");
+  for (const title of ["Return books", "Buy stamps", "Get a haircut"]) {
+    await api.createTodo({ title, bucketId: bucket.id });
+  }
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
+  await pressEnterOn(
+    page,
+    page.getByRole("navigation", { name: "Lists", exact: true }).getByRole("button", { name: "Errands" }),
+  );
+  await expect(page.getByRole("heading", { level: 2, name: "Errands" })).toBeFocused();
+
+  // Each one checked moves below Completed; focus stays where it was, on the next one to check.
+  await tabTo(page, page.getByRole("checkbox", { name: "Return books" }));
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("checkbox", { name: "Return books" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Buy stamps" })).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("checkbox", { name: "Buy stamps" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Get a haircut" })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 3, name: "Completed (2)" })).toBeVisible();
+});
+
 test("plan a meal, generate the shopping list, check off an item, with the keyboard only", async ({
   freshMember: { page },
 }) => {
@@ -98,12 +123,16 @@ test("plan a meal, generate the shopping list, check off an item, with the keybo
     await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeFocused();
   });
 
-  await test.step("Space checks off an item", async () => {
+  await test.step("Space checks off an item, and focus stays at its place in the list", async () => {
+    const boxes = page.locator(".column-stack input[type='checkbox']");
     await tabTo(page, groceryItem);
+    const place = await boxes.evaluateAll((all) => all.indexOf(document.activeElement as HTMLInputElement));
     await page.keyboard.press("Space");
     await expect(groceryItem).toBeChecked();
     await expect(announcer).toHaveText(`${SEEDED_INGREDIENT} completed`);
-    await expect(groceryItem).toBeFocused();
+    // It moved below Completed; the box now in its place has focus, the next one to check off.
+    await expect(page.getByRole("heading", { level: 3, name: "Completed (1)" })).toBeVisible();
+    await expect(boxes.nth(place)).toBeFocused();
   });
 });
 

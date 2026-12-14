@@ -78,6 +78,7 @@ describe("store labels on cards", () => {
         onDeleteTodo={vi.fn()}
         onEditTodo={vi.fn()}
         onDeleteBucket={vi.fn()}
+        onClearCompleted={vi.fn()}
         storeOfTodo={storeOfTodo}
       />,
     );

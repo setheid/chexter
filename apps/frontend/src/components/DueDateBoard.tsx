@@ -8,7 +8,7 @@ import { EditButton, RepeatBadge, StoreLabel } from "./TodoCardParts";
 type DueDateBoardProps = {
   sections: Array<{ label: string; todos: Todo[] }>;
   bucketMap: Map<string, Bucket>;
-  onToggleComplete: (todo: Todo) => Promise<void>;
+  onToggleComplete: (todo: Todo) => Promise<unknown>;
   onEditTodo: (todo: Todo) => void;
   /** Where a Groceries task's item is bought, for its store label (Phase 4 T13), or null for none. */
   storeOfTodo?: (todo: Todo) => string | null;

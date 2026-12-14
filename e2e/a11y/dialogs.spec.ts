@@ -201,3 +201,29 @@ test("delete list confirmation", async ({ freshMember: { page, api } }) => {
     await expect(page.locator(".sidebar-bucket-row", { hasText: bucket.name })).toHaveCount(0);
   });
 });
+
+test("clear completed confirmation", async ({ freshMember: { page, api } }) => {
+  const bucket = await api.createBucket("Errands to clear");
+  const done = await api.createTodo({ title: "Mail the card", bucketId: bucket.id });
+  await api.createTodo({ title: "Water the plants", bucketId: bucket.id });
+  await api.completeTodo(done.id);
+  await page.goto("/");
+  await openMenu(page);
+  await page.locator(".sidebar-bucket-row", { hasText: bucket.name }).click();
+  await expect(page.getByRole("heading", { level: 2, name: bucket.name })).toBeVisible();
+
+  const opener = page.getByRole("button", { name: "Clear 1 completed task" });
+  const name = "Clear 1 completed task?";
+  await checkDialog(page, opener, name, page.getByRole("dialog", { name }).getByRole("button", { name: "Cancel" }));
+
+  await test.step("confirming clears them and moves focus to the list's title, since Clear is gone", async () => {
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name });
+    await dialog.getByRole("button", { name: "Clear completed" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { level: 2, name: bucket.name })).toBeFocused();
+    await expect(page.getByRole("checkbox", { name: "Mail the card" })).toHaveCount(0);
+  });
+});
