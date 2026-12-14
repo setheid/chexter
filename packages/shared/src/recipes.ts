@@ -4,6 +4,7 @@ import { cuisineSchema } from "./cuisines";
 import { objectIdSchema } from "./ids";
 
 export const INGREDIENT_NAME_MAX_LENGTH = 120;
+export const RECIPE_NAME_MAX_LENGTH = 160;
 export const STORE_QUANTITY_MAX_LENGTH = 120;
 /**
  * The most servings a new recipe makes. Above the profile's default
@@ -93,7 +94,7 @@ export type CuisineSource = (typeof CUISINE_SOURCES)[number];
 
 export const recipeSchema = z.object({
   id: z.string(),
-  name: z.string().min(1).max(160),
+  name: z.string().min(1).max(RECIPE_NAME_MAX_LENGTH),
   servings: z.number().int().positive(),
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientSchema).max(100),
@@ -120,7 +121,7 @@ export const ideaRefSchema = z.strictObject({
 export type IdeaRef = z.infer<typeof ideaRefSchema>;
 
 export const createRecipeRequestSchema = z.object({
-  name: z.string().min(1).max(160),
+  name: z.string().min(1).max(RECIPE_NAME_MAX_LENGTH),
   servings: z.number().int().positive().max(RECIPE_SERVINGS_MAX, servingsCeilingMessage(RECIPE_SERVINGS_MAX)),
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientInputSchema).max(100),
@@ -132,7 +133,7 @@ export const createRecipeRequestSchema = z.object({
 });
 
 export const updateRecipeRequestSchema = z.object({
-  name: z.string().min(1).max(160).optional(),
+  name: z.string().min(1).max(RECIPE_NAME_MAX_LENGTH).optional(),
   /** At most servingsCeiling(the recipe's servings), which the server checks. */
   servings: z.number().int().positive().optional(),
   instructions: z.array(z.string().min(1).max(2000)).max(100).optional(),

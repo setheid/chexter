@@ -79,7 +79,11 @@ export const recipeDealsResponseSchema = z.object({
   store: z.object({ name: z.string() }),
   /** When the prices were read: the oldest cached search used. */
   checkedAt: z.iso.datetime(),
-  /** Some searches didn't finish (time limit, budget or Kroger's rate limit). */
+  /**
+   * Some of the recipes' searches didn't finish (time limit, budget or
+   * Kroger's rate limit). The ideas' extra searches aren't counted here or in
+   * the two counts below: their marks are a best effort.
+   */
   partial: z.boolean(),
   termsChecked: z.number().int().min(0),
   termsSkipped: z.number().int().min(0),

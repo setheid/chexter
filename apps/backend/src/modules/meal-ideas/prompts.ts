@@ -17,7 +17,7 @@
 import { CUISINES, IDEAS_CLOSE, IDEAS_PER_BATCH, type IdeaDraft } from "@todo-app/shared/meal-ideas";
 
 /** Changed with any change to the words below or the context's shape. */
-export const PROMPT_VERSION = "ideas-2026-12-14b";
+export const PROMPT_VERSION = "ideas-2026-12-14c";
 
 /** The line before the context's JSON in the user turn. */
 export const CONTEXT_MARKER = "Context (JSON):";
@@ -78,7 +78,7 @@ export const IDEAS_SYSTEM_PROMPT = [
 
 export const REVISION_SYSTEM_PROMPT = [
   "You fix dinner ideas that failed a check, for the household described in the context.",
-  "Each draft comes with the reasons it failed. Return every draft, in the same order, fixed so that none of its reasons apply, and with its kind unchanged.",
+  "Each draft comes with the reasons it failed. Return every draft, in the same order, fixed so that none of its reasons apply, and with its kind unchanged unless a reason asks for the other kind.",
   "Change only what the reasons need: an amount to buy that isn't one amount and unit, an anchor that isn't on the sale list or in the ingredients, something on the never-suggest list, a dish too close to an earlier one, a time over the limit.",
   "",
   IDEAS_SYSTEM_PROMPT,

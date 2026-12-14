@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
@@ -24,6 +25,7 @@ import {
   recipesCollection,
 } from "../src/db/collections";
 import { FAKE_PRODUCTS, FAKE_STORES } from "../src/lib/adapters/kroger/fake-catalog";
+import { KrogerError } from "../src/lib/adapters/kroger";
 import { FakeKrogerClient } from "../src/lib/adapters/kroger/fake";
 import type { LlmRequest } from "../src/lib/adapters/llm";
 import { FakeLlmClient } from "../src/lib/adapters/llm/fake";
@@ -96,6 +98,7 @@ function as(user: TestUserSession, instance: FastifyInstance = app) {
       instance.inject({ method: "POST", url, headers: originHeaders, cookies, payload, remoteAddress }),
     patch: (url: string, payload: Record<string, unknown>) =>
       instance.inject({ method: "PATCH", url, headers: originHeaders, cookies, payload, remoteAddress }),
+    delete: (url: string) => instance.inject({ method: "DELETE", url, headers: originHeaders, cookies, remoteAddress }),
   };
 }
 
@@ -179,6 +182,63 @@ async function withStoreAndRecipes(user: TestUserSession, instance = app) {
   });
   expect(pinned.statusCode, pinned.body).toBe(201);
 }
+
+/** A ready batch of ideas saved as the writer would, each line bought by the pound; it expires a week from now. */
+async function insertReadyBatch(
+  userId: ObjectId,
+  ideas: { title: string; lines: string[]; anchors?: string[] }[],
+): Promise<ObjectId> {
+  const _id = new ObjectId();
+  const createdAt = new Date();
+  await mealIdeaBatchesCollection().insertOne({
+    _id,
+    userId,
+    status: "ready",
+    createdAt,
+    expiresAt: new Date(createdAt.getTime() + 7 * 24 * 60 * 60 * 1000),
+    promptVersion: "test",
+    saleContext: "sales",
+    explorationItems: [],
+    ideas: ideas.map(({ title, lines, anchors = [] }) => ({
+      ...draft({
+        title,
+        ingredients: lines.map((name) => ({ name, quantity: "1", storeQuantity: "1 lb", bulk: false })),
+      }),
+      id: randomUUID(),
+      anchors,
+      checks: [],
+      feedback: null,
+      savedRecipeId: null,
+    })),
+    failure: null,
+    costMicros: 0,
+  });
+  return _id;
+}
+
+/** The fake catalog, with some terms' searches finding nothing (`none`) or failing (`fail`). */
+class ShapedKroger extends FakeKrogerClient {
+  private readonly shape: (term: string) => "none" | "fail" | null;
+
+  constructor(shape: (term: string) => "none" | "fail" | null) {
+    super();
+    this.shape = shape;
+  }
+
+  override async searchProducts(query: { term: string; locationId: string; limit?: number }, signal?: AbortSignal) {
+    const products = await super.searchProducts(query, signal);
+    const shaped = this.shape(query.term);
+    if (shaped === "fail") throw new KrogerError("unavailable");
+    return shaped === "none" ? [] : products;
+  }
+
+  searched(): string[] {
+    return this.calls.flatMap((call) => (call.method === "searchProducts" ? [call.term] : []));
+  }
+}
+
+const BEEF = [{ name: "ground beef", quantity: "1 lb", storeQuantity: "1 lb", bulk: false }];
+const TOFU = [{ name: "tofu", quantity: "1 block", storeQuantity: "1 lb", bulk: false }];
 
 function draft(overrides: Partial<IdeaDraft> = {}): IdeaDraft {
   return {
@@ -389,7 +449,7 @@ describe("checking drafts", () => {
   it("revises a dish repeated from earlier in the week under a new title, and allows it again next week", async () => {
     await saveRecipe(alice, "Thighs", ["chicken thighs"]);
     llm.respond("ideas", () => ({ ideas: [draft({ title: "Chicken Thighs One" })] }));
-    await suggest(alice);
+    const first = await suggest(alice);
 
     llm.respond("ideas", () => ({ ideas: [draft({ title: "Chicken Thighs Two" })] }));
     llm.respond("ideasRevision", () => ({ ideas: [draft({ title: "Chicken Thighs Two" })] }));
@@ -397,7 +457,9 @@ describe("checking drafts", () => {
     expect(ideaCalls("ideasRevision")).toHaveLength(2);
     const revision = promptOf(ideaCalls("ideasRevision")[0].request);
     expect(revision).toContain('too close to \\"Chicken Thighs One\\"');
-    expect(repeat.batch).toMatchObject({ status: "failed" });
+    // The repeat failed, so the first batch stays on screen with why.
+    expect(repeat.batch).toMatchObject({ id: first.batch!.id, status: "ready" });
+    expect(repeat.lastFailure).toBe(IDEAS_FAILED_MESSAGE);
 
     clock = NEXT_MONDAY;
     const nextWeek = await suggest(alice);
@@ -427,6 +489,76 @@ describe("checking drafts", () => {
       ["Thighs B", "thai"],
       ["Tofu", "american"],
     ]);
+  });
+});
+
+describe("the batch's kinds", () => {
+  it("sends a third close draft back to be the new idea", async () => {
+    llm.respond("ideas", () => ({
+      ideas: [
+        draft({ title: "Thighs A" }),
+        draft({ title: "Beef B", ingredients: BEEF }),
+        draft({ title: "Tofu C", cuisine: "thai", ingredients: TOFU }),
+      ],
+    }));
+    llm.respond("ideasRevision", (request) => {
+      expect(promptOf(request)).toContain("make this the new idea");
+      return { ideas: [draft({ title: "Tofu C", cuisine: "thai", kind: "new", ingredients: TOFU })] };
+    });
+    const { batch } = await suggest(alice);
+    expect(batch!.ideas.map((idea) => [idea.title, idea.kind])).toEqual([
+      ["Thighs A", "close"],
+      ["Beef B", "close"],
+      ["Tofu C", "new"],
+    ]);
+    const stored = await mealIdeaBatchesCollection().findOne({ userId: alice.userId });
+    expect(stored!.ideas[2].checks).toEqual([{ round: 1, reasons: [expect.any(String)], codes: ["kinds"] }]);
+  });
+
+  it("sends a second new draft back to be close to home", async () => {
+    llm.respond("ideas", () => ({
+      ideas: [
+        draft({ title: "Thighs A" }),
+        draft({ title: "Beef B", kind: "new", ingredients: BEEF }),
+        draft({ title: "Tofu C", kind: "new", cuisine: "thai", ingredients: TOFU }),
+      ],
+    }));
+    llm.respond("ideasRevision", (request) => {
+      expect(promptOf(request)).toContain("make this one close to home");
+      return { ideas: [draft({ title: "Tofu C", cuisine: "thai", ingredients: TOFU })] };
+    });
+    const { batch } = await suggest(alice);
+    expect(batch!.ideas.map((idea) => [idea.title, idea.kind])).toEqual([
+      ["Thighs A", "close"],
+      ["Tofu C", "close"],
+      ["Beef B", "new"],
+    ]);
+  });
+
+  it("sends back a revision that changes a draft's kind", async () => {
+    llm.respond("ideas", () => ({
+      ideas: [
+        draft({
+          title: "Thighs A",
+          ingredients: [{ name: "chicken thighs", quantity: "1", storeQuantity: "some", bulk: false }],
+        }),
+        draft({ title: "Beef B", ingredients: BEEF }),
+        draft({ title: "Tofu C", kind: "new", cuisine: "thai", ingredients: TOFU }),
+      ],
+    }));
+    let revisions = 0;
+    llm.respond("ideasRevision", () => ({
+      ideas: [draft({ title: "Thighs A", kind: revisions++ === 0 ? "new" : "close" })],
+    }));
+    const { batch } = await suggest(alice);
+    expect(ideaCalls("ideasRevision")).toHaveLength(2);
+    expect(batch!.ideas.map((idea) => [idea.title, idea.kind])).toEqual([
+      ["Thighs A", "close"],
+      ["Beef B", "close"],
+      ["Tofu C", "new"],
+    ]);
+    const stored = await mealIdeaBatchesCollection().findOne({ userId: alice.userId });
+    expect(stored!.ideas[0].checks.map((check) => check.codes)).toEqual([["amount"], ["kinds"]]);
   });
 });
 
@@ -509,6 +641,21 @@ describe("the week's allowance", () => {
     await spendBudget(null, 20_000_000);
     expect((await as(bob).post(URL)).statusCode).toBe(429);
     expect(ideaCalls()).toHaveLength(1);
+  });
+
+  it("keeps the earlier ready batch on screen and marked when a refresh fails", async () => {
+    await withStoreAndRecipes(alice);
+    const first = (await suggest(alice)).batch!;
+    expect((await read(alice)).lastFailure).toBeNull();
+
+    llm.failNext({ kind: "ideas", as: "budget" });
+    const after = await suggest(alice);
+    expect(after.batch).toMatchObject({ id: first.id, status: "ready", refreshesLeft: 2 });
+    expect(after.batch!.ideas.map((idea) => idea.id)).toEqual(first.ideas.map((idea) => idea.id));
+    expect(after.lastFailure).toMatch(/^This month's meal ideas are used up\./);
+
+    const deals = (await as(alice).get("/api/recipe-deals")).json<RecipeDealsResponse>();
+    expect(deals.ideas.map((idea) => idea.recipeId)).toContain(thighsIdea(first).id);
   });
 
   it("ends a batch failed with the month's message when a call finds the budget spent", async () => {
@@ -632,6 +779,29 @@ describe("feedback", () => {
     expect((await read(alice)).batch!.ideas[0].feedback).toBeNull();
   });
 
+  it("adds a never over a stored value that isn't a list, and counts only readable entries toward the cap", async () => {
+    const batch = await batchWithIdeas();
+    const idea = thighsIdea(batch);
+    const never = { kind: "notForMe", reason: "ingredient", trait: "chicken thigh", never: true };
+    const entry = { kind: "ingredient", key: "chicken thigh" };
+
+    await profilesCollection().updateOne({ userId: alice.userId }, { $set: { neverSuggest: "oops" as never } });
+    const replaced = await send(alice, batch, idea, never);
+    expect(replaced.statusCode, replaced.body).toBe(200);
+    expect((await profilesCollection().findOne({ userId: alice.userId }))!.neverSuggest).toEqual([entry]);
+
+    const readable = Array.from({ length: 199 }, (_, index) => ({ kind: "ingredient", key: `item ${index}` }));
+    await profilesCollection().updateOne(
+      { userId: alice.userId },
+      { $set: { neverSuggest: [...readable, { kind: "flavor", key: "x" }, "nope"] as never } },
+    );
+    const added = await send(alice, batch, idea, never);
+    expect(added.statusCode, added.body).toBe(200);
+    const stored = (await profilesCollection().findOne({ userId: alice.userId }))!.neverSuggest!;
+    expect(stored).toHaveLength(202);
+    expect(stored.at(-1)).toEqual(entry);
+  });
+
   it("is a 404 for another user's batch, an unknown idea, or a malformed id", async () => {
     const batch = await batchWithIdeas();
     const idea = batch.ideas[0];
@@ -664,6 +834,21 @@ describe("saving an idea as a recipe", () => {
     const saved = await saveFrom(alice, batch!.id, idea);
     expect(saved.statusCode, saved.body).toBe(201);
     expect((await read(alice)).batch!.ideas[1].savedRecipeId).toBe(saved.json<{ id: string }>().id);
+  });
+
+  it("keeps the first of two saves, and forgets a saved recipe once it's deleted", async () => {
+    const { batch } = await suggest(alice);
+    const idea = batch!.ideas[1];
+    const first = (await saveFrom(alice, batch!.id, idea)).json<{ id: string }>().id;
+    const second = await saveFrom(alice, batch!.id, idea);
+    expect(second.statusCode, second.body).toBe(201);
+    expect((await read(alice)).batch!.ideas[1].savedRecipeId).toBe(first);
+
+    expect((await as(alice).delete(`/api/recipes/${first}`)).statusCode).toBe(204);
+    expect((await read(alice)).batch!.ideas[1].savedRecipeId).toBeNull();
+    // The next batch's prompt doesn't say it was saved.
+    await suggest(alice);
+    expect(promptOf(ideaCalls()[1].request)).not.toContain("Saved as a recipe");
   });
 
   it("refuses another user's batch, and an idea not in it, saving nothing", async () => {
@@ -716,6 +901,62 @@ describe("recipe-deals' marks for ideas", () => {
     expect(after.ideas.map((idea) => idea.recipeId)).not.toContain(first.id);
   });
 
+  it("searches the ideas' items after the recipes', marks a recipe by its own searches only, and says partial for those", async () => {
+    // "chicken" finds nothing; the idea's "chicken thigh" finds thighs on sale. "zucchini", the idea's other item,
+    // fails to search.
+    const shaped = new ShapedKroger((term) => (term === "chicken" ? "none" : term === "zucchini" ? "fail" : null));
+    // Its own model client: closing the app closes it.
+    const instance = buildApp({ llm: new FakeLlmClient(), kroger: shaped, recipeDeals: { timeLimitMs: 30_000 } });
+    await instance.ready();
+    try {
+      const user = await createUserSession(instance);
+      await setKrogerLocationId(user.userId, NEW_YORK.locationId);
+      // More items than a run searches at once, so a run that didn't wait would start among them.
+      const recipeLines = ["chicken", "ground beef", "pork chops", "salmon", "shrimp", "spaghetti", "broccoli"];
+      await saveRecipe(user, "Everything", recipeLines, instance);
+      await insertReadyBatch(user.userId, [
+        { title: "Thighs", lines: ["chicken thighs", "zucchini"], anchors: ["chicken thigh"] },
+      ]);
+      const response = await as(user, instance).get("/api/recipe-deals");
+      expect(response.statusCode, response.body).toBe(200);
+      const deals = response.json<RecipeDealsResponse>();
+
+      expect(deals.ideas[0]?.onSale).toEqual(
+        expect.arrayContaining([{ ingredientId: "0", itemKey: "chicken thigh" }]) as unknown[],
+      );
+      expect(deals.recipes.flatMap((recipe) => recipe.onSale.map((line) => line.itemKey))).not.toContain("chicken");
+      expect(deals).toMatchObject({ partial: false, termsSkipped: 0 });
+
+      const searched = shaped.searched();
+      const ideaTerms = ["chicken thigh", "zucchini"];
+      const lastRecipeSearch = Math.max(
+        ...searched.flatMap((term, index) => (ideaTerms.includes(term) ? [] : [index])),
+      );
+      expect(searched.length).toBeGreaterThan(5);
+      for (const term of ideaTerms) expect(searched.indexOf(term)).toBeGreaterThan(lastRecipeSearch);
+    } finally {
+      await instance.close();
+    }
+  });
+
+  it("searches an idea's anchor even when the ideas have more items than are searched", async () => {
+    await setKrogerLocationId(alice.userId, NEW_YORK.locationId);
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    const common = Array.from(
+      { length: 41 },
+      (_, index) => `pantry ${letters[Math.floor(index / 26)]}${letters[index % 26]}`,
+    );
+    // Every common item is in two ideas; the anchor is in one, and sorts last.
+    await insertReadyBatch(alice.userId, [
+      { title: "One", lines: common.slice(0, 40) },
+      { title: "Two", lines: common.slice(1, 41) },
+      { title: "Three", lines: ["zucchini", common[0]], anchors: ["zucchini"] },
+    ]);
+    expect((await as(alice).get("/api/recipe-deals")).statusCode).toBe(200);
+    const searched = kroger.calls.flatMap((call) => (call.method === "searchProducts" ? [call.term] : []));
+    expect(searched).toContain("zucchini");
+  });
+
   it("answers no ideas with the model off", async () => {
     const off = buildApp({ llm: null, kroger });
     await off.ready();
@@ -745,6 +986,14 @@ describe("what's kept and logged", () => {
     }
     expect(stored).not.toContain("regular");
     expect(stored).not.toContain("promo");
+  });
+
+  it("keeps a failed call's cost on its batch", async () => {
+    llm.failNext({ kind: "ideas", as: "invalid" });
+    const { batch } = await suggest(alice);
+    expect(batch).toMatchObject({ status: "failed" });
+    const stored = await mealIdeaBatchesCollection().findOne({ userId: alice.userId });
+    expect(stored!.costMicros).toBeGreaterThan(0);
   });
 
   it("logs counts and cost, never a title, item or prompt", async () => {

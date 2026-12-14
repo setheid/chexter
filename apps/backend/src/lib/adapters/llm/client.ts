@@ -115,6 +115,12 @@ export class LlmError extends Error {
   readonly kind: LlmErrorKind;
   /** For `budget`: the day the month turns (UTC), "2027-01-01". */
   readonly resetsOn: string | undefined;
+  /**
+   * What the failed call was metered at, in micro-dollars: set by the metered
+   * client once it has recorded the call's usage, so a caller can add up what
+   * a failure cost. 0 for a call refused before it reached the model.
+   */
+  costMicros = 0;
 
   constructor(kind: LlmErrorKind, options: { resetsOn?: string; cause?: unknown } = {}) {
     // The message names the kind only: never a prompt or an answer.

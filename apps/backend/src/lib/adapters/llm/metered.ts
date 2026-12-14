@@ -204,7 +204,10 @@ export function createMeteredLlmClient(options: MeteredClientOptions): LlmClient
           "Model call",
         );
 
-        if (!outcome.ok) throw outcome.error;
+        if (!outcome.ok) {
+          outcome.error.costMicros = used.costMicros;
+          throw outcome.error;
+        }
         return {
           value: outcome.value,
           model: outcome.model,

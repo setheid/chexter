@@ -281,7 +281,8 @@ export type DraftContext = {
  * Each check a draft can fail, as a code: for counting failures (the eval's
  * output, a batch's log line and its stored checks) without quoting the
  * model's text. `sameDish` is the week's dish check (`repeatedDishReason`
- * in tastes.ts), and `kinds` a batch that isn't two close and one new.
+ * in tastes.ts), and `kinds` a batch that isn't two close and one new (the
+ * writer's: a draft of a kind the batch already has enough of).
  */
 export const DRAFT_CHECK_LABELS = {
   noItem: "a line names no ingredient",
@@ -544,8 +545,17 @@ export const mealIdeaBatchSchema = z.object({
 export type MealIdeaBatch = z.infer<typeof mealIdeaBatchSchema>;
 
 export const mealIdeasResponseSchema = z.object({
-  /** The newest batch that hasn't expired; null when there is none. */
+  /**
+   * The newest batch that hasn't expired; null when there is none. When the
+   * newest failed and an earlier one is ready, the earlier one, so a failed
+   * refresh doesn't take away the ideas the user had.
+   */
   batch: mealIdeaBatchSchema.nullable(),
+  /**
+   * Why the newest batch failed, as the screen says it, when `batch` is the
+   * earlier ready one shown in its place; null otherwise.
+   */
+  lastFailure: z.string().nullable().default(null),
   budget: z.object({
     /** The month's model budget is spent: no batch can be written until `resetsOn`. */
     exhausted: z.boolean(),

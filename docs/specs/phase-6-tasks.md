@@ -586,7 +586,9 @@ receipt page, into the same preview and save as a paste.
 > they and this section disagree. Chiefly: the dish check sits beside `checkDraft`, in `tastes.ts`; a revision call
 > the model refuses or answers unusably drops only the drafts it was fixing; the route's rate limit is checked
 > first; feedback answers `{ idea }`; the fake's bad amount is an option tests pass, not a switch; and the eval
-> checks that every draft passes first time.
+> checks that every draft passes first time. After review: the writer checks the batch's kinds (`kinds`); a failed
+> refresh leaves the earlier ready batch on screen, with `lastFailure`; recipe-deals' idea run waits behind the
+> recipe run and doesn't mark recipes; and deleting a recipe clears the idea it was saved from.
 
 `modules/meal-ideas/` (routes, service, prompts, mapper), under `/api/meal-ideas` with `requireSession`, and 404 while
 the model is off.
@@ -635,7 +637,8 @@ the model is off.
   the server aborts a batch being written and marks it failed. *Built: a revision the model refuses or answers
   unusably drops only the drafts it was fixing ([findings](#from-the-meal-ideas-api-work-t6-2026-12-14)).*
 - **`GET /api/meal-ideas`** → `mealIdeasResponseSchema`: the newest batch that hasn't expired (`writing` reads as
-  `failed` after 5 minutes), with each idea's `familiarity` worked out on read, its `refreshesLeft` and
+  `failed` after 5 minutes; *built: a failed one gives way to the newest ready one, with `lastFailure`, see
+  [findings](#from-the-meal-ideas-api-work-t6-2026-12-14)*), with each idea's `familiarity` worked out on read, its `refreshesLeft` and
   `nextAllowedAt` worked out on read from this week's batches, and the budget. No Kroger data, so the
   service worker caches it as other GETs, and offline shows the last batch.
 - **Feedback:** `POST /api/meal-ideas/:batchId/ideas/:ideaId/feedback` takes `{ kind: "moreLikeThis" }`, or
@@ -649,6 +652,8 @@ the model is off.
 - **Marks:** `GET /api/recipe-deals` gains `ideas: RecipeOnSale[]` (`.default([])` in the contract): the current ready
   batch's ideas not passed on, as recipe-shaped input. Their main ingredients not among the recipe terms are searched
   too, at most `EXPLORATION_TERMS_MAX`, anchors first. The deals map is shared, and "Good this week" is unchanged.
+  (*Built: the ideas' run waits behind the recipe run, recipes are marked by their own run only, and `partial` is
+  the recipes', see [findings](#from-the-meal-ideas-api-work-t6-2026-12-14).*)
   With the model off, `ideas` is empty.
 - **`IDEAS_SALE_CONTEXT`** (`on | off`, default `on`): off, ideas are written without sales and marked afterwards by
   recipe-deals like any recipe. C1's switch.
@@ -1187,12 +1192,39 @@ the build contradicts, so no one builds on the task's text alone.
     idea's main ingredients through the user's merges (a bulk line isn't one). A `never` past the list's cap is a
     409 and saves no feedback.
   - **Batches started in the same millisecond** are ordered by id.
-  - **A batch's `costMicros`** is what its answered calls cost; a call that failed is metered in `llmUsage` only.
+  - **A batch's `costMicros`** is what its calls cost, failed ones included: `LlmError` carries `costMicros`, set
+    by the metered client once it has recorded the call (0 for one refused before it reached the model).
   - **The up-front budget check** uses the worst case of a whole batch: the writing call on the largest context,
-    plus two revisions of drafts as long as that call's answer can be.
+    plus two revisions of drafts as long as that call's answer can be. The largest context has every name at its
+    limit (a recipe name 160, `RECIPE_NAME_MAX_LENGTH`; an idea title 160; an item key 240), so a batch it lets
+    start isn't refused for budget after its writing call is paid for.
   - **Recipe-deals' ideas** are ranked as recipes are, in their own list. Each idea's lines are numbered within the
     idea, so `onSale[].ingredientId` is the line's place ("0"). Their extra terms are a run of their own, keyed by
-    those terms, so it doesn't change the recipe run's key; one deals map serves both.
+    those terms, so it doesn't change the recipe run's key. After review (2026-12-14):
+    - the ideas' run waits until the recipe run has started its last search (`searches(…, { kind: "ideas", after
+      })`), as `saleItemsFor`'s exploration run does, so it never takes a request slot ahead of the recipes' marks;
+    - the recipes are marked by their own run's products only, so a product only the ideas' search found never
+      marks a recipe and Meal planning matches `saleItemsFor`'s `yours`; the ideas' own items are judged by both
+      runs' products;
+    - the extra terms are picked from every idea line, anchors first, before the cap, so an anchor in one idea
+      alone isn't cut by `selectRecipeTerms`' 40;
+    - `partial`, `termsChecked` and `termsSkipped` are the recipe run's: the band's "couldn't be checked" is about
+      recipes. The ideas' counts are in the log line only.
+  - **The batch's kinds are checked** (after review, 2026-12-14; prompt `ideas-2026-12-14c`). Each draft is given
+    the kind the batch needs, in the model's order (its own while the batch needs more of it, else the other;
+    `batchKinds`), and checked as that kind. A third close draft or a second new one goes back with a `kinds`
+    reason asking for the other kind, and so does a revision that changed a draft's kind. The revision prompt keeps
+    each kind "unless a reason asks for the other kind".
+  - **A failed refresh keeps the ideas before it** (after review, 2026-12-14). When the newest batch has failed (or
+    is a stale `writing` one) and an earlier one that hasn't expired is ready, `GET` answers the ready one as
+    `batch`, and the newest one's failure as `lastFailure` (`null` otherwise; `.default(null)` in the contract).
+    Recipe-deals marks the newest ready batch's ideas, so a refresh being written or failed leaves the earlier
+    ideas marked. Failed batches still don't use up the week's allowance.
+  - **A never past a broken list.** `addNeverSuggest` is one pipeline update, as `dismissRecurrence` is: a stored
+    `neverSuggest` that isn't a list is replaced, and only readable entries count toward the cap of 200.
+  - **Saving an idea, and deleting its recipe.** Deleting a recipe clears `savedRecipeId` on the idea it was saved
+    from, so the idea stops counting as saved (`ideaSaved`, "Saved as a recipe"). Saving the same idea again makes
+    another recipe, which counts as an ordinary save; the idea keeps its first.
   - **The fake** writes "Example {Item} {Dish}" ideas, turning cuisines with the week's earlier ideas so a refresh
     built on the same item is a different dish; its bad amount is `fakeIdeas(request, { badAmount: true })`.
   - **Entry JS: 128.20 → 128.24 kB** of 129: `fromIdea` (`ideaRefSchema`) on the recipe contract, which the entry
@@ -1224,7 +1256,8 @@ the build contradicts, so no one builds on the task's text alone.
 - **For later tasks:**
   - **T8:** `POST` answers 202 with the batch `writing` and no ideas; poll `GET` until `ready` or `failed`. Show "New
     ideas" from `refreshesLeft`, and the reset from `nextAllowedAt` in the user's own time. A failed batch's
-    `failure` is the screen's words. Hide ideas whose feedback is `notForMe`. Marks for ideas are in recipe-deals'
+    `failure` is the screen's words; a failed refresh answers the earlier ready batch with `lastFailure` beside it,
+    which the screen shows with the cards. Hide ideas whose feedback is `notForMe`. Marks for ideas are in recipe-deals'
     `ideas`, by idea id and line place.
   - **T9:** `tasteSignals` in `modules/meal-ideas/service.ts` builds the signals from recipes, plans and batches;
     the learned section should use it. Removing a never-suggest entry is T9's (`profile.neverSuggest`).

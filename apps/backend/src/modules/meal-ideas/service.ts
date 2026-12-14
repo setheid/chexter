@@ -32,6 +32,9 @@ import {
   checkDraft,
   IDEA_BATCH_DAYS,
   IDEA_BATCHES_PER_WEEK,
+  IDEA_TITLE_MAX_LENGTH,
+  IDEA_TRAIT_MAX_LENGTH,
+  IDEAS_CLOSE,
   IDEAS_PER_BATCH,
   ideasOutputSchema,
   ideaWeekStart,
@@ -43,6 +46,7 @@ import {
   type DraftCheckCode,
   type IdeaDraft,
   type IdeaFeedbackRequest,
+  type IdeaKind,
   type IdeaRef,
   type IdeasOutput,
   type MealIdea,
@@ -51,7 +55,7 @@ import {
   type NeverSuggestEntry,
   type SaleContext,
 } from "@todo-app/shared/meal-ideas";
-import type { MealPlanEntry, Recipe } from "@todo-app/shared";
+import { RECIPE_NAME_MAX_LENGTH, type MealPlanEntry, type Recipe } from "@todo-app/shared";
 import type { ItemSetting } from "@todo-app/shared/item-settings";
 import type { Profile } from "@todo-app/shared/profile";
 import type { PurchaseItem } from "@todo-app/shared/purchases";
@@ -167,29 +171,34 @@ export function revisionRequest(context: IdeaPromptContext, drafts: readonly Dra
 
 /**
  * The largest context the writer sends, near enough: every list at its cap,
- * every name long. For the up-front budget check, before anything is read.
+ * every name as long as its limit allows (a recipe's name, an idea's title,
+ * an item key at twice an ingredient name's length). For the up-front budget
+ * check, before anything is read, so a batch it lets start can't be refused
+ * for budget after its writing call is paid for.
  */
 function largestContext(): IdeaPromptContext {
   const names = (count: number, length: number) => Array.from({ length: count }, () => "x".repeat(length));
+  const itemKeys = (count: number) => names(count, IDEA_TRAIT_MAX_LENGTH);
   return {
     servings: 20,
     weeknightMinutes: 240,
     rules: names(100, 120),
-    likes: names(TASTES_PER_KIND_IN_PROMPT * 3, 40),
-    dislikes: names(TASTES_PER_KIND_IN_PROMPT * 3, 40),
-    neverSuggest: names(NEVER_SUGGEST_MAX, 40),
-    staples: names(STAPLES_IN_PROMPT, 60),
-    savedRecipes: names(SAVED_RECIPES_IN_PROMPT, 80),
-    plannedLately: names(56, 80),
-    earlierIdeas: names(IDEAS_PER_BATCH * IDEA_BATCHES_PER_WEEK + IDEAS_PER_BATCH * EARLIER_BATCHES_MIN, 80).map(
-      (title) => ({ title, feedback: "Not for me: x" }),
-    ),
+    likes: itemKeys(TASTES_PER_KIND_IN_PROMPT * 3),
+    dislikes: itemKeys(TASTES_PER_KIND_IN_PROMPT * 3),
+    neverSuggest: itemKeys(NEVER_SUGGEST_MAX),
+    staples: itemKeys(STAPLES_IN_PROMPT),
+    savedRecipes: names(SAVED_RECIPES_IN_PROMPT, RECIPE_NAME_MAX_LENGTH),
+    plannedLately: names(56, RECIPE_NAME_MAX_LENGTH),
+    earlierIdeas: names(
+      IDEAS_PER_BATCH * IDEA_BATCHES_PER_WEEK + IDEAS_PER_BATCH * EARLIER_BATCHES_MIN,
+      IDEA_TITLE_MAX_LENGTH,
+    ).map((title) => ({ title, feedback: `Not for me: the ${"x".repeat(IDEA_TRAIT_MAX_LENGTH)}` })),
     sales: {
-      yours: names(SALE_ITEMS_YOURS_MAX, 40),
-      newItems: names(SALE_ITEMS_NEW_MAX, 40),
-      usedThisWeek: names(IDEAS_PER_BATCH * IDEA_BATCHES_PER_WEEK, 40),
+      yours: itemKeys(SALE_ITEMS_YOURS_MAX),
+      newItems: itemKeys(SALE_ITEMS_NEW_MAX),
+      usedThisWeek: itemKeys(IDEAS_PER_BATCH * IDEA_BATCHES_PER_WEEK),
     },
-    tryThisWeek: names(10, 40),
+    tryThisWeek: itemKeys(10),
   };
 }
 
@@ -390,10 +399,13 @@ function mapBatch(
   };
 }
 
-/** The newest batch that hasn't expired, if any. */
-function currentBatch(userId: ObjectId, now: Date): Promise<MealIdeaBatchDocument | null> {
+/** The newest batch that hasn't expired, if any; with `ready`, the newest ready one. */
+function currentBatch(userId: ObjectId, now: Date, ready = false): Promise<MealIdeaBatchDocument | null> {
   // Ids break a tie: two batches started in the same millisecond, newest last made.
-  return mealIdeaBatchesCollection().findOne({ userId, expiresAt: { $gt: now } }, { sort: { createdAt: -1, _id: -1 } });
+  return mealIdeaBatchesCollection().findOne(
+    { userId, expiresAt: { $gt: now }, ...(ready ? { status: "ready" as const } : {}) },
+    { sort: { createdAt: -1, _id: -1 } },
+  );
 }
 
 /** An idea as recipe-deals marks it (T6): recipe-shaped, its lines' ids their places. */
@@ -406,10 +418,14 @@ export type IdeaForMarks = {
   anchors: string[];
 };
 
-/** The current ready batch's ideas the user hasn't passed on, for recipe-deals' marks. */
+/**
+ * The newest ready batch's ideas the user hasn't passed on, for recipe-deals'
+ * marks: those the screen shows, so a refresh that failed, or one still being
+ * written, leaves the ideas before it marked.
+ */
 export async function ideasForMarks(userId: ObjectId, now: Date): Promise<IdeaForMarks[]> {
-  const batch = await currentBatch(userId, now);
-  if (!batch || batch.status !== "ready") return [];
+  const batch = await currentBatch(userId, now, true);
+  if (!batch) return [];
   return batch.ideas
     .filter((idea) => idea.feedback?.kind !== "notForMe")
     .map((idea) => ({
@@ -428,28 +444,65 @@ export async function ideasForMarks(userId: ObjectId, now: Date): Promise<IdeaFo
  * Adds `entry` to the user's never-suggest list, creating the profile if
  * there is none. One already there is left as it is; past
  * `NEVER_SUGGEST_MAX`, nothing is added and the answer is `full`.
+ *
+ * As `dismissRecurrence` does, a stored value that isn't a list is replaced,
+ * since the profile's reader skips it whole. Only readable entries count
+ * toward the cap: the reader skips the others, so the user can neither see
+ * nor remove them. One write, so two at once can't pass the cap.
  */
 export async function addNeverSuggest(userId: ObjectId, entry: NeverSuggestEntry): Promise<"added" | "full"> {
-  const value = { kind: entry.kind, key: entry.key };
-  const profiles = profilesCollection();
-  // Already there: nothing to add, at the cap or not.
-  if (await profiles.findOne({ userId, neverSuggest: value }, { projection: { _id: 1 } })) return "added";
-  const write = (upsert: boolean) =>
-    profiles.updateOne(
-      { userId, [`neverSuggest.${NEVER_SUGGEST_MAX - 1}`]: { $exists: false } },
-      { $addToSet: { neverSuggest: value }, $setOnInsert: { createdAt: new Date() } },
-      { upsert },
+  // In a pipeline a string starting with "$" is a field path or variable, so the entry goes in as a literal.
+  const value = { $literal: { kind: entry.kind, key: entry.key } };
+  const now = new Date();
+  const list = { $cond: [{ $isArray: "$neverSuggest" }, "$neverSuggest", []] };
+  // Near enough the reader's schema (`neverSuggestEntrySchema`), for counting toward the cap.
+  const readable = {
+    $filter: {
+      input: "$$list",
+      cond: {
+        $and: [{ $in: ["$$this.kind", ["ingredient", "cuisine"]] }, { $eq: [{ $type: "$$this.key" }, "string"] }],
+      },
+    },
+  };
+  const write = () =>
+    profilesCollection().updateOne(
+      { userId },
+      [
+        {
+          $set: {
+            neverSuggest: {
+              $let: {
+                vars: { list },
+                in: {
+                  $cond: [
+                    {
+                      $and: [{ $not: [{ $in: [value, "$$list"] }] }, { $lt: [{ $size: readable }, NEVER_SUGGEST_MAX] }],
+                    },
+                    { $concatArrays: ["$$list", [value]] },
+                    "$$list",
+                  ],
+                },
+              },
+            },
+            createdAt: { $ifNull: ["$createdAt", now] },
+          },
+        },
+      ],
+      { upsert: true },
     );
   try {
-    const result = await write(true);
-    return result.matchedCount + result.upsertedCount > 0 ? "added" : "full";
+    await write();
   } catch (error) {
-    // The profile exists and its list is full (the filter missed it, so the upsert hit the unique index), or two
-    // first saves raced. Without the upsert, no match is a full list.
+    // Two first saves at once: the profile exists now, so the retry updates it.
     if (!isDuplicateKeyError(error)) throw error;
-    const result = await write(false);
-    return result.matchedCount > 0 ? "added" : "full";
+    await write();
   }
+  // Already there, added now or before (at the cap or not), or left out of a full list.
+  const saved = await profilesCollection().findOne(
+    { userId, neverSuggest: { $elemMatch: { kind: entry.kind, key: entry.key } } },
+    { projection: { _id: 1 } },
+  );
+  return saved ? "added" : "full";
 }
 
 // ---------------------------------------------------------------------------
@@ -488,12 +541,43 @@ export type MealIdeas = {
   idle(): Promise<void>;
 };
 
-/** One draft through the checks: where it is, and each round that refused it. */
+/** One draft through the checks: where it is, the kind the batch needs it to be, and each round that refused it. */
 type Candidate = {
   draft: IdeaDraft;
+  kind: IdeaKind;
   checks: { round: number; reasons: string[]; codes: DraftCheckCode[] }[];
   anchors: string[] | null;
 };
+
+/**
+ * The kind each draft must be for the batch to be two close and one new, in
+ * the model's order: its own while the batch needs more of it, else the
+ * other. A draft is checked as that kind, so a batch never keeps three close
+ * ideas or two new ones, and a revision that changes a draft's kind is sent
+ * back.
+ */
+export function batchKinds(drafts: readonly Pick<IdeaDraft, "kind">[]): IdeaKind[] {
+  const left: Record<IdeaKind, number> = { close: IDEAS_CLOSE, new: IDEAS_PER_BATCH - IDEAS_CLOSE };
+  const own = drafts.map(({ kind }) => {
+    if (left[kind] === 0) return null;
+    left[kind] -= 1;
+    return kind;
+  });
+  return own.map((kind, index) => {
+    if (kind) return kind;
+    const other: IdeaKind = drafts[index].kind === "close" ? "new" : "close";
+    if (left[other] === 0) return drafts[index].kind;
+    left[other] -= 1;
+    return other;
+  });
+}
+
+/** Why a draft of the wrong kind fails, as the revision prompt quotes it. */
+function kindReason(kind: IdeaKind): string {
+  return kind === "close"
+    ? 'The batch already has its new idea: make this one close to home, built from what the household already cooks and buys, with kind "close".'
+    : 'The batch already has its two close ideas: make this the new idea, built around something they don\'t cook, with kind "new".';
+}
 
 /** How many times each check failed, over every round and every draft (dropped ones included): for the log. */
 function countFailures(candidates: readonly Candidate[]): Partial<Record<DraftCheckCode, number>> {
@@ -580,9 +664,15 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
     const startedAt = performance.now();
     let costMicros = 0;
     const call = async (request: LlmRequest<IdeasOutput>) => {
-      const result = await llm.call(request, { userId: batch.userId, signal });
-      costMicros += result.costMicros;
-      return result.value;
+      try {
+        const result = await llm.call(request, { userId: batch.userId, signal });
+        costMicros += result.costMicros;
+        return result.value;
+      } catch (error) {
+        // A call that reached the model is metered whether or not it answered.
+        if (isLlmError(error)) costMicros += error.costMicros;
+        throw error;
+      }
     };
     try {
       const outcome = await writeIdeas(batch, call, log);
@@ -731,7 +821,13 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
     }));
 
     const written = await call(ideasRequest(context));
-    const candidates: Candidate[] = written.ideas.map((draft) => ({ draft, checks: [], anchors: null }));
+    const kinds = batchKinds(written.ideas);
+    const candidates: Candidate[] = written.ideas.map((draft, index) => ({
+      draft,
+      kind: kinds[index],
+      checks: [],
+      anchors: null,
+    }));
     let revisions = 0;
     for (let round = 1; ; round += 1) {
       // Each draft is checked against the week's ideas and this batch's that have passed, so two in one batch
@@ -740,10 +836,14 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
       for (const candidate of candidates) {
         if (candidate.anchors) continue;
         const passed = candidates.filter((other) => other.anchors);
-        const check = checkDraft(candidate.draft, {
-          ...draftContext,
-          recentTitles: [...draftContext.recentTitles, ...passed.map((other) => other.draft.title)],
-        });
+        // Checked as the kind the batch needs, so its sale reasons agree with the kind reason below.
+        const check = checkDraft(
+          { ...candidate.draft, kind: candidate.kind },
+          {
+            ...draftContext,
+            recentTitles: [...draftContext.recentTitles, ...passed.map((other) => other.draft.title)],
+          },
+        );
         const reasons = check.ok ? [] : [...check.reasons];
         const codes: DraftCheckCode[] = check.ok ? [] : [...check.codes];
         const repeat = repeatedDishReason(recipeTraits(candidate.draft, settings), [
@@ -753,6 +853,10 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
         if (repeat) {
           reasons.push(repeat);
           codes.push("sameDish");
+        }
+        if (candidate.draft.kind !== candidate.kind) {
+          reasons.push(kindReason(candidate.kind));
+          codes.push("kinds");
         }
         if (check.ok && reasons.length === 0) {
           candidate.anchors = check.anchors;
@@ -782,7 +886,7 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
       }
       failing.forEach(({ candidate }, index) => {
         const draft = revised.ideas[index];
-        // The model must keep each draft's kind; one it changed is checked as the model wrote it, kind included.
+        // A draft whose kind the model changed from the one asked for fails its next check (`kinds`).
         if (draft) candidate.draft = draft;
       });
     }
@@ -827,11 +931,21 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
 
   async function read(userId: ObjectId, onSkipped: OnSkipped): Promise<MealIdeasResponse> {
     const at = now();
-    const [batch, allowance, budget] = await Promise.all([
+    const [newest, allowance, budget] = await Promise.all([
       currentBatch(userId, at),
       weekAllowance(userId, at),
       budgetCheck(userId),
     ]);
+    // A refresh that failed leaves the ideas before it on screen, with why it failed beside them.
+    let batch = newest;
+    let lastFailure: string | null = null;
+    if (newest && statusNow(newest, at) === "failed") {
+      const ready = await currentBatch(userId, at, true);
+      if (ready) {
+        batch = ready;
+        lastFailure = newest.failure ?? IDEAS_FAILED_MESSAGE;
+      }
+    }
     let familiarityOf: (idea: MealIdeaDocument) => MealIdea["familiarity"] = () => ({ bought: 0, of: 0 });
     if (batch && statusNow(batch, at) === "ready" && batch.ideas.length > 0) {
       const [settings, purchaseItems] = await Promise.all([
@@ -842,6 +956,7 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
     }
     return {
       batch: batch ? mapBatch(batch, allowance, familiarityOf, at) : null,
+      lastFailure,
       budget: {
         exhausted: budget !== null && !budget.ok,
         resetsOn: budget && !budget.ok ? budget.resetsOn : null,

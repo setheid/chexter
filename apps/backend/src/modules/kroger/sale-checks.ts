@@ -66,6 +66,20 @@ export type SaleItemsOptions = {
   log?: FastifyBaseLogger;
 };
 
+/** What a run searches for, as its log lines say: an exploration or ideas run's failures aren't Meal planning's. */
+export type RunKind = "recipes" | "exploration" | "ideas";
+
+export type SearchesOptions = {
+  /** What the run is for, in its log lines; `recipes` by default. */
+  kind?: RunKind;
+  /**
+   * A new run starts no search until this settles: another run's
+   * `allStarted`, so this one never takes a request slot ahead of it. A run
+   * already in flight for the same terms is joined as it is.
+   */
+  after?: Promise<void>;
+};
+
 export type SaleChecks = {
   /**
    * The user's run for these terms at this store: the one in flight, or a new
@@ -73,7 +87,7 @@ export type SaleChecks = {
    * set. Each caller takes its own answer, with whatever the run has found by
    * then. Only for a server with Kroger on; it throws otherwise.
    */
-  searches(userId: ObjectId, locationId: string, terms: readonly string[]): SearchRunHandle;
+  searches(userId: ObjectId, locationId: string, terms: readonly string[], options?: SearchesOptions): SearchRunHandle;
   /**
    * Which of the user's items are on sale at their store. The store lookup
    * and the searches share one time limit, counted from the call; only the
@@ -98,9 +112,6 @@ export type SaleChecksOptions = {
   /** The clock deals and the exploration week are judged by; the system's by default. A test seam. */
   now?: () => Date;
 };
-
-/** What a run searches for, as its log lines say: an exploration run's failures aren't Meal planning's. */
-type RunKind = "recipes" | "exploration";
 
 function nothing(status: SaleItemsStatus, termsSkipped = 0): SaleItems {
   return { status, yours: [], exploration: [], termsChecked: 0, termsSkipped };
@@ -299,7 +310,8 @@ export function createSaleChecks(options: SaleChecksOptions): SaleChecks {
   }
 
   return {
-    searches: (userId, locationId, terms) => startRun("recipes", userId, locationId, terms),
+    searches: (userId, locationId, terms, { kind = "recipes", after } = {}) =>
+      startRun(kind, userId, locationId, terms, after),
     saleItemsFor,
     close() {
       closed = true;
