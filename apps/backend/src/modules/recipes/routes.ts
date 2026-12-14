@@ -42,7 +42,10 @@ export async function registerRecipeRoutes(
       return reply;
     }
 
-    const created = await createRecipe(sessionUserId(request), body);
+    const created = await createRecipe(sessionUserId(request), body, request.log);
+    if (created === "idea-not-found") {
+      return sendNotFound(reply, "Idea not found");
+    }
     if (created === "limit-reached") {
       return sendLimitReached(reply, "recipes");
     }

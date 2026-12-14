@@ -6,6 +6,7 @@
  * checks); a kind with none fails loudly in the fake.
  */
 import type { LlmKind, LlmRequest } from "./client";
+import { fakeIdeas, fakeRevision } from "./fake-ideas";
 
 /** An answer in the shape of the request's schema; the metered client checks it. */
 export type FakeResponder = (request: LlmRequest<unknown>) => unknown;
@@ -57,4 +58,6 @@ function fakeReceipt(): { items: (typeof FAKE_RECEIPT_ITEMS)[number][] } {
 export const FAKE_RESPONDERS: Partial<Record<LlmKind, FakeResponder>> = {
   cuisine: fakeCuisine,
   receipt: fakeReceipt,
+  ideas: (request) => fakeIdeas(request),
+  ideasRevision: fakeRevision,
 };

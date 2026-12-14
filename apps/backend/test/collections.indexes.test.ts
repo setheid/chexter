@@ -13,6 +13,8 @@ import {
   krogerUsageCollection,
   LLM_USAGE_TTL_SECONDS,
   llmUsageCollection,
+  MEAL_IDEA_BATCH_TTL_SECONDS,
+  mealIdeaBatchesCollection,
   mealPlansCollection,
   pendingEffectsFilter,
   pendingUsersFilter,
@@ -395,6 +397,14 @@ describe("ensureIndexes", () => {
     await expect(llmUsageCollection().insertOne({ ...row, userId: null })).rejects.toMatchObject({
       code: DUPLICATE_KEY,
     });
+  });
+
+  it("finds a user's newest meal idea batches, and lets batches go after a year", async () => {
+    expect(await findIndex(mealIdeaBatchesCollection(), { userId: 1, createdAt: -1 })).toBeDefined();
+    expect(await findIndex(mealIdeaBatchesCollection(), { createdAt: 1 })).toMatchObject({
+      expireAfterSeconds: MEAL_IDEA_BATCH_TTL_SECONDS,
+    });
+    expect(MEAL_IDEA_BATCH_TTL_SECONDS).toBe(365 * 24 * 60 * 60);
   });
 
   it("puts no TTL on invites, so expired rows stay for the admin list", async () => {

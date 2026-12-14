@@ -233,3 +233,36 @@ export function familiarity(
     of: traits.ingredients.length,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Repeated dishes
+
+/**
+ * Whether two ideas are the same dish under any title: the same cuisine, and
+ * at least half of the smaller set of main ingredients shared. Two Mexican
+ * chicken-thigh dishes are; a Thai one with the same thighs isn't. With no
+ * cuisine or no main ingredients on either side, only the title can say
+ * (`checkDraft`). Settled with the owner on 2026-12-14, with the week's
+ * batch allowance.
+ */
+export function sameDish(a: Traits, b: Traits): boolean {
+  if (a.cuisine === null || a.cuisine !== b.cuisine) return false;
+  const smaller = Math.min(a.ingredients.length, b.ingredients.length);
+  if (smaller === 0) return false;
+  const shared = a.ingredients.filter((item) => b.ingredients.includes(item)).length;
+  return shared * 2 >= smaller;
+}
+
+/** An idea already shown, as the dish check reads it. */
+export type RecentDish = { title: string; traits: Traits };
+
+/**
+ * The reason a draft repeats one of `recent` (this week's ideas), for the
+ * revision prompt to quote; null when it doesn't. The idea writer adds it to
+ * `checkDraft`'s reasons: the dish check needs the deal math (`recipeTraits`),
+ * which the ideas' contract module doesn't load.
+ */
+export function repeatedDishReason(traits: Traits, recent: readonly RecentDish[]): string | null {
+  const earlier = recent.find((dish) => sameDish(traits, dish.traits));
+  return earlier ? `It's too close to "${earlier.title}", suggested earlier this week: make a different dish.` : null;
+}

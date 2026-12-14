@@ -117,7 +117,7 @@ function skippedTo(log: FastifyBaseLogger): OnSkipped {
  * that read has it, as within one run (`SearchRun.products`): an older
  * cached result can't bring back a gone sale. No answer, no products.
  */
-function newestReads(answers: readonly (SearchRun | undefined)[]): KrogerProduct[][] {
+export function newestReads(answers: readonly (SearchRun | undefined)[]): KrogerProduct[][] {
   const found = answers.map((answer) =>
     (answer?.products ?? []).map((product) => ({
       product,
@@ -240,6 +240,7 @@ export function createSaleChecks(options: SaleChecksOptions): SaleChecks {
           recipes,
           purchaseItems,
           settings,
+          neverSuggest: profile.neverSuggest,
           seed: explorationSeed(userId.toHexString(), checkedAt),
           now: checkedAt,
         }).filter((term) => searchTermFor(term) !== null && !terms.includes(term))

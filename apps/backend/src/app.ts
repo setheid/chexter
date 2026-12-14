@@ -32,6 +32,8 @@ import { registerItemRoutes } from "./modules/items/routes";
 import { registerRecipeDealsRoutes, type RecipeDealsOptions } from "./modules/kroger/recipe-deals";
 import { registerKrogerRoutes } from "./modules/kroger/routes";
 import { createSaleChecks, type SaleChecks } from "./modules/kroger/sale-checks";
+import { registerMealIdeasRoutes } from "./modules/meal-ideas/routes";
+import { createMealIdeas, type MealIdeas } from "./modules/meal-ideas/service";
 import { registerMealPlanRoutes } from "./modules/meal-plans/routes";
 import { registerProfileRoutes } from "./modules/profile/routes";
 import { registerPurchaseRoutes } from "./modules/purchases/routes";
@@ -72,6 +74,8 @@ export type BuildAppOptions = {
   llm?: LlmClient | null;
   /** Reading receipt photos, while the model is on. Defaults to LLM_RECEIPT_PHOTOS. */
   receiptPhotos?: boolean;
+  /** Test seams for meal ideas: whether the prompt names sales (IDEAS_SALE_CONTEXT), and the clock. */
+  mealIdeas?: { saleContext?: boolean; now?: () => Date };
   /**
    * Test seams for `GET /api/recipe-deals` (its time limit, clock and savings
    * flag) and the sale checks behind it (`app.saleChecks`: the same time limit and clock).
@@ -113,6 +117,8 @@ declare module "fastify" {
     cuisineTagger: CuisineTagger | null;
     /** Reads receipt photos (Phase 6 T5): the model, while both it and LLM_RECEIPT_PHOTOS are on; else null. */
     receiptReader: LlmClient | null;
+    /** Writes and reads meal ideas (Phase 6 T6); null while the model is off. */
+    mealIdeas: MealIdeas | null;
   }
 }
 
@@ -301,11 +307,24 @@ export function buildApp(options: BuildAppOptions = {}) {
   );
   app.decorate("cuisineTagger", app.llm ? createCuisineTagger({ llm: app.llm, log: app.log }) : null);
   app.decorate("receiptReader", (options.receiptPhotos ?? env.LLM_RECEIPT_PHOTOS === "on") ? app.llm : null);
+  app.decorate(
+    "mealIdeas",
+    app.llm
+      ? createMealIdeas({
+          llm: app.llm,
+          saleChecks: app.saleChecks,
+          log: app.log,
+          saleContext: options.mealIdeas?.saleContext ?? env.IDEAS_SALE_CONTEXT === "on",
+          now: options.mealIdeas?.now,
+        })
+      : null,
+  );
   // Aborts the calls in flight as soon as the server starts closing. onClose would be too late: Fastify
   // runs it only once every in-flight request has finished, so shutdown would wait out each call's
   // time limit. Aborted calls are metered while their requests still run, before Mongo closes.
   app.addHook("preClose", (done) => {
     app.cuisineTagger?.close();
+    app.mealIdeas?.close();
     app.llm?.close();
     done();
   });
@@ -314,6 +333,8 @@ export function buildApp(options: BuildAppOptions = {}) {
   // tagger closed and start nothing, so this settles soon.
   app.addHook("onClose", async () => {
     await app.cuisineTagger?.idle();
+    // Batches of ideas are written after their request answered, so closing doesn't wait for them either.
+    await app.mealIdeas?.idle();
   });
 
   // Security headers on every response: the CSP above, no framing, nosniff,
@@ -385,6 +406,10 @@ export function buildApp(options: BuildAppOptions = {}) {
       api.register(registerProfileRoutes, { prefix: "/profile" });
       api.register(registerPurchaseRoutes, { prefix: "/purchases", receiptReader: app.receiptReader });
       api.register(registerItemRoutes, { prefix: "/items" });
+      // Off means no meal ideas route exists (404), as for Kroger below.
+      if (app.mealIdeas) {
+        api.register(registerMealIdeasRoutes, { prefix: "/meal-ideas", mealIdeas: app.mealIdeas });
+      }
       // Off means no Kroger route exists (404), as for invites above.
       if (app.kroger) {
         // Stops the sale checks' runs, so none starts a search once the server closes, then the cache's shared
@@ -400,6 +425,7 @@ export function buildApp(options: BuildAppOptions = {}) {
           prefix: "/recipe-deals",
           kroger: app.kroger,
           saleChecks: app.saleChecks,
+          ideas: app.mealIdeas !== null,
           ...options.recipeDeals,
         });
       }

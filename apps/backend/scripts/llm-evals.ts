@@ -9,10 +9,14 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { checkDraft, type DraftContext, type IdeasOutput } from "@todo-app/shared/meal-ideas";
 import { receiptPhotoRows, type ReceiptPhotoItem } from "@todo-app/shared/receipts";
+import { recipeTraits, repeatedDishReason } from "@todo-app/shared/tastes";
 
 import { SEED_RECIPES } from "../src/db/seed";
 import type { LlmKind, LlmRequest } from "../src/lib/adapters/llm/client";
+import type { IdeaPromptContext } from "../src/modules/meal-ideas/prompts";
+import { ideasRequest } from "../src/modules/meal-ideas/service";
 import { type ReceiptAnswer, receiptRequest } from "../src/modules/purchases/receipt-photo";
 import { type CuisineAnswer, cuisineRequest } from "../src/modules/recipes/cuisine";
 
@@ -200,8 +204,117 @@ function receiptCases(): EvalCase<ReceiptAnswer>[] {
   });
 }
 
+/**
+ * Meal ideas (T6): invented households. A case passes when the writing call's
+ * drafts are two close and one new, and every one passes the checks the
+ * writer runs (`checkDraft` and the dish check) the first time, so none would
+ * need a revision. How often revisions run, and save a draft, is in the
+ * writer's log line for each batch.
+ */
+const BASE_CONTEXT: IdeaPromptContext = {
+  servings: 4,
+  weeknightMinutes: 45,
+  rules: [],
+  likes: ["chicken thigh", "Mexican dishes", "bell pepper"],
+  dislikes: [],
+  neverSuggest: [],
+  staples: ["chicken thigh", "yellow onion", "bell pepper", "black bean", "rice", "milk", "egg"],
+  savedRecipes: ["Sheet-Pan Chicken Thighs", "Black Bean Tacos", "Veggie Stir-Fry"],
+  plannedLately: ["Sheet-Pan Chicken Thighs", "Black Bean Tacos"],
+  earlierIdeas: [],
+  sales: { yours: ["chicken thigh", "bell pepper", "spaghetti"], newItems: ["salmon", "zucchini"], usedThisWeek: [] },
+  tryThisWeek: [],
+};
+
+const IDEA_HOUSEHOLDS: { name: string; context: IdeaPromptContext; draft?: Partial<DraftContext> }[] = [
+  {
+    name: "gluten-free household",
+    context: { ...BASE_CONTEXT, rules: ["Pasta: always gluten-free", "Bread: always gluten-free"] },
+  },
+  {
+    name: "vegetarian household",
+    context: {
+      ...BASE_CONTEXT,
+      likes: ["black bean", "Indian dishes", "chickpea"],
+      neverSuggest: ["chicken thigh", "ground beef", "pork", "salmon", "shrimp"],
+      staples: ["black bean", "chickpea", "spinach", "rice", "yellow onion", "tofu"],
+      savedRecipes: ["Chana Masala", "Black Bean Tacos"],
+      plannedLately: ["Chana Masala"],
+      sales: { yours: ["chickpea", "spinach", "bell pepper"], newItems: ["tofu", "zucchini"], usedThisWeek: [] },
+    },
+    draft: {
+      neverSuggest: ["chicken thigh", "ground beef", "pork", "salmon", "shrimp"].map((key) => ({
+        kind: "ingredient" as const,
+        key,
+      })),
+    },
+  },
+  {
+    name: "no sales",
+    context: { ...BASE_CONTEXT, sales: null, tryThisWeek: ["fennel", "cod", "orzo"] },
+  },
+  {
+    name: "never-suggest list, a second refresh this week",
+    context: {
+      ...BASE_CONTEXT,
+      neverSuggest: ["cilantro", "Thai dishes"],
+      earlierIdeas: [
+        { title: "Chicken Thigh Fajitas", feedback: "More like this" },
+        { title: "Spaghetti with Peppers", feedback: "Not for me: takes too long" },
+        { title: "Salmon Rice Bowls", feedback: null },
+      ],
+      sales: {
+        yours: ["bell pepper", "spaghetti", "chicken thigh"],
+        newItems: ["zucchini", "salmon"],
+        usedThisWeek: ["chicken thigh", "spaghetti", "salmon"],
+      },
+    },
+    draft: {
+      neverSuggest: [
+        { kind: "ingredient", key: "cilantro" },
+        { kind: "cuisine", key: "thai" },
+      ],
+    },
+  },
+];
+
+function ideasCase({ name, context, draft }: (typeof IDEA_HOUSEHOLDS)[number]): EvalCase<IdeasOutput> {
+  const draftContext: DraftContext = {
+    saleItems: context.sales?.yours ?? [],
+    explorationItems: context.sales?.newItems ?? [],
+    neverSuggest: [],
+    timeBudgetMinutes: context.weeknightMinutes,
+    savedTitles: context.savedRecipes,
+    recentTitles: context.earlierIdeas.map((idea) => idea.title),
+    settings: [],
+    ...draft,
+  };
+  return {
+    name,
+    request: ideasRequest(context),
+    check: ({ ideas }) => {
+      const kinds = ideas.map((idea) => idea.kind).sort();
+      if (kinds.join() !== "close,close,new") return false;
+      return ideas.every((idea, index) => {
+        const earlier = ideas.slice(0, index).map((other) => ({ title: other.title, traits: recipeTraits(other, []) }));
+        return (
+          checkDraft(idea, {
+            ...draftContext,
+            recentTitles: [...draftContext.recentTitles, ...earlier.map((e) => e.title)],
+          }).ok && repeatedDishReason(recipeTraits(idea, []), earlier) === null
+        );
+      });
+    },
+  };
+}
+
+function ideasCases(): EvalCase<IdeasOutput>[] {
+  return IDEA_HOUSEHOLDS.map(ideasCase);
+}
+
 /** Each kind's cases, built when asked for. */
 export const EVAL_SUITES: Partial<Record<LlmKind, () => EvalCase<unknown>[]>> = {
   cuisine: cuisineCases as () => EvalCase<unknown>[],
   receipt: receiptCases as () => EvalCase<unknown>[],
+  ideas: ideasCases as () => EvalCase<unknown>[],
 };

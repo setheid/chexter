@@ -12,6 +12,11 @@
  * math is pure (`@todo-app/shared/deals`), the reply is no-store, and the
  * logs carry counts only. Only the adapter's usage counter writes, as every
  * Kroger call does.
+ *
+ * With the model on, it marks the current batch's meal ideas too (Phase 6
+ * T6): their main ingredients that aren't among the recipe terms are searched
+ * in a run of their own, at most EXPLORATION_TERMS_MAX, anchors first, and
+ * one deals map serves both.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
@@ -21,7 +26,9 @@ import {
   selectRecipeTerms,
   toDealProduct,
   type Deal,
+  type RankedRecipe,
 } from "@todo-app/shared/deals";
+import { EXPLORATION_TERMS_MAX } from "@todo-app/shared/meal-ideas";
 import { KROGER_TURNED_OFF_MESSAGE, recipeDealsResponseSchema, SHOW_SAVINGS } from "@todo-app/shared/recipe-deals";
 
 import { type KrogerClient, KrogerError } from "../../lib/adapters/kroger";
@@ -32,9 +39,10 @@ import { requireSession, sessionUserId } from "../auth/require-session";
 import { listItemSettings } from "../items/service";
 import { getProfile } from "../profile/service";
 import { listPurchaseItems } from "../purchases/service";
+import { ideasForMarks, type IdeaForMarks } from "../meal-ideas/service";
 import { listRecipes } from "../recipes/service";
 import { PER_USER, sendKrogerFailure } from "./replies";
-import type { SaleChecks } from "./sale-checks";
+import { newestReads, type SaleChecks } from "./sale-checks";
 import { DEALS_TIME_LIMIT_MS, type SearchRun } from "./searches";
 
 export type RecipeDealsOptions = {
@@ -46,7 +54,29 @@ export type RecipeDealsOptions = {
   showSavings?: boolean;
 };
 
-export type RecipeDealsRoutesOptions = RecipeDealsOptions & { kroger: KrogerClient; saleChecks: SaleChecks };
+export type RecipeDealsRoutesOptions = RecipeDealsOptions & {
+  kroger: KrogerClient;
+  saleChecks: SaleChecks;
+  /** Whether to mark the current batch's meal ideas too: the model is on. */
+  ideas: boolean;
+};
+
+/** An idea's line's id while it's ranked: unique across ideas, and its place in the idea after the slash. */
+const ideaLineId = (ideaId: string, lineId: string) => `${ideaId}/${lineId}`;
+
+/**
+ * The ideas' items to search beyond the recipe terms: each idea's anchors
+ * first, then the items in the most ideas, at most EXPLORATION_TERMS_MAX.
+ */
+function ideaTerms(ideaSelection: readonly string[], ideas: readonly IdeaForMarks[], recipeTerms: readonly string[]) {
+  const anchors = new Set(ideas.flatMap((idea) => idea.anchors));
+  return ideaSelection
+    .filter((term) => !recipeTerms.includes(term))
+    .map((term, index) => ({ term, index, anchored: anchors.has(term) }))
+    .sort((a, b) => Number(b.anchored) - Number(a.anchored) || a.index - b.index)
+    .slice(0, EXPLORATION_TERMS_MAX)
+    .map(({ term }) => term);
+}
 
 /**
  * Meal planning asks on each visit and after each recipe save (T7), and the
@@ -100,26 +130,41 @@ export async function registerRecipeDealsRoutes(
     const { timezone } = store;
 
     // 2. What to search for.
-    const [recipes, settings, purchaseItems] = await Promise.all([
+    const [recipes, settings, purchaseItems, ideas] = await Promise.all([
       listRecipes(userId, onSkipped),
       listItemSettings(userId, onSkipped),
       listPurchaseItems(userId, onSkipped),
+      options.ideas ? ideasForMarks(userId, now()) : Promise.resolve([]),
     ]);
     const { terms, ingredientItems } = selectRecipeTerms({ recipes, settings });
+    const ideaRecipes = ideas.map((idea) => ({
+      ...idea,
+      ingredients: idea.ingredients.map((line) => ({ ...line, id: ideaLineId(idea.id, line.id) })),
+    }));
+    const ideaSelection = selectRecipeTerms({ recipes: ideaRecipes, settings });
+    const extraTerms = ideaTerms(ideaSelection.terms, ideas, terms);
 
     // 3. The searches. A request joins the user's run for the same terms while any of its searches is in
     // flight, answered or not, and takes its own answer. It still reads the user's own data and does its own
     // math, so an edit saved meanwhile still shows in its ranking.
-    const run = await saleChecks.searches(userId, store.locationId, terms).answer(timeLimitMs);
+    const [run, ideaRun] = await Promise.all([
+      saleChecks.searches(userId, store.locationId, terms).answer(timeLimitMs),
+      extraTerms.length > 0
+        ? saleChecks.searches(userId, store.locationId, extraTerms).answer(timeLimitMs)
+        : Promise.resolve(undefined),
+    ]);
     if (terms.length > 0 && run.termsChecked === 0) {
       return sendNothingChecked(request, reply, run);
     }
+    const termsChecked = run.termsChecked + (ideaRun?.termsChecked ?? 0);
+    const termsSkipped = run.termsSkipped + (ideaRun?.termsSkipped ?? 0);
+    const readTimes = [run.oldestReadAt, ideaRun?.oldestReadAt ?? null].filter((time) => time !== null);
 
     // 4. The math. Nothing here is written anywhere.
     const checkedAt = now();
     const dealsByItem = ingredientDeals({
-      products: run.products.map(toDealProduct),
-      terms,
+      products: newestReads([run, ideaRun]).flat().map(toDealProduct),
+      terms: [...terms, ...extraTerms],
       purchaseItems,
       settings,
       profile,
@@ -128,6 +173,14 @@ export async function registerRecipeDealsRoutes(
       showSavings,
     });
     const ranked = rankRecipesOnSale({ recipes, ingredientItems, dealsByItem });
+    const rankedIdeas = rankRecipesOnSale({
+      recipes: ideaRecipes,
+      ingredientItems: ideaSelection.ingredientItems,
+      dealsByItem,
+    }).map((idea): RankedRecipe => ({
+      ...idea,
+      onSale: idea.onSale.map((line) => ({ ...line, ingredientId: line.ingredientId.slice(idea.recipeId.length + 1) })),
+    }));
     const deals: Record<string, Deal[]> = {};
     for (const [itemKey, itemDeals] of dealsByItem) {
       deals[itemKey] = itemDeals.map(({ deal }) => deal);
@@ -135,18 +188,19 @@ export async function registerRecipeDealsRoutes(
 
     // 5. The answer. Counts only in the log: never a term, an item or the store.
     request.log.info(
-      { termsChecked: run.termsChecked, termsSkipped: run.termsSkipped, recipesOnSale: ranked.length },
+      { termsChecked, termsSkipped, recipesOnSale: ranked.length, ideasOnSale: rankedIdeas.length },
       "Recipe deals answered",
     );
     return reply.send(
       recipeDealsResponseSchema.parse({
         store: { name: store.name },
-        checkedAt: new Date(run.oldestReadAt ?? checkedAt.getTime()).toISOString(),
-        partial: run.termsSkipped > 0,
-        termsChecked: run.termsChecked,
-        termsSkipped: run.termsSkipped,
+        checkedAt: new Date(readTimes.length > 0 ? Math.min(...readTimes) : checkedAt.getTime()).toISOString(),
+        partial: termsSkipped > 0,
+        termsChecked,
+        termsSkipped,
         showSavings,
         recipes: ranked,
+        ideas: rankedIdeas,
         deals,
       }),
     );

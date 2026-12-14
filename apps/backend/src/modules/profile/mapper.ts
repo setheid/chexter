@@ -1,3 +1,4 @@
+import { NEVER_SUGGEST_MAX, neverSuggestEntrySchema, type NeverSuggestEntry } from "@todo-app/shared/meal-ideas";
 import {
   emptyProfile,
   PRODUCT_TYPE_RULES_MAX,
@@ -74,6 +75,21 @@ export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped)
     }
   }
 
+  // And each never-suggest entry on its own, so one bad entry doesn't bring back everything the user passed on.
+  const neverSuggest: NeverSuggestEntry[] = [];
+  const storedNever: unknown = stored.neverSuggest ?? [];
+  if (!Array.isArray(storedNever)) {
+    skip("neverSuggest", new Error("Not a list"));
+  }
+  for (const [index, entry] of (Array.isArray(storedNever) ? storedNever : []).entries()) {
+    const parsed = neverSuggestEntrySchema.safeParse(entry);
+    if (parsed.success) {
+      neverSuggest.push(parsed.data);
+    } else {
+      skip(`neverSuggest ${index}`, parsed.error);
+    }
+  }
+
   const storedUpdatedAt: unknown = stored.updatedAt;
   const updatedAtIsValid = storedUpdatedAt instanceof Date && !Number.isNaN(storedUpdatedAt.getTime());
   if (storedUpdatedAt !== undefined && !updatedAtIsValid) {
@@ -106,6 +122,7 @@ export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped)
       profile.krogerLocationId,
     ),
     krogerOptOut: field("krogerOptOut", fields.krogerOptOut, stored.krogerOptOut, profile.krogerOptOut),
+    neverSuggest: neverSuggest.slice(-NEVER_SUGGEST_MAX),
     updatedAt: updatedAtIsValid ? storedUpdatedAt.toISOString() : null,
   };
 }

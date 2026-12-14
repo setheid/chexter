@@ -79,6 +79,10 @@ export const envSchema = mongoEnvSchema
     // carry store addresses and card digits. Off by default, so a deploy sends
     // them only once the owner has checked how long the API keeps inputs (C2).
     LLM_RECEIPT_PHOTOS: z.enum(["on", "off"]).default("off"),
+    // Whether meal ideas are written around the store's sales (Phase 6 T6), naming the items on sale (item names
+    // only, never Kroger's descriptions). Off, ideas are written without sales and marked afterwards like any
+    // recipe. C1's switch, should Kroger say no to item names.
+    IDEAS_SALE_CONTEXT: z.enum(["on", "off"]).default("on"),
   })
   .superRefine((value, ctx) => {
     if (value.LLM_MODE === "real") {

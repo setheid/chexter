@@ -15,6 +15,7 @@ import {
 } from "@todo-app/shared";
 import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
 import type { SavedKrogerStoreResponse } from "@todo-app/shared/kroger";
+import type { MealIdeaBatch, MealIdeasResponse } from "@todo-app/shared/meal-ideas";
 import type { Profile } from "@todo-app/shared/profile";
 import type { RecipeDealsResponse } from "@todo-app/shared/recipe-deals";
 import type { ListPurchaseEventsResponse, ListPurchaseItemsResponse, PurchaseEvent } from "@todo-app/shared/purchases";
@@ -595,6 +596,82 @@ describe("receipt photos", () => {
     expect((await read(bob)).statusCode).toBe(200);
     release();
     expect((await alices).statusCode).toBe(200);
+  });
+});
+
+describe("meal ideas", () => {
+  // The model is off in the suite's app, so ideas have an app of their own, on the same database.
+  let ideas: FastifyInstance;
+  const llm = new FakeLlmClient();
+
+  beforeAll(async () => {
+    ideas = buildApp({ llm, kroger: null });
+    await ideas.ready();
+  });
+
+  afterAll(async () => {
+    await ideas.close();
+  });
+
+  function on(user: TestUserSession) {
+    const { cookies } = user;
+    return {
+      get: (url: string) => ideas.inject({ method: "GET", url, cookies }),
+      post: (url: string, payload: Json = {}) =>
+        ideas.inject({ method: "POST", url, headers: originHeaders, cookies, payload }),
+    };
+  }
+
+  async function alicesBatch(): Promise<MealIdeaBatch> {
+    expect((await on(alice).post("/api/meal-ideas")).statusCode).toBe(202);
+    await ideas.mealIdeas!.idle();
+    return (await on(alice).get("/api/meal-ideas")).json<MealIdeasResponse>().batch!;
+  }
+
+  it("shows each user only their own batch and counts only their own week", async () => {
+    const batch = await alicesBatch();
+    expect(batch.status).toBe("ready");
+    expect((await on(bob).get("/api/meal-ideas")).json<MealIdeasResponse>().batch).toBeNull();
+    expect((await on(alice).get("/api/meal-ideas")).body).not.toContain("userId");
+    // Alice's batch takes nothing from Bob's week.
+    expect((await on(bob).post("/api/meal-ideas")).json<{ batch: MealIdeaBatch }>().batch.refreshesLeft).toBe(2);
+    await ideas.mealIdeas!.idle();
+  });
+
+  it("is a 404 for feedback on another user's idea, and saving it as a recipe", async () => {
+    const batch = await alicesBatch();
+    const idea = batch.ideas[0];
+    const feedback = await on(bob).post(`/api/meal-ideas/${batch.id}/ideas/${idea.id}/feedback`, {
+      kind: "moreLikeThis",
+    });
+    expect(feedback.statusCode).toBe(404);
+    const saved = await as(bob).post("/api/recipes", {
+      name: idea.title,
+      servings: 4,
+      instructions: idea.steps,
+      ingredients: idea.ingredients,
+      fromIdea: { batchId: batch.id, ideaId: idea.id },
+    });
+    expect(saved.statusCode).toBe(404);
+    const after = (await on(alice).get("/api/meal-ideas")).json<MealIdeasResponse>().batch!;
+    expect(after.ideas[0]).toMatchObject({ feedback: null, savedRecipeId: null });
+    expect(await recipesCollection().countDocuments({ userId: bob.userId })).toBe(0);
+  });
+
+  it("adds a never only to the caller's own profile", async () => {
+    const batch = await alicesBatch();
+    const idea = batch.ideas[0];
+    const response = await on(alice).post(`/api/meal-ideas/${batch.id}/ideas/${idea.id}/feedback`, {
+      kind: "notForMe",
+      reason: "cuisine",
+      trait: idea.cuisine,
+      never: true,
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect((await as(alice).get("/api/profile")).json<Profile>().neverSuggest).toEqual([
+      { kind: "cuisine", key: idea.cuisine },
+    ]);
+    expect((await as(bob).get("/api/profile")).json<Profile>().neverSuggest).toEqual([]);
   });
 });
 

@@ -87,6 +87,14 @@ export const recipeDealsResponseSchema = z.object({
   /** Ranked best first; only recipes with something on sale. */
   recipes: z.array(recipeOnSaleSchema),
   /**
+   * The current batch's meal ideas with something on sale (Phase 6 T6), ranked
+   * as recipes are: `recipeId` is the idea's id, `updatedAt` its batch's
+   * `createdAt`, and each `ingredientId` the line's place in the idea ("0").
+   * Ideas passed on are left out. Empty while the model is off, and for an
+   * answer cached before ideas existed.
+   */
+  ideas: z.array(recipeOnSaleSchema).default([]),
+  /**
    * By item key; only items with a deal, each item's best first. An object
    * with a catchall, not `z.record`: the same shape, and the frontend's
    * other schemas already load what it needs, while `z.record` adds 1.1 kB

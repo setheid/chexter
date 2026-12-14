@@ -15,6 +15,7 @@ import { z } from "zod";
 import { taskTitleKey, TITLE_KEY_MAX_LENGTH } from "./cadence";
 import { normalizeItem } from "./items";
 import { krogerLocationIdSchema } from "./kroger";
+import { NEVER_SUGGEST_MAX, neverSuggestEntrySchema } from "./never-suggest";
 import { PRODUCT_TYPE_KEY_MAX_LENGTH } from "./product-type-key";
 import { PRODUCT_TAGS, productTagLabel, type ProductTag } from "./product-tags";
 import { PRODUCT_TYPES } from "./product-types";
@@ -279,6 +280,13 @@ export const profileSchema = z.object({
    * false so a profile stored or cached before this field existed still parses.
    */
   krogerOptOut: z.boolean().default(false),
+  /**
+   * Ingredients and cuisines never to put in a meal idea (Phase 6 T6), oldest
+   * first. Not writable through PATCH: each is added by the ideas' "Not for
+   * me" feedback with `never`. Defaults to empty so a profile cached before
+   * this field existed still parses.
+   */
+  neverSuggest: z.array(neverSuggestEntrySchema).max(NEVER_SUGGEST_MAX).default([]),
   /** Null until the profile is first saved. */
   updatedAt: z.string().datetime().nullable(),
 });
@@ -326,6 +334,7 @@ export function emptyProfile(): Profile {
     recurrenceDismissals: [],
     krogerLocationId: null,
     krogerOptOut: false,
+    neverSuggest: [],
     updatedAt: null,
   };
 }

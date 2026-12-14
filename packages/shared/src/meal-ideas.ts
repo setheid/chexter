@@ -16,10 +16,9 @@ import { z } from "zod";
 import { DAY_MS, daySchema, mondayOf, utcDay } from "./calendar";
 import { cuisineLabel } from "./cuisine-labels";
 import { cuisineSchema } from "./cuisines";
-import { objectIdSchema } from "./ids";
 import { followMerges } from "./item-merges";
 import { groceryItemKey, normalizeItem } from "./items";
-import { NORMALIZED_INGREDIENT_NAME_MAX_LENGTH } from "./meal-plans";
+import { IDEA_TRAIT_MAX_LENGTH, type NeverSuggestEntry } from "./never-suggest";
 import {
   INGREDIENT_NAME_MAX_LENGTH,
   RECIPE_SERVINGS_MAX,
@@ -37,10 +36,13 @@ export const IDEAS_PER_BATCH = 3;
 export const IDEAS_CLOSE = 2;
 /** A batch is shown for this long after it was written (open question 2). */
 export const IDEA_BATCH_DAYS = 7;
-/** "New ideas" waits this long after the start of the last batch that ended ready (open question 3). */
-export const IDEA_COOLDOWN_MINUTES = 2;
-/** The most entries on a profile's never-suggest list. */
-export const NEVER_SUGGEST_MAX = 200;
+/**
+ * Batches a user may have in one week (Monday 00:00 UTC to the next): the
+ * first and two refreshes. One that failed doesn't count. Settled with the
+ * owner on 2026-12-14, in place of a two-minute cooldown, so a week's presses
+ * can't use up the week's sales and the month's budget.
+ */
+export const IDEA_BATCHES_PER_WEEK = 3;
 /** At most this many exploration items are searched for one user's week. */
 export const EXPLORATION_TERMS_MAX = 10;
 /** "Bought lately", for exploration and familiarity: about six months. */
@@ -111,19 +113,13 @@ export const EXPLORATION_ITEMS = [
 /** What the user has said about an item, as far as ideas care (`itemSettings`). */
 export type IdeaItemSetting = { itemKey: string; mergeInto?: string | null; store?: string | null };
 
-/**
- * The longest trait a request names: an item key of an idea's line (its name
- * is at most INGREDIENT_NAME_MAX_LENGTH), or a cuisine key.
- */
-export const IDEA_TRAIT_MAX_LENGTH = NORMALIZED_INGREDIENT_NAME_MAX_LENGTH;
-
-/** An entry on the profile's never-suggest list (T6 stores it; T9 removes one). */
-export const neverSuggestEntrySchema = z.object({
-  kind: z.enum(["ingredient", "cuisine"]),
-  key: z.string().min(1).max(IDEA_TRAIT_MAX_LENGTH),
-});
-
-export type NeverSuggestEntry = z.infer<typeof neverSuggestEntrySchema>;
+// The never-suggest list lives in its own module (never-suggest.ts), since the profile carries it too (T6).
+export {
+  IDEA_TRAIT_MAX_LENGTH,
+  NEVER_SUGGEST_MAX,
+  neverSuggestEntrySchema,
+  type NeverSuggestEntry,
+} from "./never-suggest";
 
 function settingLookup(settings: readonly IdeaItemSetting[]) {
   const index = new Map(settings.map((setting) => [setting.itemKey, setting]));
@@ -144,6 +140,16 @@ function hash(text: string): number {
     value = Math.imul(value, 0x01000193) >>> 0;
   }
   return value;
+}
+
+/** The start of `now`'s idea week: its Monday, 00:00 UTC. The week exploration items and the batch allowance share. */
+export function ideaWeekStart(now: Date): Date {
+  return new Date(`${mondayOf(utcDay(now))}T00:00:00.000Z`);
+}
+
+/** The start of the next idea week: when a spent allowance comes back. */
+export function nextIdeaWeekStart(now: Date): Date {
+  return new Date(ideaWeekStart(now).getTime() + 7 * DAY_MS);
 }
 
 /** The seed for a user's exploration items: the same all week (Monday to Sunday, UTC), different the next. */
@@ -385,13 +391,8 @@ export function draftToRecipeRequest(
 // ---------------------------------------------------------------------------
 // What the API answers
 
-/** Which idea, in which batch: feedback's route params and `POST /api/recipes`'s `fromIdea`. */
-export const ideaRefSchema = z.strictObject({
-  batchId: objectIdSchema,
-  ideaId: z.string().min(1).max(64),
-});
-
-export type IdeaRef = z.infer<typeof ideaRefSchema>;
+// Which idea, in which batch: defined with the recipe contract, whose `fromIdea` it is (T6).
+export { ideaRefSchema, type IdeaRef } from "./recipes";
 
 export const NOT_FOR_ME_REASONS = ["ingredient", "cuisine", "tooLong", "other"] as const;
 export type NotForMeReason = (typeof NOT_FOR_ME_REASONS)[number];
@@ -491,7 +492,9 @@ export const mealIdeaBatchSchema = z.object({
   createdAt: z.iso.datetime(),
   /** `createdAt` plus `IDEA_BATCH_DAYS`. */
   expiresAt: z.iso.datetime(),
-  /** When "New ideas" may be pressed; null when it may be now. */
+  /** How many more batches the user may have this week: "New ideas" is offered while this is above 0. */
+  refreshesLeft: z.number().int().min(0),
+  /** When "New ideas" may be pressed again: the next week's start once `refreshesLeft` is 0; null before. */
   nextAllowedAt: z.iso.datetime().nullable(),
   /** A `SaleContext`, read as a string, as a value that may grow. */
   saleContext: z.string(),

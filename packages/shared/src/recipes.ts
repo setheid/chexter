@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { cuisineSchema } from "./cuisines";
+import { objectIdSchema } from "./ids";
 
 export const INGREDIENT_NAME_MAX_LENGTH = 120;
 export const STORE_QUANTITY_MAX_LENGTH = 120;
@@ -110,6 +111,14 @@ export const recipeSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 
+/** Which idea, in which batch (Phase 6 T6): a recipe's `fromIdea`, and the ideas' feedback route's params. */
+export const ideaRefSchema = z.strictObject({
+  batchId: objectIdSchema,
+  ideaId: z.string().min(1).max(64),
+});
+
+export type IdeaRef = z.infer<typeof ideaRefSchema>;
+
 export const createRecipeRequestSchema = z.object({
   name: z.string().min(1).max(160),
   servings: z.number().int().positive().max(RECIPE_SERVINGS_MAX, servingsCeilingMessage(RECIPE_SERVINGS_MAX)),
@@ -118,6 +127,8 @@ export const createRecipeRequestSchema = z.object({
   slot: recipeTypeSchema.nullable().optional(),
   /** Sent only when the user chose one (null for none): it's theirs, and the model leaves it. Absent, the model tags it. */
   cuisine: cuisineSchema.nullable().optional(),
+  /** The meal idea this recipe is saved from (T6): the batch records which recipe it became. */
+  fromIdea: ideaRefSchema.optional(),
 });
 
 export const updateRecipeRequestSchema = z.object({

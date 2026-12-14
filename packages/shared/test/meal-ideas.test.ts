@@ -12,6 +12,8 @@ import {
   EXPLORATION_TERMS_MAX,
   explorationSeed,
   ideaDraftSchema,
+  ideaWeekStart,
+  nextIdeaWeekStart,
   ideaFeedbackRequestSchema,
   ideaRefSchema,
   ideasOutputSchema,
@@ -393,6 +395,7 @@ describe("requests and responses", () => {
         status: "ready",
         createdAt: at,
         expiresAt: "2026-12-16T12:00:00.000Z",
+        refreshesLeft: 2,
         nextAllowedAt: null,
         saleContext: "someLaterContext",
         ideas: [
@@ -414,5 +417,25 @@ describe("requests and responses", () => {
     expect(
       mealIdeasResponseSchema.safeParse({ batch: null, budget: { exhausted: true, resetsOn: "2027-01-01" } }).success,
     ).toBe(true);
+  });
+});
+
+describe("the idea week", () => {
+  it.each([
+    ["2026-12-14T00:00:00.000Z", "2026-12-14T00:00:00.000Z"],
+    ["2026-12-16T12:30:00.000Z", "2026-12-14T00:00:00.000Z"],
+    // Sunday evening in the US is already Monday in UTC.
+    ["2026-12-20T23:59:59.999Z", "2026-12-14T00:00:00.000Z"],
+    ["2026-12-21T00:00:00.000Z", "2026-12-21T00:00:00.000Z"],
+  ])("%s is in the week from %s", (now, start) => {
+    expect(ideaWeekStart(new Date(now)).toISOString()).toBe(start);
+    expect(nextIdeaWeekStart(new Date(now)).getTime() - new Date(start).getTime()).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+
+  it("is the exploration items' week", () => {
+    const monday = new Date("2026-12-14T00:00:00.000Z");
+    const justBefore = new Date(monday.getTime() - 1);
+    expect(explorationSeed("u", monday)).toBe(explorationSeed("u", new Date("2026-12-20T23:00:00.000Z")));
+    expect(explorationSeed("u", justBefore)).not.toBe(explorationSeed("u", monday));
   });
 });
