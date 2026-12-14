@@ -234,6 +234,13 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
   await expect(page.locator("article", { hasText: done.title })).toBeVisible();
   await checkState(page, "bucket");
 
+  await page.getByRole("button", { name: "Delete list" }).click();
+  const deleteDialog = page.getByRole("dialog", { name: `Delete the list “${bucket.name}”?` });
+  await expect(deleteDialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await checkState(page, "delete list confirmation");
+  await deleteDialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(deleteDialog).toBeHidden();
+
   await openMenu(page);
   await page.getByRole("button", { name: "Due date" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Due date" })).toBeVisible();
@@ -245,6 +252,16 @@ test("admin: views, sidebar form and composer", async ({ adminPage: page, api, u
   await expect(page.getByRole("heading", { level: 2, name: "Invites" })).toBeVisible();
   await expect(page.locator(".invites-table tbody tr").first()).toBeVisible();
   await checkState(page, "invites");
+
+  await page
+    .getByRole("button", { name: /^Revoke invite created/ })
+    .first()
+    .click();
+  const revokeDialog = page.getByRole("dialog", { name: "Revoke this invite?" });
+  await expect(revokeDialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await checkState(page, "revoke invite confirmation");
+  await revokeDialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(revokeDialog).toBeHidden();
 
   await openMenu(page);
   await page.getByRole("button", { name: "+ New list" }).click();

@@ -43,6 +43,10 @@
 // (plus 10% would raise it). The CSS budget stays: 6.33 kB plus 2 kB would be
 // above it. Phase 5's on-sale marks land in the Meal planning chunk, not
 // here. See docs/specs/phase-5-tasks.md, T0's findings.
+//
+// 2026-12-13: the Invites screen, which only admins open, became a lazy chunk,
+// to make room for the app's own confirmation dialog (ConfirmDialog, in place
+// of window.confirm). With both, the entry's JS went from 127.60 to 126.74 kB.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

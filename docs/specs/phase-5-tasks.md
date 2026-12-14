@@ -1371,7 +1371,9 @@ their numbers), and where the build differs from this doc.
     recipe grid under it): one row per recipe with its name, the chip and the on-sale ingredients.
   - **The chip is mint** (`#bfe8cf`, ink text and border; owner decision 2026-12-04, over the accent yellow, which
     read as a button, and ink, green and coral). The "On sale" tag in the details matches. A new color: it's in the
-    contrast test as a surface that carries ink only (muted text on it would be 4.4:1).
+    contrast test as a surface that carries ink only (muted text on it would be 4.4:1). **Since changed (2026-12-14,
+    UX polish):** the chip and the tag are deep red, `#9b1c2c`, a sale tag's color, with white text (8.1:1) and the
+    ink border; the contrast test lists it with the surfaces only white text sits on.
   - **Owner-confirmed details:** the chip ends a card's top row, after "N serv", and sits before "N serv" in the
     picker; an edited recipe also leaves "Good this week" until the next answer, and the next ranked one takes its
     place; the disclosure reads "See the deal" or "See N deals" (named "… for {ingredient}"); a by-weight deal

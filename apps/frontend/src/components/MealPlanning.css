@@ -627,16 +627,16 @@
  * themselves are in DealList.css, imported by DealList.tsx.
  */
 
-/* "2 on sale" and "On sale": text, so not color alone. Mint, with ink (13.6:1). */
+/* "2 on sale" and "On sale": text, so not color alone. Deep red, a sale tag's color, with white (8.1:1). */
 .sale-chip,
 .on-sale-tag {
   display: inline-flex;
   align-items: center;
   padding: 2px 9px;
   border-radius: 999px;
-  background: #bfe8cf;
+  background: #9b1c2c;
   border: 2px solid var(--line);
-  color: var(--ink);
+  color: #fff;
   font-weight: 800;
   font-family: "Bricolage Grotesque", sans-serif;
   font-size: 0.66rem;

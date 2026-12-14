@@ -162,7 +162,7 @@ describe("the app offline", () => {
     await renderSignedIn();
     goOffline();
     await user.click(screen.getByRole("button", { name: "Invites" }));
-    expect(screen.getByText("Invites need a connection.")).toBeInTheDocument();
+    expect(await screen.findByText("Invites need a connection.")).toBeInTheDocument();
     expect(mocked.listInvites).not.toHaveBeenCalled();
 
     goOnline();

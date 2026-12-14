@@ -175,3 +175,29 @@ test("meal planning dialogs", async ({ freshMember: { page } }) => {
     await expect(page.getByRole("button", { name: "+ New recipe" })).toBeFocused();
   });
 });
+
+test("delete list confirmation", async ({ freshMember: { page, api } }) => {
+  const bucket = await api.createBucket("Errands to delete");
+  await api.createTodo({ title: "Return library books", bucketId: bucket.id });
+  await page.goto("/");
+  await openMenu(page);
+  await page.locator(".sidebar-bucket-row", { hasText: bucket.name }).click();
+  await expect(page.getByRole("heading", { level: 2, name: bucket.name })).toBeVisible();
+
+  const opener = page.getByRole("button", { name: "Delete list" });
+  const name = `Delete the list “${bucket.name}”?`;
+  await checkDialog(page, opener, name, page.getByRole("dialog", { name }).getByRole("button", { name: "Cancel" }));
+
+  await test.step("confirming deletes the list and moves focus to the Priorities title", async () => {
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name });
+    await dialog.getByRole("button", { name: "Delete list" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    const title = page.getByRole("heading", { level: 2, name: "Priorities" });
+    await expect(title).toBeFocused();
+    await openMenu(page);
+    await expect(page.locator(".sidebar-bucket-row", { hasText: bucket.name })).toHaveCount(0);
+  });
+});

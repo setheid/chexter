@@ -901,17 +901,21 @@ html:has(.dialog[open]) {
   gap: 4px;
 }
 
+/* No padding: the browser's button padding would push the arrow off center in so small a box. */
 .move-button {
   width: 28px;
   height: 28px;
+  padding: 0;
   display: grid;
   place-items: center;
   border-radius: 8px;
   border: 2px solid var(--line);
   background: #fff;
   color: var(--ink);
-  font-weight: 700;
-  line-height: 1;
+}
+
+.move-arrow {
+  display: block;
 }
 
 /* At the top or bottom of the list. Disabled controls are exempt from contrast; these stay readable anyway. */
@@ -1304,6 +1308,18 @@ code {
   color: var(--danger);
   font-weight: 800;
   font-size: 0.85rem;
+}
+
+/* A confirmation's buttons while its action runs ("Revoking…", ConfirmDialog):
+   aria-disabled, so focus stays put. Muted the way .move-button:disabled is,
+   with no opacity, since the contrast check counts an aria-disabled control
+   as enabled. */
+.dialog .danger-button[aria-disabled="true"],
+.dialog .ghost-button[aria-disabled="true"] {
+  background: var(--cream);
+  color: var(--muted);
+  border-color: var(--muted);
+  cursor: not-allowed;
 }
 
 .dashed-add-line {
