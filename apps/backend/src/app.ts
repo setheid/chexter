@@ -405,7 +405,7 @@ export function buildApp(options: BuildAppOptions = {}) {
       api.register(registerTodoRoutes, { prefix: "/todos" });
       api.register(registerProfileRoutes, { prefix: "/profile" });
       api.register(registerPurchaseRoutes, { prefix: "/purchases", receiptReader: app.receiptReader });
-      api.register(registerItemRoutes, { prefix: "/items" });
+      api.register(registerItemRoutes, { prefix: "/items", combines: app.llm });
       // Off means no meal ideas route exists (404), as for Kroger below.
       if (app.mealIdeas) {
         api.register(registerMealIdeasRoutes, { prefix: "/meal-ideas", mealIdeas: app.mealIdeas });

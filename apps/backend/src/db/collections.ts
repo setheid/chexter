@@ -391,6 +391,12 @@ export type ItemSettingDocument = {
   mergeInto?: string | null;
   displayName?: string | null;
   productTypeKey?: string | null;
+  /**
+   * Items the user said aren't the same as this one (Phase 6 T7), oldest
+   * first, at most ITEM_DISTINCT_FROM_MAX: a pair marked on either item isn't
+   * suggested as a combine.
+   */
+  distinctFrom?: string[];
   createdAt: Date;
   updatedAt: Date;
 };

@@ -85,7 +85,13 @@ function renderPanel(overrides: Partial<React.ComponentProps<typeof ShoppingList
 
 describe("ShoppingListPanel pending preview", () => {
   it("labels a pending line whose item isn't bought at Kroger (Phase 4 T13)", () => {
-    const setting = { mergeInto: null, displayName: null, productTypeKey: null, updatedAt: "2026-06-01T00:00:00.000Z" };
+    const setting = {
+      mergeInto: null,
+      displayName: null,
+      productTypeKey: null,
+      distinctFrom: [],
+      updatedAt: "2026-06-01T00:00:00.000Z",
+    };
     const recipe = makeRecipe({
       ingredients: [
         { id: "i1", recipeId: "r1", name: "Chicken thighs", quantity: "2 lb", storeQuantity: "2 lbs", bulk: false },

@@ -1,6 +1,6 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14). Eleven tasks in five batches, one PR per task, plus three checks the owner
+**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14, T7 2026-12-15). Eleven tasks in five batches, one PR per task, plus three checks the owner
 runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
 ([Decided with the owner](#decided-with-the-owner-2026-12-08)), and limited ideas to three batches a week on
 2026-12-14 ([three batches a week](#three-batches-a-week)). The open questions at the end each have a recommended
@@ -690,17 +690,31 @@ the model is off.
 their store's sales, and `GET /api/recipe-deals` marks them.
 
 ### T7 — Suggested combines
+
+> **Built differently in places:** see [T7's findings](#from-the-suggested-combines-work-t7-2026-12-15), which win
+> where they and this section disagree. Chiefly: the list is a dialog, "Items to combine", and each pair handled can
+> be undone while it's open; `distinctFrom` in a request adds or removes one key, and past 50 the oldest goes; the
+> model is also told the pairs marked Not the same, and each item is in at most one pair shown; and the budget is
+> the call's own check, not one in `onRequest`.
+
 The owner's replacement for the roadmap's `itemAliases`.
 - **Purchase history** gains **Find items to combine** when `features.llm` is on. It asks
   `POST /api/items/combine-suggestions`, which sends the user's purchase items (display name, item key and product
   type; at most 300, most bought first) to the extraction model (`combines` kind) and answers with pairs
-  `{ from, into, fromName, intoName }`. Nothing is stored.
+  `{ from, into, fromName, intoName }`. Nothing is stored. (*Built: the model is also sent the pairs marked Not the
+  same, so they don't take its places; see [findings](#from-the-suggested-combines-work-t7-2026-12-15).*)
 - **Each pair is checked:** both items exist; neither is already merged; `into` doesn't merge back (`item-merges.ts`'s
-  rules); the pair isn't marked "Not the same". At most 10 pairs.
+  rules); the pair isn't marked "Not the same". At most 10 pairs. (*Built: also each item in at most one pair shown,
+  but for several folded into one, so no pair shown undoes or chains another; and nothing is combined into `from`, so
+  Undo can put back all a combine moved. See [findings](#from-the-suggested-combines-work-t7-2026-12-15).*)
 - **The list:** "Chix breast bnls and Chicken breast may be the same item." with **Combine** (the existing
   `PATCH /api/items` with `mergeInto`, exactly as a manual combine) and **Not the same** (`PATCH /api/items` with
-  `distinctFrom`, a new item-setting field, at most 50 keys per item). Empty: "No items look alike."
-- The route's limit: 5 an hour per user, one at a time. Budget as always.
+  `distinctFrom`, a new item-setting field, at most 50 keys per item). Empty: "No items look alike." (*Built: in a
+  dialog, each handled pair with **Undo** while it's open; a request's `distinctFrom` adds or removes one key, and a
+  51st mark takes the oldest's place. See [findings](#from-the-suggested-combines-work-t7-2026-12-15).*)
+- The route's limit: 5 an hour per user, one at a time. Budget as always. (*Built: the route reads no body, so the
+  budget is the call's own check, on the real request, before it reaches the model; an ask refused as one already
+  running isn't counted against the 5. See [findings](#from-the-suggested-combines-work-t7-2026-12-15).*)
 - **Fake:** pairs from a small table (plurals, receipt abbreviations, a brand left in a name).
 - **Tests:** bad pairs dropped by each check; "Not the same" is never suggested again; Combine goes through the
   existing route; the budget; isolation; the captured-log test; e2e (fake): two purchases of near-duplicate names,
@@ -1263,3 +1277,74 @@ the build contradicts, so no one builds on the task's text alone.
     the learned section should use it. Removing a never-suggest entry is T9's (`profile.neverSuggest`).
   - **T11:** the README's configuration needs `IDEAS_SALE_CONTEXT`, and the tests `meal-ideas.routes.test.ts`.
 
+### From the suggested combines work (T7, 2026-12-15)
+
+- **Built as planned:** `POST /api/items/combine-suggestions` (`modules/items/combine-suggestions.ts`, its prompt in
+  `combine-prompt.ts`), registered only while the model is on; `distinctFrom` on item settings; the `combines` kind's
+  fake answer (`lib/adapters/llm/fake-combines.ts`: receipt abbreviations, an invented brand left in a name, plurals
+  and word order); **Find items to combine** on Purchase history; and the tests in `items.combine-suggestions.test.ts`,
+  the isolation suite, `CombineSuggestions.test.tsx`, `purchases.spec.ts`, and the axe and keyboard-only specs.
+- **Where it differs from this doc, or adds to it:**
+  - **The list is a dialog,** "Items to combine", opened from **Find items to combine** in Purchase history's toolbar
+    (shown with `features.llm`), and each opening asks afresh. Its description labels the pairs as AI's: "Suggested by
+    AI from your items' names. Nothing changes until you choose." The page behind a modal dialog is inert, so the
+    app's announcer can't be heard from it: the dialog has its own status line ("Looking for items that may be the
+    same…", "2 pairs of items may be the same.", "No items look alike.", "That's every suggestion.") and a hidden one
+    for what each press did. A failed save shows in the dialog too, not in the app's banner behind it.
+  - **Each pair handled can be undone** while the dialog is open. Undo after Combine sends `mergeInto: null`, as any
+    combine is taken back, and the item's purchases move back to it; then it puts back what the combine changed on
+    `into`: the name it pinned, if `into` had none of its own, and the store `settleMerge` copied from `from`, if
+    `into` had none (a store never set comes back as Kroger, which reads the same). If only that fails, the dialog
+    says so. Undo after Not the same takes the mark back. Focus goes from the pressed button to the row's Undo, and
+    back. The dialog's ask is kept in a ref, so StrictMode's second effect run in dev doesn't send a second one.
+  - **Combine is the details dialog's combine,** shared (`combineItems` in `PurchaseHistoryView`): `mergeInto`, then
+    the kept item's name pinned, so an item with no name of its own keeps the one the pair showed.
+  - **`distinctFrom` in a request is one change,** `{ add: itemKey }` or `{ remove: itemKey }`, not the whole list,
+    so two marks saved at once can't undo each other (one pipeline update each). Removing a mark from an item with
+    no setting writes nothing. The list is kept oldest first; an
+    added key is the newest, and past `ITEM_DISTINCT_FROM_MAX` (50) the oldest goes, rather than refusing a mark
+    the user can't see to remove. A mark on the item itself is a 400. The response reads it loosely, `.default([])`,
+    so a setting the service worker cached before it still parses; a stored list that isn't one reads as empty and is
+    replaced by the next mark. A mark is saved on `from` and checked on either item.
+  - **The model answers pairs of item keys,** copied from the list it's sent, not numbers: a key it miscopies is
+    dropped (`unknown`) rather than pairing the wrong item. The names shown are the items' own, never the model's.
+    `into` is the model's choice, the plainer name; it's asked for at most 20 pairs, surest first.
+  - **The model is told the pairs marked Not the same** (where both items are among those sent, each pair once, at
+    most `COMBINE_NOT_SAME_MAX`, 1,000, the most bought items' first), so they don't take the 10 places shown; the
+    server drops any it suggests anyway.
+  - **The checks** run on the records as they are once the model has answered, each with a code the log line
+    counts: `unknown` (not in the history, or removed meanwhile), `sameItem`, `merged` (either item combined into
+    another, which also covers `into` merging back), `mergeTarget` (other items are combined into `from`: the
+    combine would move them to `into`, and Undo, which takes back only `from`'s merge, would leave them there),
+    `notSame`, and `taken`: each item is in at most one pair shown,
+    but for several folded into the same item, so no pair shown undoes or chains another.
+  - **No budget check in `onRequest`.** The route reads no body, so there's nothing to refuse before reading; the
+    call's own check refuses a spent budget (a 429, "This month's budget for finding items to combine is used up. It
+    comes back on January 1.") before it reaches the model, at no cost. What `onRequest` refuses, in order: no session,
+    an ask of the user's already running (a 409, the route's own lock, as T5's), and the route's limit (5 an hour, a
+    `createRateLimit` check keyed through `getSessionIdentity`). The lock comes first, so an ask refused as busy (a
+    dialog reopened while the first ask still waits on the model) doesn't spend one of the 5. The model's other failures: refused or invalid is
+    a 502, a timeout a 504, busy or unavailable a 503.
+  - **Fewer than two items** answer no pairs without a call.
+  - **The call:** at most 8,000 tokens out, 60 seconds, effort `low`, on the extraction model.
+  - **`llm:eval -- --kind combines`:** one invented history with four pairs that are the same and seven look-alikes
+    that aren't (fat content, cut, variety, cheese, frozen and fresh), and the same history with one pair marked Not
+    the same. A case passes when every key is copied exactly, every same pair is suggested and nothing else is.
+  - **Entry JS: 128.25 → 128.31 kB** of 129: `distinctFrom` on the item-setting contract, which the entry loads, and
+    App passing `features.llm`. The suggestions' contract (`@todo-app/shared/combine-suggestions`) and the dialog are
+    in the Purchase history chunk. CSS 6.62 → 6.72 kB.
+  - **Local e2e:** after Playwright 1.66, its Chromium had to be installed (`npx playwright install chromium`). All
+    79 Chromium specs pass; mobile WebKit wasn't run here (T5's note). CI runs both.
+- **Metrics** (for Phase 8): asks that reached the model are `llmUsage.calls.combines`. Each ask's log line has its
+  counts: items sent, pairs marked Not the same sent, pairs answered, pairs shown, and pairs dropped by check code.
+  Not the same marks are `itemSettings.distinctFrom` entries. A combine from a suggestion is a combine like any other
+  (`mergeInto`), so suggested and by-hand combines can't be told apart, and an Undo leaves no trace: counting either
+  would need the setting to keep where a combine came from.
+- **Not yet done:** `llm:eval -- --kind combines` against the real model is the owner's, with their own key.
+- **For later tasks:**
+  - **T8:** the app's announcer is behind a modal dialog's inert page, so "Not for me"'s dialog can't announce
+    through it while open; say anything while it's open in a status line of its own.
+  - **T11:** the README's "Purchase history" needs Find items to combine, and the tests:
+    `items.combine-suggestions.test.ts` (backend), `CombineSuggestions.test.tsx` (frontend), the combine specs in
+    `purchases.spec.ts`, `a11y/views.spec.ts` (looking, nothing found, not found, the list, all handled) and
+    `a11y/forms.spec.ts`.

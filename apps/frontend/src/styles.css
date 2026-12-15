@@ -2016,6 +2016,62 @@ textarea[aria-invalid="true"] {
   overflow-wrap: anywhere;
 }
 
+/* Suggested combines (Phase 6 T7): the "Items to combine" dialog. */
+.combine-suggestions {
+  display: grid;
+  gap: 12px;
+}
+
+.combine-status {
+  margin: 0;
+  font-weight: 700;
+}
+
+.combine-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.combine-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  font-size: 0.9rem;
+}
+
+.combine-list li + li {
+  border-top: 1px solid rgba(26, 20, 16, 0.1);
+}
+
+.combine-list li.handled {
+  background: rgba(255, 194, 61, 0.18);
+}
+
+.combine-pair-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.combine-pair-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.combine-pair-actions .primary-button.pref-small-button {
+  margin-top: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+}
+
 .purchase-remove {
   padding-top: 14px;
   border-top: 2px dashed rgba(26, 20, 16, 0.25);
@@ -2036,6 +2092,14 @@ textarea[aria-invalid="true"] {
 
   .purchase-events li {
     grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .combine-list li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .combine-pair-actions {
+    justify-content: flex-start;
   }
 
   .purchase-event-what {

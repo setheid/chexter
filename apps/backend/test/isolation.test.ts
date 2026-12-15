@@ -13,6 +13,7 @@ import {
   type ListTodosResponse,
   type Todo,
 } from "@todo-app/shared";
+import type { CombineSuggestion, CombineSuggestionsResponse } from "@todo-app/shared/combine-suggestions";
 import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
 import type { SavedKrogerStoreResponse } from "@todo-app/shared/kroger";
 import type { MealIdeaBatch, MealIdeasResponse } from "@todo-app/shared/meal-ideas";
@@ -672,6 +673,67 @@ describe("meal ideas", () => {
       { kind: "cuisine", key: idea.cuisine },
     ]);
     expect((await as(bob).get("/api/profile")).json<Profile>().neverSuggest).toEqual([]);
+  });
+});
+
+describe("combine suggestions", () => {
+  // The model is off in the suite's app, so suggestions have an app of their own, on the same database.
+  let combines: FastifyInstance;
+  const llm = new FakeLlmClient();
+
+  beforeAll(async () => {
+    combines = buildApp({ llm });
+    await combines.ready();
+  });
+
+  afterAll(async () => {
+    await combines.close();
+  });
+
+  async function suggest(user: TestUserSession): Promise<CombineSuggestion[]> {
+    const response = await combines.inject({
+      method: "POST",
+      url: "/api/items/combine-suggestions",
+      headers: originHeaders,
+      cookies: user.cookies,
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.body).not.toContain("userId");
+    return response.json<CombineSuggestionsResponse>().pairs;
+  }
+
+  it("sends and pairs only the caller's own items, and honors only their own marks", async () => {
+    created(await as(alice).post("/api/purchases", { name: "Chicken breast" }));
+    created(await as(alice).post("/api/purchases", { name: "Chix breast bnls" }));
+    created(await as(bob).post("/api/purchases", { name: "Brown eggs" }));
+    created(await as(bob).post("/api/purchases", { name: "Example Farms brown eggs" }));
+    created(await as(bob).post("/api/purchases", { name: "Chix breast bnls" }));
+
+    expect((await suggest(alice)).map((pair) => pair.from)).toEqual(["chix breast bnl"]);
+    const sent = JSON.stringify(llm.calls.at(-1)!.request.content);
+    expect(sent).not.toContain("egg");
+
+    // Bob's mark is his alone: Alice's pair is still suggested.
+    expect(
+      (await as(bob).patch("/api/items", { itemKey: "chix breast bnl", distinctFrom: { add: "chicken breast" } }))
+        .statusCode,
+    ).toBe(200);
+    expect((await suggest(bob)).map((pair) => pair.from)).toEqual(["example farms brown egg"]);
+    expect((await suggest(alice)).map((pair) => pair.from)).toEqual(["chix breast bnl"]);
+
+    expect(await llmUsageCollection().findOne({ userId: alice.userId })).toMatchObject({ calls: { combines: 2 } });
+    expect(await llmUsageCollection().findOne({ userId: bob.userId })).toMatchObject({ calls: { combines: 1 } });
+  });
+
+  it("can't combine another user's suggested pair", async () => {
+    created(await as(alice).post("/api/purchases", { name: "Chicken breast" }));
+    created(await as(alice).post("/api/purchases", { name: "Chix breast bnls" }));
+    const [pair] = await suggest(alice);
+
+    // Bob's combine is his own setting: it moves none of Alice's purchases.
+    expect((await as(bob).patch("/api/items", { itemKey: pair.from, mergeInto: pair.into })).statusCode).toBe(200);
+    const { items } = (await as(alice).get("/api/purchases")).json<ListPurchaseItemsResponse>();
+    expect(items.map((item) => item.itemKey).sort()).toEqual(["chicken breast", "chix breast bnl"]);
   });
 });
 

@@ -77,7 +77,16 @@ const sparkling = item("sparkling water", "Sparkling water", {
 const ITEMS = [chicken, milk, hotSauce, sriracha, sparkling];
 
 function setting(itemKey: string, fields: Partial<ItemSetting> = {}): ItemSetting {
-  return { itemKey, store: null, mergeInto: null, displayName: null, productTypeKey: null, updatedAt: null, ...fields };
+  return {
+    itemKey,
+    store: null,
+    mergeInto: null,
+    displayName: null,
+    productTypeKey: null,
+    distinctFrom: [],
+    updatedAt: null,
+    ...fields,
+  };
 }
 
 function purchase(id: string, itemKey: string, fields: Partial<PurchaseEvent> = {}): PurchaseEvent {
@@ -110,6 +119,7 @@ async function renderView({
     <LiveAnnouncer>
       <PurchaseHistoryView
         receiptPhotos={false}
+        combineSuggestions={false}
         onError={onError}
         itemStores={itemStores(settings, kroger)}
         onItemSettingsChanged={onItemSettingsChanged}
@@ -145,6 +155,7 @@ describe("PurchaseHistoryView list", () => {
       <LiveAnnouncer>
         <PurchaseHistoryView
           receiptPhotos={false}
+          combineSuggestions={false}
           onError={vi.fn()}
           itemStores={itemStores([])}
           onItemSettingsChanged={vi.fn()}
@@ -210,6 +221,7 @@ describe("PurchaseHistoryView list", () => {
       <LiveAnnouncer>
         <PurchaseHistoryView
           receiptPhotos={false}
+          combineSuggestions={false}
           onError={vi.fn()}
           itemStores={itemStores([])}
           onItemSettingsChanged={vi.fn()}
@@ -239,6 +251,7 @@ describe("PurchaseHistoryView list", () => {
       <LiveAnnouncer>
         <PurchaseHistoryView
           receiptPhotos={false}
+          combineSuggestions={false}
           onError={onError}
           itemStores={itemStores([])}
           onItemSettingsChanged={vi.fn()}

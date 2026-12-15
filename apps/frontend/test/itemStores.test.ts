@@ -11,6 +11,7 @@ function setting(itemKey: string, fields: Partial<ItemSetting> = {}): ItemSettin
     mergeInto: null,
     displayName: null,
     productTypeKey: null,
+    distinctFrom: [],
     updatedAt: "2026-11-24T00:00:00.000Z",
     ...fields,
   };

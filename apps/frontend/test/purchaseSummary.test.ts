@@ -144,7 +144,7 @@ describe("combineTarget", () => {
   });
 
   it("follows the user's merges", () => {
-    const setting = { store: null, displayName: null, productTypeKey: null, updatedAt: null };
+    const setting = { store: null, displayName: null, productTypeKey: null, distinctFrom: [], updatedAt: null };
     const merged = itemStores([{ ...setting, itemKey: "chili crisp", mergeInto: "hot sauce" }]);
     expect(combineTarget(sriracha, "Chili crisp", items, merged.keyOf)).toBe(hotSauce);
   });

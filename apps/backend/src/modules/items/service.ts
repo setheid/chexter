@@ -6,7 +6,12 @@
 import type { ObjectId, WithId } from "mongodb";
 
 import { mergeTargetOf } from "@todo-app/shared";
-import type { ItemSetting, ItemSettingUpdate } from "@todo-app/shared/item-settings";
+import {
+  ITEM_DISTINCT_FROM_MAX,
+  type DistinctFromChange,
+  type ItemSetting,
+  type ItemSettingUpdate,
+} from "@todo-app/shared/item-settings";
 import { ALL_PRODUCTS, normalizeProductTypeKey, PRODUCT_TYPE_KEY_MAX_LENGTH } from "@todo-app/shared/profile";
 
 import { itemSettingsCollection, type ItemSettingDocument } from "../../db/collections";
@@ -37,6 +42,43 @@ async function saveSetting(
     (await itemSettingsCollection().findOneAndUpdate(
       { userId, itemKey },
       { $set: { ...set, updatedAt: now }, $setOnInsert: { createdAt: now } },
+      { upsert: true, returnDocument: "after" },
+    ))!;
+  try {
+    return await write();
+  } catch (error) {
+    // Two first saves at once: the other inserted it, so this one updates it.
+    if (!isDuplicateKeyError(error)) throw error;
+    return write();
+  }
+}
+
+/**
+ * Adds or removes one of `itemKey`'s "Not the same" marks, making the setting
+ * if there is none, and returns it as saved. One pipeline update, so two
+ * marks saved at once both stay. An added mark is the newest (one already
+ * there moves to the end), and past ITEM_DISTINCT_FROM_MAX the oldest goes.
+ * A stored list that isn't one is replaced.
+ */
+async function saveDistinctFrom(
+  userId: ObjectId,
+  itemKey: string,
+  change: DistinctFromChange,
+): Promise<WithId<ItemSettingDocument>> {
+  const now = new Date();
+  const key = { $literal: "add" in change ? change.add : change.remove };
+  const others = {
+    $filter: {
+      input: { $cond: [{ $isArray: "$distinctFrom" }, "$distinctFrom", []] },
+      cond: { $ne: ["$$this", key] },
+    },
+  };
+  const distinctFrom =
+    "add" in change ? { $slice: [{ $concatArrays: [others, [key]] }, -ITEM_DISTINCT_FROM_MAX] } : others;
+  const write = async () =>
+    (await itemSettingsCollection().findOneAndUpdate(
+      { userId, itemKey },
+      [{ $set: { distinctFrom, updatedAt: now, createdAt: { $ifNull: ["$createdAt", now] } } }],
       { upsert: true, returnDocument: "after" },
     ))!;
   try {
@@ -93,6 +135,9 @@ async function settleMerge(
  * anywhere after, the projection sweep moves them. A merge the other way
  * saved at the same moment would make a cycle: whichever save sees the
  * other's takes its own back and is refused.
+ *
+ * `distinctFrom` adds or removes one "Not the same" mark (Phase 6 T7), saved
+ * last, once any merge has been.
  */
 export async function updateItemSetting(
   userId: ObjectId,
@@ -123,12 +168,20 @@ export async function updateItemSetting(
     }
     set.mergeInto = target;
   }
+  const distinct = update.distinctFrom;
+  if (distinct && "add" in distinct && distinct.add === itemKey) {
+    return refuseField("distinctFrom.add", "An item is always the same as itself");
+  }
 
-  if (Object.keys(set).length === 0) {
+  if (Object.keys(set).length === 0 && !distinct) {
     const stored = await itemSettingsCollection().findOne({ userId, itemKey });
     return stored ? mapItemSetting(stored) : emptyItemSetting(itemKey);
   }
   const previous = await itemSettingsCollection().findOne({ userId, itemKey });
+  if (!previous && distinct && "remove" in distinct && Object.keys(set).length === 0) {
+    // Taking a mark off an item with no setting: there is nothing to take, so nothing is made.
+    return emptyItemSetting(itemKey);
+  }
   // The settings this save adds, counted before anything is written: this
   // item's own on its first save, and the merge target's when settleMerge
   // will make one to carry this item's store.
@@ -150,8 +203,9 @@ export async function updateItemSetting(
     for (const key of new Set([...touched, itemKey])) await rebuildItem(userId, key);
   };
 
-  const saved = await saveSetting(userId, itemKey, set);
-  if (set.mergeInto) {
+  // A mark alone writes only the mark; anything else is saved first.
+  let saved = distinct && Object.keys(set).length === 0 ? null : await saveSetting(userId, itemKey, set);
+  if (saved && set.mergeInto) {
     if ((await resolveItemKey(userId, set.mergeInto)) === itemKey) {
       // The target was merged into this item meanwhile.
       await saveSetting(userId, itemKey, { mergeInto: mergeTargetOf(previous) });
@@ -163,5 +217,8 @@ export async function updateItemSetting(
   if (rebuild) {
     await rebuildTouched();
   }
-  return mapItemSetting(saved);
+  if (distinct) {
+    saved = await saveDistinctFrom(userId, itemKey, distinct);
+  }
+  return mapItemSetting(saved!);
 }

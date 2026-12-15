@@ -19,6 +19,8 @@ export type ItemStores = {
   storeOf: (name: string) => string | null;
   /** Where the item with `groceryItemKey` `itemKey` (a pending line's) is bought, or null for Kroger. */
   storeOfKey: (itemKey: string) => string | null;
+  /** The setting saved under `itemKey` itself (no merges followed), if there is one. */
+  settingOf: (itemKey: string) => ItemSetting | undefined;
   /** Kroger (unless it's off), then each store the user has set, once, A to Z: the store field's suggestions. */
   stores: string[];
   /** Whether an item with no store is bought at Kroger: false when Kroger is off. */
@@ -64,6 +66,7 @@ export function itemStores(settings: readonly ItemSetting[], kroger = true): Ite
     keyOf,
     storeOf: (name) => savedStore(byKey.get(keyOf(name))?.store),
     storeOfKey: (itemKey) => savedStore(byKey.get(merged(itemKey))?.store),
+    settingOf: (itemKey) => byKey.get(itemKey),
     stores: [...(kroger ? ["Kroger"] : []), ...[...used.values()].sort((left, right) => left.localeCompare(right))],
     kroger,
   };

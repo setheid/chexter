@@ -4,13 +4,16 @@
  * to rename or combine it, set its product type and where it's bought, and
  * remove purchases or the item; purchases the app missed can be added by
  * hand, one at a time or many from a list (the common items or a pasted
- * receipt, T11, or a receipt's photos, Phase 6 T5). A lazy chunk: App loads
- * it with React.lazy, and the ledger's schemas and the product types load
- * with it. Offline it shows what the worker
- * cached, with every change turned off.
+ * receipt, T11, or a receipt's photos, Phase 6 T5); and with the model on,
+ * items that may be the same are suggested to combine (Phase 6 T7). A lazy
+ * chunk: App loads it with React.lazy, and the ledger's schemas and the
+ * product types load with it. Offline it shows what the worker cached, with
+ * every change turned off.
  */
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import type { CombineSuggestion } from "@todo-app/shared/combine-suggestions";
+import type { ItemSetting } from "@todo-app/shared/item-settings";
 import type { AddPurchaseRequest, BulkPurchaseRequest, PurchaseEvent, PurchaseItem } from "@todo-app/shared/purchases";
 
 import { useAnnouncer } from "../hooks/useAnnouncer";
@@ -39,6 +42,7 @@ import {
 } from "../lib/purchasesApi";
 import { AddFromListForm, type AddFromListTab } from "./AddFromListForm";
 import { AddPurchaseForm } from "./AddPurchaseForm";
+import { CombineSuggestions } from "./CombineSuggestions";
 import { Dialog } from "./Dialog";
 import { PurchaseItemDetails, type ItemChanges } from "./PurchaseItemDetails";
 
@@ -50,6 +54,8 @@ type Props = {
   onItemSettingsChanged: () => Promise<void>;
   /** The session's `features.receiptPhotos`: "Add several" can read a receipt's photos. */
   receiptPhotos: boolean;
+  /** The session's `features.llm`: items that may be the same can be suggested to combine. */
+  combineSuggestions: boolean;
 };
 
 const SORTS: Array<[PurchaseSort, string]> = [
@@ -84,7 +90,13 @@ function LoadingRows() {
   );
 }
 
-export default function PurchaseHistoryView({ onError, itemStores, onItemSettingsChanged, receiptPhotos }: Props) {
+export default function PurchaseHistoryView({
+  onError,
+  itemStores,
+  onItemSettingsChanged,
+  receiptPhotos,
+  combineSuggestions,
+}: Props) {
   const [items, setItems] = useState<PurchaseItem[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // Bumped to load the history again after a failure.
@@ -99,6 +111,11 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
   // The tab "Add several" is open on, and a number per opening so each starts fresh.
   const [addingFrom, setAddingFrom] = useState<AddFromListTab | null>(null);
   const [listOpening, setListOpening] = useState(0);
+  // Whether "Items to combine" is open, and a number per opening so each asks afresh.
+  const [isCombining, setIsCombining] = useState(false);
+  const [combineOpening, setCombineOpening] = useState(0);
+  // Each suggested combine's `into` setting as it was before, by `from`, so its Undo can put it back.
+  const intoBefore = useRef(new Map<string, ItemSetting | undefined>());
   // The row focus goes to when a dialog closes and the control that opened it is gone.
   const focusAfterClose = useRef<string | null>(null);
   // Loads of the history started so far, the first and every reload. Only the
@@ -212,10 +229,75 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
     setAddingFrom(tab);
   }
 
+  function openCombine() {
+    setCombineOpening((opening) => opening + 1);
+    setIsCombining(true);
+  }
+
   const boughtKeys = new Set(items?.map((item) => item.itemKey));
   const isBought = (name: string) => boughtKeys.has(itemStores.keyOf(name));
 
   const openedItem = opened ? (items?.find((item) => item.itemKey === opened.itemKey) ?? null) : null;
+
+  /**
+   * Combines `itemKey` into `into`, the one way every combine is saved (by a
+   * rename in the details, or a suggestion). Throws if the combine failed;
+   * answers a warning if only the name after it did, else null.
+   */
+  async function combineItems(itemKey: string, into: { itemKey: string; displayName: string }): Promise<string | null> {
+    await updateItemSetting({ itemKey, mergeInto: into.itemKey });
+    // An item with no name of its own shows its newest purchase's text,
+    // which after the combine can be this item's: its name is saved, so it
+    // keeps the one the warning showed. After the merge, so a failure here
+    // leaves the combine done and only the name to set, not a name pinned
+    // with nothing combined.
+    try {
+      await updateItemSetting({ itemKey: into.itemKey, displayName: into.displayName });
+      return null;
+    } catch {
+      return `Combined, but unable to keep the name ${into.displayName}`;
+    }
+  }
+
+  /** A suggested pair's Combine: as a combine by hand, then the history and the stores loaded again. */
+  async function combineSuggested(pair: CombineSuggestion): Promise<string | null> {
+    const before = itemStores.settingOf(pair.into);
+    const warning = await combineItems(pair.from, { itemKey: pair.into, displayName: pair.intoName });
+    intoBefore.current.set(pair.from, before);
+    await Promise.all([reloadItems(), onItemSettingsChanged()]);
+    return warning;
+  }
+
+  /**
+   * A suggested pair's Undo after Combine: the item's purchases move back to
+   * it, and `into` gets back the name and store it had before. The combine
+   * may have pinned its name and taken `from`'s store; nothing else was
+   * combined into `from` (the server doesn't suggest such a pair), so no
+   * other item moved. A store that was never set comes back as Kroger, which
+   * reads the same.
+   */
+  async function uncombineSuggested(pair: CombineSuggestion): Promise<string | null> {
+    await updateItemSetting({ itemKey: pair.from, mergeInto: null });
+    let warning: string | null = null;
+    if (intoBefore.current.has(pair.from)) {
+      const before = intoBefore.current.get(pair.from);
+      intoBefore.current.delete(pair.from);
+      const restore: { displayName?: string | null; store?: string | null } = {};
+      const name = before?.displayName ?? null;
+      const store = before?.store ?? null;
+      if (name !== pair.intoName) restore.displayName = name;
+      if (store !== (itemStores.settingOf(pair.into)?.store ?? null)) restore.store = store;
+      if (Object.keys(restore).length > 0) {
+        try {
+          await updateItemSetting({ itemKey: pair.into, ...restore });
+        } catch {
+          warning = `Undone, but unable to put back ${pair.intoName}'s name and store`;
+        }
+      }
+    }
+    await Promise.all([reloadItems(), onItemSettingsChanged()]);
+    return warning;
+  }
 
   async function saveItem(item: PurchaseItem, changes: ItemChanges): Promise<boolean> {
     let announcement: string;
@@ -224,23 +306,13 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
     if (changes.kind === "combine") {
       const into = changes.into;
       try {
-        await updateItemSetting({ itemKey: item.itemKey, mergeInto: into.itemKey });
+        warning = await combineItems(item.itemKey, into);
       } catch (error) {
         onError(toErrorMessage(error, "Unable to save this item"));
         return false;
       }
       focusAfterClose.current = into.itemKey;
       announcement = `${item.displayName} combined with ${into.displayName}`;
-      // An item with no name of its own shows its newest purchase's text,
-      // which after the combine can be this item's: its name is saved, so it
-      // keeps the one the warning showed. After the merge, so a failure here
-      // leaves the combine done and only the name to set, not a name pinned
-      // with nothing combined.
-      try {
-        await updateItemSetting({ itemKey: into.itemKey, displayName: into.displayName });
-      } catch {
-        warning = `Combined, but unable to keep the name ${into.displayName}`;
-      }
     } else {
       const { kind, ...fields } = changes;
       if (Object.keys(fields).length === 0) {
@@ -355,6 +427,11 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
         ))}
       </fieldset>
       <div className="purchase-actions">
+        {combineSuggestions ? (
+          <button type="button" className="ghost-button" disabled={!canWrite} onClick={openCombine}>
+            Find items to combine
+          </button>
+        ) : null}
         <button type="button" className="ghost-button" disabled={!canWrite} onClick={() => openList("common")}>
           Add several
         </button>
@@ -535,6 +612,24 @@ export default function PurchaseHistoryView({ onError, itemStores, onItemSetting
             photos={receiptPhotos}
             onAdd={addFromList}
             onCancel={() => setAddingFrom(null)}
+          />
+        ) : null}
+      </Dialog>
+
+      <Dialog
+        open={isCombining}
+        onClose={() => setIsCombining(false)}
+        title="Items to combine"
+        description="Suggested by AI from your items' names. Nothing changes until you choose."
+        width={640}
+        returnFocus={returnFocus}
+      >
+        {isCombining ? (
+          <CombineSuggestions
+            key={combineOpening}
+            onCombine={combineSuggested}
+            onUncombine={uncombineSuggested}
+            onDone={() => setIsCombining(false)}
           />
         ) : null}
       </Dialog>

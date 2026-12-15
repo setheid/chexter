@@ -112,6 +112,12 @@
       "import": "./src/tastes.ts",
       "require": "./dist/tastes.js",
       "default": "./dist/tastes.js"
+    },
+    "./combine-suggestions": {
+      "types": "./src/combine-suggestions.ts",
+      "import": "./src/combine-suggestions.ts",
+      "require": "./dist/combine-suggestions.js",
+      "default": "./dist/combine-suggestions.js"
     }
   },
   "scripts": {

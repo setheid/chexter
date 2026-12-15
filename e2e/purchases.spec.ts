@@ -272,6 +272,65 @@ test("renaming an item to another item's name combines them", async ({ freshMemb
   ]);
 });
 
+test("find items to combine: combine a pair, undo it, combine it again, and the history shows one item", async ({
+  freshMember: { page, api },
+}) => {
+  await openWith(page, api, async () => {
+    await api.addPurchase("Chicken breast", { at: daysAgo(9) });
+    await api.addPurchase("Chix breast bnls", { at: daysAgo(2) });
+    await api.addPurchase("Milk", { at: daysAgo(3) });
+  });
+  await page.getByRole("button", { name: "Find items to combine" }).click();
+  const dialog = page.getByRole("dialog", { name: "Items to combine" });
+  const status = dialog.getByRole("status").first();
+  await expect(status).toHaveText("1 pair of items may be the same.");
+  const pairs = dialog.getByRole("list", { name: "Items that may be the same" });
+  await expect(pairs.getByRole("listitem")).toContainText([
+    "Chix breast bnls and Chicken breast may be the same item.",
+  ]);
+
+  await pairs.getByRole("button", { name: "Combine Chix breast bnls into Chicken breast" }).click();
+  await expect(pairs).toContainText("Combined: Chix breast bnls now counts as Chicken breast.");
+  await expect(status).toHaveText("That's every suggestion.");
+  expect(await api.listPurchaseItems()).toEqual(
+    expect.arrayContaining([expect.objectContaining({ itemKey: "chicken breast", totalPurchases: 2 })]),
+  );
+
+  // Undone as any combine is: its purchases move back.
+  await pairs.getByRole("button", { name: "Undo combining Chix breast bnls into Chicken breast" }).click();
+  await expect(pairs).toContainText("Chix breast bnls and Chicken breast may be the same item.");
+  await expect
+    .poll(async () => (await api.listPurchaseItems()).map((item) => item.itemKey).sort())
+    .toEqual(["chicken breast", "chix breast bnl", "milk"]);
+
+  await pairs.getByRole("button", { name: "Combine Chix breast bnls into Chicken breast" }).click();
+  await expect(pairs).toContainText("Combined:");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(row(page, "Chicken breast")).toContainText("Bought 2×");
+  await expect(row(page, "Chix breast bnls")).toHaveCount(0);
+});
+
+test("find items to combine: a pair marked Not the same isn't suggested again", async ({
+  freshMember: { page, api },
+}) => {
+  await openWith(page, api, async () => {
+    await api.addPurchase("Brown eggs", { at: daysAgo(9) });
+    await api.addPurchase("Example Farms brown eggs", { at: daysAgo(2) });
+  });
+  await page.getByRole("button", { name: "Find items to combine" }).click();
+  const dialog = page.getByRole("dialog", { name: "Items to combine" });
+  const pairs = dialog.getByRole("list", { name: "Items that may be the same" });
+  await pairs.getByRole("button", { name: "Not the same: Example Farms brown eggs and Brown eggs" }).click();
+  await expect(pairs).toContainText("Kept apart: Example Farms brown eggs and Brown eggs.");
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  await page.getByRole("button", { name: "Find items to combine" }).click();
+  await expect(dialog.getByRole("status").first()).toHaveText("No items look alike.");
+  await expect(row(page, "Brown eggs")).toHaveCount(1);
+  await expect(row(page, "Example Farms brown eggs")).toHaveCount(1);
+});
+
 test("remove a purchase, then a whole item", async ({ freshMember: { page, api } }) => {
   await openWith(page, api, async () => {
     await api.addPurchase("Eggs", { at: daysAgo(9) });

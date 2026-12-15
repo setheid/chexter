@@ -568,6 +568,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
                 itemStores={todoStore.itemStores}
                 onItemSettingsChanged={todoStore.reloadItemSettings}
                 receiptPhotos={session.features.receiptPhotos}
+                combineSuggestions={session.features.llm}
               />
             )}
           </ScreenLoader>

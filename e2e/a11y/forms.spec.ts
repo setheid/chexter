@@ -401,6 +401,66 @@ test("purchase history: add a purchase and set where it's bought, with the keybo
   );
 });
 
+test("purchase history: combine a suggested pair and keep another apart, with the keyboard only", async ({
+  freshMember: { page, api },
+}) => {
+  for (const name of ["Chicken breast", "Chix breast bnls", "Brown eggs", "Example Farms brown eggs"]) {
+    await api.addPurchase(name);
+  }
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
+  await pressEnterOn(
+    page,
+    page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Purchase history" }),
+  );
+  await expect(page.getByRole("heading", { level: 2, name: "Purchase history" })).toBeFocused();
+
+  const find = page.getByRole("button", { name: "Find items to combine" });
+  const dialog = page.getByRole("dialog", { name: "Items to combine" });
+  const pairs = dialog.getByRole("list", { name: "Items that may be the same" });
+  await test.step("open the suggestions", async () => {
+    await pressEnterOn(page, find);
+    await expect(pairs.getByRole("listitem")).toHaveCount(2);
+  });
+
+  await test.step("Combine moves focus to its Undo, and Undo back to Combine", async () => {
+    const combine = pairs.getByRole("button", { name: "Combine Chix breast bnls into Chicken breast" });
+    await pressEnterOn(page, combine);
+    const undo = pairs.getByRole("button", { name: "Undo combining Chix breast bnls into Chicken breast" });
+    await expect(undo).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(combine).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(undo).toBeFocused();
+  });
+
+  await test.step("Not the same on the next pair", async () => {
+    await pressEnterOn(
+      page,
+      pairs.getByRole("button", { name: "Not the same: Example Farms brown eggs and Brown eggs" }),
+    );
+    await expect(
+      pairs.getByRole("button", { name: "Undo keeping Example Farms brown eggs and Brown eggs apart" }),
+    ).toBeFocused();
+    await expect(dialog.getByRole("status").first()).toHaveText("That's every suggestion.");
+  });
+
+  await test.step("Done closes the dialog and returns to the button", async () => {
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Done" }));
+    await expect(dialog).toBeHidden();
+    await expect(find).toBeFocused();
+    await expect(page.getByRole("button", { name: /^Chicken breast/ })).toContainText("Bought 2×");
+  });
+
+  expect(await api.listItemSettings()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ itemKey: "chix breast bnl", mergeInto: "chicken breast" }),
+      expect.objectContaining({ itemKey: "example farms brown egg", distinctFrom: ["brown egg"] }),
+    ]),
+  );
+});
+
 test("purchase history: add from the common items and a pasted receipt, with the keyboard only", async ({
   freshMember: { page, api },
 }) => {

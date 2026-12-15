@@ -15,6 +15,7 @@ import {
   type PurchaseEvent,
   type PurchaseItem,
 } from "@todo-app/shared/purchases";
+import { combineSuggestionsResponseSchema, type CombineSuggestion } from "@todo-app/shared/combine-suggestions";
 import { receiptPhotoRequestSchema, receiptPhotoResponseSchema, type ReceiptRow } from "@todo-app/shared/receipts";
 import { z } from "zod";
 
@@ -73,4 +74,13 @@ export async function readReceiptPhotos(images: string[]): Promise<ReceiptRow[]>
       receiptPhotoResponseSchema,
     )
   ).rows;
+}
+
+/**
+ * Items in the history the model takes to be the same (Phase 6 T7), each
+ * pair checked by the server. Nothing changes until the user combines a pair,
+ * or marks it Not the same, through `updateItemSetting`.
+ */
+export async function findCombineSuggestions(): Promise<CombineSuggestion[]> {
+  return (await request("/items/combine-suggestions", { method: "POST" }, combineSuggestionsResponseSchema)).pairs;
 }

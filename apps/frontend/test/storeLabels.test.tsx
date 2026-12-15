@@ -48,8 +48,24 @@ const milkRun = task("t4", "Milk", errands.id);
 const todos = [milk, eggs, bread, milkRun];
 
 const stores = itemStores([
-  { itemKey: "milk", store: "Costco", mergeInto: null, displayName: null, productTypeKey: null, updatedAt: STAMP },
-  { itemKey: "egg", store: "King Soopers", mergeInto: null, displayName: null, productTypeKey: null, updatedAt: STAMP },
+  {
+    itemKey: "milk",
+    store: "Costco",
+    mergeInto: null,
+    displayName: null,
+    productTypeKey: null,
+    distinctFrom: [],
+    updatedAt: STAMP,
+  },
+  {
+    itemKey: "egg",
+    store: "King Soopers",
+    mergeInto: null,
+    displayName: null,
+    productTypeKey: null,
+    distinctFrom: [],
+    updatedAt: STAMP,
+  },
 ]);
 const storeOfTodo = (todo: Todo) => (todo.bucketId === groceries.id ? stores.storeOf(todo.title) : null);
 const bucketMap = new Map([groceries, errands].map((bucket) => [bucket.id, bucket]));
