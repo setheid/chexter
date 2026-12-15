@@ -77,8 +77,8 @@ describe("data routes: private to the browser and the session", () => {
     ["GET", "/api/buckets"],
     ["GET", "/api/recipes"],
     ["GET", "/api/meal-plans"],
-  ])("%s %s", async (method, url) => {
-    const response = await send({ method: method as "GET", url, cookies: memberCookies });
+  ] as const)("%s %s", async (method, url) => {
+    const response = await send({ method, url, cookies: memberCookies });
     expect(response.statusCode).toBe(200);
     expectApiHeaders(response, PRIVATE);
   });
