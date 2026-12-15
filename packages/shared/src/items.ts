@@ -108,9 +108,11 @@ const SIZE_UNIT = "(?:fl\\.?\\s*oz|oz|ounces?|lbs?|pounds?|g|grams?|kg|ml|l|lite
 const SIZE_NUMBER = "(?:\\d+(?:\\.\\d+)?|\\d+/\\d+|\\.\\d+)";
 
 /**
- * Words that never change which product you'd pick. Organic is a quality tier,
- * applied when an ingredient resolves to a product. Words that do change it
- * (ground, diced, frozen, whole, 2%, …) stay.
+ * Words that never change which product you'd pick. Organic is a quality tier
+ * and gluten-free a product-type rule's tag, each applied when an ingredient
+ * resolves to a product, so "gluten-free spaghetti" is the item "spaghetti"
+ * (decided with the owner 2026-12-14, before any item keys were stored).
+ * Words that do change it (ground, diced, frozen, whole, 2%, …) stay.
  */
 const DESCRIPTORS = [
   "extra-large",
@@ -125,6 +127,8 @@ const DESCRIPTORS = [
   "boneless",
   "skinless",
   "organic",
+  "gluten-free",
+  "gluten free",
   // Product titles' word for the default variant ("Philadelphia® Original Cream Cheese").
   "original",
 ];

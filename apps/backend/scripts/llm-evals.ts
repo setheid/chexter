@@ -9,18 +9,32 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  checkDraft,
+  DRAFT_CHECK_LABELS,
+  type DraftCheckCode,
+  type DraftContext,
+  type IdeasOutput,
+} from "@todo-app/shared/meal-ideas";
 import { receiptPhotoRows, type ReceiptPhotoItem } from "@todo-app/shared/receipts";
+import { recipeTraits, repeatedDishReason } from "@todo-app/shared/tastes";
 
 import { SEED_RECIPES } from "../src/db/seed";
 import type { LlmKind, LlmRequest } from "../src/lib/adapters/llm/client";
+import type { IdeaPromptContext } from "../src/modules/meal-ideas/prompts";
+import { ideasRequest } from "../src/modules/meal-ideas/service";
 import { type ReceiptAnswer, receiptRequest } from "../src/modules/purchases/receipt-photo";
 import { type CuisineAnswer, cuisineRequest } from "../src/modules/recipes/cuisine";
 
 export type EvalCase<T> = {
   name: string;
   request: LlmRequest<T>;
-  /** Whether the answer is right; a failing case's name is printed, never its answer. */
-  check: (value: T) => boolean;
+  /**
+   * Whether the answer is right: true or false, or what was wrong with it as
+   * labels of our own (none is right). A failing case's name and labels are
+   * printed, never its answer.
+   */
+  check: (value: T) => boolean | readonly string[];
 };
 
 /**
@@ -200,8 +214,121 @@ function receiptCases(): EvalCase<ReceiptAnswer>[] {
   });
 }
 
+/**
+ * Meal ideas (T6): invented households. A case passes when the writing call's
+ * drafts are two close and one new, and every one passes the checks the
+ * writer runs (`checkDraft` and the dish check) the first time, so none would
+ * need a revision. How often revisions run, and save a draft, is in the
+ * writer's log line for each batch.
+ */
+const BASE_CONTEXT: IdeaPromptContext = {
+  servings: 4,
+  weeknightMinutes: 45,
+  rules: [],
+  likes: ["chicken thigh", "Mexican dishes", "bell pepper"],
+  dislikes: [],
+  neverSuggest: [],
+  staples: ["chicken thigh", "yellow onion", "bell pepper", "black bean", "rice", "milk", "egg"],
+  savedRecipes: ["Sheet-Pan Chicken Thighs", "Black Bean Tacos", "Veggie Stir-Fry"],
+  plannedLately: ["Sheet-Pan Chicken Thighs", "Black Bean Tacos"],
+  earlierIdeas: [],
+  sales: { yours: ["chicken thigh", "bell pepper", "spaghetti"], newItems: ["salmon", "zucchini"], usedThisWeek: [] },
+  tryThisWeek: [],
+};
+
+const IDEA_HOUSEHOLDS: { name: string; context: IdeaPromptContext; draft?: Partial<DraftContext> }[] = [
+  {
+    name: "gluten-free household",
+    context: { ...BASE_CONTEXT, rules: ["Pasta: always gluten-free", "Bread: always gluten-free"] },
+  },
+  {
+    name: "vegetarian household",
+    context: {
+      ...BASE_CONTEXT,
+      likes: ["black bean", "Indian dishes", "chickpea"],
+      neverSuggest: ["chicken thigh", "ground beef", "pork", "salmon", "shrimp"],
+      staples: ["black bean", "chickpea", "spinach", "rice", "yellow onion", "tofu"],
+      savedRecipes: ["Chana Masala", "Black Bean Tacos"],
+      plannedLately: ["Chana Masala"],
+      sales: { yours: ["chickpea", "spinach", "bell pepper"], newItems: ["tofu", "zucchini"], usedThisWeek: [] },
+    },
+    draft: {
+      neverSuggest: ["chicken thigh", "ground beef", "pork", "salmon", "shrimp"].map((key) => ({
+        kind: "ingredient" as const,
+        key,
+      })),
+    },
+  },
+  {
+    name: "no sales",
+    context: { ...BASE_CONTEXT, sales: null, tryThisWeek: ["fennel", "cod", "orzo"] },
+  },
+  {
+    name: "never-suggest list, a second refresh this week",
+    context: {
+      ...BASE_CONTEXT,
+      neverSuggest: ["cilantro", "Thai dishes"],
+      earlierIdeas: [
+        { title: "Chicken Thigh Fajitas", feedback: "More like this" },
+        { title: "Spaghetti with Peppers", feedback: "Not for me: takes too long" },
+        { title: "Salmon Rice Bowls", feedback: null },
+      ],
+      sales: {
+        yours: ["bell pepper", "spaghetti", "chicken thigh"],
+        newItems: ["zucchini", "salmon"],
+        usedThisWeek: ["chicken thigh", "spaghetti", "salmon"],
+      },
+    },
+    draft: {
+      neverSuggest: [
+        { kind: "ingredient", key: "cilantro" },
+        { kind: "cuisine", key: "thai" },
+      ],
+    },
+  },
+];
+
+function ideasCase({ name, context, draft }: (typeof IDEA_HOUSEHOLDS)[number]): EvalCase<IdeasOutput> {
+  const draftContext: DraftContext = {
+    saleItems: context.sales?.yours ?? [],
+    explorationItems: context.sales?.newItems ?? [],
+    neverSuggest: [],
+    timeBudgetMinutes: context.weeknightMinutes,
+    savedTitles: context.savedRecipes,
+    recentTitles: context.earlierIdeas.map((idea) => idea.title),
+    settings: [],
+    ...draft,
+  };
+  return {
+    name,
+    request: ideasRequest(context),
+    check: ({ ideas }) => {
+      // Each failed check as "kind: label", so the owner can see what to change: the prompt, or the case.
+      const failures: string[] = [];
+      const kinds = ideas.map((idea) => idea.kind).sort();
+      if (kinds.join() !== "close,close,new") failures.push(DRAFT_CHECK_LABELS.kinds);
+      ideas.forEach((idea, index) => {
+        const earlier = ideas.slice(0, index).map((other) => ({ title: other.title, traits: recipeTraits(other, []) }));
+        const check = checkDraft(idea, {
+          ...draftContext,
+          recentTitles: [...draftContext.recentTitles, ...earlier.map((other) => other.title)],
+        });
+        const codes: DraftCheckCode[] = check.ok ? [] : [...check.codes];
+        if (repeatedDishReason(recipeTraits(idea, []), earlier)) codes.push("sameDish");
+        failures.push(...codes.map((code) => `${idea.kind}: ${DRAFT_CHECK_LABELS[code]}`));
+      });
+      return failures;
+    },
+  };
+}
+
+function ideasCases(): EvalCase<IdeasOutput>[] {
+  return IDEA_HOUSEHOLDS.map(ideasCase);
+}
+
 /** Each kind's cases, built when asked for. */
 export const EVAL_SUITES: Partial<Record<LlmKind, () => EvalCase<unknown>[]>> = {
   cuisine: cuisineCases as () => EvalCase<unknown>[],
   receipt: receiptCases as () => EvalCase<unknown>[],
+  ideas: ideasCases as () => EvalCase<unknown>[],
 };

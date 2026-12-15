@@ -5,6 +5,8 @@ import {
   familiarity,
   learnedTastes,
   recipeTraits,
+  repeatedDishReason,
+  sameDish,
   TASTE_FLOOR,
   TASTE_HALF_LIFE_DAYS,
   TASTE_WEIGHTS,
@@ -197,5 +199,54 @@ describe("familiarity", () => {
       },
     );
     expect(familiarity({ ingredients: [] }, purchaseItems, NOW)).toEqual({ bought: 0, of: 0 });
+  });
+});
+
+describe("sameDish", () => {
+  const dish = (cuisine: string | null, ingredients: string[], proteins: Traits["proteins"] = []): Traits => ({
+    cuisine,
+    ingredients,
+    proteins,
+  });
+
+  it.each<[string, Traits, Traits, boolean]>([
+    [
+      "the same cuisine, half the smaller set shared",
+      dish("mexican", ["chicken thigh", "onion", "poblano pepper"], ["chicken"]),
+      dish("mexican", ["chicken thigh", "black bean"], ["chicken"]),
+      true,
+    ],
+    [
+      "the same cuisine, less than half shared",
+      dish("mexican", ["chicken thigh", "onion", "poblano pepper"]),
+      dish("mexican", ["shrimp", "onion", "zucchini", "corn"]),
+      false,
+    ],
+    [
+      "the same ingredients in another cuisine",
+      dish("mexican", ["chicken thigh", "onion"]),
+      dish("thai", ["chicken thigh", "onion"]),
+      false,
+    ],
+    [
+      "a vegetarian dish, compared the same way",
+      dish("indian", ["chickpea", "spinach", "tomato"]),
+      dish("indian", ["spinach", "chickpea"]),
+      true,
+    ],
+    ["no cuisine on either", dish(null, ["chicken thigh"]), dish(null, ["chicken thigh"]), false],
+    ["no main ingredients", dish("italian", []), dish("italian", ["linguine"]), false],
+  ])("%s", (_name, a, b, same) => {
+    expect(sameDish(a, b)).toBe(same);
+    expect(sameDish(b, a)).toBe(same);
+  });
+
+  it("names the earlier idea a draft repeats, or nothing", () => {
+    const tacos = { title: "Chicken Tinga Tacos", traits: dish("mexican", ["chicken thigh", "onion"]) };
+    const curry = { title: "Green Curry", traits: dish("thai", ["chicken thigh", "eggplant"]) };
+    expect(repeatedDishReason(dish("mexican", ["chicken thigh"]), [curry, tacos])).toBe(
+      'It\'s too close to "Chicken Tinga Tacos", suggested earlier this week: make a different dish.',
+    );
+    expect(repeatedDishReason(dish("italian", ["chicken thigh"]), [curry, tacos])).toBeNull();
   });
 });

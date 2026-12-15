@@ -5,6 +5,7 @@ import { normalizeItem } from "../src/items";
 import {
   checkDraft,
   CUISINES,
+  DRAFT_CHECK_LABELS,
   cuisineLabel,
   cuisineSchema,
   draftToRecipeRequest,
@@ -12,6 +13,8 @@ import {
   EXPLORATION_TERMS_MAX,
   explorationSeed,
   ideaDraftSchema,
+  ideaWeekStart,
+  nextIdeaWeekStart,
   ideaFeedbackRequestSchema,
   ideaRefSchema,
   ideasOutputSchema,
@@ -236,7 +239,7 @@ describe("checkDraft", () => {
       "an anchor not in the ingredients",
       { anchors: ["chicken thigh", "fennel"] },
       {},
-      `"fennel" is named as on sale but isn't in the ingredients.`,
+      `"fennel" is named as on sale but isn't in the ingredients: name its line "fennel", as the sale list spells it.`,
     ],
     [
       "a close idea with none of the user's items",
@@ -268,11 +271,15 @@ describe("checkDraft", () => {
     const result = checkDraft(draft(draftOverrides), context(contextOverrides));
     expect(result.ok).toBe(false);
     expect(result.ok === false && result.reasons).toEqual([reason]);
+    // One code for each reason, from the labeled list.
+    expect(result.ok === false && result.codes).toHaveLength(1);
+    expect(Object.keys(DRAFT_CHECK_LABELS)).toContain(result.ok === false && result.codes[0]);
   });
 
   it("gives every reason at once", () => {
     const result = checkDraft(draft({ totalMinutes: 90, anchors: ["salmon"] }), context({ timeBudgetMinutes: 30 }));
     expect(result.ok === false && result.reasons).toHaveLength(3);
+    expect(result.ok === false && result.codes).toEqual(["overTime", "anchorNotOnSale", "closeWithoutSale"]);
   });
 
   it("needs no anchor when nothing of that kind is on sale, and drops anchors with no sales", () => {
@@ -393,6 +400,7 @@ describe("requests and responses", () => {
         status: "ready",
         createdAt: at,
         expiresAt: "2026-12-16T12:00:00.000Z",
+        refreshesLeft: 2,
         nextAllowedAt: null,
         saleContext: "someLaterContext",
         ideas: [
@@ -414,5 +422,25 @@ describe("requests and responses", () => {
     expect(
       mealIdeasResponseSchema.safeParse({ batch: null, budget: { exhausted: true, resetsOn: "2027-01-01" } }).success,
     ).toBe(true);
+  });
+});
+
+describe("the idea week", () => {
+  it.each([
+    ["2026-12-14T00:00:00.000Z", "2026-12-14T00:00:00.000Z"],
+    ["2026-12-16T12:30:00.000Z", "2026-12-14T00:00:00.000Z"],
+    // Sunday evening in the US is already Monday in UTC.
+    ["2026-12-20T23:59:59.999Z", "2026-12-14T00:00:00.000Z"],
+    ["2026-12-21T00:00:00.000Z", "2026-12-21T00:00:00.000Z"],
+  ])("%s is in the week from %s", (now, start) => {
+    expect(ideaWeekStart(new Date(now)).toISOString()).toBe(start);
+    expect(nextIdeaWeekStart(new Date(now)).getTime() - new Date(start).getTime()).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+
+  it("is the exploration items' week", () => {
+    const monday = new Date("2026-12-14T00:00:00.000Z");
+    const justBefore = new Date(monday.getTime() - 1);
+    expect(explorationSeed("u", monday)).toBe(explorationSeed("u", new Date("2026-12-20T23:00:00.000Z")));
+    expect(explorationSeed("u", justBefore)).not.toBe(explorationSeed("u", monday));
   });
 });

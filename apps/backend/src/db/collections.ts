@@ -1,5 +1,6 @@
 import type { BucketSystemRole, CuisineSource, RecipeType, Recurrence, UserRole, UserStatus } from "@todo-app/shared";
 import type { SingleAmount } from "@todo-app/shared/shopping-list";
+import type { DraftCheckCode, IdeaDraft, NeverSuggestEntry, SaleContext } from "@todo-app/shared/meal-ideas";
 import type { Likes, ProductTypeRule, QualityTier, Weighted } from "@todo-app/shared/profile";
 import type { MonthlyCount, PurchaseQuantity, PurchaseSource } from "@todo-app/shared/purchases";
 import { ObjectId, type CollationOptions, type Collection, type Filter } from "mongodb";
@@ -252,6 +253,8 @@ export type ProfileDocument = {
   krogerLocationId?: string | null;
   /** The user doesn't shop at Kroger; missing is false. */
   krogerOptOut?: boolean;
+  /** Ingredients and cuisines never to put in a meal idea (Phase 6 T6), oldest first. Written only by idea feedback. */
+  neverSuggest?: NeverSuggestEntry[];
   createdAt: Date;
   /** The last save of the preferences. Missing on a profile a repeat dismissal created. */
   updatedAt?: Date;
@@ -437,6 +440,62 @@ export type LlmUsageDocument = {
 /** How long a month's model usage is kept. */
 export const LLM_USAGE_TTL_SECONDS = 400 * 24 * 60 * 60;
 
+/** Feedback on one idea, the latest kept (Phase 6 T6). */
+export type IdeaFeedbackDocument = {
+  kind: "moreLikeThis" | "notForMe";
+  /** For "notForMe": `NotForMeReason`. */
+  reason: string | null;
+  /** The ingredient's item key or the cuisine's key passed on, for those reasons. */
+  trait: string | null;
+  at: Date;
+};
+
+/** One idea in a batch: the draft as the model wrote it and code checked it. */
+export type MealIdeaDocument = IdeaDraft & {
+  id: string;
+  /** Item keys of the sale items it's built around, as `checkDraft` found them. */
+  anchors: string[];
+  /**
+   * Each round of checks that refused it before it passed: the round, the
+   * reasons as the revision prompt quoted them, and their codes
+   * (`DRAFT_CHECK_LABELS`), for counting. A batch written before codes were
+   * kept has none.
+   */
+  checks: { round: number; reasons: string[]; codes?: DraftCheckCode[] }[];
+  feedback: IdeaFeedbackDocument | null;
+  savedRecipeId: ObjectId | null;
+};
+
+/**
+ * A batch of meal ideas (Phase 6 T6), written in the background of the
+ * request that asked for it. The batches are the taste signals (feedback,
+ * saves) and the eval set, so they're kept a year (TTL on `createdAt`). No
+ * record limit: the week's allowance (`IDEA_BATCHES_PER_WEEK`), the route's
+ * rate limit and the model budget bound them. Item keys and the model's own
+ * words only: never a Kroger product id, description or price.
+ */
+export type MealIdeaBatchDocument = {
+  _id: ObjectId;
+  userId: ObjectId;
+  status: "writing" | "ready" | "failed";
+  createdAt: Date;
+  /** `createdAt` plus `IDEA_BATCH_DAYS`. */
+  expiresAt: Date;
+  /** The prompts' version (`PROMPT_VERSION`), so feedback can be compared across versions. */
+  promptVersion: string;
+  saleContext: SaleContext;
+  /** The exploration items on sale that the model was given, as item keys. */
+  explorationItems: string[];
+  ideas: MealIdeaDocument[];
+  /** Why it failed, as the screen says it; null otherwise. */
+  failure: string | null;
+  /** What its calls cost, in micro-dollars, failed ones included. */
+  costMicros: number;
+};
+
+/** How long a batch of meal ideas is kept. */
+export const MEAL_IDEA_BATCH_TTL_SECONDS = 365 * 24 * 60 * 60;
+
 export function sessionsCollection(): Collection<SessionDocument> {
   return getDb().collection<SessionDocument>("sessions");
 }
@@ -491,6 +550,10 @@ export function krogerUsageCollection(): Collection<KrogerUsageDocument> {
 
 export function llmUsageCollection(): Collection<LlmUsageDocument> {
   return getDb().collection<LlmUsageDocument>("llmUsage");
+}
+
+export function mealIdeaBatchesCollection(): Collection<MealIdeaBatchDocument> {
+  return getDb().collection<MealIdeaBatchDocument>("mealIdeaBatches");
 }
 
 export type UserOwned = { _id?: ObjectId; userId: ObjectId };
@@ -631,5 +694,8 @@ export async function ensureIndexes(): Promise<void> {
     // One row per month per user, and one for the app's total (userId null).
     llmUsageCollection().createIndex({ month: 1, userId: 1 }, { unique: true }),
     llmUsageCollection().createIndex({ createdAt: 1 }, { expireAfterSeconds: LLM_USAGE_TTL_SECONDS }),
+    // The newest batch, and the week's batches, for one user.
+    mealIdeaBatchesCollection().createIndex({ userId: 1, createdAt: -1 }),
+    mealIdeaBatchesCollection().createIndex({ createdAt: 1 }, { expireAfterSeconds: MEAL_IDEA_BATCH_TTL_SECONDS }),
   ]);
 }

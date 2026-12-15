@@ -635,6 +635,12 @@ ingredient resolution (GF pasta, organic produce), and two weeks of "not for me"
 
 The [cart-builder spec](agent-shopping-spec.md) executes here, per user, triggered from meal planning.
 
+**Metrics are coming in Phase 8** ([Owner metrics](#owner-metrics-decided-2026-12-14)). So they're easy to hook up
+then, each task here keeps the outcome of what it does in its stored documents as codes and counts (a run's lines by
+how each was picked, each chunk's send result), and names in its section the events Phase 8 should count. Nothing
+about a product goes into a metric: the Acceptable Use Policy's Cart section may forbid even counts derived from cart
+items, so which cart counts are kept waits on Kroger's answer, as the three parts below do.
+
 **Waiting on Kroger (Acceptable Use Policy, read 2026-12-01).** The Cart section prohibits "tracking, sharing, or
 storing data derived from items added to a customer's cart", and allows only temporary storage, gone when the user
 closes the app, for showing what was added. Read strictly, three parts of the plan below conflict:
@@ -701,7 +707,7 @@ is waiting in the Kroger app.
 
 ---
 
-## Phase 8 — Hardening and polish
+## Phase 8 — Hardening, polish and owner metrics
 
 - **Security:** rate limits on auth + invite endpoints; secrets and per-user OAuth tokens encrypted
   (AES-256-GCM); CSRF review for cookie auth (the Origin check from Phase 1, T5, is the main defense; verify it covers every
@@ -715,6 +721,35 @@ is waiting in the Kroger app.
   opt-in and out of CI.
 - **Polish sweep:** empty states, skeleton loaders, error toasts with retry, 404/expired-invite pages, app icons,
   reduced-motion QA.
+
+### Owner metrics (decided 2026-12-14)
+
+The owner wants to see how the app is working: whether meal ideas are used, and how efficient and effective the
+models are, so they can adjust prompts, limits and budgets. Settled with the owner:
+- **An admin-only Metrics screen** beside Invites, behind `requireAdmin`. It works on a phone; no terminal or database
+  access needed.
+- **Totals for the whole app only.** No row, filter or chart per user, and never a title, item, prompt, answer or
+  product: counts, rates, costs and times. With a handful of invited users, a total of one would still show what one
+  person did, so a figure under a small floor (say 3 users) shows as "too few to show".
+- **Comprehensive, by week** (the last 12 weeks, with this month beside its budgets):
+  - **App use:** active users, tasks added and completed, meals planned, shopping lists generated, purchases
+    recorded, by source (paste, photo, cart).
+  - **Meal ideas, quality:** batches by status and why they failed; how often each check fails (Phase 6 T6's
+    `DRAFT_CHECK_LABELS`, from the codes each batch keeps); drafts passing first time, after a revision, and dropped;
+    time to write a batch; each by prompt version and model.
+  - **Meal ideas, use:** ideas shown, saved, saved and planned, More like this, Not for me by reason, never-suggest
+    additions, refreshes used each week, and the share of batches written with sales.
+  - **Models, cost and efficiency:** calls, tokens and dollars by kind and model (`llmUsage`), against the $3 and $20
+    caps; cost per batch and per saved idea; cuisine tags, receipt readings, suggested combines and product checks,
+    with how often each succeeded.
+  - **Kroger:** calls against the daily budgets (`krogerUsage`), sale checks by outcome, terms checked and skipped;
+    the cart builder's runs, lines and send results, as far as Kroger's answer on cart data allows (Phase 7).
+- **Where the numbers come from:** what's already stored where it can be (batches, `llmUsage`, `krogerUsage`,
+  recipes, plans, tasks, purchases), worked out on read. Events nothing stores (a sale check's outcome, a receipt
+  reading's rows, a batch's time) go into one new collection of daily counters, app-wide, with no user id: a
+  `countMetric(name, by)` helper any module calls. Phase 6's remaining tasks and Phase 7 name their events as they're
+  built (see the note at the top of Phase 7 and in [phase-6-tasks.md](phase-6-tasks.md)), so this phase only has to
+  wire them up. Counting starts when this phase ships; nothing is backfilled from logs.
 
 ---
 
@@ -893,7 +928,7 @@ fake adapters) → axe gate. Coverage uploaded with ratcheted thresholds on `pac
 | 5 | Kroger pricing foundation | M | 1, 4b (staple scores) |
 | 6 | Claude suggestions | L | 4, 5 |
 | 7 | Cart builder | L | 4d, 5 |
-| 8 | Hardening | M | all |
+| 8 | Hardening + owner metrics | M–L | all |
 
 Phases 2+3 and 4 parallelize after 1. The Kroger developer app is already registered and working, so approval is no
 longer a schedule risk; the loyalty-card price check is the one Kroger task that can run during Phase 1.

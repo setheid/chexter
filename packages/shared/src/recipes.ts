@@ -1,8 +1,10 @@
 import { z } from "zod";
 
 import { cuisineSchema } from "./cuisines";
+import { objectIdSchema } from "./ids";
 
 export const INGREDIENT_NAME_MAX_LENGTH = 120;
+export const RECIPE_NAME_MAX_LENGTH = 160;
 export const STORE_QUANTITY_MAX_LENGTH = 120;
 /**
  * The most servings a new recipe makes. Above the profile's default
@@ -92,7 +94,7 @@ export type CuisineSource = (typeof CUISINE_SOURCES)[number];
 
 export const recipeSchema = z.object({
   id: z.string(),
-  name: z.string().min(1).max(160),
+  name: z.string().min(1).max(RECIPE_NAME_MAX_LENGTH),
   servings: z.number().int().positive(),
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientSchema).max(100),
@@ -110,18 +112,28 @@ export const recipeSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 
+/** Which idea, in which batch (Phase 6 T6): a recipe's `fromIdea`, and the ideas' feedback route's params. */
+export const ideaRefSchema = z.strictObject({
+  batchId: objectIdSchema,
+  ideaId: z.string().min(1).max(64),
+});
+
+export type IdeaRef = z.infer<typeof ideaRefSchema>;
+
 export const createRecipeRequestSchema = z.object({
-  name: z.string().min(1).max(160),
+  name: z.string().min(1).max(RECIPE_NAME_MAX_LENGTH),
   servings: z.number().int().positive().max(RECIPE_SERVINGS_MAX, servingsCeilingMessage(RECIPE_SERVINGS_MAX)),
   instructions: z.array(z.string().min(1).max(2000)).max(100),
   ingredients: z.array(ingredientInputSchema).max(100),
   slot: recipeTypeSchema.nullable().optional(),
   /** Sent only when the user chose one (null for none): it's theirs, and the model leaves it. Absent, the model tags it. */
   cuisine: cuisineSchema.nullable().optional(),
+  /** The meal idea this recipe is saved from (T6): the batch records which recipe it became. */
+  fromIdea: ideaRefSchema.optional(),
 });
 
 export const updateRecipeRequestSchema = z.object({
-  name: z.string().min(1).max(160).optional(),
+  name: z.string().min(1).max(RECIPE_NAME_MAX_LENGTH).optional(),
   /** At most servingsCeiling(the recipe's servings), which the server checks. */
   servings: z.number().int().positive().optional(),
   instructions: z.array(z.string().min(1).max(2000)).max(100).optional(),

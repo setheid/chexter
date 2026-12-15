@@ -11,7 +11,10 @@ import {
   type UpdateRecipeRequest,
 } from "@todo-app/shared";
 
+import type { FastifyBaseLogger } from "fastify";
+
 import {
+  mealIdeaBatchesCollection,
   mealPlansCollection,
   recipesCollection,
   type IngredientDocument,
@@ -40,7 +43,28 @@ export async function listRecipes(userId: ObjectId, onSkipped: OnSkipped): Promi
   return mapStored("recipe", stored, mapRecipe, onSkipped);
 }
 
-export async function createRecipe(userId: ObjectId, input: CreateRecipeRequest): Promise<Recipe | "limit-reached"> {
+/**
+ * Saves a new recipe. One saved from a meal idea (`fromIdea`, Phase 6 T6)
+ * must name an idea in one of the user's batches, checked before the record
+ * limit; once the recipe is saved, the idea records it. That last write
+ * failing is logged on `log`, and the recipe stands. An idea saved again
+ * makes another recipe, which counts as any recipe the user saves; the idea
+ * keeps its first, until that one is deleted.
+ */
+export async function createRecipe(
+  userId: ObjectId,
+  input: CreateRecipeRequest,
+  log?: Pick<FastifyBaseLogger, "warn">,
+): Promise<Recipe | "limit-reached" | "idea-not-found"> {
+  const { fromIdea } = input;
+  const batchId = fromIdea ? new ObjectId(fromIdea.batchId) : null;
+  if (fromIdea && batchId) {
+    const batch = await mealIdeaBatchesCollection().findOne(
+      { _id: batchId, userId, "ideas.id": fromIdea.ideaId },
+      { projection: { _id: 1 } },
+    );
+    if (!batch) return "idea-not-found";
+  }
   if (await wouldExceedLimit(userId, "recipes")) {
     return "limit-reached";
   }
@@ -65,6 +89,16 @@ export async function createRecipe(userId: ObjectId, input: CreateRecipeRequest)
   };
 
   await recipesCollection().insertOne(doc);
+  if (fromIdea && batchId) {
+    try {
+      await mealIdeaBatchesCollection().updateOne(
+        { _id: batchId, userId, ideas: { $elemMatch: { id: fromIdea.ideaId, savedRecipeId: null } } },
+        { $set: { "ideas.$.savedRecipeId": recipeId } },
+      );
+    } catch (error) {
+      log?.warn({ err: error }, "A recipe saved from a meal idea couldn't be recorded on the idea");
+    }
+  }
   return mapRecipe(doc);
 }
 
@@ -116,9 +150,12 @@ export async function updateRecipe(
 }
 
 /**
- * Deletes the user's recipe and every meal-plan entry that uses it. Recipe
- * first, then its entries: an entry written concurrently relies on this order
- * (see dropEntryIfRecipeGone). False if they don't own one with this id.
+ * Deletes the user's recipe and every meal-plan entry that uses it, and
+ * forgets it on a meal idea it was saved from, so the idea no longer counts
+ * as saved (a taste signal, and "Saved as a recipe" in the ideas' prompt).
+ * Recipe first, then its entries: an entry written concurrently relies on
+ * this order (see dropEntryIfRecipeGone). False if they don't own one with
+ * this id.
  */
 export async function deleteRecipe(userId: ObjectId, id: ObjectId): Promise<boolean> {
   const result = await recipesCollection().deleteOne({ _id: id, userId });
@@ -126,5 +163,10 @@ export async function deleteRecipe(userId: ObjectId, id: ObjectId): Promise<bool
     return false;
   }
   await mealPlansCollection().deleteMany({ userId, recipeId: id });
+  await mealIdeaBatchesCollection().updateMany(
+    { userId, "ideas.savedRecipeId": id },
+    { $set: { "ideas.$[saved].savedRecipeId": null } },
+    { arrayFilters: [{ "saved.savedRecipeId": id }] },
+  );
   return true;
 }

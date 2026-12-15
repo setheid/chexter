@@ -110,6 +110,7 @@ export function response(overrides: Partial<RecipeDealsResponse> = {}): RecipeDe
     termsChecked: 6,
     termsSkipped: 0,
     showSavings: true,
+    ideas: [],
     recipes: [
       onSale(CHICKEN, [
         [0, "chicken thighs"],

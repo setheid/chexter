@@ -12,16 +12,31 @@
  * math is pure (`@todo-app/shared/deals`), the reply is no-store, and the
  * logs carry counts only. Only the adapter's usage counter writes, as every
  * Kroger call does.
+ *
+ * With the model on, it marks the current batch's meal ideas too (Phase 6
+ * T6): their main ingredients that aren't among the recipe terms are searched
+ * in a run of their own, at most EXPLORATION_TERMS_MAX, anchors first. That
+ * run waits until the recipe run has started its last search, as
+ * `saleItemsFor`'s exploration run does, so it never takes a request slot
+ * ahead of the recipes' marks. The recipes are judged by their own run's
+ * products alone, so what Meal planning marks doesn't hang on the ideas and
+ * matches `saleItemsFor`'s `yours`; the ideas' items by both runs'. `partial`
+ * and the term counts are the recipe run's.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 import {
   ingredientDeals,
   rankRecipesOnSale,
+  searchTermFor,
   selectRecipeTerms,
   toDealProduct,
   type Deal,
+  type ItemDeal,
+  type RankedRecipe,
 } from "@todo-app/shared/deals";
+import type { KrogerProduct } from "@todo-app/shared/kroger";
+import { EXPLORATION_TERMS_MAX } from "@todo-app/shared/meal-ideas";
 import { KROGER_TURNED_OFF_MESSAGE, recipeDealsResponseSchema, SHOW_SAVINGS } from "@todo-app/shared/recipe-deals";
 
 import { type KrogerClient, KrogerError } from "../../lib/adapters/kroger";
@@ -32,9 +47,10 @@ import { requireSession, sessionUserId } from "../auth/require-session";
 import { listItemSettings } from "../items/service";
 import { getProfile } from "../profile/service";
 import { listPurchaseItems } from "../purchases/service";
+import { ideasForMarks, type IdeaForMarks } from "../meal-ideas/service";
 import { listRecipes } from "../recipes/service";
 import { PER_USER, sendKrogerFailure } from "./replies";
-import type { SaleChecks } from "./sale-checks";
+import { newestReads, type SaleChecks } from "./sale-checks";
 import { DEALS_TIME_LIMIT_MS, type SearchRun } from "./searches";
 
 export type RecipeDealsOptions = {
@@ -46,7 +62,48 @@ export type RecipeDealsOptions = {
   showSavings?: boolean;
 };
 
-export type RecipeDealsRoutesOptions = RecipeDealsOptions & { kroger: KrogerClient; saleChecks: SaleChecks };
+export type RecipeDealsRoutesOptions = RecipeDealsOptions & {
+  kroger: KrogerClient;
+  saleChecks: SaleChecks;
+  /** Whether to mark the current batch's meal ideas too: the model is on. */
+  ideas: boolean;
+};
+
+/** An idea's line's id while it's ranked: unique across ideas, and its place in the idea after the slash. */
+const ideaLineId = (ideaId: string, lineId: string) => `${ideaId}/${lineId}`;
+
+/**
+ * The ideas' items to search beyond the recipe terms: each idea's anchors
+ * first, then the items in the most ideas, at most EXPLORATION_TERMS_MAX.
+ * Picked from every idea's lines (`ingredientItems`, by line id), not from
+ * `selectRecipeTerms`' capped terms, so an anchor in one idea alone is never
+ * cut before it's put first.
+ */
+function ideaTerms(
+  ideas: readonly IdeaForMarks[],
+  ingredientItems: ReadonlyMap<string, string>,
+  recipeTerms: readonly string[],
+): string[] {
+  const anchors = new Set(ideas.flatMap((idea) => idea.anchors));
+  const searched = new Set(recipeTerms);
+  const ideasByItem = new Map<string, Set<string>>();
+  for (const idea of ideas) {
+    for (const line of idea.ingredients) {
+      const itemKey = ingredientItems.get(line.id);
+      if (itemKey === undefined || searched.has(itemKey) || searchTermFor(itemKey) === null) continue;
+      const using = ideasByItem.get(itemKey) ?? new Set<string>();
+      using.add(idea.id);
+      ideasByItem.set(itemKey, using);
+    }
+  }
+  return [...ideasByItem]
+    .sort(
+      ([a, aIdeas], [b, bIdeas]) =>
+        Number(anchors.has(b)) - Number(anchors.has(a)) || bIdeas.size - aIdeas.size || (a < b ? -1 : a > b ? 1 : 0),
+    )
+    .slice(0, EXPLORATION_TERMS_MAX)
+    .map(([itemKey]) => itemKey);
+}
 
 /**
  * Meal planning asks on each visit and after each recipe save (T7), and the
@@ -100,34 +157,64 @@ export async function registerRecipeDealsRoutes(
     const { timezone } = store;
 
     // 2. What to search for.
-    const [recipes, settings, purchaseItems] = await Promise.all([
+    const [recipes, settings, purchaseItems, ideas] = await Promise.all([
       listRecipes(userId, onSkipped),
       listItemSettings(userId, onSkipped),
       listPurchaseItems(userId, onSkipped),
+      options.ideas ? ideasForMarks(userId, now()) : Promise.resolve([]),
     ]);
     const { terms, ingredientItems } = selectRecipeTerms({ recipes, settings });
+    const ideaRecipes = ideas.map((idea) => ({
+      ...idea,
+      ingredients: idea.ingredients.map((line) => ({ ...line, id: ideaLineId(idea.id, line.id) })),
+    }));
+    const ideaItems = selectRecipeTerms({ recipes: ideaRecipes, settings }).ingredientItems;
+    const extraTerms = ideaTerms(ideaRecipes, ideaItems, terms);
 
     // 3. The searches. A request joins the user's run for the same terms while any of its searches is in
     // flight, answered or not, and takes its own answer. It still reads the user's own data and does its own
-    // math, so an edit saved meanwhile still shows in its ranking.
-    const run = await saleChecks.searches(userId, store.locationId, terms).answer(timeLimitMs);
+    // math, so an edit saved meanwhile still shows in its ranking. The ideas' run waits its turn behind the
+    // recipe run's, as `saleItemsFor`'s exploration run does.
+    const recipeRun = saleChecks.searches(userId, store.locationId, terms);
+    const ideaRunHandle =
+      extraTerms.length > 0
+        ? saleChecks.searches(userId, store.locationId, extraTerms, { kind: "ideas", after: recipeRun.allStarted })
+        : undefined;
+    const [run, ideaRun] = await Promise.all([recipeRun.answer(timeLimitMs), ideaRunHandle?.answer(timeLimitMs)]);
     if (terms.length > 0 && run.termsChecked === 0) {
       return sendNothingChecked(request, reply, run);
     }
+    const readTimes = [run.oldestReadAt, ideaRun?.oldestReadAt ?? null].filter((time) => time !== null);
 
-    // 4. The math. Nothing here is written anywhere.
+    // 4. The math. Nothing here is written anywhere. The recipes' items by their own run's products only, so
+    // another run's product never marks a recipe; the ideas' own items by both runs'.
     const checkedAt = now();
-    const dealsByItem = ingredientDeals({
-      products: run.products.map(toDealProduct),
-      terms,
-      purchaseItems,
-      settings,
-      profile,
-      now: checkedAt,
-      timezone,
-      showSavings,
-    });
-    const ranked = rankRecipesOnSale({ recipes, ingredientItems, dealsByItem });
+    const [recipeProducts, ideaProducts] = newestReads([run, ideaRun]);
+    const dealsFor = (group: readonly string[], products: readonly KrogerProduct[]) =>
+      ingredientDeals({
+        products: products.map(toDealProduct),
+        terms: group,
+        purchaseItems,
+        settings,
+        profile,
+        now: checkedAt,
+        timezone,
+        showSavings,
+      });
+    const recipeDeals = dealsFor(terms, recipeProducts);
+    const dealsByItem = new Map<string, ItemDeal[]>([
+      ...recipeDeals,
+      ...dealsFor(extraTerms, [...recipeProducts, ...ideaProducts]),
+    ]);
+    const ranked = rankRecipesOnSale({ recipes, ingredientItems, dealsByItem: recipeDeals });
+    const rankedIdeas = rankRecipesOnSale({
+      recipes: ideaRecipes,
+      ingredientItems: ideaItems,
+      dealsByItem,
+    }).map((idea): RankedRecipe => ({
+      ...idea,
+      onSale: idea.onSale.map((line) => ({ ...line, ingredientId: line.ingredientId.slice(idea.recipeId.length + 1) })),
+    }));
     const deals: Record<string, Deal[]> = {};
     for (const [itemKey, itemDeals] of dealsByItem) {
       deals[itemKey] = itemDeals.map(({ deal }) => deal);
@@ -135,18 +222,27 @@ export async function registerRecipeDealsRoutes(
 
     // 5. The answer. Counts only in the log: never a term, an item or the store.
     request.log.info(
-      { termsChecked: run.termsChecked, termsSkipped: run.termsSkipped, recipesOnSale: ranked.length },
+      {
+        termsChecked: run.termsChecked,
+        termsSkipped: run.termsSkipped,
+        ideaTermsChecked: ideaRun?.termsChecked ?? 0,
+        ideaTermsSkipped: ideaRun?.termsSkipped ?? 0,
+        recipesOnSale: ranked.length,
+        ideasOnSale: rankedIdeas.length,
+      },
       "Recipe deals answered",
     );
     return reply.send(
       recipeDealsResponseSchema.parse({
         store: { name: store.name },
-        checkedAt: new Date(run.oldestReadAt ?? checkedAt.getTime()).toISOString(),
+        checkedAt: new Date(readTimes.length > 0 ? Math.min(...readTimes) : checkedAt.getTime()).toISOString(),
+        // The recipes' searches only: the band's "couldn't be checked" is about them.
         partial: run.termsSkipped > 0,
         termsChecked: run.termsChecked,
         termsSkipped: run.termsSkipped,
         showSavings,
         recipes: ranked,
+        ideas: rankedIdeas,
         deals,
       }),
     );

@@ -1,8 +1,9 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11). Eleven tasks in five batches, one PR per task, plus three checks the owner
+**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14). Eleven tasks in five batches, one PR per task, plus three checks the owner
 runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
-([Decided with the owner](#decided-with-the-owner-2026-12-08)). The open questions at the end each have a recommended
+([Decided with the owner](#decided-with-the-owner-2026-12-08)), and limited ideas to three batches a week on
+2026-12-14 ([three batches a week](#three-batches-a-week)). The open questions at the end each have a recommended
 answer, and none blocks work.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 6). Phases 1–5 are built (Phase 5 on 2026-12-07; its loyalty-card week
 and production check are still the owner's, and Kroger is off in production). Builds on Phase 5's Kroger adapter and
@@ -34,7 +35,8 @@ The roadmap left these open, or planned them in a way that didn't fit once the d
   `IDEAS_SALE_CONTEXT` turns off and ideas become idea-first: written without sales, then marked by the same check as
   recipes (T6).
 - **Ideas are asked for, and kept for the week.** "Suggest meals" writes a batch. It's kept for seven days and shown
-  again on every visit. "New ideas" replaces it after a cooldown. Nothing is written without a press.
+  again on every visit. "New ideas" replaces it, at most twice a week (*changed 2026-12-14: was "after a cooldown";
+  see [three batches a week](#three-batches-a-week)*). Nothing is written without a press.
 - **Where:** a horizontal, scrolling row of idea cards above "Good this week" on the Recipes tab. The prototype (T8)
   settles its look.
 - **Marks only, no cost per serving.** Cards say which main ingredients are on sale and show their deals as Kroger
@@ -58,6 +60,28 @@ The roadmap left these open, or planned them in a way that didn't fit once the d
   the server has Kroger off: T4's `saleItemsFor` answers `off` without searching, T6 writes ideas without sales, and
   T8 shows neither marks nor the "Choose your Kroger store" line ("No store, Kroger on" needs Kroger on for the user
   too). `GET /api/recipe-deals` already refuses them with a 409 and asks Kroger nothing.
+- <a id="three-batches-a-week"></a>**Three batches a week, not a cooldown (2026-12-14).** A user gets at most
+  `IDEA_BATCHES_PER_WEEK` (3) batches a week: the first and two refreshes. The week resets at Monday 00:00 UTC, the
+  same week `explorationSeed` uses (Sunday evening in the US). A batch that fails doesn't count. This replaces the
+  2-minute cooldown (`IDEA_COOLDOWN_MINUTES`).
+  - **Why:** the sale list and the exploration items don't change during the week, so each press draws from the same
+    pool. With a 2-minute cooldown, a few days of pressing could use up the good ideas the week's sales allow, and
+    the month's budget with them. The repeat check (titles of the last 4 batches) also let the same dish come back
+    under another name, or under the same one by the fifth press. At 5–15¢ a batch, three a week is about 65¢–$2 a
+    month, inside the $3 cap.
+  - **No repeats within the week:** a refresh is checked against every idea written since the week's Monday, by title
+    and by dish (same cuisine and at least half the main ingredients shared). The prompt lists the sale items
+    this week's ideas already anchored on, so the model builds on the others first. An anchor may still repeat; a
+    dish may not.
+  - **A batch still lasts seven days** from when it was written (open question 2), so a batch written late in the week
+    stays after the reset, and "New ideas" is offered again from Monday.
+  - T2 built the cooldown constant and `checkDraft` before this; T6 makes the changes (see T2's note), and T8 shows
+    what's left.
+- **Metrics come in Phase 8 (2026-12-14).** The owner wants an admin-only Metrics screen with app-wide totals of how
+  ideas and the models perform ([v2-roadmap.md, Owner metrics](v2-roadmap.md#owner-metrics-decided-2026-12-14)).
+  So they're easy to hook up then, each task from T7 on keeps its outcomes in what it already stores, as codes and
+  counts (as T6's batches keep their check codes and feedback), and lists under its findings the events Phase 8
+  should count ("Metrics: …"). Counts and codes only: never a title, item, prompt, answer or product.
 
 ## Decisions (made in this plan; challenge them in review, not mid-task)
 
@@ -345,6 +369,14 @@ the adapter yet.
 > they and this section disagree. Chiefly: the item map types ten more items, which changes live deal searches; the
 > exploration list has 40 items; an idea's ingredient line requires `bulk`; with no sales given, `checkDraft` drops a
 > draft's anchors rather than refusing it; and `TASTE_FLOOR` is 1.5.
+>
+> **Changed after it was built (2026-12-14):** [three batches a week](#three-batches-a-week) replaces the cooldown.
+> T6 makes the shared changes: `IDEA_COOLDOWN_MINUTES` becomes `IDEA_BATCHES_PER_WEEK` (3); a repeated dish is
+> refused beside `checkDraft`, by `repeatedDishReason` in `tastes.ts` (*built differently: see
+> [T6's findings](#from-the-meal-ideas-api-work-t6-2026-12-14)*); the batch contract gains `refreshesLeft`, and
+> `nextAllowedAt` becomes the week's reset once refreshes run out. `neverSuggestEntrySchema` moved to
+> `never-suggest.ts` and `ideaRefSchema` to `recipes.ts`, both still exported here. The bullets this changes are
+> marked.
 
 Everything about an idea and a taste that can be a pure function, with tables of cases. In
 `packages/shared/src/meal-ideas.ts` (the subpath `@todo-app/shared/meal-ideas`, the contract the Meal planning chunk
@@ -387,6 +419,10 @@ the matcher.
     has at least one, from the user's items, when any are on sale. The `new` idea has one from the exploration items
     when any of those are on sale, and needs none otherwise.
   - The title isn't a saved recipe's or a recent idea's, compared normalized.
+  - *Added by T6 ([three batches a week](#three-batches-a-week)), beside `checkDraft` rather than in it
+    ([findings](#from-the-meal-ideas-api-work-t6-2026-12-14)):* the dish isn't one of this week's ideas
+    (`sameDish` and `repeatedDishReason` in `tastes.ts`, over `recipeTraits`): the same cuisine and at least half the
+    smaller set of main ingredients shared. Its reason names the earlier idea.
 - **To a recipe:** `draftToRecipeRequest(draft)` → a `CreateRecipeRequest` with `slot: "dinner"`, the steps as
   `instructions` and the lines as written. The editor opens with it (T8).
 - **Traits:** `recipeTraits({ ingredients, cuisine }, settings)` →
@@ -408,11 +444,13 @@ the matcher.
   - `mealIdeaSchema`: an idea as the API returns it, `{ id, ...draft, anchors: itemKey[], familiarity, feedback,
     savedRecipeId }`.
   - `mealIdeaBatchSchema`: `{ id, status: "writing" | "ready" | "failed", createdAt, expiresAt, nextAllowedAt,
-    saleContext: "sales" | "noStore" | "off", ideas, failure: string | null }`.
+    saleContext: "sales" | "noStore" | "off", ideas, failure: string | null }`. *Changed by T6
+    ([three batches a week](#three-batches-a-week)): it gains `refreshesLeft` (0–2), and `nextAllowedAt` is null
+    while a refresh is left, else the next Monday 00:00 UTC.*
   - `mealIdeasResponseSchema`: `{ batch: MealIdeaBatch | null, budget: { exhausted: boolean, resetsOn: Day | null } }`.
   - The feedback request (T6's shape) and `ideaRefSchema` (`{ batchId, ideaId }`).
   - Constants: `IDEAS_PER_BATCH` (3), `IDEAS_CLOSE` (2), `IDEA_BATCH_DAYS` (7), `IDEA_COOLDOWN_MINUTES` (2),
-    `NEVER_SUGGEST_MAX` (200).
+    `NEVER_SUGGEST_MAX` (200). *`IDEA_COOLDOWN_MINUTES` is replaced by `IDEA_BATCHES_PER_WEEK` (3) in T6.*
 - **Tests:** a table for each function:
   - `checkDraft`: each reason, and a clean draft;
   - exploration: the user's items left out, the same list all week, a different one the next, the cap, every item
@@ -543,17 +581,35 @@ receipt page, into the same preview and save as a paste.
 ## Batch 3 — Ideas
 
 ### T6 — Meal ideas API
+
+> **Built differently in places:** see [T6's findings](#from-the-meal-ideas-api-work-t6-2026-12-14), which win where
+> they and this section disagree. Chiefly: the dish check sits beside `checkDraft`, in `tastes.ts`; a revision call
+> the model refuses or answers unusably drops only the drafts it was fixing; the route's rate limit is checked
+> first; feedback answers `{ idea }`; the fake's bad amount is an option tests pass, not a switch; and the eval
+> checks that every draft passes first time. After review: the writer checks the batch's kinds (`kinds`); a failed
+> refresh leaves the earlier ready batch on screen, with `lastFailure`; recipe-deals' idea run waits behind the
+> recipe run and doesn't mark recipes; and deleting a recipe clears the idea it was saved from.
+
 `modules/meal-ideas/` (routes, service, prompts, mapper), under `/api/meal-ideas` with `requireSession`, and 404 while
 the model is off.
+- **Shared changes first** ([three batches a week](#three-batches-a-week), decided after T2 was built): in
+  `meal-ideas.ts`, `IDEA_COOLDOWN_MINUTES` becomes `IDEA_BATCHES_PER_WEEK` (3); `checkDraft` takes `recentDishes`
+  (*built as `sameDish` and `repeatedDishReason` in `tastes.ts`, called beside it:
+  [findings](#from-the-meal-ideas-api-work-t6-2026-12-14)*) (a table of cases: same cuisine and half the main
+  ingredients refused, a different cuisine or fewer shared allowed, a vegetarian dish compared the same way);
+  `mealIdeaBatchSchema` gains `refreshesLeft`, and `nextAllowedAt` means the week's reset. A helper beside
+  `explorationSeed` gives a moment's UTC week start (`ideaWeekStart`), so both use one week.
 - **`mealIdeaBatches`:** `{ userId, status, createdAt, expiresAt (createdAt + 7 days), promptVersion, saleContext,
   explorationItems: itemKey[], ideas: [{ id, ...draft, anchors: itemKey[], checks: { round, reasons }[], feedback:
   { kind, reason, trait, at } | null, savedRecipeId }], failure, costMicros }`. Indexes: `(userId, createdAt)`; TTL
-  365 days on `createdAt`, since batches are the taste signals and the eval set. No record limit: the cooldown, the
-  rate limit and the budget bound them.
+  365 days on `createdAt`, since batches are the taste signals and the eval set. No record limit: the weekly
+  allowance, the rate limit and the budget bound them.
 - **`POST /api/meal-ideas`** → 202 `{ batch }`, `status: "writing"`. Refused first, in `onRequest`:
   - 409 "Ideas are still being written" while one is;
-  - 429 with `Retry-After` within `IDEA_COOLDOWN_MINUTES` of the start of the last batch that ended `ready`. A failed
-    batch starts no cooldown;
+  - 429 "You've had this week's new ideas. More on Monday." with `Retry-After` to the next Monday 00:00 UTC, when
+    `IDEA_BATCHES_PER_WEEK` batches have been started since this week's Monday and didn't fail (a `writing` batch
+    counts; a stale one reads as failed and doesn't) ([three batches a week](#three-batches-a-week); *was a 2-minute
+    cooldown*);
   - 429 "This month's meal ideas are used up. They come back on January 1." when a batch's worst case doesn't fit the
     budget (both caps);
   - the route's limit: 10 an hour per user.
@@ -562,23 +618,28 @@ the model is off.
   1. **Context**, the user's own data: servings (the default, else 4); the weeknight time budget; rules through
      `describeRule`; learned likes and dislikes (the top 8 of each kind); never-suggest; the top 15 staples
      (`topStaples`); saved recipe names (at most 200, most recently planned first); meals planned in the last 4
-     weeks; the last 4 batches' titles and their feedback.
+     weeks; the titles and feedback of every batch since this week's Monday, or of the last 4 if that's more; and
+     the sale items this week's ideas already anchored on, which the prompt asks to build on after the others.
   2. **Sales**, when `IDEAS_SALE_CONTEXT` is on (`saleItemsFor`, T4): up to 12 of the user's items on sale and up to
      6 exploration items on sale, as names. `saleContext` records `sales`, `noStore` (Kroger on, no store) or `off`.
      A failed sale check writes the batch without sales (`off`).
   3. **Write** (`ideas` kind, the generation model): three dinners. Two `close`, built on the user's items, staples
      and likes. One `new`, built on an exploration item on sale, or with no sales on an ingredient or cuisine they
      haven't cooked lately. Dislikes and the never-suggest list are named as things to avoid.
-  4. **Check** each draft (`checkDraft`). The failing ones go back with their reasons (`ideasRevision`), at most
-     twice; the batch keeps what passes. Nothing passes: `failed`.
+  4. **Check** each draft (`checkDraft`), with `recentTitles` from the batches in the context and `recentDishes` from
+     this week's ideas (`recipeTraits`, so a dish is refused however it's titled). The failing ones go back with
+     their reasons (`ideasRevision`), at most twice; the batch keeps what passes. Nothing passes: `failed`.
   5. **Order:** the close ideas by number of anchors, then by the sum of the learned weights of their traits; the new
      idea last.
   6. Save it `ready`, with its cost.
 
   A call that fails ends the batch `failed`: "Ideas couldn't be written right now", or the budget's message. Closing
-  the server aborts a batch being written and marks it failed.
+  the server aborts a batch being written and marks it failed. *Built: a revision the model refuses or answers
+  unusably drops only the drafts it was fixing ([findings](#from-the-meal-ideas-api-work-t6-2026-12-14)).*
 - **`GET /api/meal-ideas`** → `mealIdeasResponseSchema`: the newest batch that hasn't expired (`writing` reads as
-  `failed` after 5 minutes), with each idea's `familiarity` worked out on read, and the budget. No Kroger data, so the
+  `failed` after 5 minutes; *built: a failed one gives way to the newest ready one, with `lastFailure`, see
+  [findings](#from-the-meal-ideas-api-work-t6-2026-12-14)*), with each idea's `familiarity` worked out on read, its `refreshesLeft` and
+  `nextAllowedAt` worked out on read from this week's batches, and the budget. No Kroger data, so the
   service worker caches it as other GETs, and offline shows the last batch.
 - **Feedback:** `POST /api/meal-ideas/:batchId/ideas/:ideaId/feedback` takes `{ kind: "moreLikeThis" }`, or
   `{ kind: "notForMe", reason: "ingredient" | "cuisine" | "tooLong" | "other", trait?: string, never?: boolean }`, or
@@ -591,6 +652,8 @@ the model is off.
 - **Marks:** `GET /api/recipe-deals` gains `ideas: RecipeOnSale[]` (`.default([])` in the contract): the current ready
   batch's ideas not passed on, as recipe-shaped input. Their main ingredients not among the recipe terms are searched
   too, at most `EXPLORATION_TERMS_MAX`, anchors first. The deals map is shared, and "Good this week" is unchanged.
+  (*Built: the ideas' run waits behind the recipe run, recipes are marked by their own run only, and `partial` is
+  the recipes', see [findings](#from-the-meal-ideas-api-work-t6-2026-12-14).*)
   With the model off, `ideas` is empty.
 - **`IDEAS_SALE_CONTEXT`** (`on | off`, default `on`): off, ideas are written without sales and marked afterwards by
   recipe-deals like any recipe. C1's switch.
@@ -598,20 +661,26 @@ the model is off.
   compared across versions.
 - **Fake:** three ideas built from the context: a close idea from each of the first two sale items ("Example Chicken
   Thigh Skillet" with "1.5 lbs chicken thighs"), the new one from the first exploration item; from staples without
-  sales. It honors never-suggest and dislikes, so the e2e can see feedback change a batch. A switch returns one bad
-  amount, so the revision path runs.
+  sales. It takes the sale items not yet anchored on this week first, so a refresh gives different ideas. It honors
+  never-suggest and dislikes, so the e2e can see feedback change a batch. A switch returns one bad amount, so the
+  revision path runs (*built as an option, `fakeIdeas(request, { badAmount: true })`, that a test passes through
+  `respond`*).
 - **Eval cases** (`llm:eval -- --kind ideas`): invented profiles (a gluten-free household, a vegetarian one, one with
   no sales, one with a never-suggest list), each reporting drafts passing first time, after a revision, and never,
-  with cost and time.
+  with cost and time. *Built: a case passes when every draft passes first time; the revision counts are in each
+  batch's log line ([findings](#from-the-meal-ideas-api-work-t6-2026-12-14)).*
 - **Tests:**
   - the pipeline on the fake: two close and one new; anchors from the list; a gluten-free rule with only plain pasta
     on sale gives no pasta anchor; out of stock gives none; no store gives `noStore`, no anchors and three ideas;
     Kroger off and `IDEAS_SALE_CONTEXT` off;
   - the prompt, from the fake's log: it has the sale items' names and none of Kroger's descriptions, brands, prices,
     product ids, or the store's name or id; it has the rules as `describeRule` words, the never-suggest list and the
-    recent titles;
-  - checking: a draft revised once and kept, one failing twice and dropped, a batch with none passing;
-  - the cooldown, one at a time, both budget caps, the rate limit, a stale `writing` batch, shutdown;
+    recent titles, this week's titles and the anchors already used;
+  - checking: a draft revised once and kept, one failing twice and dropped, a batch with none passing; a draft that
+    repeats one of this week's dishes under a new title is revised; last week's dish is allowed again;
+  - the week's allowance: a fourth batch refused with `Retry-After` at Monday 00:00 UTC; a failed or stale batch not
+    counted; a new week allowed at Monday 00:00 UTC; `refreshesLeft` and `nextAllowedAt` on read, including a batch
+    written before the reset; one at a time, both budget caps, the rate limit, shutdown;
   - feedback: each kind, replaced, undone, `never` added, a trait not in the idea refused, another user's batch;
   - saving with `fromIdea`: `savedRecipeId` set; another user's batch refused; the recipe limit still applies;
   - recipe-deals: marks for ideas, the extra terms capped, passed-on ideas left out, empty with the model off;
@@ -652,8 +721,10 @@ horizontal, scrolling row above "Good this week"; the prototype settles its look
   - **Writing:** three placeholder cards and "Writing ideas… this can take up to a minute.", announced once. It polls
     `GET /api/meal-ideas` every 2 seconds while the screen is open; leaving stops the polling, and coming back takes
     it up.
-  - **Ready:** the cards; **New ideas**, `aria-disabled` during the cooldown with "New ideas in 2 minutes" as its
-    description (CLAUDE.md's rule for a control at its bound); and the AI line.
+  - **Ready:** the cards; **New ideas**, with "2 more this week" (or "1 more") as its description; and the AI line.
+    With none left it's `aria-disabled` (CLAUDE.md's rule for a control at its bound), described by
+    `nextAllowedAt` in the user's own time ("New ideas from Sunday, 7 PM"), since Monday 00:00 UTC is Sunday
+    evening in the US ([three batches a week](#three-batches-a-week); *was a 2-minute cooldown*).
   - **Failed:** "Ideas couldn't be written right now." with **Try again**.
   - **Budget spent:** the month's message, and no button.
   - **Offline:** the last batch, read-only, with every action disabled, as other writes are.
@@ -684,13 +755,15 @@ horizontal, scrolling row above "Good this week"; the prototype settles its look
 - **Tests:**
   - unit: each state; polling starts and stops; a batch becoming ready asks recipe-deals again; marks matched by idea
     id; Save opens the editor filled in, sends `fromIdea`, and plans a chosen day; each feedback path and its undo;
-    the cooldown's `aria-disabled`; offline read-only; each announcement once;
+    "2 more this week" and "1 more"; none left `aria-disabled` with the reset in local time; offline read-only; each
+    announcement once;
   - e2e (fake model and Kroger): choose a store; Suggest meals; three cards, the close ones marked on sale and the new
-    one "Something new"; Not for me, an ingredient, never; New ideas after the cooldown (a test seam shortens it)
-    gives a batch without that ingredient; Save, plan for Wednesday, and the recipe is in the grid and on Wednesday in
-    Weekly Plan;
+    one "Something new"; Not for me, an ingredient, never; New ideas gives a batch without that ingredient and
+    "1 more this week"; a third press leaves New ideas `aria-disabled`; Save, plan for Wednesday, and the recipe is
+    in the grid and on Wednesday in Weekly Plan;
   - a keyboard-only spec through the row, the details, Not for me and Save;
-  - axe states: none yet, writing, ready with marks, details, the Not for me dialog, failed, budget spent.
+  - axe states: none yet, writing, ready with marks, details, the Not for me dialog, no refreshes left, failed,
+    budget spent.
 - **Bundle:** all of it in the Meal planning chunk; record that the entry chunk is unchanged.
 
 **Done when:** the tests pass; in fake mode, a user gets three ideas, saves one into their recipes and their week, and
@@ -793,8 +866,8 @@ Each has a recommended answer that the plan assumes. None blocks a task.
 1. **Taste weights** (T2). Recommended: as listed under T2, with a 90-day half-life. Tuned from the production check.
 2. **How long a batch lasts.** Recommended: seven days from when it was written, rather than a calendar week, so no
    time zone is needed and Sunday-night planning keeps its batch through the week.
-3. **The cooldown and the rate limit.** Recommended: 2 minutes after a batch that ended ready, and 10 an hour. The
-   budget bounds the month.
+3. **The cooldown and the rate limit.** *Settled 2026-12-14:* three batches a week, reset Monday 00:00 UTC, and 10
+   an hour ([three batches a week](#three-batches-a-week)). The budget still bounds the month.
 4. **Revision rounds.** Recommended: at most two, as the roadmap says. T6 records how often each runs; if the second
    rarely saves a draft, drop to one.
 5. **Effort levels.** Recommended: `medium` for writing ideas, `low` for the rest. T1 and T6 record time and cost,
@@ -1080,3 +1153,113 @@ the build contradicts, so no one builds on the task's text alone.
     (frontend), the photo specs in `purchases.spec.ts`, `a11y/views.spec.ts` and `a11y/forms.spec.ts`.
   - **T11:** `RECEIPT_PROMPT_VERSION` is stored nowhere (nothing a reading makes is kept); C3's outcome may move
     `LLM_MODEL_RECEIPTS`, which raises the worst case above by about 20 times.
+
+### From the meal ideas API work (T6, 2026-12-14)
+
+- **Built as planned:** `modules/meal-ideas/` (`prompts.ts`, `service.ts`, `routes.ts`) under `/api/meal-ideas`, 404
+  while the model is off; `mealIdeaBatches` with its two indexes; the pipeline (context, sales, write, check and
+  revise at most twice, order, save); `GET`, `POST` and feedback; `fromIdea` on `POST /api/recipes`; `neverSuggest`
+  on the profile; recipe-deals' `ideas`; `IDEAS_SALE_CONTEXT`; the fake's `ideas` and `ideasRevision` responders
+  (`lib/adapters/llm/fake-ideas.ts`); the eval suite; and the tests in `meal-ideas.routes.test.ts`, the isolation
+  suite and the index test. The week's allowance ([three batches a week](#three-batches-a-week)) replaces the
+  cooldown.
+- **Where it differs from this doc, or adds to it:**
+  - **The dish check sits beside `checkDraft`.** `checkDraft` lives in the ideas' contract module, which the Meal
+    planning chunk loads and which must not load the deal math, and `recipeTraits` needs it. So `tastes.ts` has
+    `sameDish(a, b)` and `repeatedDishReason(traits, recent)`, and the writer adds its reason to `checkDraft`'s. A
+    draft is checked against this week's ideas and against this batch's drafts that have already passed, so two
+    in one batch can't be the same dish either.
+  - **Moved schemas.** `neverSuggestEntrySchema`, `NEVER_SUGGEST_MAX` and `IDEA_TRAIT_MAX_LENGTH` are in
+    `never-suggest.ts`, so the profile's contract carries the list without loading the ideas'; `ideaRefSchema` is in
+    `recipes.ts`, for `fromIdea`. The ideas' contract re-exports all of them.
+  - **A failed revision keeps what passed.** A revision the model refuses or answers unusably (`refused`,
+    `invalid`) drops only the drafts it was fixing, and the batch keeps the rest (`failed` if none). A budget
+    refusal, a timeout, the server closing, `busy` or `unavailable` still ends the batch `failed`.
+  - **The refusals' order:** the route's rate limit (10 an hour, refused requests included), then one being written
+    (409: the user's slot in this process, taken before anything is awaited, and a `writing` batch under 5 minutes
+    old in Mongo), then the week (429 with `Retry-After` to Monday 00:00 UTC), then the budget (429).
+  - **`refreshesLeft` counts the batch on screen:** 2 after the week's first. `nextAllowedAt` is the next Monday
+    00:00 UTC once it's 0. A batch written before the reset stays on screen after it, with the new week's count.
+  - **The prompt's earlier ideas** are every batch this week, or the last 4 if this week has fewer, with the
+    feedback in words ("Not for me: the cilantro", "Saved as a recipe"). The sale items this week's ideas already
+    anchored on are listed as `usedThisWeek` and put last in `yours`.
+  - **Without sales,** the prompt gives the week's exploration items (`selectExplorationTerms`) as `tryThisWeek`,
+    so the new idea has something to be built on. A sale check that ends `unlisted` or `failed` writes the batch as
+    `off`.
+  - **The never-suggest list now leaves its ingredients out of the week's exploration items** in `saleItemsFor`
+    too, so one isn't searched or offered as the new idea's sale.
+  - **Feedback answers `{ idea }`**, the idea as it now is, familiarity included. A trait is checked against the
+    idea's main ingredients through the user's merges (a bulk line isn't one). A `never` past the list's cap is a
+    409 and saves no feedback.
+  - **Batches started in the same millisecond** are ordered by id.
+  - **A batch's `costMicros`** is what its calls cost, failed ones included: `LlmError` carries `costMicros`, set
+    by the metered client once it has recorded the call (0 for one refused before it reached the model).
+  - **The up-front budget check** uses the worst case of a whole batch: the writing call on the largest context,
+    plus two revisions of drafts as long as that call's answer can be. The largest context has every name at its
+    limit (a recipe name 160, `RECIPE_NAME_MAX_LENGTH`; an idea title 160; an item key 240), so a batch it lets
+    start isn't refused for budget after its writing call is paid for.
+  - **Recipe-deals' ideas** are ranked as recipes are, in their own list. Each idea's lines are numbered within the
+    idea, so `onSale[].ingredientId` is the line's place ("0"). Their extra terms are a run of their own, keyed by
+    those terms, so it doesn't change the recipe run's key. After review (2026-12-14):
+    - the ideas' run waits until the recipe run has started its last search (`searches(…, { kind: "ideas", after
+      })`), as `saleItemsFor`'s exploration run does, so it never takes a request slot ahead of the recipes' marks;
+    - the recipes are marked by their own run's products only, so a product only the ideas' search found never
+      marks a recipe and Meal planning matches `saleItemsFor`'s `yours`; the ideas' own items are judged by both
+      runs' products;
+    - the extra terms are picked from every idea line, anchors first, before the cap, so an anchor in one idea
+      alone isn't cut by `selectRecipeTerms`' 40;
+    - `partial`, `termsChecked` and `termsSkipped` are the recipe run's: the band's "couldn't be checked" is about
+      recipes. The ideas' counts are in the log line only.
+  - **The batch's kinds are checked** (after review, 2026-12-14; prompt `ideas-2026-12-14c`). Each draft is given
+    the kind the batch needs, in the model's order (its own while the batch needs more of it, else the other;
+    `batchKinds`), and checked as that kind. A third close draft or a second new one goes back with a `kinds`
+    reason asking for the other kind, and so does a revision that changed a draft's kind. The revision prompt keeps
+    each kind "unless a reason asks for the other kind".
+  - **A failed refresh keeps the ideas before it** (after review, 2026-12-14). When the newest batch has failed (or
+    is a stale `writing` one) and an earlier one that hasn't expired is ready, `GET` answers the ready one as
+    `batch`, and the newest one's failure as `lastFailure` (`null` otherwise; `.default(null)` in the contract).
+    Recipe-deals marks the newest ready batch's ideas, so a refresh being written or failed leaves the earlier
+    ideas marked. Failed batches still don't use up the week's allowance.
+  - **A never past a broken list.** `addNeverSuggest` is one pipeline update, as `dismissRecurrence` is: a stored
+    `neverSuggest` that isn't a list is replaced, and only readable entries count toward the cap of 200.
+  - **Saving an idea, and deleting its recipe.** Deleting a recipe clears `savedRecipeId` on the idea it was saved
+    from, so the idea stops counting as saved (`ideaSaved`, "Saved as a recipe"). Saving the same idea again makes
+    another recipe, which counts as an ordinary save; the idea keeps its first.
+  - **The fake** writes "Example {Item} {Dish}" ideas, turning cuisines with the week's earlier ideas so a refresh
+    built on the same item is a different dish; its bad amount is `fakeIdeas(request, { badAmount: true })`.
+  - **Entry JS: 128.20 → 128.24 kB** of 129: `fromIdea` (`ideaRefSchema`) on the recipe contract, which the entry
+    loads. The ideas' contract isn't loaded by any screen yet.
+  - **The eval** passes a case when the drafts are two close and one new and every one passes `checkDraft` and the
+    dish check the first time. How often revisions run in practice is in each batch's log line (`revisions`,
+    `revised`, `dropped`).
+  - **Check codes** (added after the owner's first eval run, 2026-12-14, failed 3 of 4 with no way to see why): each
+    check has a code and a label (`DRAFT_CHECK_LABELS`: `amount`, `overTime`, `sameDish`, `kinds` and the rest), and
+    a failed `checkDraft` returns `codes` beside `reasons`. A failed eval case prints its labels by kind ("close:
+    over the weeknight time limit (×2)"); a batch keeps each round's codes on the idea's `checks`, and its log line
+    counts them (`checkFailures`). Labels and counts only, never the model's text. An eval case's `check` may answer
+    its labels in place of a boolean.
+  - **The backend's scripts build the shared package first,** as `dev` does. They load it from its compiled `dist`,
+    so a stale build gave the owner's second eval run an old `checkDraft` (no `codes`) and an "unexpected" error.
+    An unexpected error now prints its type and where in the repo's code it was thrown, never its message.
+  - **Product rules are left to the shopping step** (prompt `ideas-2026-12-14b`). The owner's third eval run failed
+    the gluten-free household on "names an anchor it doesn't use": told that a rule of always gluten-free pasta
+    "means a gluten-free pasta", the model wrote "gluten-free spaghetti" while anchoring on "spaghetti", and the item
+    map keeps "gluten-free" in a key ("organic" it drops), so the two are different items. The prompt now says the
+    rules are applied when the groceries are bought and to name the plain item ("spaghetti"), and the reason the
+    revision prompt quotes says to name the line as the sale list spells it.
+  - **"Gluten-free" is dropped from item keys,** as "organic" is (decided with the owner 2026-12-14): it's a
+    product-type rule's tag, applied when an ingredient resolves to a product, so "gluten-free spaghetti" is the item
+    "spaghetti". No item keys were stored yet, so nothing is re-keyed. A gluten-free product now matches its item
+    exactly ("Gluten Free Penne Pasta" is `exact` for "penne pasta", as an organic one is), and which one is bought
+    is the rule's to decide. A line's own "gluten-free" no longer asks for a gluten-free product without a rule.
+- **Not yet done:** `llm:eval -- --kind ideas` against the real model is the owner's, with their own key.
+- **For later tasks:**
+  - **T8:** `POST` answers 202 with the batch `writing` and no ideas; poll `GET` until `ready` or `failed`. Show "New
+    ideas" from `refreshesLeft`, and the reset from `nextAllowedAt` in the user's own time. A failed batch's
+    `failure` is the screen's words; a failed refresh answers the earlier ready batch with `lastFailure` beside it,
+    which the screen shows with the cards. Hide ideas whose feedback is `notForMe`. Marks for ideas are in recipe-deals'
+    `ideas`, by idea id and line place.
+  - **T9:** `tasteSignals` in `modules/meal-ideas/service.ts` builds the signals from recipes, plans and batches;
+    the learned section should use it. Removing a never-suggest entry is T9's (`profile.neverSuggest`).
+  - **T11:** the README's configuration needs `IDEAS_SALE_CONTEXT`, and the tests `meal-ideas.routes.test.ts`.
+

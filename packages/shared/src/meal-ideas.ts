@@ -16,10 +16,9 @@ import { z } from "zod";
 import { DAY_MS, daySchema, mondayOf, utcDay } from "./calendar";
 import { cuisineLabel } from "./cuisine-labels";
 import { cuisineSchema } from "./cuisines";
-import { objectIdSchema } from "./ids";
 import { followMerges } from "./item-merges";
 import { groceryItemKey, normalizeItem } from "./items";
-import { NORMALIZED_INGREDIENT_NAME_MAX_LENGTH } from "./meal-plans";
+import { IDEA_TRAIT_MAX_LENGTH, type NeverSuggestEntry } from "./never-suggest";
 import {
   INGREDIENT_NAME_MAX_LENGTH,
   RECIPE_SERVINGS_MAX,
@@ -37,10 +36,13 @@ export const IDEAS_PER_BATCH = 3;
 export const IDEAS_CLOSE = 2;
 /** A batch is shown for this long after it was written (open question 2). */
 export const IDEA_BATCH_DAYS = 7;
-/** "New ideas" waits this long after the start of the last batch that ended ready (open question 3). */
-export const IDEA_COOLDOWN_MINUTES = 2;
-/** The most entries on a profile's never-suggest list. */
-export const NEVER_SUGGEST_MAX = 200;
+/**
+ * Batches a user may have in one week (Monday 00:00 UTC to the next): the
+ * first and two refreshes. One that failed doesn't count. Settled with the
+ * owner on 2026-12-14, in place of a two-minute cooldown, so a week's presses
+ * can't use up the week's sales and the month's budget.
+ */
+export const IDEA_BATCHES_PER_WEEK = 3;
 /** At most this many exploration items are searched for one user's week. */
 export const EXPLORATION_TERMS_MAX = 10;
 /** "Bought lately", for exploration and familiarity: about six months. */
@@ -111,19 +113,13 @@ export const EXPLORATION_ITEMS = [
 /** What the user has said about an item, as far as ideas care (`itemSettings`). */
 export type IdeaItemSetting = { itemKey: string; mergeInto?: string | null; store?: string | null };
 
-/**
- * The longest trait a request names: an item key of an idea's line (its name
- * is at most INGREDIENT_NAME_MAX_LENGTH), or a cuisine key.
- */
-export const IDEA_TRAIT_MAX_LENGTH = NORMALIZED_INGREDIENT_NAME_MAX_LENGTH;
-
-/** An entry on the profile's never-suggest list (T6 stores it; T9 removes one). */
-export const neverSuggestEntrySchema = z.object({
-  kind: z.enum(["ingredient", "cuisine"]),
-  key: z.string().min(1).max(IDEA_TRAIT_MAX_LENGTH),
-});
-
-export type NeverSuggestEntry = z.infer<typeof neverSuggestEntrySchema>;
+// The never-suggest list lives in its own module (never-suggest.ts), since the profile carries it too (T6).
+export {
+  IDEA_TRAIT_MAX_LENGTH,
+  NEVER_SUGGEST_MAX,
+  neverSuggestEntrySchema,
+  type NeverSuggestEntry,
+} from "./never-suggest";
 
 function settingLookup(settings: readonly IdeaItemSetting[]) {
   const index = new Map(settings.map((setting) => [setting.itemKey, setting]));
@@ -144,6 +140,16 @@ function hash(text: string): number {
     value = Math.imul(value, 0x01000193) >>> 0;
   }
   return value;
+}
+
+/** The start of `now`'s idea week: its Monday, 00:00 UTC. The week exploration items and the batch allowance share. */
+export function ideaWeekStart(now: Date): Date {
+  return new Date(`${mondayOf(utcDay(now))}T00:00:00.000Z`);
+}
+
+/** The start of the next idea week: when a spent allowance comes back. */
+export function nextIdeaWeekStart(now: Date): Date {
+  return new Date(ideaWeekStart(now).getTime() + 7 * DAY_MS);
 }
 
 /** The seed for a user's exploration items: the same all week (Monday to Sunday, UTC), different the next. */
@@ -271,7 +277,33 @@ export type DraftContext = {
   settings: readonly IdeaItemSetting[];
 };
 
-export type DraftCheck = { ok: true; anchors: string[] } | { ok: false; reasons: string[] };
+/**
+ * Each check a draft can fail, as a code: for counting failures (the eval's
+ * output, a batch's log line and its stored checks) without quoting the
+ * model's text. `sameDish` is the week's dish check (`repeatedDishReason`
+ * in tastes.ts), and `kinds` a batch that isn't two close and one new (the
+ * writer's: a draft of a kind the batch already has enough of).
+ */
+export const DRAFT_CHECK_LABELS = {
+  noItem: "a line names no ingredient",
+  amount: "an amount to buy isn't one amount and unit",
+  neverIngredient: "uses a never-suggest ingredient",
+  neverCuisine: "is a never-suggest cuisine",
+  overTime: "over the weeknight time limit",
+  anchorNotOnSale: "names an anchor that isn't on sale",
+  anchorNotUsed: "names an anchor it doesn't use",
+  closeWithoutSale: "a close idea isn't built on the user's items on sale",
+  newWithoutSale: "the new idea isn't built on a new item on sale",
+  savedTitle: "the title is one of the user's recipes",
+  recentTitle: "the title was suggested recently",
+  sameDish: "the same dish as an earlier idea",
+  kinds: "not two close ideas and one new",
+} as const;
+
+export type DraftCheckCode = keyof typeof DRAFT_CHECK_LABELS;
+
+/** On failure, each reason (a sentence for the revision prompt) with its code at the same place in `codes`. */
+export type DraftCheck = { ok: true; anchors: string[] } | { ok: false; reasons: string[]; codes: DraftCheckCode[] };
 
 /**
  * Whether a draft can be shown, and if not, why: each reason a plain
@@ -293,6 +325,11 @@ export function checkDraft(draft: IdeaDraft, context: DraftContext): DraftCheck 
   const settingOf = settingLookup(context.settings);
   const resolve = (key: string) => followMerges(key, settingOf);
   const reasons: string[] = [];
+  const codes: DraftCheckCode[] = [];
+  const fail = (code: DraftCheckCode, reason: string) => {
+    codes.push(code);
+    reasons.push(reason);
+  };
 
   const neverIngredients = new Set(
     context.neverSuggest.filter((entry) => entry.kind === "ingredient").map((entry) => resolve(entry.key)),
@@ -303,26 +340,28 @@ export function checkDraft(draft: IdeaDraft, context: DraftContext): DraftCheck 
   for (const line of draft.ingredients) {
     const item = lineItem(line.name, settingOf);
     if (!item) {
-      reasons.push(`"${line.name}" doesn't name an ingredient to buy.`);
+      fail("noItem", `"${line.name}" doesn't name an ingredient to buy.`);
       continue;
     }
     lineItems.add(item);
     if (!parseTypedQuantity(line.storeQuantity)) {
-      reasons.push(
+      fail(
+        "amount",
         `'${line.storeQuantity}' isn't an amount to buy for ${line.name}: give one amount and unit, like "2 lbs" or "1 bunch".`,
       );
     }
     if (neverIngredients.has(item)) {
-      reasons.push(`${line.name} is on the list of things never to suggest.`);
+      fail("neverIngredient", `${line.name} is on the list of things never to suggest.`);
     }
   }
 
   if (neverCuisines.has(draft.cuisine)) {
-    reasons.push(`${cuisineLabel(draft.cuisine)} dishes are on the list of things never to suggest.`);
+    fail("neverCuisine", `${cuisineLabel(draft.cuisine)} dishes are on the list of things never to suggest.`);
   }
 
   if (context.timeBudgetMinutes !== null && draft.totalMinutes > context.timeBudgetMinutes) {
-    reasons.push(
+    fail(
+      "overTime",
       `It takes ${draft.totalMinutes} minutes, over the weeknight limit of ${context.timeBudgetMinutes} minutes.`,
     );
   }
@@ -336,29 +375,35 @@ export function checkDraft(draft: IdeaDraft, context: DraftContext): DraftCheck 
     for (const name of draft.anchors) {
       const item = lineItem(name, settingOf);
       if (!yours.has(item) && !exploration.has(item)) {
-        reasons.push(`"${name}" isn't one of the items on sale.`);
+        fail("anchorNotOnSale", `"${name}" isn't one of the items on sale.`);
       } else if (!lineItems.has(item)) {
-        reasons.push(`"${name}" is named as on sale but isn't in the ingredients.`);
+        fail(
+          "anchorNotUsed",
+          `"${name}" is named as on sale but isn't in the ingredients: name its line "${name}", as the sale list spells it.`,
+        );
       } else if (!anchors.includes(item)) {
         anchors.push(item);
       }
     }
     if (draft.kind === "close" && yours.size > 0 && !anchors.some((item) => yours.has(item))) {
-      reasons.push("Build this idea around at least one of the user's own items on sale, and name it as an anchor.");
+      fail(
+        "closeWithoutSale",
+        "Build this idea around at least one of the user's own items on sale, and name it as an anchor.",
+      );
     }
     if (draft.kind === "new" && exploration.size > 0 && !anchors.some((item) => exploration.has(item))) {
-      reasons.push("Build the new idea around one of the new items on sale, and name it as an anchor.");
+      fail("newWithoutSale", "Build the new idea around one of the new items on sale, and name it as an anchor.");
     }
   }
 
   const title = ideaTitleKey(draft.title);
   if (context.savedTitles.some((saved) => ideaTitleKey(saved) === title)) {
-    reasons.push(`"${draft.title}" is already one of the user's recipes.`);
+    fail("savedTitle", `"${draft.title}" is already one of the user's recipes.`);
   } else if (context.recentTitles.some((recent) => ideaTitleKey(recent) === title)) {
-    reasons.push(`"${draft.title}" was suggested recently.`);
+    fail("recentTitle", `"${draft.title}" was suggested recently.`);
   }
 
-  return reasons.length ? { ok: false, reasons } : { ok: true, anchors };
+  return reasons.length ? { ok: false, reasons, codes } : { ok: true, anchors };
 }
 
 // ---------------------------------------------------------------------------
@@ -385,13 +430,8 @@ export function draftToRecipeRequest(
 // ---------------------------------------------------------------------------
 // What the API answers
 
-/** Which idea, in which batch: feedback's route params and `POST /api/recipes`'s `fromIdea`. */
-export const ideaRefSchema = z.strictObject({
-  batchId: objectIdSchema,
-  ideaId: z.string().min(1).max(64),
-});
-
-export type IdeaRef = z.infer<typeof ideaRefSchema>;
+// Which idea, in which batch: defined with the recipe contract, whose `fromIdea` it is (T6).
+export { ideaRefSchema, type IdeaRef } from "./recipes";
 
 export const NOT_FOR_ME_REASONS = ["ingredient", "cuisine", "tooLong", "other"] as const;
 export type NotForMeReason = (typeof NOT_FOR_ME_REASONS)[number];
@@ -491,7 +531,9 @@ export const mealIdeaBatchSchema = z.object({
   createdAt: z.iso.datetime(),
   /** `createdAt` plus `IDEA_BATCH_DAYS`. */
   expiresAt: z.iso.datetime(),
-  /** When "New ideas" may be pressed; null when it may be now. */
+  /** How many more batches the user may have this week: "New ideas" is offered while this is above 0. */
+  refreshesLeft: z.number().int().min(0),
+  /** When "New ideas" may be pressed again: the next week's start once `refreshesLeft` is 0; null before. */
   nextAllowedAt: z.iso.datetime().nullable(),
   /** A `SaleContext`, read as a string, as a value that may grow. */
   saleContext: z.string(),
@@ -503,8 +545,17 @@ export const mealIdeaBatchSchema = z.object({
 export type MealIdeaBatch = z.infer<typeof mealIdeaBatchSchema>;
 
 export const mealIdeasResponseSchema = z.object({
-  /** The newest batch that hasn't expired; null when there is none. */
+  /**
+   * The newest batch that hasn't expired; null when there is none. When the
+   * newest failed and an earlier one is ready, the earlier one, so a failed
+   * refresh doesn't take away the ideas the user had.
+   */
   batch: mealIdeaBatchSchema.nullable(),
+  /**
+   * Why the newest batch failed, as the screen says it, when `batch` is the
+   * earlier ready one shown in its place; null otherwise.
+   */
+  lastFailure: z.string().nullable().default(null),
   budget: z.object({
     /** The month's model budget is spent: no batch can be written until `resetsOn`. */
     exhausted: z.boolean(),

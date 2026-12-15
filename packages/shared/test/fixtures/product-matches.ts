@@ -364,7 +364,8 @@ export const PRODUCT_MATCH_CASES: ProductMatchCase[] = [
   {
     description: "Sample Valley® Gluten Free Penne Pasta 12 oz",
     brand: "Sample Valley",
-    expect: { pasta: "close", penne: "close", "penne pasta": "close" },
+    // "Gluten free" is a tag a rule requires, not part of the item (2026-12-14), as "organic" is.
+    expect: { pasta: "close", penne: "close", "penne pasta": "exact" },
   },
   {
     description: "Example Mills Spaghetti 16 oz",
