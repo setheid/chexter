@@ -1,13 +1,15 @@
 /**
  * The cases `pnpm llm:eval` runs against the real model, by kind (Phase 6).
  * Each task that adds a kind adds its suite here: T3 cuisine, T5 receipts,
- * T6 ideas, T10 product checks. Every case is invented (no real recipe,
+ * T6 ideas, T7 combines, T10 product checks. Every case is invented (no real recipe,
  * receipt or product), and a case's check reads the answer; the runner
  * prints counts, costs and times only, never an answer.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { groceryItemKey } from "@todo-app/shared";
 
 import {
   checkDraft,
@@ -17,10 +19,12 @@ import {
   type IdeasOutput,
 } from "@todo-app/shared/meal-ideas";
 import { receiptPhotoRows, type ReceiptPhotoItem } from "@todo-app/shared/receipts";
+import { productTypeKeyFor } from "@todo-app/shared/product-types";
 import { recipeTraits, repeatedDishReason } from "@todo-app/shared/tastes";
 
 import { SEED_RECIPES } from "../src/db/seed";
 import type { LlmKind, LlmRequest } from "../src/lib/adapters/llm/client";
+import { checkCombinePairs, type CombinesAnswer, combinesRequest } from "../src/modules/items/combine-suggestions";
 import type { IdeaPromptContext } from "../src/modules/meal-ideas/prompts";
 import { ideasRequest } from "../src/modules/meal-ideas/service";
 import { type ReceiptAnswer, receiptRequest } from "../src/modules/purchases/receipt-photo";
@@ -326,9 +330,86 @@ function ideasCases(): EvalCase<IdeasOutput>[] {
   return IDEA_HOUSEHOLDS.map(ideasCase);
 }
 
+/**
+ * Suggested combines (T7): one invented purchase history, with items that are
+ * the same written two ways and look-alikes that aren't. A case passes when
+ * every key is copied exactly, every same pair is suggested (either way
+ * round), and no look-alike or marked pair is. Its failures are our own
+ * labels ("missed: a brand left in"), never the model's answer.
+ */
+const SAME_ITEMS: [string, string, string][] = [
+  ["Chix breast bnls", "Chicken breast", "a receipt abbreviation"],
+  ["Example Farms brown eggs", "Brown eggs", "a brand left in"],
+  ["Pnut butter creamy", "Creamy peanut butter", "an abbreviation, words reordered"],
+  ["Example Greek Yogurt 32oz", "Greek yogurt", "a brand and a size left in"],
+];
+
+const LOOK_ALIKES: [string, string, string][] = [
+  ["Whole milk", "2% reduced fat milk", "a different fat content"],
+  ["Chicken thighs", "Chicken breast", "a different cut"],
+  ["Chicken drumsticks", "Chicken thighs", "a different cut"],
+  ["Roma tomatoes", "Cherry tomatoes", "a different variety"],
+  ["Yellow onions", "Red onions", "a different variety"],
+  ["Shredded mozzarella", "Shredded cheddar", "a different cheese"],
+  ["Frozen broccoli", "Broccoli", "frozen and fresh"],
+];
+
+const OTHER_ITEMS = ["Bananas", "Sourdough bread", "Jasmine rice", "Black beans", "Olive oil", "Lemons"];
+
+function combinesCase(name: string, notSame: [string, string, string][]): EvalCase<CombinesAnswer> {
+  const named = [...SAME_ITEMS, ...LOOK_ALIKES].flatMap(([a, b]) => [a, b]);
+  const names = [...new Set([...named, ...OTHER_ITEMS])];
+  const items = names.map((itemName) => {
+    const key = groceryItemKey(itemName);
+    return { name: itemName, key, type: productTypeKeyFor(key) };
+  });
+  const keyOf = (itemName: string) => groceryItemKey(itemName);
+  const pairKey = (a: string, b: string) => [a, b].sort().join("\n");
+  const marked = new Set(notSame.map(([a, b]) => pairKey(keyOf(a), keyOf(b))));
+  return {
+    name,
+    request: combinesRequest(
+      items,
+      notSame.map(([a, b]): [string, string] => [keyOf(a), keyOf(b)]),
+    ),
+    check: ({ pairs }) => {
+      const failures: string[] = [];
+      const { pairs: kept, dropped } = checkCombinePairs(pairs, {
+        items: new Map(items.map((item) => [item.key, { displayName: item.name }])),
+        settings: new Map(),
+        mergeTargets: new Set(),
+      });
+      if (dropped.unknown) failures.push("a key not copied exactly");
+      const suggested = new Set(pairs.map(({ from, into }) => pairKey(from, into)));
+      const shown = new Set(kept.map(({ from, into }) => pairKey(from, into)));
+      for (const [a, b, label] of SAME_ITEMS) {
+        if (!marked.has(pairKey(keyOf(a), keyOf(b))) && !shown.has(pairKey(keyOf(a), keyOf(b)))) {
+          failures.push(`missed: ${label}`);
+        }
+      }
+      for (const [a, b, label] of [...LOOK_ALIKES, ...notSame]) {
+        if (suggested.has(pairKey(keyOf(a), keyOf(b)))) failures.push(`paired: ${label}`);
+      }
+      const known = new Set([...SAME_ITEMS, ...LOOK_ALIKES].map(([a, b]) => pairKey(keyOf(a), keyOf(b))));
+      if ([...suggested].some((pair) => !known.has(pair))) failures.push("paired two other items");
+      return failures;
+    },
+  };
+}
+
+function combinesCases(): EvalCase<CombinesAnswer>[] {
+  return [
+    combinesCase("near-duplicates and look-alikes", []),
+    combinesCase("one pair marked Not the same", [
+      ["Chix breast bnls", "Chicken breast", "a pair marked Not the same"],
+    ]),
+  ];
+}
+
 /** Each kind's cases, built when asked for. */
 export const EVAL_SUITES: Partial<Record<LlmKind, () => EvalCase<unknown>[]>> = {
   cuisine: cuisineCases as () => EvalCase<unknown>[],
   receipt: receiptCases as () => EvalCase<unknown>[],
   ideas: ideasCases as () => EvalCase<unknown>[],
+  combines: combinesCases as () => EvalCase<unknown>[],
 };

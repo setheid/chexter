@@ -689,4 +689,63 @@ test.describe(() => {
     await expect(list.getByRole("alert")).toHaveText(/budget for reading receipts is used up/);
     await checkState(page, "add from a list, photos not read");
   });
+
+  test("member: items to combine, in each state", async ({ freshMember: { page, api } }) => {
+    // Invented purchases, none alike yet.
+    await api.addPurchase("Milk");
+    await api.addPurchase("Sourdough bread");
+    await page.goto("/");
+    await openMenu(page);
+    await page.getByRole("button", { name: "Purchase history" }).click();
+    const dialog = page.getByRole("dialog", { name: "Items to combine" });
+    const status = dialog.getByRole("status").first();
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(
+      "**/api/items/combine-suggestions",
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await page.getByRole("button", { name: "Find items to combine" }).click();
+      await expect(status).toHaveText("Looking for items that may be the same…");
+      await checkState(page, "items to combine, looking");
+    } finally {
+      release();
+    }
+    await expect(status).toHaveText("No items look alike.");
+    await checkState(page, "items to combine, nothing found");
+    await dialog.getByRole("button", { name: "Done" }).click();
+
+    await page.route(
+      "**/api/items/combine-suggestions",
+      (route) =>
+        route.fulfill({
+          status: 429,
+          json: { message: "You can look for items to combine 5 times an hour. Try again in 12 minutes." },
+        }),
+      { times: 1 },
+    );
+    await page.getByRole("button", { name: "Find items to combine" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText(/5 times an hour/);
+    await checkState(page, "items to combine, not found");
+    await dialog.getByRole("button", { name: "Done" }).click();
+
+    for (const name of ["Chicken breast", "Chix breast bnls", "Brown eggs", "Example Farms brown eggs"]) {
+      await api.addPurchase(name);
+    }
+    await page.getByRole("button", { name: "Find items to combine" }).click();
+    const pairs = dialog.getByRole("list", { name: "Items that may be the same" });
+    await expect(pairs.getByRole("listitem")).toHaveCount(2);
+    await checkState(page, "items to combine, the list");
+
+    await pairs.getByRole("button", { name: /^Combine Chix/ }).click();
+    await pairs.getByRole("button", { name: /^Not the same: Example/ }).click();
+    await expect(status).toHaveText("That's every suggestion.");
+    await checkState(page, "items to combine, all handled");
+  });
 });

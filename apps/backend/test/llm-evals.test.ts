@@ -59,3 +59,37 @@ describe("the ideas eval", () => {
     ]);
   });
 });
+
+describe("the combines eval", () => {
+  const [plain, marked] = EVAL_SUITES.combines!() as EvalCase<{ pairs: { from: string; into: string }[] }>[];
+  const SAME = [
+    { from: "chix breast bnl", into: "chicken breast" },
+    { from: "example farms brown egg", into: "brown egg" },
+    { from: "pnut butter creamy", into: "creamy peanut butter" },
+    { from: "greek yogurt", into: "example greek yogurt" },
+  ];
+
+  it("passes every same pair, either way round, and nothing else", () => {
+    expect(plain.check({ pairs: SAME })).toEqual([]);
+    expect(marked.check({ pairs: SAME.slice(1) })).toEqual([]);
+  });
+
+  it("names what was missed, paired or miscopied, never quoting the answer", () => {
+    expect(
+      plain.check({
+        pairs: [
+          ...SAME.slice(1),
+          { from: "whole milk", into: "2% reduced fat milk" },
+          { from: "banana", into: "lemon" },
+          { from: "chicken thighs", into: "chicken breast" },
+        ],
+      }),
+    ).toEqual([
+      "a key not copied exactly",
+      "missed: a receipt abbreviation",
+      "paired: a different fat content",
+      "paired two other items",
+    ]);
+    expect(marked.check({ pairs: SAME })).toEqual(["paired: a pair marked Not the same"]);
+  });
+});

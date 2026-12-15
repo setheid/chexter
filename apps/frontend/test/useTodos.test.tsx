@@ -832,6 +832,7 @@ describe("useTodos where items are bought (Phase 4 T13)", () => {
     mergeInto: null,
     displayName: null,
     productTypeKey: null,
+    distinctFrom: [],
     updatedAt: STAMP,
     ...fields,
   });

@@ -5,7 +5,11 @@ import { Collection, ObjectId } from "mongodb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { groceryOccurrenceKey, KROGER_STORE_NAMES, type Todo } from "@todo-app/shared";
-import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
+import {
+  ITEM_DISTINCT_FROM_MAX,
+  type ItemSetting,
+  type ListItemSettingsResponse,
+} from "@todo-app/shared/item-settings";
 import {
   PURCHASE_BULK_MAX,
   type BulkPurchaseResponse,
@@ -812,6 +816,7 @@ describe("item settings", () => {
       mergeInto: null,
       displayName: null,
       productTypeKey: null,
+      distinctFrom: [],
       updatedAt: null,
     });
     expect(await itemSettingsCollection().countDocuments()).toBe(1);
@@ -836,6 +841,91 @@ describe("item settings", () => {
         issues: [{ path: "productTypeKey", message: "Name a product type" }],
       });
     }
+  });
+});
+
+describe("marking items Not the same (Phase 6 T7)", () => {
+  it("adds a mark, keeps the setting's other fields, and lists it", async () => {
+    await saved({ itemKey: "chicken breast", store: "Costco" });
+
+    expect(await saved({ itemKey: "chicken breast", distinctFrom: { add: "chicken thigh" } })).toMatchObject({
+      itemKey: "chicken breast",
+      store: "Costco",
+      distinctFrom: ["chicken thigh"],
+    });
+    expect(await settings()).toMatchObject([{ itemKey: "chicken breast", distinctFrom: ["chicken thigh"] }]);
+  });
+
+  it("makes the setting for an item with none, counted against the settings limit", async () => {
+    expect(await saved({ itemKey: "whole milk", distinctFrom: { add: "2% reduced fat milk" } })).toMatchObject({
+      store: null,
+      mergeInto: null,
+      distinctFrom: ["2% reduced fat milk"],
+    });
+    expect(await itemSettingsCollection().countDocuments({ userId })).toBe(1);
+  });
+
+  it("takes a mark off an item with no setting without making one", async () => {
+    expect(await saved({ itemKey: "milk", distinctFrom: { remove: "eggs" } })).toMatchObject({
+      itemKey: "milk",
+      distinctFrom: [],
+      updatedAt: null,
+    });
+    expect(await itemSettingsCollection().countDocuments({ userId })).toBe(0);
+  });
+
+  it("keeps marks saved at once, a repeat once and newest last, and takes one back", async () => {
+    await Promise.all(
+      ["cherry tomato", "roma tomato", "grape tomato"].map((add) =>
+        saved({ itemKey: "tomato", distinctFrom: { add } }),
+      ),
+    );
+    expect((await settings())[0].distinctFrom.sort()).toEqual(["cherry tomato", "grape tomato", "roma tomato"]);
+
+    await saved({ itemKey: "tomato", distinctFrom: { add: "cherry tomato" } });
+    expect((await settings())[0].distinctFrom.at(-1)).toBe("cherry tomato");
+    expect((await settings())[0].distinctFrom).toHaveLength(3);
+
+    expect(await saved({ itemKey: "tomato", distinctFrom: { remove: "roma tomato" } })).toMatchObject({
+      distinctFrom: expect.not.arrayContaining(["roma tomato"]) as unknown,
+    });
+    expect((await settings())[0].distinctFrom).toHaveLength(2);
+  });
+
+  it(`keeps the newest ${ITEM_DISTINCT_FROM_MAX}, dropping the oldest`, async () => {
+    for (let index = 0; index <= ITEM_DISTINCT_FROM_MAX; index++) {
+      await saved({ itemKey: "milk", distinctFrom: { add: `milk ${index}` } });
+    }
+    const { distinctFrom } = (await settings())[0];
+    expect(distinctFrom).toHaveLength(ITEM_DISTINCT_FROM_MAX);
+    expect(distinctFrom[0]).toBe("milk 1");
+    expect(distinctFrom.at(-1)).toBe(`milk ${ITEM_DISTINCT_FROM_MAX}`);
+  });
+
+  it("refuses a mark on the item itself, and anything but one add or remove", async () => {
+    const self = await saveSetting({ itemKey: "milk", distinctFrom: { add: "milk" } });
+    expect(self.statusCode).toBe(400);
+    expect(self.json()).toEqual({
+      message: "Invalid request",
+      issues: [{ path: "distinctFrom.add", message: "An item is always the same as itself" }],
+    });
+    for (const distinctFrom of [["eggs"], "eggs", { add: "eggs", remove: "bread" }, { add: "" }, {}]) {
+      expect((await saveSetting({ itemKey: "milk", distinctFrom })).statusCode, JSON.stringify(distinctFrom)).toBe(400);
+    }
+    expect(await itemSettingsCollection().countDocuments()).toBe(0);
+  });
+
+  it("reads a setting saved before marks as none, and replaces a list that isn't one", async () => {
+    const now = new Date();
+    await itemSettingsCollection().insertMany([
+      { userId, itemKey: "milk", store: "Costco", createdAt: now, updatedAt: now },
+      { userId, itemKey: "eggs", distinctFrom: "broken" as unknown as string[], createdAt: now, updatedAt: now },
+    ]);
+    expect(await settingsByKey()).toMatchObject({ milk: { distinctFrom: [] }, eggs: { distinctFrom: [] } });
+
+    expect(await saved({ itemKey: "eggs", distinctFrom: { add: "brown egg" } })).toMatchObject({
+      distinctFrom: ["brown egg"],
+    });
   });
 });
 
