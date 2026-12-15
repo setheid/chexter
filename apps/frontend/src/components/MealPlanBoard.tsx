@@ -18,7 +18,7 @@ type MealPlanBoardProps = {
     dayOfWeek: MealPlanDay;
     slot: MealSlot;
     servingsPlanned: number;
-  }) => Promise<void>;
+  }) => Promise<unknown>;
   onUpdateEntry: (entryId: string, input: { servingsPlanned: number }) => Promise<void>;
   onDeleteEntry: (entryId: string) => Promise<void>;
   /** Sales by recipe id (Phase 5 T7): the picker shows each recipe's chip. Its order doesn't change. */

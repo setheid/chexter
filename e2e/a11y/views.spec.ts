@@ -539,6 +539,102 @@ test.describe(() => {
   });
 });
 
+test.describe(() => {
+  // Writing, and the states read from a rewritten answer, hold or rewrite the ideas' reply with page.route,
+  // which doesn't see requests a service worker handles.
+  test.use({ serviceWorkers: "block" });
+
+  test("member: meal ideas, in each state", async ({ freshMember: { page, api } }) => {
+    const row = page.getByRole("region", { name: "Ideas for this week" });
+    const cards = row.locator(".idea-card:not(.idea-placeholder)");
+    const goToMealPlanning = async () => {
+      await openMenu(page);
+      await page.getByRole("button", { name: "Meal planning" }).click();
+      await expect(page.getByRole("heading", { level: 3, name: "Recipes" })).toBeVisible();
+    };
+    const goToPriorities = async () => {
+      await openMenu(page);
+      await page.getByRole("button", { name: "Priorities" }).click();
+      await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+    };
+    /** Shows Meal planning with the ideas' answer rewritten by `change`. */
+    const showRewritten = async (change: (answer: Record<string, unknown>) => Record<string, unknown>) => {
+      await goToPriorities();
+      await page.route("**/api/meal-ideas", async (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        const answer = (await (await route.fetch()).json()) as Record<string, unknown>;
+        await route.fulfill({ json: change(answer) });
+      });
+      await goToMealPlanning();
+    };
+
+    await api.setKrogerStore("00000001");
+    await page.goto("/");
+    await goToMealPlanning();
+    await expect(row.getByRole("button", { name: "Suggest meals" })).toBeVisible();
+    await checkState(page, "meal ideas: none yet");
+
+    // Writing: the polls are held, so the batch stays as the POST answered it.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/meal-ideas", async (route) => {
+      if (route.request().method() === "GET") await held;
+      await route.continue();
+    });
+    try {
+      await row.getByRole("button", { name: "Suggest meals" }).click();
+      await expect(row).toContainText("Writing ideas… this can take up to a minute.");
+      await checkState(page, "meal ideas: writing");
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+
+    await expect(cards).toHaveCount(3);
+    await expect(row.locator(".sale-chip").first()).toBeVisible();
+    await checkState(page, "meal ideas: ready with marks");
+
+    const title = (await cards.first().getByRole("heading").textContent())!;
+    await cards.first().getByRole("button", { name: title, exact: true }).click();
+    const details = page.getByRole("dialog", { name: title });
+    await expect(details).toBeVisible();
+    await checkState(page, "meal ideas: details");
+    await details.getByRole("button", { name: "Close" }).click();
+
+    await cards
+      .first()
+      .getByRole("button", { name: `Not for me: ${title}` })
+      .click();
+    const notForMe = page.getByRole("dialog", { name: "What's not for you?" });
+    await notForMe.getByRole("radio", { name: "An ingredient" }).check();
+    await notForMe.getByRole("group", { name: "Which one?" }).getByRole("radio").first().check();
+    await checkState(page, "meal ideas: not for me");
+    await notForMe.getByRole("button", { name: "Cancel" }).click();
+
+    const batchOf = (answer: Record<string, unknown>) => answer.batch as Record<string, unknown>;
+    await showRewritten((answer) => ({
+      ...answer,
+      batch: { ...batchOf(answer), refreshesLeft: 0, nextAllowedAt: "2030-01-07T00:00:00.000Z" },
+    }));
+    await expect(row.getByRole("button", { name: "New ideas" })).toHaveAttribute("aria-disabled", "true");
+    await checkState(page, "meal ideas: no refreshes left");
+    await page.unrouteAll({ behavior: "wait" });
+
+    await showRewritten((answer) => ({
+      ...answer,
+      batch: { ...batchOf(answer), status: "failed", ideas: [], failure: "Ideas couldn't be written right now" },
+    }));
+    await expect(row.getByRole("button", { name: "Try again" })).toBeVisible();
+    await checkState(page, "meal ideas: failed");
+    await page.unrouteAll({ behavior: "wait" });
+
+    await showRewritten((answer) => ({ ...answer, batch: null, budget: { exhausted: true, resetsOn: "2030-02-01" } }));
+    await expect(row).toContainText("This month's meal ideas are used up.");
+    await checkState(page, "meal ideas: budget spent");
+    await page.unrouteAll({ behavior: "wait" });
+  });
+});
+
 test("member: Kroger turned off, on Meal planning and in Preferences", async ({ freshMember: { page } }) => {
   await page.goto("/");
   await openMenu(page);

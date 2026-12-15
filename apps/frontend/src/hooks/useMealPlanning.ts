@@ -191,7 +191,7 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
     dayOfWeek: MealPlanDay;
     slot: MealSlot;
     servingsPlanned: number;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const token = sessionToken.current;
     try {
       const entry = await api.createMealPlanEntry({
@@ -202,12 +202,14 @@ export function useMealPlanning(enabled: boolean, onError: ErrorReporter, onGroc
         servingsPlanned: input.servingsPlanned,
       });
       if (sessionToken.current !== token) {
-        return;
+        return false;
       }
       setEntries((current) => [...current, entry]);
       succeeded(`Added ${recipeName(entry.recipeId) ?? "the meal"} to ${slotName(entry)}`);
+      return true;
     } catch (error) {
       reportFor(token, toErrorMessage(error, "Unable to add the meal"));
+      return false;
     }
   }
 

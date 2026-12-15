@@ -3,6 +3,7 @@
  * Pure: the answer names ingredients by id, so nothing here matches names.
  */
 import type { Recipe } from "@todo-app/shared";
+import type { MealIdeaBatch } from "@todo-app/shared/meal-ideas";
 import type { RecipeDealsResponse } from "@todo-app/shared/recipe-deals";
 
 import type { RecipeDealsState } from "../hooks/useRecipeDeals";
@@ -79,4 +80,35 @@ export function dealsAnnouncement(status: RecipeDealsState["status"], recipesOnS
     default:
       return null;
   }
+}
+
+/**
+ * What each meal idea shows from recipe-deals' `ideas` (Phase 6 T8): matched
+ * by idea id, and to the batch shown by `updatedAt` (its `createdAt`), so a
+ * newer batch's ideas never take an older answer's marks. Each line is named
+ * by its place in the idea ("0").
+ */
+export type IdeaMarks = {
+  /** The chip"s number: items on sale, each once. */
+  count: number;
+  /** Line place → the item whose deals mark it. */
+  itemByLine: ReadonlyMap<number, string>;
+};
+
+export function marksByIdea(batch: MealIdeaBatch | null, response: RecipeDealsResponse | null): Map<string, IdeaMarks> {
+  const marks = new Map<string, IdeaMarks>();
+  if (!batch || batch.status !== "ready" || !response) return marks;
+  const byId = new Map(batch.ideas.map((idea) => [idea.id, idea]));
+  for (const entry of response.ideas) {
+    const idea = byId.get(entry.recipeId);
+    if (!idea || entry.updatedAt !== batch.createdAt) continue;
+    const itemByLine = new Map<number, string>();
+    for (const { ingredientId, itemKey } of entry.onSale) {
+      const place = Number(ingredientId);
+      if (!Number.isInteger(place) || !idea.ingredients[place] || !response.deals[itemKey]) continue;
+      itemByLine.set(place, itemKey);
+    }
+    if (itemByLine.size > 0) marks.set(idea.id, { count: new Set(itemByLine.values()).size, itemByLine });
+  }
+  return marks;
 }

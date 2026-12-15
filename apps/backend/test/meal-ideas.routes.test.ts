@@ -744,6 +744,19 @@ describe("feedback", () => {
     );
   });
 
+  it("answers each idea's main ingredients, and takes each as an ingredient trait", async () => {
+    const batch = await batchWithIdeas();
+    const idea = thighsIdea(batch);
+    // Bulk lines aren't offered; each item is named as its first line.
+    expect(idea.mainIngredients).toContainEqual({ itemKey: "chicken thigh", name: "chicken thighs" });
+    expect(idea.mainIngredients.map((each) => each.itemKey)).not.toContain("olive oil");
+    for (const { itemKey } of idea.mainIngredients) {
+      const response = await send(alice, batch, idea, { kind: "notForMe", reason: "ingredient", trait: itemKey });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json<{ idea: MealIdea }>().idea.mainIngredients).toEqual(idea.mainIngredients);
+    }
+  });
+
   it("refuses a trait that isn't one of the idea's", async () => {
     const batch = await batchWithIdeas();
     const idea = batch.ideas[0];
@@ -834,6 +847,56 @@ describe("saving an idea as a recipe", () => {
     const saved = await saveFrom(alice, batch!.id, idea);
     expect(saved.statusCode, saved.body).toBe(201);
     expect((await read(alice)).batch!.ideas[1].savedRecipeId).toBe(saved.json<{ id: string }>().id);
+  });
+
+  it("keeps the idea's cuisine as the model's tag, and a changed one as the user's", async () => {
+    const { batch } = await suggest(alice);
+    const [kept, changed] = batch!.ideas;
+    const keep = await as(alice).post("/api/recipes", {
+      name: kept.title,
+      servings: kept.servings,
+      instructions: kept.steps,
+      ingredients: kept.ingredients,
+      slot: "dinner",
+      cuisine: kept.cuisine,
+      fromIdea: { batchId: batch!.id, ideaId: kept.id },
+    });
+    expect(keep.statusCode, keep.body).toBe(201);
+    expect(keep.json()).toMatchObject({ cuisine: kept.cuisine, cuisineSource: "model" });
+    const stored = await recipesCollection().findOne({ _id: new ObjectId(keep.json<{ id: string }>().id) });
+    // Tagged for this version, so the tagger doesn't ask the model again.
+    expect(stored!.cuisineTaggedHash).toBe(stored!.cuisineInputHash);
+
+    const other = changed.cuisine === "french" ? "greek" : "french";
+    const change = await as(alice).post("/api/recipes", {
+      name: changed.title,
+      servings: changed.servings,
+      instructions: changed.steps,
+      ingredients: changed.ingredients,
+      slot: "dinner",
+      cuisine: other,
+      fromIdea: { batchId: batch!.id, ideaId: changed.id },
+    });
+    expect(change.json()).toMatchObject({ cuisine: other, cuisineSource: "user" });
+  });
+
+  it("asks the model again about an idea edited before saving, its cuisine left as it was", async () => {
+    const { batch } = await suggest(alice);
+    const idea = batch!.ideas[0];
+    const saved = await as(alice).post("/api/recipes", {
+      name: `${idea.title} with a twist`,
+      servings: idea.servings,
+      instructions: idea.steps,
+      ingredients: idea.ingredients,
+      slot: "dinner",
+      cuisine: idea.cuisine,
+      fromIdea: { batchId: batch!.id, ideaId: idea.id },
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(saved.json()).toMatchObject({ cuisine: idea.cuisine, cuisineSource: "model" });
+    const stored = await recipesCollection().findOne({ _id: new ObjectId(saved.json<{ id: string }>().id) });
+    // The tag is the idea's, not this version's: the tagger checks it.
+    expect(stored!.cuisineTaggedHash).not.toBe(stored!.cuisineInputHash);
   });
 
   it("keeps the first of two saves, and forgets a saved recipe once it's deleted", async () => {

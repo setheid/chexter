@@ -1,6 +1,6 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14, T7 2026-12-15). Eleven tasks in five batches, one PR per task, plus three checks the owner
+**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14, T7 and T8 2026-12-15). Eleven tasks in five batches, one PR per task, plus three checks the owner
 runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
 ([Decided with the owner](#decided-with-the-owner-2026-12-08)), and limited ideas to three batches a week on
 2026-12-14 ([three batches a week](#three-batches-a-week)). The open questions at the end each have a recommended
@@ -726,6 +726,12 @@ The owner's replacement for the roadmap's `itemAliases`.
 ## Batch 4 — On screen
 
 ### T8 — Ideas row (frontend)
+
+> **Built differently in places:** see [T8's findings](#from-the-ideas-row-work-t8-2026-12-15), which win where they
+> and this section disagree. Chiefly: ideas answer their `mainIngredients` (Not for me's choices), added to T6's
+> read path here; a saved idea keeps its cuisine as the model's; familiarity reads "You buy 4 of these ingredients";
+> Previous/Next show only while the row overflows; and Meal planning's tabs wrap at 360px and below.
+
 Prototype first (`ui-feature`), from T2's contract and the fake; the prototype can start in batch 2. The owner wants a
 horizontal, scrolling row above "Good this week"; the prototype settles its look.
 - **Where:** the Recipes tab, above "Good this week", when `features.llm` is on.
@@ -735,7 +741,8 @@ horizontal, scrolling row above "Good this week"; the prototype settles its look
   - **Writing:** three placeholder cards and "Writing ideas… this can take up to a minute.", announced once. It polls
     `GET /api/meal-ideas` every 2 seconds while the screen is open; leaving stops the polling, and coming back takes
     it up.
-  - **Ready:** the cards; **New ideas**, with "2 more this week" (or "1 more") as its description; and the AI line.
+  - **Ready:** the cards; **New ideas**, with "2 more this week" (or "1 more"; *built: "1 more this week"*) as its
+    description; and the AI line.
     With none left it's `aria-disabled` (CLAUDE.md's rule for a control at its bound), described by
     `nextAllowedAt` in the user's own time ("New ideas from Sunday, 7 PM"), since Monday 00:00 UTC is Sunday
     evening in the US ([three batches a week](#three-batches-a-week); *was a 2-minute cooldown*).
@@ -746,7 +753,8 @@ horizontal, scrolling row above "Good this week"; the prototype settles its look
     once for both rows.
 - **A card:** the title; the cuisine and time ("Mexican · 35 min"); Phase 5's chip ("2 on sale", from recipe-deals'
   `ideas`), and "Something new" on the new idea; the `why` line; possibly familiarity ("You buy 5 of these 7"), if it
-  earns its place in the prototype. Actions: **Save**, **More like this**, **Not for me**. The title opens the details.
+  earns its place in the prototype (*built: kept, as "You buy 5 of these ingredients", nothing when none are bought;
+  see [findings](#from-the-ideas-row-work-t8-2026-12-15)*). Actions: **Save**, **More like this**, **Not for me**. The title opens the details.
 - **Details** (a `Dialog`): the description, the ingredients with "On sale" tags and "See the deal" (Phase 5's
   `IngredientDeals`), the steps, and the actions.
 - **Save** opens the recipe editor filled from `draftToRecipeRequest` ("Save idea as a recipe"), with one extra
@@ -755,13 +763,16 @@ horizontal, scrolling row above "Good this week"; the prototype settles its look
   recipe**.
 - **More like this:** the card says "More like this next time", with **Undo**.
 - **Not for me:** a small dialog, "What's not for you?": **An ingredient** (then the idea's main ingredients to choose
-  from), **The cuisine** (named), **Takes too long**, **Something else**. For an ingredient or the cuisine, a checkbox
+  from; *built: `mainIngredients` on each idea, added to the contract here, see
+  [findings](#from-the-ideas-row-work-t8-2026-12-15)*), **The cuisine** (named), **Takes too long**, **Something else**. For an ingredient or the cuisine, a checkbox
   "Never suggest cilantro again". Done hides the card and announces "Hidden. Ideas like it will come up less.", with
   **Undo** for the visit.
 - **The row's access:**
   - a list in a labeled region, with each card's controls in tab order; focusing one scrolls it into view;
-  - a visible way to scroll (a scrollbar, or Previous and Next buttons; the prototype decides), not swipe alone;
-  - no card text that needs scrolling both ways at 320 px wide or 200% zoom;
+  - a visible way to scroll (a scrollbar, or Previous and Next buttons; the prototype decides), not swipe alone
+    (*built: Previous and Next under the row, only while it overflows*);
+  - no card text that needs scrolling both ways at 320 px wide or 200% zoom (*built: Meal planning's tabs now wrap at
+    360px and below, which this needed; see [findings](#from-the-ideas-row-work-t8-2026-12-15)*);
   - smooth scrolling off under `prefers-reduced-motion`;
   - axe's `scrollable-region-focusable` passes.
 - **Requests** in `lib/mealIdeasApi.ts` and `hooks/useMealIdeas.ts`. When a batch becomes ready, the screen asks
@@ -778,7 +789,8 @@ horizontal, scrolling row above "Good this week"; the prototype settles its look
   - a keyboard-only spec through the row, the details, Not for me and Save;
   - axe states: none yet, writing, ready with marks, details, the Not for me dialog, no refreshes left, failed,
     budget spent.
-- **Bundle:** all of it in the Meal planning chunk; record that the entry chunk is unchanged.
+- **Bundle:** all of it in the Meal planning chunk; record that the entry chunk is unchanged (*built: +0.03 kB, the
+  prop App passes; see [findings](#from-the-ideas-row-work-t8-2026-12-15)*).
 
 **Done when:** the tests pass; in fake mode, a user gets three ideas, saves one into their recipes and their week, and
 passes on another.
@@ -890,7 +902,8 @@ Each has a recommended answer that the plan assumes. None blocks a task.
    Opus 5.5 is one setting away at twice that; T11 can decide from `llm:eval`. A batch is estimated at 5–15¢, up to
    about 25¢ with revisions; T6 records real figures.
 7. **The cuisine and exploration lists** (T2): reviewed in its PR.
-8. **The AI line's wording:** settled in T8's review.
+8. **The AI line's wording:** *Settled 2026-12-15 (T8's review):* "Ideas are written by AI. Check the ingredients for
+   allergies."
 9. **Kroger's answers** (C1): assumed yes to item names, no to product descriptions, until they reply.
 
 ## Findings
@@ -1348,3 +1361,72 @@ the build contradicts, so no one builds on the task's text alone.
     `items.combine-suggestions.test.ts` (backend), `CombineSuggestions.test.tsx` (frontend), the combine specs in
     `purchases.spec.ts`, `a11y/views.spec.ts` (looking, nothing found, not found, the list, all handled) and
     `a11y/forms.spec.ts`.
+
+### From the ideas row work (T8, 2026-12-15)
+
+- **Built from an approved prototype** (the `ui-feature` workflow; the prototype stayed local, as `prototypes/` is
+  ignored). The owner chose, on 2026-12-15, a band framed as "Good this week" with cards three across, over an open
+  row of dashed "draft" cards and a row of wider cards showing each idea's ingredients. Built as planned: the row it
+  settled:
+  `MealIdeas.tsx` (the row, its cards and the details), `NotForMeDialog.tsx`, `hooks/useMealIdeas.ts`,
+  `lib/mealIdeasApi.ts`, `lib/ideaFormat.ts`, `hooks/useScrollRow.ts` and `marksByIdea` in `lib/recipeMarks.ts`;
+  RecipeLibrary's editor in an idea mode ("Save idea as a recipe", **Also plan it for**); and the tests in
+  `MealIdeas.test.tsx`, `ideaFormat.test.ts`, `recipeMarks.test.ts`, `e2e/meal-ideas.spec.ts`, and the axe states
+  and a keyboard-only flow in `a11y/views.spec.ts` and `a11y/flows.spec.ts`.
+- **Where it differs from this doc, or adds to it:**
+  - **Ideas answer their main ingredients** (decided with the owner 2026-12-15, in this PR). Not for me offers the
+    idea's main ingredients, and the server checks a `trait` against them, but the frontend can't work them out:
+    `recipeTraits` needs the deal math, which the Meal planning chunk mustn't load. So `mealIdeaSchema` gains
+    `mainIngredients: { itemKey, name }[]` (`.default([])`, for an answer the service worker cached before it),
+    worked out on read beside `familiarity` by `mainIngredients` in `tastes.ts`, which shares `recipeTraits`' lines,
+    so each `itemKey` offered is one the feedback route takes. Each is named as its first line ("Chicken thighs").
+  - **A saved idea keeps its cuisine as the model's.** The editor shows the idea's cuisine chosen and sends it (one
+    this build doesn't know shows as none and isn't sent, so the server asks the model). A `fromIdea` save whose
+    cuisine is the idea's stores it as `cuisineSource: "model"`, tagged for the idea's own name and ingredients
+    (`cuisineTaggedHash` is their `cuisineInputHash`): unedited, the tagger doesn't ask again; edited in the editor
+    first, it does. One the user changed is the user's. This settles T3's note for T6 and T8.
+  - **Familiarity** reads "You buy 4 of these ingredients" (the owner, 2026-12-15: "of these 5" read oddly when all
+    were bought), and says nothing when none are bought.
+  - **The card:** Save, then More like this and Not for me as one group that wraps under Save on a narrow card. Saved,
+    it says "✓ Saved" (and "· planned for Wednesday" when planned this visit) with **Open recipe**, and drops its
+    feedback. More like this swaps the pair for "More like this next time." with **Undo**. Not for me leaves a dashed
+    placeholder with **Undo** for the rest of the visit (focus lands on it); the next visit leaves the idea out. All
+    passed on: "You passed on these ideas. Ones like them will come up less." with New ideas still offered.
+  - **The row:** cards are at least 240px (`flex: 1 0 min(240px, 84%)`), three across down to a window of about
+    1150px beside the sidebar, then the row scrolls with Previous and Next under it, `aria-disabled` at either end.
+    The writing placeholders' list is `aria-hidden` and clipped, not scrolled: a scrolling region with nothing to
+    focus fails axe on a phone. The title button has 3px of padding, so one line is a 24px target.
+  - **Meal planning's tabs wrap at 360px and below.** At 320px the tab bar (337px) widened the whole panel past the
+    card's edge, clipping every row under it. That was there before T8, but the 320px rule above needed it fixed.
+    390px is unchanged.
+  - **Refusals and failures:** a refused `POST` (409 one writing, 429 the week or the month) shows its message above
+    the row and asks `GET` again, whose answer shows why. A failed first `GET` (online, nothing cached) says "Ideas
+    couldn't be loaded right now." with **Try again** asking `GET` again. A failed refresh's line is "New ideas
+    couldn't be written right now." above the earlier cards, and New ideas is the way to try again. With the budget
+    spent beside a batch, the month's message takes New ideas' place.
+  - **Focus:** Suggest meals, New ideas and Try again go while the batch is written, so the row's heading takes
+    focus. After Save, the editor gives focus back to the card's Save, which becomes Open recipe when the answer says
+    so; the card's title then takes it.
+  - **Announced once a batch:** "Writing ideas… this can take up to a minute." and then "3 dinner ideas are ready."
+    (or the failure). A batch already written when the screen opens isn't announced. Feedback is announced once any
+    dialog has closed ("Hidden. Ideas like it will come up less."; with never, "Hidden, and it won't be suggested
+    again. …"), since the page behind a dialog is inert (T7's finding).
+  - **Where it lives:** `useMealIdeas` is in MealPlanningView, so a batch being written is polled for whichever tab
+    shows; the visit's own state (ideas passed on still showing Undo, the planned day) is the Recipes tab's, and goes
+    when the tab is left. A recipe deleted asks `GET` again, since it clears its idea's `savedRecipeId`.
+  - **Entry JS: 128.31 → 128.34 kB** of 129: App passes `features.llm` to Meal planning. The rest is in the Meal
+    planning chunk; CSS unchanged at 6.72 kB.
+  - **Local e2e:** WebKit isn't installed on this machine (T5's and T7's notes), so the ideas specs ran on Chromium,
+    and again in Chromium at the iPhone 14 project's size through a throwaway config. CI runs WebKit.
+- **Metrics** (for Phase 8): batches asked for are T6's `mealIdeaBatches` (failed ones included, by status);
+  feedback is on each idea (`kind`, `reason`, `trait`); saved ideas are `savedRecipeId`. Planning a day from the
+  editor is an ordinary `mealPlans` entry, so a day planned from an idea can't be told apart from one planned by hand;
+  counting it would need the entry to keep where it came from. Hides undone this visit leave only the final feedback.
+- **For later tasks:**
+  - **T9:** a never-suggest ingredient is stored as the `itemKey` Not for me sent; `mainIngredients` gives its words
+    while the idea is shown, but Preferences needs its own (`describeTaste`).
+  - **T11:** the README's "Meal planning" needs the ideas row, and the tests: `MealIdeas.test.tsx`,
+    `ideaFormat.test.ts`, `recipeMarks.test.ts` (`marksByIdea`), `e2e/meal-ideas.spec.ts`, the "meal ideas" states in
+    `a11y/views.spec.ts` (none yet, writing, ready with marks, details, not for me, no refreshes left, failed, budget
+    spent) and the keyboard flow in `a11y/flows.spec.ts`; and `meal-ideas.routes.test.ts`' and `tastes.test.ts`'
+    `mainIngredients` cases.

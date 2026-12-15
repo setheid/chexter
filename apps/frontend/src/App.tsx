@@ -548,6 +548,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
                 onOpenPreferences={() => handleViewChange("preferences")}
                 onTurnOffKroger={serverKroger ? () => krogerChoice.setOptOut(true) : undefined}
                 onKrogerTurnedOff={krogerChoice.refresh}
+                ideasEnabled={session.features.llm}
               />
             )}
           </ScreenLoader>

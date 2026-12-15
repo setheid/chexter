@@ -156,7 +156,7 @@ describe("useMealPlanning announcements", () => {
     mocked.updateRecipe.mockResolvedValue({ ...bake, name: "Chicken traybake" });
     const { result } = await renderMealPlanning();
 
-    let adding: Promise<void> = Promise.resolve();
+    let adding: Promise<boolean> = Promise.resolve(false);
     act(() => {
       adding = result.current.addEntry({ recipeId: bake.id, dayOfWeek: "friday", slot: "lunch", servingsPlanned: 4 });
     });

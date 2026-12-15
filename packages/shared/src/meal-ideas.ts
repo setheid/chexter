@@ -512,6 +512,13 @@ export const mealIdeaSchema = z.object({
   anchors: z.array(z.string()),
   why: z.string(),
   familiarity: familiaritySchema,
+  /**
+   * Its main ingredients, worked out on read (`mainIngredients` in tastes.ts,
+   * through the user's merges): the items "Not for me" offers, each with the
+   * name of its first line. A `trait` is one of these `itemKey`s (T8).
+   * Defaulted, so an answer the service worker cached before it still parses.
+   */
+  mainIngredients: z.array(z.object({ itemKey: z.string(), name: z.string() })).default([]),
   feedback: ideaFeedbackSchema.nullable(),
   /** The recipe it was saved as, if it was. */
   savedRecipeId: z.string().nullable(),
