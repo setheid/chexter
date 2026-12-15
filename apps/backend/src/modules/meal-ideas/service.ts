@@ -62,6 +62,7 @@ import type { PurchaseItem } from "@todo-app/shared/purchases";
 import {
   familiarity,
   learnedTastes,
+  mainIngredients,
   recipeTraits,
   repeatedDishReason,
   tasteLabel,
@@ -348,7 +349,10 @@ async function weekAllowance(userId: ObjectId, now: Date): Promise<{ left: numbe
   return { left, nextAllowedAt: left > 0 ? null : nextIdeaWeekStart(now) };
 }
 
-function mapIdea(idea: MealIdeaDocument, familiarityOf: (idea: MealIdeaDocument) => MealIdea["familiarity"]): MealIdea {
+/** What an idea's answer works out on read, from the user's settings and purchases. */
+type ReadOf = (idea: MealIdeaDocument) => Pick<MealIdea, "familiarity" | "mainIngredients">;
+
+function mapIdea(idea: MealIdeaDocument, readOf: ReadOf): MealIdea {
   return mealIdeaSchema.parse({
     id: idea.id,
     title: idea.title,
@@ -366,23 +370,28 @@ function mapIdea(idea: MealIdeaDocument, familiarityOf: (idea: MealIdeaDocument)
     steps: idea.steps,
     anchors: idea.anchors,
     why: idea.why,
-    familiarity: familiarityOf(idea),
+    ...readOf(idea),
     feedback: idea.feedback ? { ...idea.feedback, at: idea.feedback.at.toISOString() } : null,
     savedRecipeId: idea.savedRecipeId?.toHexString() ?? null,
   });
 }
 
-/** What the screen needs to work out an idea's familiarity: the user's settings and purchases. */
-type FamiliarityInputs = { settings: readonly ItemSetting[]; purchaseItems: readonly PurchaseItem[] };
+/** What the screen needs to work out an idea's familiarity and main ingredients: the user's settings and purchases. */
+type ReadInputs = { settings: readonly ItemSetting[]; purchaseItems: readonly PurchaseItem[] };
 
-function familiarityFor({ settings, purchaseItems }: FamiliarityInputs, now: Date) {
-  return (idea: MealIdeaDocument) => familiarity(recipeTraits(idea, settings), purchaseItems, now);
+function readFor({ settings, purchaseItems }: ReadInputs, now: Date): ReadOf {
+  return (idea) => ({
+    familiarity: familiarity(recipeTraits(idea, settings), purchaseItems, now),
+    mainIngredients: mainIngredients(idea, settings),
+  });
 }
+
+const NOTHING_READ: ReadOf = () => ({ familiarity: { bought: 0, of: 0 }, mainIngredients: [] });
 
 function mapBatch(
   batch: MealIdeaBatchDocument,
   allowance: { left: number; nextAllowedAt: Date | null },
-  familiarityOf: (idea: MealIdeaDocument) => MealIdea["familiarity"],
+  readOf: ReadOf,
   now: Date,
 ): MealIdeaBatch {
   const status = statusNow(batch, now);
@@ -394,7 +403,7 @@ function mapBatch(
     refreshesLeft: allowance.left,
     nextAllowedAt: allowance.nextAllowedAt?.toISOString() ?? null,
     saleContext: batch.saleContext,
-    ideas: status === "ready" ? batch.ideas.map((idea) => mapIdea(idea, familiarityOf)) : [],
+    ideas: status === "ready" ? batch.ideas.map((idea) => mapIdea(idea, readOf)) : [],
     failure: status === "failed" ? (batch.failure ?? IDEAS_FAILED_MESSAGE) : null,
   };
 }
@@ -656,7 +665,7 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
     });
     jobs.add(job);
     const allowance = await weekAllowance(userId, createdAt);
-    return mapBatch(batch, allowance, () => ({ bought: 0, of: 0 }), createdAt);
+    return mapBatch(batch, allowance, NOTHING_READ, createdAt);
   }
 
   /** Writes `batch` and saves how it ended. Never throws: a failure is saved on the batch. */
@@ -946,16 +955,16 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
         lastFailure = newest.failure ?? IDEAS_FAILED_MESSAGE;
       }
     }
-    let familiarityOf: (idea: MealIdeaDocument) => MealIdea["familiarity"] = () => ({ bought: 0, of: 0 });
+    let readOf = NOTHING_READ;
     if (batch && statusNow(batch, at) === "ready" && batch.ideas.length > 0) {
       const [settings, purchaseItems] = await Promise.all([
         listItemSettings(userId, onSkipped),
         listPurchaseItems(userId, onSkipped),
       ]);
-      familiarityOf = familiarityFor({ settings, purchaseItems }, at);
+      readOf = readFor({ settings, purchaseItems }, at);
     }
     return {
-      batch: batch ? mapBatch(batch, allowance, familiarityOf, at) : null,
+      batch: batch ? mapBatch(batch, allowance, readOf, at) : null,
       lastFailure,
       budget: {
         exhausted: budget !== null && !budget.ok,
@@ -1003,7 +1012,7 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
     );
     const saved = updated?.ideas.find((candidate) => candidate.id === ref.ideaId);
     if (!saved) return "not-found";
-    return mapIdea(saved, familiarityFor({ settings, purchaseItems }, now()));
+    return mapIdea(saved, readFor({ settings, purchaseItems }, now()));
   }
 
   return {

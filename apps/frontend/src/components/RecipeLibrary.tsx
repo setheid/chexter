@@ -4,21 +4,27 @@ import {
   servingsCeiling,
   type CreateRecipeRequest,
   type Cuisine,
+  type IdeaRef,
+  type MealPlanDay,
   type RecipeType,
   type Recipe,
   type UpdateRecipeRequest,
 } from "@todo-app/shared";
 import { CUISINES, cuisineLabel } from "@todo-app/shared/cuisine-labels";
+import { draftToRecipeRequest, type MealIdea } from "@todo-app/shared/meal-ideas";
 import type { Deal } from "@todo-app/shared/recipe-deals";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { useFormErrors } from "../hooks/useFormErrors";
+import type { MealIdeas } from "../hooks/useMealIdeas";
 import type { RecipeDealsState } from "../hooks/useRecipeDeals";
-import { RECIPE_TYPES, slotLabel } from "../lib/mealPlanLabels";
-import type { RecipeMarks } from "../lib/recipeMarks";
+import { planDayLabel } from "../lib/ideaFormat";
+import { DAYS, RECIPE_TYPES, dayLabel, slotLabel } from "../lib/mealPlanLabels";
+import type { IdeaMarks, RecipeMarks } from "../lib/recipeMarks";
 import { Dialog } from "./Dialog";
 import { FormField, SelectField, TextAreaField } from "./FormField";
 import { IngredientDeals } from "./IngredientDeals";
+import { MealIdeasRow } from "./MealIdeas";
 import { GoodThisWeek, SaleChip } from "./RecipeDeals";
 
 /** Sales at the user's Kroger store (Phase 5 T7). */
@@ -35,6 +41,19 @@ export type RecipeLibraryDeals = {
   turnedOff?: boolean;
 };
 
+/** The week's meal ideas from the model (Phase 6 T8). */
+export type RecipeLibraryIdeas = {
+  ideas: MealIdeas;
+  /** By idea id, for the batch shown. */
+  marks: ReadonlyMap<string, IdeaMarks>;
+  /** A store is chosen and Kroger is on. */
+  storeChosen: boolean;
+  /** The Monday of the week Weekly Plan shows: "Also plan it for" lists its days. */
+  weekOf: string;
+  /** Adds the saved recipe as that day's dinner in the week Weekly Plan shows. Resolves to whether it was added. */
+  onPlan: (recipe: Recipe, day: MealPlanDay) => Promise<boolean>;
+};
+
 type RecipeLibraryProps = {
   recipes: Recipe[];
   /** Resolves to null when the save fails (the error is already reported). */
@@ -43,6 +62,8 @@ type RecipeLibraryProps = {
   onDeleteRecipe: (recipeId: string) => Promise<void>;
   /** Absent: no sales are shown. */
   deals?: RecipeLibraryDeals;
+  /** Absent: the model is off, and no ideas are shown. */
+  ideas?: RecipeLibraryIdeas;
 };
 
 type IngredientDraft = {
@@ -62,6 +83,8 @@ type RecipeForm = {
   cuisineAsOpened: string;
   ingredients: IngredientDraft[];
   steps: string[];
+  /** Saving an idea (T8): the day of the week Weekly Plan shows to plan it for, or "" for not yet. */
+  planDay: MealPlanDay | "";
 };
 
 const typeOptions: Array<{ value: RecipeType | ""; label: string }> = [
@@ -124,6 +147,34 @@ function emptyForm(): RecipeForm {
     cuisineAsOpened: "",
     ingredients: [{ name: "", quantity: "", storeQuantity: "", bulk: false }],
     steps: [""],
+    planDay: "",
+  };
+}
+
+/**
+ * The editor's starting values for an idea (`draftToRecipeRequest`), with the
+ * idea's cuisine chosen. Unlike an edit, a known cuisine is always sent: the
+ * server keeps it as the model's while it's the idea's own.
+ */
+function formFromIdea(idea: MealIdea): RecipeForm {
+  const draft = draftToRecipeRequest(idea);
+  // A cuisine this build doesn't know (a newer server's) can't be sent: the editor starts with none, and none
+  // left as it was isn't sent, so the server asks the model.
+  const cuisine = CUISINES.some(({ key }) => key === idea.cuisine) ? idea.cuisine : "";
+  return {
+    name: draft.name,
+    servings: String(draft.servings),
+    slot: draft.slot ?? "",
+    cuisine,
+    cuisineAsOpened: cuisine,
+    ingredients: draft.ingredients.map(({ name, quantity, storeQuantity, bulk }) => ({
+      name,
+      quantity,
+      storeQuantity,
+      bulk: bulk ?? false,
+    })),
+    steps: draft.instructions.length > 0 ? [...draft.instructions] : [""],
+    planDay: "",
   };
 }
 
@@ -141,10 +192,18 @@ function formFromRecipe(recipe: Recipe): RecipeForm {
       bulk: ingredient.bulk,
     })),
     steps: recipe.instructions.slice(),
+    planDay: "",
   };
 }
 
-export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDeleteRecipe, deals }: RecipeLibraryProps) {
+export function RecipeLibrary({
+  recipes,
+  onCreateRecipe,
+  onUpdateRecipe,
+  onDeleteRecipe,
+  deals,
+  ideas,
+}: RecipeLibraryProps) {
   const fieldId = useId();
   // Read-only offline (Phase 3 T6): New, Edit, Delete and Save are disabled.
   // An editor already open keeps its draft; the recipes can still be read.
@@ -152,6 +211,10 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Saving an idea as a recipe (T8): which idea, sent as `fromIdea`.
+  const [fromIdea, setFromIdea] = useState<IdeaRef | null>(null);
+  // Saved ideas planned this visit: idea id → "Wednesday".
+  const [plannedDays, setPlannedDays] = useState<Record<string, string>>({});
   const [form, setForm] = useState<RecipeForm>(emptyForm);
   const [isSaving, setIsSaving] = useState(false);
   // Bumped on every opening of the editor, so a save still running from an
@@ -198,6 +261,8 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   const viewerBodyRef = useRef<HTMLParagraphElement>(null);
   // The recipe last opened in the viewer or the editor, for focus to return to.
   const lastRecipeId = useRef<string | null>(null);
+  // The idea last opened in the editor; null when the editor was opened for a recipe.
+  const lastIdeaId = useRef<string | null>(null);
 
   // When a dialog closes and the control that opened it is gone, the browser
   // leaves focus on <body>. That happens when a recipe is deleted (its card
@@ -205,6 +270,12 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
   // the recipe was saved (its marks wait for the next answer) or the app went
   // offline. Focus goes to the recipe's card, or "+ New recipe" if none.
   function returnFocus(): HTMLElement | null {
+    // Saving an idea: back to its card, whose Save has become Open recipe.
+    const ideaId = lastIdeaId.current;
+    if (ideaId !== null) {
+      const card = document.querySelector<HTMLElement>(`[data-idea-id="${CSS.escape(ideaId)}"] button`);
+      if (card) return card;
+    }
     const id = lastRecipeId.current;
     const cards = gridRef.current?.querySelectorAll<HTMLElement>("[data-recipe-id]") ?? [];
     const recipeCard = id === null ? undefined : Array.from(cards).find((card) => card.dataset.recipeId === id);
@@ -223,6 +294,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
 
   function openRecipe(recipeId: string) {
     lastRecipeId.current = recipeId;
+    lastIdeaId.current = null;
     setViewingId(recipeId);
   }
 
@@ -237,15 +309,28 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     openEditor();
     setForm(emptyForm());
     setEditingId(null);
+    setFromIdea(null);
     lastRecipeId.current = null;
+    lastIdeaId.current = null;
   }
 
   function openEdit(recipe: Recipe) {
     openEditor();
     setForm(formFromRecipe(recipe));
     setEditingId(recipe.id);
+    setFromIdea(null);
     lastRecipeId.current = recipe.id;
+    lastIdeaId.current = null;
     setViewingId(null);
+  }
+
+  function openSaveIdea(idea: MealIdea, batchId: string) {
+    openEditor();
+    setForm(formFromIdea(idea));
+    setEditingId(null);
+    setFromIdea({ batchId, ideaId: idea.id });
+    lastRecipeId.current = null;
+    lastIdeaId.current = idea.id;
   }
 
   function updateIngredient(index: number, patch: Partial<IngredientDraft>) {
@@ -331,15 +416,21 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
       }));
     const instructions = form.steps.map((step) => step.trim()).filter(Boolean);
     // The stepper keeps servings from 1 to maxServings. A cuisine goes only when changed here: one sent is the
-    // user's choice, which the model never replaces, so an untouched model tag stays the model's to redo.
+    // user's choice, which the model never replaces, so an untouched model tag stays the model's to redo. An
+    // idea's cuisine goes too (the server keeps it as the model's), unless this build didn't know it: the
+    // editor started with none, and sending that would be the user choosing none, so the model is asked.
     const payload = {
       name,
       servings: servingsCount,
       instructions,
       ingredients,
       slot: form.slot || null,
-      ...(form.cuisine !== form.cuisineAsOpened ? { cuisine: (form.cuisine || null) as Cuisine | null } : {}),
+      ...(form.cuisine !== form.cuisineAsOpened || (fromIdea && form.cuisine)
+        ? { cuisine: (form.cuisine || null) as Cuisine | null }
+        : {}),
+      ...(fromIdea ? { fromIdea } : {}),
     };
+    const planDay = fromIdea ? form.planDay : "";
 
     clearErrors();
     setIsSaving(true);
@@ -358,6 +449,14 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
     // opening alone.
     if (saved && editorSession.current === startedIn) {
       setEditorOpen(false);
+    }
+    if (saved && fromIdea && ideas) {
+      // A failed plan is reported where it failed; the card says only what happened.
+      if (planDay && (await ideas.onPlan(saved, planDay))) {
+        setPlannedDays((current) => ({ ...current, [fromIdea.ideaId]: dayLabel(planDay) }));
+      }
+      // The idea now records the recipe: its card says Saved.
+      ideas.ideas.refresh();
     }
   }
 
@@ -387,6 +486,18 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
           + New recipe
         </button>
       </div>
+
+      {ideas ? (
+        <MealIdeasRow
+          ideas={ideas.ideas}
+          storeChosen={ideas.storeChosen}
+          marks={ideas.marks}
+          dealsByItem={deals?.dealsByItem ?? {}}
+          plannedDays={plannedDays}
+          onSave={openSaveIdea}
+          onOpenRecipe={openRecipe}
+        />
+      ) : null}
 
       {deals ? (
         <GoodThisWeek
@@ -525,7 +636,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
         returnFocus={returnFocus}
-        title={editingId ? "Edit recipe" : "New recipe"}
+        title={editingId ? "Edit recipe" : fromIdea ? "Save idea as a recipe" : "New recipe"}
       >
         <form onSubmit={(event) => void handleSave(event)} noValidate aria-busy={isSaving || undefined}>
           <div className="composer-grid-modal composer-grid">
@@ -593,6 +704,32 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
                 </option>
               ))}
             </SelectField>
+            {fromIdea && ideas ? (
+              <div className="ideas-plan-field">
+                <SelectField
+                  id={`${fieldId}-plan`}
+                  label="Also plan it for"
+                  fieldClassName="field-stack"
+                  aria-describedby={`${fieldId}-plan-hint`}
+                  value={form.planDay}
+                  onChange={(event) =>
+                    setForm((current) => ({ ...current, planDay: event.target.value as MealPlanDay | "" }))
+                  }
+                >
+                  <option value="">Not yet</option>
+                  {DAYS.map(({ day }, index) => (
+                    <option key={day} value={day}>
+                      {planDayLabel(ideas.weekOf, index)}
+                    </option>
+                  ))}
+                </SelectField>
+                <p id={`${fieldId}-plan-hint`} className="field-hint">
+                  {form.planDay
+                    ? "Adds it as that day's dinner in Weekly Plan."
+                    : "Or add it to a day later, from Weekly Plan."}
+                </p>
+              </div>
+            ) : null}
           </div>
 
           <p id={`${fieldId}-ingredients`} className="detail-section-label">
@@ -748,7 +885,7 @@ export function RecipeLibrary({ recipes, onCreateRecipe, onUpdateRecipe, onDelet
               Cancel
             </button>
             <button type="submit" className="primary-button" disabled={isSaving || !canWrite}>
-              {isSaving ? "Saving…" : editingId ? "Save changes" : "Create recipe"}
+              {isSaving ? "Saving…" : editingId ? "Save changes" : fromIdea ? "Save recipe" : "Create recipe"}
             </button>
           </div>
         </form>

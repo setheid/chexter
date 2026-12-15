@@ -179,3 +179,65 @@ test("sales on Meal planning: the store link, a recipe's deals, with the keyboar
     await expect(row).toBeFocused();
   });
 });
+
+test("meal ideas: suggest, read one, pass on one, save one into the week, with the keyboard only", async ({
+  freshMember: { page, api },
+}) => {
+  await api.setKrogerStore("00000001");
+  const row = page.getByRole("region", { name: "Ideas for this week" });
+  const cards = row.locator(".idea-card:not(.idea-placeholder)");
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+  await test.step("Suggest meals; the heading takes focus while they're written", async () => {
+    await openMenu(page, { keyboard: true });
+    await pressEnterOn(page, page.getByRole("button", { name: "Meal planning" }));
+    await pressEnterOn(page, row.getByRole("button", { name: "Suggest meals" }));
+    await expect(row.getByRole("heading", { name: "Ideas for this week" })).toBeFocused();
+    await expect(cards).toHaveCount(3);
+  });
+
+  const first = cards.nth(0);
+  const firstTitle = (await first.getByRole("heading").textContent())!;
+  await test.step("a title opens the details, and Escape returns to it", async () => {
+    const title = first.getByRole("button", { name: firstTitle, exact: true });
+    await pressEnterOn(page, title);
+    const details = page.getByRole("dialog", { name: firstTitle });
+    await expect(details).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+    await expect(title).toBeFocused();
+  });
+
+  await test.step("Not for me: an ingredient, then Undo takes focus", async () => {
+    await pressEnterOn(page, first.getByRole("button", { name: `Not for me: ${firstTitle}` }));
+    const dialog = page.getByRole("dialog", { name: "What's not for you?" });
+    const ingredient = dialog.getByRole("radio", { name: "An ingredient" });
+    await tabTo(page, ingredient);
+    await page.keyboard.press("Space");
+    await expect(ingredient).toBeChecked();
+    const which = dialog.getByRole("group", { name: "Which one?" }).getByRole("radio").first();
+    await tabTo(page, which);
+    await page.keyboard.press("Space");
+    await expect(which).toBeChecked();
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Done" }));
+    await expect(dialog).toBeHidden();
+    await expect(row.getByRole("button", { name: `Undo, show ${firstTitle} again` })).toBeFocused();
+  });
+
+  const second = cards.nth(1);
+  const secondTitle = (await second.getByRole("heading").textContent())!;
+  await test.step("Save, planned for Wednesday; focus returns to the card", async () => {
+    await pressEnterOn(page, second.getByRole("button", { name: `Save ${secondTitle}` }));
+    const editor = page.getByRole("dialog", { name: "Save idea as a recipe" });
+    const plan = editor.getByRole("combobox", { name: "Also plan it for" });
+    await tabTo(page, plan);
+    await page.keyboard.type("W");
+    await expect(plan).toHaveValue("wednesday");
+    await pressEnterOn(page, editor.getByRole("button", { name: "Save recipe" }));
+    await expect(editor).toBeHidden();
+    await expect(second).toContainText("Saved · planned for Wednesday");
+    await expect(second.getByRole("button", { name: secondTitle, exact: true })).toBeFocused();
+  });
+});

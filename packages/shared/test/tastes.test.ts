@@ -4,6 +4,7 @@ import {
   describeTaste,
   familiarity,
   learnedTastes,
+  mainIngredients,
   recipeTraits,
   repeatedDishReason,
   sameDish,
@@ -60,6 +61,31 @@ describe("recipeTraits", () => {
 
   it("reads a line with no bulk flag as not bulk", () => {
     expect(recipeTraits({ ingredients: [{ name: "kale" }] }, []).ingredients).toEqual(["kale"]);
+  });
+});
+
+describe("mainIngredients", () => {
+  it("is recipeTraits' ingredients, each with its first line's name", () => {
+    const recipe = {
+      ingredients: [
+        line("Chicken thighs"),
+        line("chicken thigh"),
+        line("Scallions"),
+        line("1 cup rice"),
+        line("Olive oil", true),
+      ],
+    };
+    const settings = [
+      { itemKey: "scallion", mergeInto: "green onion" },
+      { itemKey: "green onion", productTypeKey: "produce" },
+    ];
+    expect(mainIngredients(recipe, settings)).toEqual([
+      { itemKey: "chicken thigh", name: "Chicken thighs" },
+      { itemKey: "green onion", name: "Scallions" },
+    ]);
+    expect(mainIngredients(recipe, settings).map((each) => each.itemKey)).toEqual(
+      recipeTraits(recipe, settings).ingredients,
+    );
   });
 });
 

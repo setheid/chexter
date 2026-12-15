@@ -12,10 +12,12 @@ import type {
 } from "@todo-app/shared";
 
 import { useAnnouncer } from "../hooks/useAnnouncer";
+import { useMealIdeas } from "../hooks/useMealIdeas";
 import { useRecipeDeals } from "../hooks/useRecipeDeals";
-import { dealsAnnouncement, marksByRecipe, type RecipeMarks } from "../lib/recipeMarks";
+import { dealsAnnouncement, marksByIdea, marksByRecipe, type RecipeMarks } from "../lib/recipeMarks";
 import { MealPlanBoard } from "./MealPlanBoard";
-import { RecipeLibrary, type RecipeLibraryDeals } from "./RecipeLibrary";
+import { readyBatch } from "./MealIdeas";
+import { RecipeLibrary, type RecipeLibraryDeals, type RecipeLibraryIdeas } from "./RecipeLibrary";
 import { ShoppingListPanel } from "./ShoppingListPanel";
 import "./MealPlanning.css";
 
@@ -34,7 +36,7 @@ type MealPlanningViewProps = {
     dayOfWeek: MealPlanDay;
     slot: MealSlot;
     servingsPlanned: number;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   onUpdateEntry: (entryId: string, input: { servingsPlanned?: number; include?: boolean }) => Promise<void>;
   onDeleteEntry: (entryId: string) => Promise<void>;
   onGenerate: (overrides: Omit<GenerateShoppingListRequest, "weekOf">) => Promise<void>;
@@ -52,6 +54,8 @@ type MealPlanningViewProps = {
   onTurnOffKroger?: () => Promise<boolean>;
   /** The server said the user had turned Kroger off: the app loads the choice again. */
   onKrogerTurnedOff?: () => void;
+  /** The server's `features.llm`: on, the Recipes tab shows the week's meal ideas (Phase 6 T8). */
+  ideasEnabled?: boolean;
 };
 
 const NO_MARKS: ReadonlyMap<string, RecipeMarks> = new Map();
@@ -86,11 +90,31 @@ export default function MealPlanningView({
   onOpenPreferences,
   onTurnOffKroger,
   onKrogerTurnedOff,
+  ideasEnabled = false,
 }: MealPlanningViewProps) {
   const [tab, setTab] = useState<Tab>("recipes");
   const { state: dealsState, refresh: refreshDeals } = useRecipeDeals(krogerEnabled, onKrogerTurnedOff);
   const response = dealsState.status === "ready" ? dealsState.response : null;
   const marks = useMemo(() => (response ? marksByRecipe(recipes, response) : NO_MARKS), [recipes, response]);
+  // The week's meal ideas (T8). Asked for here, not in the Recipes tab, so a batch being written is polled
+  // for while the screen is open, whichever tab shows.
+  const mealIdeas = useMealIdeas(ideasEnabled);
+  const ideasBatch = readyBatch(mealIdeas);
+  const ideaMarks = useMemo(() => marksByIdea(ideasBatch, response), [ideasBatch, response]);
+  // A batch that becomes ready while the screen is open: recipe-deals is asked again for its ideas' marks.
+  const writingBatchId = useRef<string | null>(null);
+  const shownBatch = mealIdeas.state.status === "ready" ? mealIdeas.state.response.batch : null;
+  const shownBatchId = shownBatch?.id ?? null;
+  const shownStatus = shownBatch?.status ?? null;
+  useEffect(() => {
+    if (shownStatus === "writing") {
+      writingBatchId.current = shownBatchId;
+    } else if (shownStatus === "ready" && writingBatchId.current === shownBatchId) {
+      writingBatchId.current = null;
+      refreshDeals();
+    }
+  }, [shownBatchId, shownStatus, refreshDeals]);
+
   // Turned off from the no-store line this visit: the line stays, saying how to turn it back on.
   const [turnedOff, setTurnedOff] = useState(false);
   const { announce } = useAnnouncer();
@@ -164,7 +188,20 @@ export default function MealPlanningView({
   async function deleteRecipe(recipeId: string) {
     await onDeleteRecipe(recipeId);
     refreshDeals();
+    // An idea saved as this recipe no longer counts as saved.
+    if (ideasEnabled) mealIdeas.refresh();
   }
+
+  const ideas: RecipeLibraryIdeas | undefined = ideasEnabled
+    ? {
+        ideas: mealIdeas,
+        marks: ideaMarks,
+        storeChosen: krogerEnabled && dealsState.status !== "no-store" && dealsState.status !== "opted-out",
+        weekOf,
+        onPlan: (recipe, day) =>
+          onAddEntry({ recipeId: recipe.id, dayOfWeek: day, slot: "dinner", servingsPlanned: recipe.servings }),
+      }
+    : undefined;
 
   return (
     <section className="board single-column meal-layout">
@@ -200,6 +237,7 @@ export default function MealPlanningView({
             onUpdateRecipe={updateRecipe}
             onDeleteRecipe={deleteRecipe}
             deals={deals}
+            ideas={ideas}
           />
         ) : null}
 

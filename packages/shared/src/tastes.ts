@@ -61,29 +61,49 @@ export type Traits = {
   cuisine: string | null;
 };
 
+type RecipeLines = { ingredients: readonly { name: string; bulk?: boolean }[]; cuisine?: string | null };
+
+/** Each main line's item (merges followed) and type, in the recipe's order, each item once. */
+function mainLines(recipe: RecipeLines, settings: readonly ItemSettingLike[]) {
+  const index = new Map(settings.map((setting) => [setting.itemKey, setting]));
+  const lines: { itemKey: string; name: string; type: string | null }[] = [];
+  for (const line of recipe.ingredients) {
+    if (normalizeItem(line.name) === "") continue;
+    const item = followMerges(groceryItemKey(line.name), (key) => index.get(key));
+    const type = index.get(item)?.productTypeKey ?? productTypeKeyFor(item);
+    if (ingredientCounts({ bulk: line.bulk ?? false }, type) !== true) continue;
+    if (!lines.some((seen) => seen.itemKey === item)) lines.push({ itemKey: item, name: line.name, type });
+  }
+  return lines;
+}
+
 /**
  * What a recipe or an idea is made of, for tastes: its main ingredients
  * (`ingredientCounts` is true for the item's type, the user's own first),
  * through the user's merges; their proteins, as types; and its cuisine. A
  * line that names no item, or whose type is unknown, isn't a trait.
  */
-export function recipeTraits(
-  recipe: { ingredients: readonly { name: string; bulk?: boolean }[]; cuisine?: string | null },
-  settings: readonly ItemSettingLike[],
-): Traits {
-  const index = new Map(settings.map((setting) => [setting.itemKey, setting]));
-  const ingredients: string[] = [];
+export function recipeTraits(recipe: RecipeLines, settings: readonly ItemSettingLike[]): Traits {
+  const lines = mainLines(recipe, settings);
   const proteins: ProteinType[] = [];
-  for (const line of recipe.ingredients) {
-    if (normalizeItem(line.name) === "") continue;
-    const item = followMerges(groceryItemKey(line.name), (key) => index.get(key));
-    const type = index.get(item)?.productTypeKey ?? productTypeKeyFor(item);
-    if (ingredientCounts({ bulk: line.bulk ?? false }, type) !== true) continue;
-    if (!ingredients.includes(item)) ingredients.push(item);
+  for (const { type } of lines) {
     const protein = PROTEIN_TYPES.find((candidate) => candidate === type);
     if (protein && !proteins.includes(protein)) proteins.push(protein);
   }
-  return { ingredients, proteins, cuisine: recipe.cuisine ?? null };
+  return { ingredients: lines.map((line) => line.itemKey), proteins, cuisine: recipe.cuisine ?? null };
+}
+
+/**
+ * An idea's main ingredients as the screen offers them (T8's "Not for me"):
+ * the same items as `recipeTraits`' `ingredients`, in the same order, each
+ * with the name of the first line that is it. A `trait` sent back is one of
+ * these `itemKey`s.
+ */
+export function mainIngredients(
+  recipe: RecipeLines,
+  settings: readonly ItemSettingLike[],
+): { itemKey: string; name: string }[] {
+  return mainLines(recipe, settings).map(({ itemKey, name }) => ({ itemKey, name }));
 }
 
 // ---------------------------------------------------------------------------

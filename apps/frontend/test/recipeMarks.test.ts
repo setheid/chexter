@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { formatCheckedAt, formatMoney, formatSaleEnd } from "../src/lib/dealFormat";
-import { dealsAnnouncement, joinIngredientNames, marksByRecipe } from "../src/lib/recipeMarks";
+import { dealsAnnouncement, joinIngredientNames, marksByIdea, marksByRecipe } from "../src/lib/recipeMarks";
+import { TACOS_IDEA, ZITI_IDEA, batch, ideaOnSale, writing } from "./fixtures/mealIdeas";
 import { CHICKEN, ONION_DEALS, SCRAMBLE, TACOS, onSale, recipe, response } from "./fixtures/recipeDeals";
 
 describe("marksByRecipe", () => {
@@ -120,5 +121,35 @@ describe("deal formatting", () => {
       minute: "2-digit",
     });
     expect(formatCheckedAt("2026-12-04T15:42:00.000Z")).toBe(expected);
+  });
+});
+
+describe("marksByIdea", () => {
+  it("marks the batch's ideas by line place, only for that batch, and only lines with deals", () => {
+    const answer = response({
+      ideas: [
+        ideaOnSale(TACOS_IDEA, [
+          [0, "chicken thighs"],
+          [1, "onion"],
+          [2, "olive oil"], // no deals in the answer
+          [9, "onion"], // no such line
+        ]),
+        ideaOnSale(ZITI_IDEA, [[0, "chicken thighs"]], "2026-12-08T01:00:00.000Z"),
+      ],
+    });
+    const marks = marksByIdea(batch(), answer);
+    expect([...marks.keys()]).toEqual(["i1"]);
+    expect(marks.get("i1")!.count).toBe(2);
+    expect([...marks.get("i1")!.itemByLine]).toEqual([
+      [0, "chicken thighs"],
+      [1, "onion"],
+    ]);
+  });
+
+  it("marks nothing without a ready batch or an answer", () => {
+    const answer = response({ ideas: [ideaOnSale(TACOS_IDEA, [[0, "chicken thighs"]])] });
+    expect(marksByIdea(null, answer).size).toBe(0);
+    expect(marksByIdea(writing(), answer).size).toBe(0);
+    expect(marksByIdea(batch(), null).size).toBe(0);
   });
 });

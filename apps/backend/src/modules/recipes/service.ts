@@ -58,12 +58,20 @@ export async function createRecipe(
 ): Promise<Recipe | "limit-reached" | "idea-not-found"> {
   const { fromIdea } = input;
   const batchId = fromIdea ? new ObjectId(fromIdea.batchId) : null;
+  let idea: { cuisine: string | null; taggedHash: string } | null = null;
   if (fromIdea && batchId) {
     const batch = await mealIdeaBatchesCollection().findOne(
       { _id: batchId, userId, "ideas.id": fromIdea.ideaId },
-      { projection: { _id: 1 } },
+      { projection: { "ideas.$": 1 } },
     );
     if (!batch) return "idea-not-found";
+    const found = batch.ideas[0];
+    if (found) {
+      idea = {
+        cuisine: found.cuisine ?? null,
+        taggedHash: cuisineInputHash({ name: found.title, ingredients: found.ingredients }),
+      };
+    }
   }
   if (await wouldExceedLimit(userId, "recipes")) {
     return "limit-reached";
@@ -71,6 +79,8 @@ export async function createRecipe(
 
   const now = new Date();
   const recipeId = new ObjectId();
+  const hash = cuisineInputHash(input);
+  const keepsIdeaCuisine = idea !== null && idea.cuisine !== null && input.cuisine === idea.cuisine;
   const doc: RecipeDocument = {
     _id: recipeId,
     userId,
@@ -80,10 +90,13 @@ export async function createRecipe(
     ingredients: buildIngredients(recipeId.toHexString(), input.ingredients),
     slot: input.slot ?? null,
     // A cuisine sent is the user's choice, none included; absent, the model is asked once the save has answered.
+    // Saved from an idea with the idea's own cuisine (T8's editor sends it as shown), it's the model's tag, of
+    // the idea's name and ingredients: the tagger leaves it while the recipe still has them, and asks again if
+    // they were edited before saving. A cuisine the user changed is still theirs.
     cuisine: input.cuisine ?? null,
-    cuisineSource: input.cuisine !== undefined ? "user" : null,
-    cuisineInputHash: cuisineInputHash(input),
-    cuisineTaggedHash: null,
+    cuisineSource: keepsIdeaCuisine ? "model" : input.cuisine !== undefined ? "user" : null,
+    cuisineInputHash: hash,
+    cuisineTaggedHash: keepsIdeaCuisine ? idea!.taggedHash : null,
     createdAt: now,
     updatedAt: now,
   };
