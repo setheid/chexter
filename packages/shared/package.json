@@ -113,6 +113,12 @@
       "require": "./dist/tastes.js",
       "default": "./dist/tastes.js"
     },
+    "./learned-tastes": {
+      "types": "./src/learned-tastes.ts",
+      "import": "./src/learned-tastes.ts",
+      "require": "./dist/learned-tastes.js",
+      "default": "./dist/learned-tastes.js"
+    },
     "./combine-suggestions": {
       "types": "./src/combine-suggestions.ts",
       "import": "./src/combine-suggestions.ts",

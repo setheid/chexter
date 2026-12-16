@@ -39,6 +39,7 @@ import { registerProfileRoutes } from "./modules/profile/routes";
 import { registerPurchaseRoutes } from "./modules/purchases/routes";
 import { createCuisineTagger, type CuisineTagger } from "./modules/recipes/cuisine";
 import { registerRecipeRoutes } from "./modules/recipes/routes";
+import { registerTastesRoutes } from "./modules/tastes/routes";
 import { registerTodoRoutes } from "./modules/todos/routes";
 
 export type BuildAppOptions = {
@@ -409,6 +410,10 @@ export function buildApp(options: BuildAppOptions = {}) {
       // Off means no meal ideas route exists (404), as for Kroger below.
       if (app.mealIdeas) {
         api.register(registerMealIdeasRoutes, { prefix: "/meal-ideas", mealIdeas: app.mealIdeas });
+      }
+      // What Chexter has learned (Phase 6 T9): with the model, as the session's `features.llm` says.
+      if (app.llm) {
+        api.register(registerTastesRoutes, { prefix: "/tastes" });
       }
       // Off means no Kroger route exists (404), as for invites above.
       if (app.kroger) {

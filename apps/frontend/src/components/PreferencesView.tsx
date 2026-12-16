@@ -1,7 +1,8 @@
 /**
  * The Preferences screen (Phase 4 T8): shopping defaults and product rules,
  * stored on the profile (T5), and, when the server has Kroger on, the Kroger
- * store (Phase 5 T5). A lazy chunk: App loads it with React.lazy, so
+ * store (Phase 5 T5), and, when the model is on, Meal ideas: what Chexter
+ * has learned (Phase 6 T9). A lazy chunk: App loads it with React.lazy, so
  * the profile's schemas, the product types and describeRule load with it.
  * Offline it shows the profile the worker cached, with every control off.
  */
@@ -29,6 +30,7 @@ import { toErrorMessage } from "../lib/errors";
 import { getProfile, updateProfile } from "../lib/profileApi";
 import { FormField } from "./FormField";
 import { KrogerStoreSection } from "./KrogerStoreSection";
+import { LearnedTastesSection } from "./LearnedTastesSection";
 import { RuleDialog, withRule } from "./RuleDialog";
 
 type ErrorReporter = (message: string | null) => void;
@@ -149,6 +151,8 @@ type Props = {
   onError: ErrorReporter;
   /** The session's `features.kroger`: shows the store section. */
   krogerEnabled: boolean;
+  /** The session's `features.llm`: shows Meal ideas (what Chexter has learned). */
+  llmEnabled: boolean;
   /**
    * Whether the user turned Kroger off, as the app holds it (useKrogerChoice),
    * so every screen agrees; null until known, when the profile's copy stands in.
@@ -167,6 +171,7 @@ type Props = {
 export default function PreferencesView({
   onError,
   krogerEnabled,
+  llmEnabled,
   krogerOptOut,
   onKrogerOptOutChange,
   observeKrogerOptOut,
@@ -344,6 +349,8 @@ export default function PreferencesView({
           Add a rule
         </button>
       </section>
+
+      {llmEnabled ? <LearnedTastesSection onError={onError} /> : null}
 
       {/* One per opening, so each starts from its rule; a save still running from an earlier one can't close it. */}
       <RuleDialog

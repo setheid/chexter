@@ -588,6 +588,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
               <PreferencesView
                 onError={reportError}
                 krogerEnabled={session.features.kroger}
+                llmEnabled={session.features.llm}
                 krogerOptOut={krogerChoice.optOut}
                 onKrogerOptOutChange={krogerChoice.setOptOut}
                 observeKrogerOptOut={krogerChoice.observe}

@@ -14,6 +14,7 @@ import { DAY_MS } from "./calendar";
 import { ingredientCounts, type ItemSettingLike } from "./deals";
 import { followMerges } from "./item-merges";
 import { groceryItemKey, normalizeItem } from "./items";
+import type { TasteKind } from "./learned-tastes";
 import { cuisineLabel, RECENT_PURCHASE_DAYS, type NotForMeReason } from "./meal-ideas";
 import { PRODUCT_TYPES, productTypeKeyFor, type ProductTypeKey } from "./product-types";
 
@@ -109,7 +110,7 @@ export function mainIngredients(
 // ---------------------------------------------------------------------------
 // Learned tastes
 
-export type TasteKind = "ingredient" | "cuisine" | "protein";
+export type { TasteKind } from "./learned-tastes";
 export type Taste = { kind: TasteKind; key: string; weight: number };
 
 /**

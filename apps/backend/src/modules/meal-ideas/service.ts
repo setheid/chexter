@@ -68,7 +68,6 @@ import {
   tasteLabel,
   type RecentDish,
   type Taste,
-  type TasteSignal,
   type Traits,
 } from "@todo-app/shared/tastes";
 
@@ -89,6 +88,7 @@ import { getProfile } from "../profile/service";
 import { topStaples } from "../purchases/ledger";
 import { listPurchaseItems } from "../purchases/service";
 import { listRecipes } from "../recipes/service";
+import { tasteSignals } from "../tastes/service";
 import {
   IDEAS_SYSTEM_PROMPT,
   ideasPromptText,
@@ -233,58 +233,6 @@ export function batchWorstCaseMicros(llm: LlmClient): number {
 
 // ---------------------------------------------------------------------------
 // Tastes
-
-/**
- * Everything the user has done that says what they like, for `learnedTastes`
- * (T2): meals planned, recipes saved, ideas saved, and feedback on ideas. A
- * recipe saved from an idea is one `ideaSaved`, not also a `recipeSaved`.
- * Shared with Preferences' learned section (T9).
- */
-export function tasteSignals({
-  recipes,
-  entries,
-  batches,
-  settings,
-}: {
-  recipes: readonly Recipe[];
-  entries: readonly MealPlanEntry[];
-  batches: readonly MealIdeaBatchDocument[];
-  settings: readonly ItemSetting[];
-}): TasteSignal[] {
-  const traitsOf = new Map(recipes.map((recipe) => [recipe.id, recipeTraits(recipe, settings)]));
-  const savedFromIdeas = new Set<string>();
-  const signals: TasteSignal[] = [];
-
-  for (const batch of batches) {
-    for (const idea of batch.ideas) {
-      const traits = recipeTraits(idea, settings);
-      if (idea.savedRecipeId) {
-        const recipeId = idea.savedRecipeId.toHexString();
-        savedFromIdeas.add(recipeId);
-        const recipe = recipes.find((candidate) => candidate.id === recipeId);
-        signals.push({ kind: "ideaSaved", at: recipe?.createdAt ?? batch.createdAt, traits });
-      }
-      const feedback = idea.feedback;
-      if (feedback?.kind === "moreLikeThis") {
-        signals.push({ kind: "moreLikeThis", at: feedback.at, traits });
-      } else if (feedback?.kind === "notForMe") {
-        const reason = feedback.reason;
-        if (reason === "ingredient" || reason === "cuisine" || reason === "tooLong" || reason === "other") {
-          signals.push({ kind: "notForMe", at: feedback.at, traits, reason, trait: feedback.trait });
-        }
-      }
-    }
-  }
-  for (const recipe of recipes) {
-    if (savedFromIdeas.has(recipe.id)) continue;
-    signals.push({ kind: "recipeSaved", at: recipe.createdAt, traits: traitsOf.get(recipe.id)! });
-  }
-  for (const entry of entries) {
-    const traits = traitsOf.get(entry.recipeId);
-    if (traits) signals.push({ kind: "planned", at: entry.createdAt, traits });
-  }
-  return signals;
-}
 
 /** The top `n` of each kind, strongest first, as the prompt says them. */
 function tasteWords(tastes: readonly Taste[], n: number): string[] {
@@ -781,7 +729,11 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
     const thisWeek = ready.filter((earlier) => earlier.createdAt >= weekStart);
     const earlierBatches = thisWeek.length >= EARLIER_BATCHES_MIN ? thisWeek : ready.slice(0, EARLIER_BATCHES_MIN);
     const weekIdeas = thisWeek.flatMap((earlier) => earlier.ideas);
-    const tastes = learnedTastes({ signals: tasteSignals({ recipes, entries, batches, settings }), now: at });
+    const tastes = learnedTastes({
+      signals: tasteSignals({ recipes, entries, batches, settings }),
+      forgotten: profile.forgottenTastes,
+      now: at,
+    });
 
     // 2. Sales.
     let saleContext: SaleContext = "off";
