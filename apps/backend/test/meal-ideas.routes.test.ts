@@ -33,6 +33,7 @@ import { FAKE_RESPONDERS } from "../src/lib/adapters/llm/fake-responders";
 import { fakeIdeas } from "../src/lib/adapters/llm/fake-ideas";
 import { utcMonth } from "../src/lib/adapters/llm/usage";
 import { USER_LIMITS } from "../src/lib/user-limits";
+import { KEPT_MARKER, type KeptIdea } from "../src/modules/meal-ideas/prompts";
 import { MEAL_IDEAS_HOURLY_LIMIT } from "../src/modules/meal-ideas/routes";
 import { IDEAS_FAILED_MESSAGE, IDEAS_WEEK_SPENT_MESSAGE, WRITING_STALE_MS } from "../src/modules/meal-ideas/service";
 import { setKrogerLocationId } from "../src/modules/profile/service";
@@ -479,8 +480,15 @@ describe("checking drafts", () => {
       ],
     }));
     llm.respond("ideasRevision", (request) => {
+      // The revision sees what passed, so it can tell what the fix must differ from.
+      const text = promptOf(request);
+      const kept = JSON.parse(text.slice(text.indexOf(KEPT_MARKER) + KEPT_MARKER.length)) as KeptIdea[];
+      expect(kept.map(({ title, cuisine }) => [title, cuisine])).toEqual([
+        ["Thighs A", "american"],
+        ["Tofu", "american"],
+      ]);
+      expect(kept[0].mainIngredients).toEqual(["chicken thigh"]);
       // Fix the repeat as the model would: another cuisine.
-      expect(promptOf(request)).toContain("Thighs A");
       return { ideas: [draft({ title: "Thighs B", cuisine: "thai" })] };
     });
     const { batch } = await suggest(alice);

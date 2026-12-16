@@ -1,7 +1,10 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14, T7, T8 and T9 2026-12-15, T10 2026-12-16). Eleven tasks in five batches, one PR per task, plus three checks the owner
-runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
+**Status:** planned 2026-12-08; built 2026-12-16 (T1 and T2 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6
+2026-12-14, T7, T8 and T9 2026-12-15, T10 and T11 2026-12-16). Eleven tasks in five batches, one PR per task, plus
+three checks the owner runs by hand (C1–C3). At close-out Kroger hadn't answered C1, and the owner chose to assume
+yes to both questions ([C1](#c1--ask-kroger-a-follow-up-to-the-questions-of-2026-12-02)); C2's read of input
+retention, C3 and the production check are still the owner's. The owner settled the roadmap's open scope and UX questions on 2026-12-08
 ([Decided with the owner](#decided-with-the-owner-2026-12-08)), and limited ideas to three batches a week on
 2026-12-14 ([three batches a week](#three-batches-a-week)). The open questions at the end each have a recommended
 answer, and none blocks work.
@@ -257,6 +260,11 @@ Until Kroger answers, the plan assumes yes to the first and no to the second, so
 `LLM_PRODUCT_CHECK` stays off in production. Record the reply under Findings when it comes. A no to the first turns
 `IDEAS_SALE_CONTEXT` off (T11, or whenever it arrives).
 
+**Record (T11, 2026-12-16):** no reply yet. The owner decided to assume yes to both, and turned `LLM_PRODUCT_CHECK`
+on in production: the app has only invited users, not customers at large. Its eval passed 23 of 23 that day (T10's
+findings). The defaults don't change (`IDEAS_SALE_CONTEXT` on, `LLM_PRODUCT_CHECK` off), so a new deploy sends
+product descriptions only when it's set on purpose. A no to either question turns its switch off.
+
 ### C2 — Anthropic account
 - An API key for production, kept only in Railway's variables, and a separate key for local development.
 - A monthly spend limit on the production key's workspace, a little above the app's $20 cap (say $25), so the app
@@ -265,6 +273,9 @@ Until Kroger answers, the plan assumes yes to the first and no to the second, so
   `LLM_RECEIPT_PHOTOS`).
   Note in Findings what they say, in a sentence.
 
+**Record (T11, 2026-12-16):** the production key is in Railway's variables with a separate local key, and the spend
+limit is set. The read of input retention isn't done yet, so `LLM_RECEIPT_PHOTOS` stays off in production.
+
 ### C3 — Receipt accuracy (local, after T5)
 On your own machine, with `LLM_MODE=real`, read three paper receipts (photos) and two screenshots of Kroger's receipt
 page. Compare each row with the receipt.
@@ -272,6 +283,9 @@ page. Compare each row with the receipt.
   images, items, prices or stores. Delete the images once the counts are recorded.
 - **Outcome**, applied by T11: if more than 1 row in 10 is wrong, missed or invented, set `LLM_MODEL_RECEIPTS` to the
   generation model's default and run C3 again.
+
+**Record (T11, 2026-12-16):** not run yet, so `LLM_MODEL_RECEIPTS` stays unset (Haiku 5.5). The eval's three invented
+receipts passed 3 of 3 on 2026-12-11 (T5's findings). Whoever runs C3 applies its outcome.
 
 ## Batch 1 — Groundwork
 
@@ -866,6 +880,13 @@ recipe.
 ## Batch 5 — Close-out
 
 ### T11 — Docs, roadmap, smoke spec
+
+> **Built differently in places:** see [T11's findings](#from-the-close-out-t11-2026-12-16), which win where they and
+> this section disagree. Chiefly: Kroger hadn't answered C1, and the owner assumed yes to both questions and turned
+> `LLM_PRODUCT_CHECK` on in production; C3 and the production check hadn't run, so nothing was applied from them; the
+> README's ideas row and learned tastes are in a "Meal ideas and the model" section, since it has no "Meal planning"
+> or "Preferences" section; and the ideas prompt changes from the owner's last eval runs land here.
+
 - **C1's reply:** if it has come, record it under Findings. A no to the first question turns `IDEAS_SALE_CONTEXT` off
   by default; a yes to the second lets the owner turn on `LLM_PRODUCT_CHECK`. If it hasn't, leave the assumptions
   marked as such.
@@ -911,6 +932,9 @@ recipe.
   grows past the minimum size.
 - **The Message Batches API** for the cuisine backfill (half price): a few dozen recipes aren't worth the waiting.
 - **Recipe import from a URL** (roadmap, "Other useful features"): the adapter makes it cheap later.
+- **Where each taste came from** ("Planned 6 times · 2 recipes"), the roadmap's "Preferences shows why" in full: the
+  third direction of T9's prototype. It needs signal counts on each taste; it could come back as a detail on a chip.
+  Moved here at close-out (T11).
 
 ## Open questions
 
@@ -922,16 +946,21 @@ Each has a recommended answer that the plan assumes. None blocks a task.
 3. **The cooldown and the rate limit.** *Settled 2026-12-14:* three batches a week, reset Monday 00:00 UTC, and 10
    an hour ([three batches a week](#three-batches-a-week)). The budget still bounds the month.
 4. **Revision rounds.** Recommended: at most two, as the roadmap says. T6 records how often each runs; if the second
-   rarely saves a draft, drop to one.
+   rarely saves a draft, drop to one. *Open at close-out:* each batch's log line counts its revisions, but there are
+   no real batches yet to read; the production check gives the first.
 5. **Effort levels.** Recommended: `medium` for writing ideas, `low` for the rest. T1 and T6 record time and cost,
    and `llm:eval` compares levels.
-6. **The generation model.** Recommended: Sonnet 5.5, the roadmap's choice, at $2 in and $10 out per million tokens.
-   Opus 5.5 is one setting away at twice that; T11 can decide from `llm:eval`. A batch is estimated at 5–15¢, up to
-   about 25¢ with revisions; T6 records real figures.
+6. **The generation model.** *Settled 2026-12-16 (T11, from `llm:eval -- --kind ideas`):* Sonnet 5.5, the roadmap's
+   choice, at $2 in and $10 out per million tokens. On prompt `ideas-2026-12-16b` it passed 4 of 4 for $0.10 in 50 s;
+   Opus 5.5 passed 3 of 4 for $0.30 in 103 s ([T6's findings](#from-the-meal-ideas-api-work-t6-2026-12-14)). That's
+   about 2.6¢ a batch, under the plan's estimate of 5–15¢ (up to about 25¢ with revisions); each batch's
+   `costMicros` records real ones.
 7. **The cuisine and exploration lists** (T2): reviewed in its PR.
 8. **The AI line's wording:** *Settled 2026-12-15 (T8's review):* "Ideas are written by AI. Check the ingredients for
    allergies."
-9. **Kroger's answers** (C1): assumed yes to item names, no to product descriptions, until they reply.
+9. **Kroger's answers** (C1): assumed yes to item names, no to product descriptions, until they reply. *Changed
+   2026-12-16 (owner, T11):* assumed yes to both, and `LLM_PRODUCT_CHECK` is on in production while the app has only
+   invited users.
 
 ## Findings
 
@@ -995,7 +1024,9 @@ the build contradicts, so no one builds on the task's text alone.
   - **Env:** a budget is a positive number of dollars (at most 10,000). Models are checked against `LLM_PRICES` in
     `real` mode only. A blank `LLM_MODEL_*` means unset, as the scripts read it. vitest pins `LLM_MODE=off`, and the
     e2e server runs `fake`.
-- **Not yet done:** `llm:smoke` against the real API is the owner's, with their own key (T1's done-when).
+- **Against the real API** (the owner's run, 2026-12-16): `llm:smoke` answered on every tier. Generation (Sonnet
+  5.5) 245 in / 16 out, $0.000650, 2.0 s; extraction and receipts (Haiku 5.5) 245 in / 16 out, $0.000033 each, 1.2 s
+  and 1.0 s.
 
 ### From the idea contracts work (T2, 2026-12-08)
 
@@ -1033,10 +1064,10 @@ the build contradicts, so no one builds on the task's text alone.
   - **`ideaRefSchema`** takes the batch's ObjectId and an idea id of at most 64 characters.
 - **For later tasks:**
   - **T6:** the prompt should ask for an ingredient's `name` as the item alone ("fennel", with "1 bulb" as its
-    quantity): "1 bulb fennel" keys as `bulb fennel`, so its anchor "fennel" fails the check and costs a revision.
-  - **T6, T9:** a recipe saved from an idea is one `ideaSaved` signal, not also a `recipeSaved` (see `TasteSignal`).
+    quantity): "1 bulb fennel" keys as `bulb fennel`, so its anchor "fennel" fails the check and costs a revision. **Closed by T6**, whose prompt asks for the item alone.
+  - **T6, T9:** a recipe saved from an idea is one `ideaSaved` signal, not also a `recipeSaved` (see `TasteSignal`). **Closed by T6 and T9.**
   - **T9:** `tastes.ts` imports the deal math (`ingredientCounts`), so it's for the server. Preferences' response
-    contract should live in a module of its own, or in `meal-ideas.ts`, not in `tastes.ts`.
+    contract should live in a module of its own, or in `meal-ideas.ts`, not in `tastes.ts`. **Closed by T9** (`@todo-app/shared/learned-tastes`).
 
 ### From the cuisine tags work (T3, 2026-12-09)
 
@@ -1082,15 +1113,17 @@ the build contradicts, so no one builds on the task's text alone.
     keys that the recipe requests are checked against before sending. That's more than the "entry gains only
     `features.llm`" decision allows, but the plan also has request schemas take the enum.
   - **A prompt change doesn't re-tag.** `CUISINE_PROMPT_VERSION` isn't stored with a tag, so tags the fake wrote in a
-    local database stay after a switch to `real`. T11 can add it to the tagged hash if that's wanted.
+    local database stay after a switch to `real`. T11 can add it to the tagged hash if that's wanted. **Closed by T11:** left out. Production never ran the fake, so every tag there is the real model's, and putting the version in the hash would re-tag every recipe, a call each, on any wording change. A prompt change that should re-tag can add its version to the hash then.
+- **Eval against the real model** (the owner's run, 2026-12-16): `llm:eval -- --kind cuisine` passed 26 of 26, 0
+  errors, $0.0024 and 18.2 s.
 - **For later tasks:**
   - **T6:** `fromIdea` on `createRecipeRequestSchema` lands in the entry chunk for the same reason: measure it, and
-    consider moving the recipe request schemas into a module of their own that only Meal planning loads.
+    consider moving the recipe request schemas into a module of their own that only Meal planning loads. **Closed by T6**, which measured it (+0.04 kB) and left the schemas where they are.
   - **T6, T8:** sending an idea's cuisine when it's saved would make it the user's. Either leave it out and let the
-    tagger tag the new recipe, or have the `fromIdea` save store the idea's cuisine as `model`.
-  - **T9:** a recipe's taste traits read `cuisine` whoever set it; the user's choice is the better signal anyway.
+    tagger tag the new recipe, or have the `fromIdea` save store the idea's cuisine as `model`. **Closed by T8**, which stores it as `model`.
+  - **T9:** a recipe's taste traits read `cuisine` whoever set it; the user's choice is the better signal anyway. **Closed by T9.**
   - **Local e2e:** `recipe-deals.spec.ts` fails on mobile WebKit on this machine at "renaming the recipe hides its
-    chip" (the card isn't focused after the save), on `main` as well. CI passes it.
+    chip" (the card isn't focused after the save), on `main` as well. CI passes it. **Not a task:** CI runs WebKit.
 
 ### From the sales-for-ideas work (T4, 2026-12-09)
 
@@ -1134,13 +1167,13 @@ the build contradicts, so no one builds on the task's text alone.
   - **The order** among items with the same best discount is the terms' order (items in the most recipes first).
 - **For later tasks:**
   - **T6:** once the profile has `neverSuggest`, pass it to `selectExplorationTerms` in `saleItemsFor` (it takes the
-    list already; the profile doesn't have it yet).
+    list already; the profile doesn't have it yet). **Closed by T6.**
   - **T6:** search the ideas' extra terms in recipe-deals as a run of their own next to the recipe terms' run, as
     `saleItemsFor` does with exploration. Adding them to the recipe terms' set would give it a new key, and the idea
-    writer's sale check could no longer join it.
+    writer's sale check could no longer join it. **Closed by T6.**
   - **T10:** the ambiguous-match check belongs in `saleItemsFor` and the route's math alike. Both call
     `ingredientDeals` on a run's products, so the check can sit between the runs' answers and `ingredientDeals` in
-    one helper the two share.
+    one helper the two share. **Closed by T10** (`saleChecks.dealsFor`).
 
 ### From the receipt photos work (T5, 2026-12-11)
 
@@ -1199,14 +1232,14 @@ the build contradicts, so no one builds on the task's text alone.
 - **Eval against the real model** (the owner's run, 2026-12-11): `llm:eval -- --kind receipt` passed 3 of 3, 0
   errors, $0.0018 and 11.3 s for the three receipts.
 - **Not yet done:** C2's read of how long the API keeps inputs, before `LLM_RECEIPT_PHOTOS` goes on in production;
-  C3, which can now run.
+  C3, which can now run. **Still the owner's at close-out (T11, 2026-12-16):** both. C2's production key and spend limit are done.
 - **For later tasks:**
-  - **T7:** `PurchaseHistoryView` takes `receiptPhotos`, not `features.llm`; the combines need a prop of their own.
+  - **T7:** `PurchaseHistoryView` takes `receiptPhotos`, not `features.llm`; the combines need a prop of their own. **Closed by T7.**
   - **T11:** the README has no Phase 6 section yet. For T5 it needs the Photo tab, `pnpm receipts:render`, and the
     tests: `purchases.receipt-photo.test.ts` (backend), `AddFromListPhoto.test.tsx` and `receiptPhotos.test.ts`
-    (frontend), the photo specs in `purchases.spec.ts`, `a11y/views.spec.ts` and `a11y/forms.spec.ts`.
+    (frontend), the photo specs in `purchases.spec.ts`, `a11y/views.spec.ts` and `a11y/forms.spec.ts`. **Closed by T11.**
   - **T11:** `RECEIPT_PROMPT_VERSION` is stored nowhere (nothing a reading makes is kept); C3's outcome may move
-    `LLM_MODEL_RECEIPTS`, which raises the worst case above by about 20 times.
+    `LLM_MODEL_RECEIPTS`, which raises the worst case above by about 20 times. **Still open:** C3 hasn't run (T11).
 
 ### From the meal ideas API work (T6, 2026-12-14)
 
@@ -1306,16 +1339,33 @@ the build contradicts, so no one builds on the task's text alone.
     "spaghetti". No item keys were stored yet, so nothing is re-keyed. A gluten-free product now matches its item
     exactly ("Gluten Free Penne Pasta" is `exact` for "penne pasta", as an organic one is), and which one is bought
     is the rule's to decide. A line's own "gluten-free" no longer asks for a gluten-free product without a rule.
-- **Not yet done:** `llm:eval -- --kind ideas` against the real model is the owner's, with their own key.
+- **The owner's fourth eval run** (2026-12-16, prompt `ideas-2026-12-14c`, Sonnet 5.5): 3 of 4, 0 errors, $0.1045,
+  54.1 s. The gluten-free household passed. "Never-suggest list, a second refresh this week" failed with "new: the
+  same dish as an earlier idea": the case's earlier ideas are titles only, so the dish check compared the new idea
+  with the batch's own close ones. The prompt said each idea differs from `earlierIdeas` but not from the others
+  in its batch; in the app that costs a revision round. Prompt `ideas-2026-12-16` adds that rule.
+- **The owner's fifth eval run** (2026-12-16, prompt `ideas-2026-12-16`, Sonnet 5.5): 3 of 4, 0 errors, $0.1080,
+  52.6 s. The same case failed, now with "new: names an anchor it doesn't use": an anchor on the sale list with no
+  line that keys to it. A line is keyed from its own name, so "salmon fillets" is the item "salmon fillet", not the
+  anchor "salmon". The writing prompt said to spell the anchor as the sale list does and use it in the ingredients,
+  but not to spell its line that way; only the revision prompt's reason said so. Prompt `ideas-2026-12-16b` says it
+  in the writing prompt.
+- **The owner's sixth eval run** (2026-12-16, prompt `ideas-2026-12-16b`, Sonnet 5.5): 4 of 4, 0 errors, $0.1046,
+  49.9 s.
+- **Opus 5.5 on the same prompt** (the owner's run, 2026-12-16, for open question 6): 3 of 4, 0 errors, $0.2957,
+  103.0 s, so about 2.8 times Sonnet's cost and twice its time. The vegetarian household failed on amounts to buy
+  (close ×2, new ×1): `storeQuantity` that isn't one amount and unit, most likely a package size in it ("2 (15 oz)
+  cans", which `parseTypedQuantity` refuses for its second number). In the app each would cost a revision round.
+  Sonnet 5.5 stays the generation model.
 - **For later tasks:**
   - **T8:** `POST` answers 202 with the batch `writing` and no ideas; poll `GET` until `ready` or `failed`. Show "New
     ideas" from `refreshesLeft`, and the reset from `nextAllowedAt` in the user's own time. A failed batch's
     `failure` is the screen's words; a failed refresh answers the earlier ready batch with `lastFailure` beside it,
     which the screen shows with the cards. Hide ideas whose feedback is `notForMe`. Marks for ideas are in recipe-deals'
-    `ideas`, by idea id and line place.
+    `ideas`, by idea id and line place. **Closed by T8.**
   - **T9:** `tasteSignals` in `modules/meal-ideas/service.ts` builds the signals from recipes, plans and batches;
-    the learned section should use it. Removing a never-suggest entry is T9's (`profile.neverSuggest`).
-  - **T11:** the README's configuration needs `IDEAS_SALE_CONTEXT`, and the tests `meal-ideas.routes.test.ts`.
+    the learned section should use it. Removing a never-suggest entry is T9's (`profile.neverSuggest`). **Closed by T9.**
+  - **T11:** the README's configuration needs `IDEAS_SALE_CONTEXT`, and the tests `meal-ideas.routes.test.ts`. **Closed by T11.**
 
 ### From the suggested combines work (T7, 2026-12-15)
 
@@ -1380,14 +1430,15 @@ the build contradicts, so no one builds on the task's text alone.
   Not the same marks are `itemSettings.distinctFrom` entries. A combine from a suggestion is a combine like any other
   (`mergeInto`), so suggested and by-hand combines can't be told apart, and an Undo leaves no trace: counting either
   would need the setting to keep where a combine came from.
-- **Not yet done:** `llm:eval -- --kind combines` against the real model is the owner's, with their own key.
+- **Eval against the real model** (the owner's run, 2026-12-16): `llm:eval -- --kind combines` passed 2 of 2, 0
+  errors, $0.0005 and 3.8 s.
 - **For later tasks:**
   - **T8:** the app's announcer is behind a modal dialog's inert page, so "Not for me"'s dialog can't announce
-    through it while open; say anything while it's open in a status line of its own.
+    through it while open; say anything while it's open in a status line of its own. **Closed by T8**, which announces once the dialog has closed.
   - **T11:** the README's "Purchase history" needs Find items to combine, and the tests:
     `items.combine-suggestions.test.ts` (backend), `CombineSuggestions.test.tsx` (frontend), the combine specs in
     `purchases.spec.ts`, `a11y/views.spec.ts` (looking, nothing found, not found, the list, all handled) and
-    `a11y/forms.spec.ts`.
+    `a11y/forms.spec.ts`. **Closed by T11.**
 
 ### From the ideas row work (T8, 2026-12-15)
 
@@ -1451,12 +1502,12 @@ the build contradicts, so no one builds on the task's text alone.
   counting it would need the entry to keep where it came from. Hides undone this visit leave only the final feedback.
 - **For later tasks:**
   - **T9:** a never-suggest ingredient is stored as the `itemKey` Not for me sent; `mainIngredients` gives its words
-    while the idea is shown, but Preferences needs its own (`describeTaste`).
+    while the idea is shown, but Preferences needs its own (`describeTaste`). **Closed by T9.**
   - **T11:** the README's "Meal planning" needs the ideas row, and the tests: `MealIdeas.test.tsx`,
     `ideaFormat.test.ts`, `recipeMarks.test.ts` (`marksByIdea`), `e2e/meal-ideas.spec.ts`, the "meal ideas" states in
     `a11y/views.spec.ts` (none yet, writing, ready with marks, details, not for me, no refreshes left, failed, budget
     spent) and the keyboard flow in `a11y/flows.spec.ts`; and `meal-ideas.routes.test.ts`' and `tastes.test.ts`'
-    `mainIngredients` cases.
+    `mainIngredients` cases. **Closed by T11.**
 
 ### From the learned tastes work (T9, 2026-12-15)
 
@@ -1543,10 +1594,10 @@ the build contradicts, so no one builds on the task's text alone.
   - **T11:** the README's "Preferences" needs the section (Meal ideas) and its five routes, and the tests:
     `tastes.routes.test.ts`, `LearnedTastesSection.test.tsx`, `e2e/learned-tastes.spec.ts`, the states "meal ideas
     in preferences: empty", "…: with tastes" and "…: after a change" in `a11y/views.spec.ts`, and the keyboard flow
-    in `a11y/flows.spec.ts`. The roadmap's profile shape (`likes`, `dislikes`) needs `forgottenTastes` in their place.
+    in `a11y/flows.spec.ts`. The roadmap's profile shape (`likes`, `dislikes`) needs `forgottenTastes` in their place. **Closed by T11.**
   - **Later, if wanted:** the prototype's third direction showed where each taste came from ("Planned 6 times · 2
     recipes"), the roadmap's "Preferences shows why". It needs signal counts on each taste; it could come back as a
-    detail on a chip.
+    detail on a chip. **Moved to Deferred at close-out (T11).**
 
 ### From the ambiguous product matches work (T10, 2026-12-16)
 
@@ -1648,12 +1699,64 @@ the build contradicts, so no one builds on the task's text alone.
   waited behind the user's running call (`queued`), the call's answered, dropped and duplicated, confirmed, and the
   outcome (`ok`, an error kind, `budget` for one skipped to leave the idea writer's reserve, `late` or `none`). Verdicts aren't stored (Kroger's policy), so how many marks a
   confirmed match made can't be counted after the fact.
-- **Not yet done:** `LLM_PRODUCT_CHECK` stays off in production until Kroger answers C1's second question.
+- **Not yet done:** `LLM_PRODUCT_CHECK` stays off in production until Kroger answers C1's second question. **Overtaken (T11, 2026-12-16):** the owner turned it on in production before Kroger's answer, while the app has only invited users (see [C1](#c1--ask-kroger-a-follow-up-to-the-questions-of-2026-12-02)).
 - **For later tasks:**
   - **T11:** the README's configuration needs `LLM_PRODUCT_CHECK`, the "Meal ideas and the model" section the
     product check (what it sends, that it's off until C1), and the tests: `product-checks.test.ts` (backend), and
     the relevance table's new home. The roadmap's "Ambiguous product matches" needs the numbered pairs, the call
-    outliving the load, and the table's move.
-  - **C1:** a yes to the second question lets the owner turn `LLM_PRODUCT_CHECK` on; run the eval first.
+    outliving the load, and the table's move. **Closed by T11.**
+  - **C1:** a yes to the second question lets the owner turn `LLM_PRODUCT_CHECK` on; run the eval first. **Overtaken:** the eval passed 23 of 23 on 2026-12-16, and the owner turned it on without waiting for the answer.
   - **Phase 7:** the cart builder's unclear matches can reuse `createProductChecks` (or `saleChecks.dealsFor`):
-    its verdicts are already about `(productId, itemKey)`.
+    its verdicts are already about `(productId, itemKey)`. **For Phase 7:** noted in the cart-builder spec's "Where an LLM helps" (T11).
+
+### From the close-out (T11, 2026-12-16)
+
+- **Built as planned:** the README (Configuration's ten model settings; a "Meal ideas and the model" section; Purchase
+  history's photos and combines; Testing, End-to-end tests and Accessibility scan; Deployment; Current scope), the
+  smoke spec's meal ideas step, the roadmap's Phase 6 (status, what landed, both sets of departures, the sections
+  below it, the modules tree, Key libraries, the adapters, Jobs, the collections table, the env list and open
+  question 4), the cart-builder spec's "Where an LLM helps", the Weekly Savers plan's status, and this doc's status,
+  owner's checks and Findings.
+- **Where it differs from this doc, or adds to it:**
+  - **C1: assumed yes to both** (the owner, 2026-12-16). Kroger hasn't answered. The owner turned `LLM_PRODUCT_CHECK`
+    on in production, since the app has only invited users, and its eval had passed 23 of 23. The defaults stay as
+    they were, so a new deploy sends product descriptions only once it's set on purpose. The comments on the switch in
+    `env.ts` and `.env.example` say it's off unless set on purpose, not that it stays off in production or with real
+    Kroger data (`.env.example`'s was fixed in review). Recorded under
+    [C1](#c1--ask-kroger-a-follow-up-to-the-questions-of-2026-12-02) and in open question 9.
+  - **C2 in part, C3 not yet.** The production key and the Console's spend limit are set; the read of input retention
+    isn't, so `LLM_RECEIPT_PHOTOS` stays off in production. C3 hasn't run, so `LLM_MODEL_RECEIPTS` stays unset.
+  - **The production check** hasn't run, and stays recommended. It's the roadmap's two weeks of "Not for me", and the
+    first real figures for revision rounds (open question 4) and a batch's cost.
+  - **The owner's eval runs** (2026-12-16), recorded under each task's findings: `llm:smoke` on every tier (T1),
+    cuisine 26 of 26 (T3), ideas 4 of 4 on prompt `ideas-2026-12-16b` after two prompt changes (T6), combines 2 of 2
+    (T7) and the product check 23 of 23 (T10). The two ideas prompt changes (each idea a different dish from the
+    others in its batch; an anchor's line spelled as the sale list spells it) are in this PR, in
+    `modules/meal-ideas/prompts.ts`, since they followed the eval runs made for T11's model choice.
+  - **Open question 6 settled:** Sonnet 5.5 stays the generation model. Opus 5.5 passed fewer cases for about 2.8
+    times the cost and twice the time.
+  - **The README has no "Meal planning" or "Preferences" section,** so the ideas row and Meal ideas in Preferences are
+    described in "Meal ideas and the model", beside the cuisine tags, the product check, what reaches Anthropic and
+    what's stored. Purchase history's photos and combines are in its own section. Its End-to-end list also gains
+    `kroger-opt-out.spec.ts`, which was missing.
+  - **T3's prompt version stays out of the tag's hash** (see T3's findings).
+  - **Where each taste came from** moves to Deferred (T9's findings).
+  - **The smoke spec** suggests meals at the store it already chose, saves the first idea through the editor without
+    planning it, and checks after the reload that the recipe is in the grid.
+  - **Entry JS unchanged** at 128.35 kB of 129; CSS 7.01 kB.
+  - **Local e2e:** the smoke spec passed on Chromium in 10.3 s. WebKit is now installed here, but every spec tried on
+    mobile-webkit (smoke, meal ideas, recipe deals) fails at the first menu click with "`<html>` intercepts pointer
+    events", including specs this PR doesn't touch, so it's this machine's WebKit, not the change. CI runs WebKit; its
+    last smoke run on `main` took 10.6 s there.
+  - **From the code review** (2026-12-16):
+    - **The revision call sees what the batch keeps.** The writing prompt asks for ideas different from each other,
+      and the check refuses a draft that repeats one that passed, but the revision call was sent only the failing
+      drafts, so it couldn't see what to differ from. It now gets the batch's passed ideas (title, cuisine and main
+      ingredients, after a `KEPT_MARKER` line), and its system prompt says a fixed draft must differ from them. The
+      batch's up-front worst case counts them at their longest. The prompt version is now `ideas-2026-12-16c`; the
+      eval runs score only the writing call, so its 4 of 4 on `ideas-2026-12-16b` still stands.
+    - **The smoke spec blocks the service worker** for the reason `meal-ideas.spec.ts` does (the worker could answer
+      a poll with an older batch), and is marked `test.slow()`, so the meal ideas step can't push a slow runner past
+      30 seconds. The worker has its own specs in `e2e/pwa`.
+    - The roadmap's eval summary now says Sonnet 5.5 passed every case, and Opus 5.5 3 of 4 for about 2.8 times the
+      cost, as recorded above.

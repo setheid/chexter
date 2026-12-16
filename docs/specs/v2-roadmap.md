@@ -369,8 +369,9 @@ One `profiles` doc per user, edited on a "Your preferences" screen:
                        avoidTags?: string[], avoidBrands?: string[],     // strength "avoid": never auto-picked
                        qualityTier?: "storeBrand" | "nameBrand" | "organic" }],  // overrides the default below
   qualityTier: { default: "storeBrand" | "nameBrand" | "organic" },
-  likes: { ingredients: Weighted[], cuisines: Weighted[], proteins: Weighted[] },   // learned, decaying
-  dislikes: Weighted[],            // soft negative weights; "never show again" is an opt-in per item
+  // likes and dislikes were planned here as learned weights; Phase 6 works tastes out on read instead (T9):
+  forgottenTastes: [{ kind, key, at }],   // a taste's signals from before `at` are ignored
+  neverSuggest: [{ kind: "ingredient" | "cuisine", key }],   // the opt-in "never suggest again"
   servingsDefault, weeknightTimeBudgetMinutes,
   krogerLocationId,
 }
@@ -488,9 +489,43 @@ most on sale first.
 
 Weekly (or on-demand) suggestions anchored on deals, ranked by your history, improving with feedback.
 
-**Status:** planned 2026-12-08, not started ([phase-6-tasks.md](phase-6-tasks.md): 11 tasks in five batches, plus
-three checks the owner runs). The owner settled this section's open questions on 2026-12-08 (task doc, "Decided with
-the owner"):
+**Status:** built 2026-12-16 ([phase-6-tasks.md](phase-6-tasks.md), 11 tasks, T1–T11, in five batches; planned
+2026-12-08). Still open, and the owner's:
+- Kroger's reply to C1's two questions (may the items on sale, and may product descriptions, be sent to the model?).
+  Until it comes, both are assumed yes: ideas are written around the items on sale, and the owner turned
+  `LLM_PRODUCT_CHECK` on in production on 2026-12-16, while the app has only invited users. A no to either turns its
+  switch off.
+- C2's read of how long the API keeps inputs, before `LLM_RECEIPT_PHOTOS` goes on in production. The production key
+  and the Console's spend limit are set.
+- C3, the receipt accuracy check, which may move `LLM_MODEL_RECEIPTS` off Haiku 5.5.
+- The production check: two weeks of suggesting meals, which is the "two weeks of Not for me" in the done-when below.
+
+What landed:
+- One model adapter for every call (T1), with three modes: `real`, `fake` (invented answers for local development,
+  tests and e2e) and `off`. Every call is metered in estimated dollars in `llmUsage`, against $3 a user and $20 in
+  all each month, with its worst case checked before it's sent. Answers are JSON checked against a schema.
+  `pnpm llm:smoke` and `pnpm llm:eval` run the real model by hand.
+- The idea contracts and the taste math in `@todo-app/shared` (T2): `checkDraft`, learned tastes worked out on read
+  with a 90-day half-life, familiarity, and 40 exploration items.
+- Cuisine tags on recipes (T3): the small model tags each version once, and the editor has a Cuisine select.
+- The sale list for ideas (T4): `saleItemsFor` shares Meal planning's searches and answers item keys only.
+- Receipt photos on Purchase history (T5), read into the same preview as a pasted receipt.
+- The meal ideas API (T6): a batch of three dinners written in the background, checked by code and revised at most
+  twice; three batches a week; feedback; saving an idea as a recipe; and ideas marked by `GET /api/recipe-deals`.
+- Suggested combines on Purchase history (T7), each confirmed by the user, in place of `itemAliases`.
+- The ideas row on the Recipes tab (T8), built from a prototype the owner approved.
+- **Meal ideas** in Preferences (T9): what the app has learned, as chips under More of, Less of and Never, each
+  removable and undoable.
+- Ambiguous product matches settled by the model (T10), behind `LLM_PRODUCT_CHECK`.
+
+Every new view, dialog and state passes the axe scan and has a keyboard-only spec. The smoke spec suggests meals on
+the fake model and saves one as a recipe. Phase 6 added about 0.4 kB to the entry's JS (128.35 kB of its 129 kB
+budget at the end; the budget was raised on 2026-12-14 for an unrelated change) and 0.4 kB to its CSS (7.01 kB). On the
+last prompt, Sonnet 5.5 passed every case of the owner's eval run: a batch of ideas cost about 2.6¢ (four invented
+households, $0.10 in all, against the plan's estimate of 5–15¢). Opus 5.5 passed 3 of 4 for about 2.8 times the
+cost, so Sonnet 5.5 stays the generation model.
+
+The owner settled this section's open questions on 2026-12-08 (task doc, "Decided with the owner"):
 - Ideas are sale-first, and the prompt names on-sale items in the app's own words, never Kroger's descriptions,
   prices or ids. That's assumed allowed until Kroger answers a follow-up question.
 - A **Suggest meals** button writes three dinners (two close to home, one new), kept for seven days. They show in a
@@ -506,6 +541,23 @@ Further departures, each explained in the task doc's Decisions:
 - batches that keep item keys, not product ids;
 - tastes worked out on read from what's already stored;
 - saved ideas as ordinary recipes, with no structured quantities alongside.
+
+The build departed further in these places, each explained in the task doc's Findings:
+- **Three batches a week, not a cooldown** (owner decision, 2026-12-14): the first and two refreshes, the week turning
+  at Monday 00:00 UTC, and no dish repeated within the week (T6).
+- **Product rules are applied when the groceries are bought**, not by the model: a gluten-free household's idea names
+  "spaghetti". "Gluten-free" is dropped from item keys as "organic" is, so a gluten-free product matches its item
+  exactly and the rule picks it (owner decision, T6).
+- **Receipt photos have a switch of their own**, `LLM_RECEIPT_PHOTOS`, off until the API's input retention is read
+  (T5).
+- **Ideas answer their main ingredients**, so Not for me can offer them, and a saved idea keeps its cuisine as the
+  model's (T8).
+- **Learned tastes are chips** under More of, Less of and Never, in a section named **Meal ideas** rather than "What
+  Chexter has learned", chosen by the owner from a prototype. A protein an ingredient already stands for isn't shown.
+  The profile's `likes` and `dislikes` are gone; `forgottenTastes` and `neverSuggest` hold the user's corrections (T9).
+- **The product check sends numbered pairs, never product ids,** keeps its verdicts per user rather than shared, and
+  its call outlives the load that started it: a load waits 3 seconds, and the next one has the verdicts (T10).
+- **A recipe renamed is tagged again**: the name is the model's strongest clue to its cuisine (T3).
 
 The sections below are kept as first written; where they differ, the task doc wins.
 
@@ -574,6 +626,10 @@ Phase 5's "Good this week" row. Sales are a reason to cook something, never a li
 
 ### Item keys from Claude (moved from Phase 4, 4.0)
 
+_Replaced (owner decision, 2026-12-08): suggested combines on Purchase history (T7). The small model looks over one
+user's own items and suggests ones that seem the same; the user confirms each, and it becomes an ordinary combine.
+Item keys stay deterministic, and no typed text is shared between accounts. There is no `itemAliases` collection._
+
 Phase 4's `normalizeItem` is deterministic, and a per-user rename or combine on Purchase history (`itemSettings`)
 fixes the keys it gets wrong. With the model adapter here, the 4.0 fallback can be built: where the function can't
 decide (an unfamiliar ingredient, odd phrasing), Claude proposes the key once, and the result goes in a global
@@ -582,6 +638,14 @@ combine still wins over the cache. Events keep their `rawText`, so stored keys c
 changes (phase-4-tasks.md, Deferred).
 
 ### Ambiguous product matches
+
+_Built in T10, with these differences ([task doc](phase-6-tasks.md#from-the-ambiguous-product-matches-work-t10-2026-12-16)):
+the model is sent numbered pairs (`{ id, ingredient, product, categories }`) and answers `{ id, ingredient, sameItem }`,
+so no Kroger product id reaches it. A load waits 3 seconds for the verdicts, but the call carries on for up to 30, and
+its verdicts are kept (in memory, per user, for an hour) for the next load. Only pairs that could mark something are
+sent. The relevance table moved from the shared tests to `packages/shared/src/product-matches.ts`, since its
+`ambiguous` rows are the eval set (`llm:eval -- --kind productCheck`). The owner turned it on in production on
+2026-12-16, before Kroger's answer, while the app has only invited users._
 
 Phase 5's `matchProductToItem` answers `exact`, `close` or `null`, and `null` drops the product, so a real deal can be
 missed where code can't tell. With the model adapter here, the matcher gains a fourth answer, `ambiguous`, and a
@@ -610,6 +674,11 @@ quick model check settles those pairs.
 
 ### Learned weights and their screen section (moved from Phase 4, 4c)
 
+_Built in T9 as **Meal ideas** in Preferences. Tastes aren't stored weights: they're worked out on each read from
+planned meals, saved recipes and idea feedback, fading with a 90-day half-life, so the profile's `likes` and
+`dislikes` were removed. A taste forgotten is kept as `forgottenTastes` (its older signals ignored), and the
+never-suggest list as `neverSuggest`. The ledger feeds familiarity, not tastes. Brand swaps wait for Phase 7._
+
 The profile's `likes` (ingredients, cuisines, proteins) and `dislikes` exist as empty fields. This phase fills them,
 recency-decayed, from suggestion feedback (Save, More like this, Not for me with its reason) and from the history
 Phase 4 already keeps: recipes saved, meal plans, and the purchase ledger. Phase 7's brand swaps in cart review feed
@@ -617,6 +686,9 @@ them too. Ranking (step 4 above) reads them. Preferences gains a "What Chexter h
 weight in plain language with a remove button, and the opt-in "never suggest cilantro again" list from step 6.
 
 ### Receipt photos and screenshots (moved from Phase 4 T11)
+
+_Built in T5, behind its own switch, `LLM_RECEIPT_PHOTOS`, as well as `LLM_MODE`. The browser makes each photo a JPEG
+(so HEIC needs no server handling), up to four at once, and nothing of a reading is kept._
 
 Purchase history's "Add from a list" reads a pasted receipt (Kroger's Purchase History → details → Receipt), but a
 paper receipt can't be pasted. With the model adapter in place, a photo of one, or a screenshot, is read into the
@@ -626,8 +698,12 @@ Send the image only and keep none of it (receipts show the store, the card's las
 Upload handling: HEIC from iPhones, a size limit, several screenshots for a long order. See phase-4-tasks.md, T11's
 findings.
 
-**Done when:** weekly cards cite real deals ranked by your actual buying history, product-type rules visibly shape
-ingredient resolution (GF pasta, organic produce), and two weeks of "not for me" shifts what appears.
+**Done when:** ~~weekly cards cite real deals ranked by your actual buying history, product-type rules visibly shape
+ingredient resolution (GF pasta, organic produce), and two weeks of "not for me" shifts what appears~~ (revised in the
+task doc) "Suggest meals" writes three dinner ideas, built around your store's sales when you have one and marked like
+your recipes. Your product rules decide which sales count: with "pasta: always gluten-free", only a gluten-free
+pasta's sale anchors an idea. Two weeks of "Not for me" visibly shift what appears, and Preferences shows why. The
+first two parts are built and tested on the fakes; the two weeks are the owner's production check.
 
 ---
 
@@ -747,9 +823,9 @@ models are, so they can adjust prompts, limits and budgets. Settled with the own
 - **Where the numbers come from:** what's already stored where it can be (batches, `llmUsage`, `krogerUsage`,
   recipes, plans, tasks, purchases), worked out on read. Events nothing stores (a sale check's outcome, a receipt
   reading's rows, a batch's time) go into one new collection of daily counters, app-wide, with no user id: a
-  `countMetric(name, by)` helper any module calls. Phase 6's remaining tasks and Phase 7 name their events as they're
-  built (see the note at the top of Phase 7 and in [phase-6-tasks.md](phase-6-tasks.md)), so this phase only has to
-  wire them up. Counting starts when this phase ships; nothing is backfilled from logs.
+  `countMetric(name, by)` helper any module calls. Phase 6's tasks named theirs (each task's "Metrics" note in
+  [phase-6-tasks.md](phase-6-tasks.md)'s Findings), and Phase 7's name theirs as they're built (see the note at the top
+  of Phase 7), so this phase only has to wire them up. Counting starts when this phase ships; nothing is backfilled from logs.
 
 ---
 
@@ -769,7 +845,8 @@ apps/backend/src/modules/
   profile/      # preference doc + product-type rules
   purchases/    # events + aggregates + derived scores
   kroger/       # store routes, recipe deals (Phase 5); OAuth (Phase 7). The adapter is lib/adapters/kroger.
-  suggestions/  # context assembly, Anthropic calls, verify/price/rank
+  meal-ideas/   # context, Anthropic calls, check and revise, feedback (Phase 6). The adapter is lib/adapters/llm.
+  tastes/       # learned tastes, forgetting and never-suggest (Phase 6)
   cart-runs/    # build, match, review state, send
 apps/backend/src/jobs/   # lease-based worker loop (see Jobs)
 ```
@@ -780,7 +857,7 @@ apps/backend/src/jobs/   # lease-based worker loop (see Jobs)
 |---|---|
 | Password hashing | `argon2` (argon2id, library defaults) |
 | Rate limiting | `@fastify/rate-limit` (per-IP on login/signup/invite-consume) |
-| LLM | `@anthropic-ai/sdk`, model `claude-sonnet-5-5`, structured output via tool schema |
+| LLM | `@anthropic-ai/sdk` (Phase 6): `claude-sonnet-5-5` writes ideas, `claude-haiku-5-5` makes the small calls; structured outputs (`output_config.format`), each answer checked again with Zod |
 | PWA | `vite-plugin-pwa` (Workbox `injectManifest`; see [phase-3-tasks.md](phase-3-tasks.md)) |
 | e2e | `@playwright/test` + `@axe-core/playwright` |
 | Lint | ESLint flat config + `eslint-plugin-jsx-a11y` + Prettier |
@@ -790,10 +867,10 @@ No queue/broker, no Redis, no ORM — scale doesn't warrant them.
 
 ### External-service adapters (the testing seam)
 
-`KrogerClient` and `SuggestionModel` interfaces in `apps/backend/src/lib/adapters/`; real implementations wrap the
-HTTP APIs, fakes serve canned fixtures. Selected by env (`KROGER_MODE=real|fake|off`, `LLM_MODE=real|fake`). Unit
-tests hit pure functions; e2e runs fully offline on fakes; one opt-in live-smoke script exercises the real APIs
-(`pnpm kroger:smoke`, Phase 5).
+`KrogerClient` and `LlmClient` interfaces in `apps/backend/src/lib/adapters/`; real implementations wrap the
+HTTP APIs, fakes serve canned fixtures. Selected by env (`KROGER_MODE=real|fake|off`, `LLM_MODE=real|fake|off`). Unit
+tests hit pure functions; e2e runs fully offline on fakes; opt-in live scripts exercise the real APIs
+(`pnpm kroger:smoke`, Phase 5; `pnpm llm:smoke` and `pnpm llm:eval`, Phase 6).
 
 ### Jobs (no new infra)
 
@@ -805,7 +882,8 @@ projection repair sweep (4b). Purchase events are never pruned.
 _Revised 2026-12-01:_ the nightly price snapshot and the weekly suggestion run are dropped (Kroger's Acceptable Use
 Policy; see Phases 5 and 6), so nothing scheduled needs the `jobs` collection yet. It arrives when a job does.
 Phase 5 added no job and no sweep. Its searches run in the request that asks for them, and that visit's unfinished
-searches run just after its answer. `krogerUsage` rows expire through a TTL index.
+searches run just after its answer. `krogerUsage` rows expire through a TTL index. Phase 6 added no job either (a
+batch of meal ideas is written in the process that took its request), and one sweep, below.
 
 Until then, the sweeps are interval loops in the server
 process, each safe to run twice on Railway's one replica. Phase 4 put the newer ones on a shared helper,
@@ -818,6 +896,8 @@ items at shutdown:
   for over a minute.
 - **Completed-task purge** (hourly, from before Phase 4): deletes completed tasks with a due date 7 days after
   completion.
+- **Cuisine tags** (hourly, Phase 6 T3): tags up to 50 recipes not yet tagged for their current version: saved
+  before tagging existed, missed by a restart, or whose tag failed and is due again.
 - **Signup reconcile** (Phase 1) keeps its own loop.
 
 ### New collections and indexes
@@ -834,11 +914,11 @@ items at shutdown:
 | `taskCompletions` (Phase 4) | `(userId, todoId)` unique; `(userId, titleKey, completedAt)` for repeat suggestions; TTL 180 days on `completedAt` |
 | ~~`priceSnapshots`~~ | dropped (Acceptable Use Policy; Phase 5 searches live, cached in memory) |
 | `krogerUsage` (Phase 5) | `(day, endpoint)` unique; TTL 35 days on `createdAt` (the day's first call). Call counts per endpoint and UTC day, nothing else |
-| `itemAliases` (Phase 6) | `rawText` unique |
-| `suggestions` | `(userId, weekIso)` |
+| ~~`itemAliases`~~ | dropped (owner decision, 2026-12-08): suggested combines on Purchase history instead (Phase 6 T7) |
+| `mealIdeaBatches` (Phase 6, in place of `suggestions`) | `(userId, createdAt)`; TTL a year on `createdAt`. The drafts, their checks, feedback and cost; sale anchors as item keys, nothing from Kroger |
 | `cartRuns` | `(userId, weekIso, status)` |
 | `krogerTokens` | `userId` unique (ciphertext fields) |
-| `llmUsage` | `(userId, month)` |
+| `llmUsage` (Phase 6) | `(month, userId)` unique (a null `userId` is the app's row); TTL 400 days on `createdAt`. Calls by kind, tokens and estimated cost |
 | `jobs` | `name` unique |
 | existing domain collections | add `(userId, …)` compound prefixes |
 
@@ -854,6 +934,12 @@ Phase 5 added `KROGER_MODE` (`real | fake | off`, default `off`; `.env.example` 
 `KROGER_PRODUCTS_DAILY_BUDGET` (default 8,000) and `KROGER_LOCATIONS_DAILY_BUDGET` (default 1,200). From Phase 5 the
 server reads `KROGER_CLIENT_ID` and `KROGER_CLIENT_SECRET`, required in `real` mode. `KROGER_REDIRECT_URI` is
 validated but unused until Phase 7. The README's Configuration table has each one.
+
+Phase 6 added `LLM_MODE` (`real | fake | off`, default `off`; `.env.example` sets `fake`), `ANTHROPIC_API_KEY`
+(required in `real` mode), `LLM_MODEL_GENERATION` (`claude-sonnet-5-5`), `LLM_MODEL_EXTRACTION` (`claude-haiku-5-5`),
+`LLM_MODEL_RECEIPTS` (the extraction model when unset), `LLM_USER_MONTHLY_BUDGET_USD` (3) and
+`LLM_TOTAL_MONTHLY_BUDGET_USD` (20) in place of `LLM_MONTHLY_TOKEN_BUDGET`, and three switches: `LLM_RECEIPT_PHOTOS`
+(default `off`), `IDEAS_SALE_CONTEXT` (default `on`) and `LLM_PRODUCT_CHECK` (default `off`).
 
 ### Deployment topology
 
@@ -952,6 +1038,9 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
    background run would search Kroger without the user asking (Acceptable Use Policy). ~~Still open: a monthly
    Anthropic spend cap you're comfortable with?~~ **Decided 2026-12-08:** $3 a user and $20 in all each month,
    metered in estimated dollars, with a Console spend limit as a backstop ([phase-6-tasks.md](phase-6-tasks.md)).
+   **Built 2026-12-16:** on demand, three batches a week (decided 2026-12-14, in place of a cooldown), each kept seven
+   days. The owner's eval runs put a batch at about 2.6¢ on Sonnet 5.5, so three a week is well inside $3 a month; the
+   production check records real batches' cost from `llmUsage`.
 5. **Per-user Kroger linking** (assumed): each user OAuth-links their own Kroger account and loads their own cart.
 
 ## Other useful features (not scheduled)
