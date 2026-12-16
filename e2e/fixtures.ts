@@ -13,7 +13,7 @@ import {
 } from "@playwright/test";
 
 import { taskTitleKey } from "../packages/shared/src/cadence";
-import { addDays, dayToIso, localDay } from "../packages/shared/src/calendar";
+import { addDays, dayToIso, localDay, mondayOf } from "../packages/shared/src/calendar";
 import { ADMIN_STORAGE_STATE, ORIGIN } from "./env";
 
 export { expect };
@@ -116,6 +116,18 @@ export async function clickPastRateLimit(testInfo: TestInfo, button: Locator, do
   await button.click();
 }
 
+/** A batch of meal ideas, as much of it as the specs read. */
+export type MealIdeasBatch = {
+  id: string;
+  status: "writing" | "ready" | "failed";
+  ideas: Array<{
+    id: string;
+    title: string;
+    cuisine: string | null;
+    mainIngredients: { itemKey: string; name: string }[];
+  }>;
+};
+
 /**
  * Arrange data through the real API instead of the UI. Wraps a request
  * context that carries a session (a browser context's `request`, or the admin
@@ -213,6 +225,34 @@ export class Api {
   /** Replaces the profile's product rules, e.g. `[{ productTypeKey: "produce", preferTags: ["organic"] }]`. */
   setProductRules(rules: Array<{ productTypeKey: string; preferTags?: string[] }>): Promise<unknown> {
     return this.send("PATCH", "/api/profile", { productTypeRules: rules });
+  }
+
+  /** Plans a recipe for dinner this week (the local week's Monday), on `dayOfWeek`. */
+  planMeal(recipeId: string, dayOfWeek = "monday"): Promise<unknown> {
+    return this.send("POST", "/api/meal-plans", {
+      recipeId,
+      weekOf: dayToIso(mondayOf(localDay())),
+      dayOfWeek,
+      slot: "dinner",
+      servingsPlanned: 2,
+    });
+  }
+
+  /** Asks for a batch of meal ideas (Phase 6 T6, on the fake model) and waits until it's written. */
+  async suggestMeals(): Promise<MealIdeasBatch> {
+    await this.send("POST", "/api/meal-ideas");
+    for (let tries = 0; tries < 50; tries++) {
+      const { batch } = await this.send<{ batch: MealIdeasBatch | null }>("GET", "/api/meal-ideas");
+      if (batch?.status === "ready") return batch;
+      if (batch?.status === "failed") throw new Error("The meal ideas batch failed");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    throw new Error("The meal ideas batch wasn't written in time");
+  }
+
+  /** Feedback on one idea, as its card's buttons send it: `{ kind: "notForMe", reason, trait, never }`. */
+  ideaFeedback(batchId: string, ideaId: string, feedback: Record<string, unknown>): Promise<unknown> {
+    return this.send("POST", `/api/meal-ideas/${batchId}/ideas/${ideaId}/feedback`, feedback);
   }
 
   /** Generates `weekOf`'s shopping list (an ISO datetime); a week with no meals only makes the Groceries bucket. */

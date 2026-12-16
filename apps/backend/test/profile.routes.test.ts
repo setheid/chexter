@@ -83,9 +83,10 @@ describe("PATCH /api/profile", () => {
       defaultQualityTier: "storeBrand",
       servingsDefault: 4,
       weeknightTimeBudgetMinutes: 30,
-      likes: { ingredients: [], cuisines: [], proteins: [] },
-      dislikes: [],
+      neverSuggest: [],
+      forgottenTastes: [],
     });
+    expect(saved).not.toHaveProperty("likes");
     expect(saved.updatedAt).not.toBeNull();
     expect((await get()).json()).toEqual(saved);
   });
@@ -183,6 +184,8 @@ describe("PATCH /api/profile", () => {
     ["a type that names nothing", { productTypeRules: [{ productTypeKey: "3", require: ["vegan"] }] }],
     ["likes", { likes: { ingredients: [{ key: "basil", weight: 1 }], cuisines: [], proteins: [] } }],
     ["dislikes", { dislikes: [] }],
+    ["forgotten tastes", { forgottenTastes: [] }],
+    ["the never-suggest list", { neverSuggest: [] }],
     ["servings out of range", { servingsDefault: 0 }],
     ["a time budget out of range", { weeknightTimeBudgetMinutes: 500 }],
     ["an unknown tier", { defaultQualityTier: "fancy" }],
@@ -236,10 +239,68 @@ describe("a stored profile with old or malformed values", () => {
       servingsDefault: null,
       weeknightTimeBudgetMinutes: 30,
       defaultQualityTier: null,
-      likes: { ingredients: [], cuisines: [], proteins: [] },
     });
     expect(skipped.sort()).toEqual(["profile rule 1", "profile rule 2", "profile rule 3", "profile servingsDefault"]);
     expect((await get()).statusCode).toBe(200);
+  });
+
+  it("ignores the likes and dislikes Phase 4 stored (none was ever written)", async () => {
+    await getDb()
+      .collection("profiles")
+      .insertOne({
+        userId,
+        likes: { ingredients: [{ key: "basil", weight: 1 }], cuisines: [], proteins: [] },
+        dislikes: [{ key: "fennel", weight: -1 }],
+        createdAt: new Date(),
+      });
+    const skipped: string[] = [];
+
+    const profile = await getProfile(userId, ({ kind }) => skipped.push(kind));
+
+    expect(profile).toEqual(emptyProfile());
+    expect(skipped).toEqual([]);
+    expect((await get()).body).not.toContain("basil");
+  });
+
+  it("reads each forgotten taste on its own, reporting and leaving out a bad one", () => {
+    const at = new Date("2026-12-01T00:00:00.000Z");
+    const skipped: string[] = [];
+
+    const profile = mapProfile(
+      {
+        _id: new ObjectId(),
+        userId,
+        forgottenTastes: [
+          // Undo's own fields aren't sent.
+          { kind: "ingredient", key: "chicken thigh", at, previousAt: at, withProteins: ["chicken"] },
+          { kind: "flavour", key: "smoky", at },
+          { kind: "cuisine", key: "thai", at: new Date(NaN) },
+          { kind: "protein", key: "pork", at: "2026-12-01" },
+          "not a taste",
+          null,
+          // A full ISO string isn't a Date: the write's cap wouldn't count it, so it isn't read either.
+          { kind: "cuisine", key: "greek", at: at.toISOString() },
+        ] as never,
+        createdAt: new Date(),
+      },
+      ({ kind }) => skipped.push(kind),
+    );
+
+    expect(profile.forgottenTastes).toEqual([{ kind: "ingredient", key: "chicken thigh", at: at.toISOString() }]);
+    expect(skipped).toEqual([
+      "profile forgottenTaste 1",
+      "profile forgottenTaste 2",
+      "profile forgottenTaste 3",
+      "profile forgottenTaste 4",
+      "profile forgottenTaste 5",
+      "profile forgottenTaste 6",
+    ]);
+    expect(
+      mapProfile({ _id: new ObjectId(), userId, forgottenTastes: {} as never, createdAt: new Date() }, ({ kind }) =>
+        skipped.push(kind),
+      ).forgottenTastes,
+    ).toEqual([]);
+    expect(skipped.at(-1)).toBe("profile forgottenTastes");
   });
 
   it("reads a missing krogerOptOut as false, and reports and defaults one that isn't a boolean", async () => {

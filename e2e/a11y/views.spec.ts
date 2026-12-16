@@ -435,6 +435,45 @@ test("member: preferences, with and without rules, and the rule dialog with erro
   await checkState(page, "preferences with rules");
 });
 
+test("member: meal ideas in Preferences, empty, with tastes, and after a change", async ({
+  freshMember: { page, api },
+}) => {
+  const learned = page.getByRole("region", { name: "Meal ideas" });
+  // The seeded recipes are on the meal plan, so a new account has likes already; empty is an account without them.
+  for (const recipe of await api.listRecipes()) await api.deleteRecipe(recipe.id);
+  await page.goto("/");
+  await openMenu(page);
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(learned).toContainText("Nothing learned yet.");
+  await checkState(page, "meal ideas in preferences: empty");
+
+  // A like (a recipe saved and planned), a dislike (a cuisine passed on) and a never (an ingredient, for good).
+  const recipe = await api.createRecipe("Pork Chops", ["pork chops"]);
+  await api.planMeal(recipe.id);
+  const batch = await api.suggestMeals();
+  const first = batch.ideas[0]!;
+  const second = batch.ideas[1]!;
+  await api.ideaFeedback(batch.id, first.id, {
+    kind: "notForMe",
+    reason: "ingredient",
+    trait: first.mainIngredients[0]!.itemKey,
+    never: true,
+  });
+  await api.ideaFeedback(batch.id, second.id, { kind: "notForMe", reason: "cuisine", trait: second.cuisine });
+
+  await page.reload();
+  await openMenu(page);
+  await page.getByRole("button", { name: "Preferences" }).click();
+  await expect(learned.getByRole("heading", { name: "More of" })).toBeVisible();
+  await expect(learned.getByRole("heading", { name: "Less of" })).toBeVisible();
+  await expect(learned.getByRole("heading", { name: "Never" })).toBeVisible();
+  await checkState(page, "meal ideas in preferences: with tastes");
+
+  await learned.getByRole("list", { name: "More of: ingredients" }).getByRole("button").first().click();
+  await expect(learned.getByRole("button", { name: "Undo" })).toBeVisible();
+  await checkState(page, "meal ideas in preferences: after a change");
+});
+
 test("member: the Kroger store section and its picker", async ({ freshMember: { page } }) => {
   await page.goto("/");
   await openMenu(page);

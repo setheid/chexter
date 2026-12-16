@@ -1,6 +1,6 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14, T7 and T8 2026-12-15). Eleven tasks in five batches, one PR per task, plus three checks the owner
+**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14, T7, T8 and T9 2026-12-15). Eleven tasks in five batches, one PR per task, plus three checks the owner
 runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
 ([Decided with the owner](#decided-with-the-owner-2026-12-08)), and limited ideas to three batches a week on
 2026-12-14 ([three batches a week](#three-batches-a-week)). The open questions at the end each have a recommended
@@ -796,23 +796,37 @@ horizontal, scrolling row above "Good this week"; the prototype settles its look
 passes on another.
 
 ### T9 — What Chexter has learned
+
+> **Built differently in places:** see [T9's findings](#from-the-learned-tastes-work-t9-2026-12-15), which win where
+> they and this section disagree. Chiefly: the section was redesigned with the owner from a prototype, as
+> **Meal ideas**: chips under More of, Less of and Never, each with ×, and Undo; a protein an ingredient stands for
+> isn't shown, and is forgotten with it; two Undo routes; the routes exist only while the model is on, and each
+> change answers with the whole section; the idea writer now honors forgotten tastes too; and the e2e passes on
+> chicken thighs, which the fake writes, not cilantro.
+
 The roadmap's section (moved from Phase 4, 4c), on T2's math.
 - **`GET /api/tastes`** (`modules/tastes`): `learnedTastes` over the user's batch feedback, recipes (with their
   cuisine tags) and meal plans, less the profile's `forgottenTastes`; with the never-suggest list. Each taste comes
   with its words (`describeTaste`). Cached by the service worker as other GETs.
 - **`POST /api/tastes/forget` `{ kind, key }`** adds to `profile.forgottenTastes` (`{ kind, key, at }`, at most 500, a
-  409 past that). **`DELETE /api/tastes/never-suggest` `{ kind, key }`** takes one off the list.
+  409 past that). **`DELETE /api/tastes/never-suggest` `{ kind, key }`** takes one off the list. (*Built: each answers
+  200 with the whole section, as `GET` does, and `POST /unforget` and `POST /never-suggest` undo them; see
+  [findings](#from-the-learned-tastes-work-t9-2026-12-15).*)
 - **The profile contract:** `forgottenTastes` is added, read-only through PATCH. `likes` and `dislikes` are removed;
   the mapper ignores them on stored documents (none was ever written).
-- **Preferences** gains **What Chexter has learned**, after Product rules, when `features.llm` is on:
+- **Preferences** gains **What Chexter has learned**, after Product rules, when `features.llm` is on (*built as
+  **Meal ideas**, with chips, after a prototype with the owner; the bullets below are the plan it replaced, see
+  [findings](#from-the-learned-tastes-work-t9-2026-12-15)*):
   - "You often choose" and "You tend to pass on": each taste as its sentence, with **Forget** ("Forget chicken
     thighs");
-  - "Never suggested": each entry, with **Remove**;
+  - "Never suggested": each entry, with **Remove** (*built: a dislike also on this list shows only here, and comes
+    back under "You tend to pass on" once removed; see [findings](#from-the-learned-tastes-work-t9-2026-12-15)*);
   - where it comes from: "From the meals you plan, the recipes you save, and what you say about ideas.";
   - empty: "Nothing yet. Chexter learns from the meals you plan and the ideas you save or pass on."
 - **Tests:** each signal shows up; Forget hides a taste, and later signals bring it back; Remove takes one off the
   never list and the next batch's prompt (from the fake's log) no longer has it; the caps; isolation; e2e: pass on an
-  idea's cilantro with "never" in Meal planning, then Preferences lists it, and Remove takes it off; axe states (empty,
+  idea's cilantro with "never" in Meal planning, then Preferences lists it, and Remove takes it off (*built: chicken
+  thighs, which the fake writes; see [findings](#from-the-learned-tastes-work-t9-2026-12-15)*); axe states (empty,
   with tastes) and a keyboard-only spec.
 
 **Done when:** the tests pass; Preferences says in plain words what the app has learned, and each item can be removed.
@@ -1430,3 +1444,93 @@ the build contradicts, so no one builds on the task's text alone.
     `a11y/views.spec.ts` (none yet, writing, ready with marks, details, not for me, no refreshes left, failed, budget
     spent) and the keyboard flow in `a11y/flows.spec.ts`; and `meal-ideas.routes.test.ts`' and `tastes.test.ts`'
     `mainIngredients` cases.
+
+### From the learned tastes work (T9, 2026-12-15)
+
+- **Built as planned:** `GET /api/tastes`, `POST /api/tastes/forget` and `DELETE /api/tastes/never-suggest`
+  (`modules/tastes`); `forgottenTastes` on the profile, read-only through PATCH, with `likes` and `dislikes` gone (the
+  mapper ignores either on a stored document); and the section in Preferences after Product rules
+  (`LearnedTastesSection.tsx`, `lib/tastesApi.ts`), with the tests in `tastes.routes.test.ts`,
+  `profile.routes.test.ts`, the isolation suite, `LearnedTastesSection.test.tsx`, `e2e/learned-tastes.spec.ts`, the
+  axe states and a keyboard-only flow. T2's and T6's notes for T9 are handled: the contract is a module of its own,
+  `@todo-app/shared/learned-tastes`, so neither Preferences nor the profile loads the deal math; the section reads
+  T6's `tasteSignals`; and a never-suggest ingredient is named in the section's own words.
+- **Redesigned with the owner (2026-12-15).** The section was first built as planned: three lists of sentences ("You
+  often cook with chicken thighs") with a Forget pill on each, under "What Chexter has learned". The owner found it
+  awkward on their own account, so it went through a prototype (`apps/frontend/prototypes/learned-tastes`, not
+  committed; its SPEC.md has the decision log). Of three directions (chips by kind; a summary with a review dialog;
+  one list at a time with "why"), the owner chose chips, and of six titles, **Meal ideas**: it's named for what it
+  changes, as Product rules is for the cart builder, and says why the app keeps it. What was built:
+  - **Three clusters:** **More of** (likes), **Less of** (dislikes), **Never** (the never-suggest list, "Ideas leave
+    these out entirely.", dashed chips on cream). Each has a **Cuisines** row and an **Ingredients** row of chips, the
+    label on the left from 561px and above the chips below that. Intro: "Learned from the meals you plan, the recipes
+    you save, and what you say about ideas." Empty: "Nothing learned yet. Ideas get more like you as you plan meals
+    and save or pass on ideas." Error: "Couldn't load what Chexter has learned." with **Try again**.
+  - **A chip** is the taste's label, capitalized, with a 26px ×: "Forget chicken thighs" on More of and Less of,
+    "Allow cilantro again" (or "Allow Thai dishes again") on Never.
+  - **The change line** under the cluster that changed: "Chexter forgot fennel. **Undo**" or "Cilantro can be
+    suggested again. **Undo**". One at a time; it goes with the visit. The announcer says it once (the line isn't a
+    live region), and "Undone." after Undo. A cluster whose last chip went keeps its heading and the line.
+  - **Focus:** after ×, the next chip in the cluster in screen order, else the one before, else the cluster's Undo;
+    after Undo, the restored chip.
+- **Where it differs from this doc, or adds to it:**
+  - **No Proteins row: a protein an ingredient stands for isn't shown.** "Chicken" isn't shown beside "Chicken
+    thighs" in the same list (the ingredient's type, the user's own first, else `productTypeKeyFor`); a protein no
+    ingredient stands for ("pork" from several pork dishes) is shown, among the ingredients, since it still shapes
+    ideas. Forgetting an ingredient forgets the proteins only it stood for, with the same `at`, or one would show in
+    its place; a protein another ingredient shown in that list still stands for stays (forgetting chicken thighs
+    leaves chicken while chicken breasts are a like), and goes with the last of them. This covers plain "chicken"
+    (both an ingredient and a protein), which shows once. The idea writer still reads proteins.
+  - **Undo, with two routes:** `POST /api/tastes/unforget` `{ kind, key }` undoes the taste's last forget and that of
+    the proteins forgotten with it, which its entry names (`withProteins`, with the same `at`), so a taste forgotten
+    in the same millisecond from another tab stays forgotten. An entry that replaced an earlier forget of its taste
+    keeps that time (`previousAt`) and Undo puts it back, so signals from before the first forget stay ignored; the
+    rest come off. Neither field is in the API's `forgottenTastes`. `POST /api/tastes/never-suggest` `{ kind, key }`
+    puts an entry back (at the newest end; a 409 past 200, as feedback's never is).
+  - **Only while the model is on.** The routes are registered when `features.llm` is, so with `LLM_MODE=off` each is a
+    404 and Preferences shows no section, as for the ideas.
+  - **Each change answers with the whole section** (200, the `GET` answer). `GET`'s entries are
+    `{ kind, key, label, text }`: `label` is how the taste reads (the chip, and the × names); `text` is
+    `describeTaste`'s sentence, which the chips no longer show. `kind` is read as a string, as other values that may
+    grow are.
+  - **Names:** an ingredient reads as the user's name for the item (Purchase history's), else the first recipe line
+    that is it, else the first idea line, lowercased as Not for me's "Never suggest chicken thighs again" is; a
+    cuisine as its label; a protein as its type's label ("tofu and tempeh"). A never-suggested cuisine reads "Thai
+    dishes".
+  - **A taste on the never list shows only there**, a like as well as a dislike. Allowed again, it shows under More
+    of or Less of if its signals still make it one.
+  - **The idea writer honors forgotten tastes.** T6 called `learnedTastes` without them, so a forgotten taste stayed
+    in the prompt; it now passes `profile.forgottenTastes`. `tasteSignals` moved from `modules/meal-ideas/service.ts`
+    to `modules/tastes/service.ts`, which both read.
+  - **Forgetting again** moves the entry to the newest end with the new time. At 500, a new one is refused with a 409
+    rather than the oldest dropped (as repeat dismissals are): an old entry still hides its taste's older signals. As
+    `addNeverSuggest` does, the write is one update, a stored value that isn't a list is replaced, and only readable
+    entries count: an `at` that is a BSON date, which is also all the mapper reads. Whether it was refused is read
+    from what that update left, so a forget of the same taste just after can't turn a 200 into a 409. No change
+    touches `updatedAt`.
+  - **A taste's key is up to 480 characters** (`TASTE_KEY_MAX_LENGTH`, the item key's), not an idea trait's 240: an
+    ingredient's item can be a merge target named by a long task title, and every taste shown can be forgotten.
+  - **The batches are read for their tastes only:** each idea's lines, cuisine, save and feedback, not its steps or
+    words. Their TTL (a year) bounds how many; a forget of a cuisine or protein reads none.
+  - **The section loads on its own**, so the rest of Preferences doesn't wait for it, and loads again when the
+    connection comes back; it doesn't use the page's error line, which the profile's own load already does. Offline
+    it shows what the service worker last cached, every × and Undo disabled. Changes run one at a time.
+  - **The e2e uses chicken thighs, not cilantro:** the fake writes its close ideas on chicken thighs. Every new account
+    is seeded with recipes on its meal plan (`db/seed.ts`), so each of their main ingredients is already a like; the
+    spec forgets one of those (rosemary), and the empty axe state deletes the seeded recipes first.
+  - **Entry JS: 128.34 → 128.36 kB** of 129: App passes `features.llm` to Preferences. **CSS 6.72 → 7.01 kB** of
+    7.88: the chips' styles (`.learned-*`), in the one stylesheet. No new colors.
+  - **Local e2e:** Chromium only (WebKit isn't installed here, as T5's, T7's and T8's notes say). CI runs WebKit.
+- **Metrics** (for Phase 8): tastes forgotten are `profile.forgottenTastes`, by `kind` (a protein forgotten with its
+  ingredient is an entry of its own, with the same `at`). An Undo removes its entries or puts back the earlier forget
+  they replaced, and allowing a never entry again leaves no trace, so neither can be counted; counting them would need
+  the profile to keep counts. Tastes are worked out on read, so a count of likes or dislikes would be worked out the
+  same way, per user, at the time asked.
+- **For later tasks:**
+  - **T11:** the README's "Preferences" needs the section (Meal ideas) and its five routes, and the tests:
+    `tastes.routes.test.ts`, `LearnedTastesSection.test.tsx`, `e2e/learned-tastes.spec.ts`, the states "meal ideas
+    in preferences: empty", "…: with tastes" and "…: after a change" in `a11y/views.spec.ts`, and the keyboard flow
+    in `a11y/flows.spec.ts`. The roadmap's profile shape (`likes`, `dislikes`) needs `forgottenTastes` in their place.
+  - **Later, if wanted:** the prototype's third direction showed where each taste came from ("Planned 6 times · 2
+    recipes"), the roadmap's "Preferences shows why". It needs signal counts on each taste; it could come back as a
+    detail on a chip.

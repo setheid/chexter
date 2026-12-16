@@ -1,7 +1,8 @@
 import type { BucketSystemRole, CuisineSource, RecipeType, Recurrence, UserRole, UserStatus } from "@todo-app/shared";
 import type { SingleAmount } from "@todo-app/shared/shopping-list";
 import type { DraftCheckCode, IdeaDraft, NeverSuggestEntry, SaleContext } from "@todo-app/shared/meal-ideas";
-import type { Likes, ProductTypeRule, QualityTier, Weighted } from "@todo-app/shared/profile";
+import type { TasteKind } from "@todo-app/shared/learned-tastes";
+import type { ProductTypeRule, QualityTier } from "@todo-app/shared/profile";
 import type { MonthlyCount, PurchaseQuantity, PurchaseSource } from "@todo-app/shared/purchases";
 import { ObjectId, type CollationOptions, type Collection, type Filter } from "mongodb";
 
@@ -233,6 +234,22 @@ export type MealPlanEntryDocument = {
 };
 
 /**
+ * A taste forgotten in Preferences (Phase 6 T9). The API sends only
+ * `{ kind, key, at }`; the rest is for Undo (`unforgetTaste`):
+ * - `previousAt`: when the taste had been forgotten before, the entry this
+ *   one replaced, so Undo puts that back rather than nothing;
+ * - `withProteins`: on an ingredient's entry, the proteins forgotten with it
+ *   (their entries have the same `at`), so Undo takes those back too.
+ */
+export type ForgottenTasteDocument = {
+  kind: TasteKind;
+  key: string;
+  at: Date;
+  previousAt?: Date;
+  withProteins?: string[];
+};
+
+/**
  * One user's preference profile (Phase 4 T5): at most one per user
  * (userId unique), written on first save. Every field may be missing; the
  * mapper defaults it, and leaves out a stored rule that fails the schema.
@@ -244,9 +261,11 @@ export type ProfileDocument = {
   defaultQualityTier?: QualityTier | null;
   servingsDefault?: number | null;
   weeknightTimeBudgetMinutes?: number | null;
-  /** Learned by Phase 6; nothing writes them yet. */
-  likes?: Likes;
-  dislikes?: Weighted[];
+  /**
+   * Phase 4's `likes` and `dislikes` were never written, and Phase 6 T9 took
+   * them out of the contract (tastes are worked out on read). The mapper
+   * ignores either on a stored document.
+   */
   /** Task title keys never to suggest repeating (T10), oldest first, at most 500. */
   recurrenceDismissals?: string[];
   /** The chosen Kroger store's id (Phase 5 T3); null or missing for none. Written only by the store routes. */
@@ -255,6 +274,8 @@ export type ProfileDocument = {
   krogerOptOut?: boolean;
   /** Ingredients and cuisines never to put in a meal idea (Phase 6 T6), oldest first. Written only by idea feedback. */
   neverSuggest?: NeverSuggestEntry[];
+  /** Tastes forgotten in Preferences (Phase 6 T9), oldest first, at most 500. Written only by `POST /api/tastes/forget`. */
+  forgottenTastes?: ForgottenTasteDocument[];
   createdAt: Date;
   /** The last save of the preferences. Missing on a profile a repeat dismissal created. */
   updatedAt?: Date;

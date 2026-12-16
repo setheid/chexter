@@ -1,3 +1,4 @@
+import { FORGOTTEN_TASTES_MAX, forgottenTasteSchema, type ForgottenTaste } from "@todo-app/shared/learned-tastes";
 import { NEVER_SUGGEST_MAX, neverSuggestEntrySchema, type NeverSuggestEntry } from "@todo-app/shared/meal-ideas";
 import {
   emptyProfile,
@@ -90,6 +91,28 @@ export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped)
     }
   }
 
+  // And each forgotten taste, so one bad entry doesn't bring back every taste the user forgot. `at` must be a
+  // Date, as `forgetTaste` writes it and as its cap counts entries: one read here but not counted there could
+  // let the list outgrow the cap.
+  const forgottenTastes: ForgottenTaste[] = [];
+  const storedForgotten: unknown = stored.forgottenTastes ?? [];
+  if (!Array.isArray(storedForgotten)) {
+    skip("forgottenTastes", new Error("Not a list"));
+  }
+  for (const [index, entry] of (Array.isArray(storedForgotten) ? (storedForgotten as unknown[]) : []).entries()) {
+    const storedAt: unknown = typeof entry === "object" && entry !== null ? (entry as { at?: unknown }).at : undefined;
+    if (!(storedAt instanceof Date) || Number.isNaN(storedAt.getTime())) {
+      skip(`forgottenTaste ${index}`, new Error("`at` is not a valid date"));
+      continue;
+    }
+    const parsed = forgottenTasteSchema.safeParse({ ...(entry as object), at: storedAt.toISOString() });
+    if (parsed.success) {
+      forgottenTastes.push(parsed.data);
+    } else {
+      skip(`forgottenTaste ${index}`, parsed.error);
+    }
+  }
+
   const storedUpdatedAt: unknown = stored.updatedAt;
   const updatedAtIsValid = storedUpdatedAt instanceof Date && !Number.isNaN(storedUpdatedAt.getTime());
   if (storedUpdatedAt !== undefined && !updatedAtIsValid) {
@@ -111,8 +134,6 @@ export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped)
       stored.weeknightTimeBudgetMinutes,
       profile.weeknightTimeBudgetMinutes,
     ),
-    likes: field("likes", fields.likes, stored.likes, profile.likes),
-    dislikes: field("dislikes", fields.dislikes, stored.dislikes, profile.dislikes),
     // The newest, should a list somehow outgrow the cap.
     recurrenceDismissals: dismissals.slice(-RECURRENCE_DISMISSALS_MAX),
     krogerLocationId: field(
@@ -123,6 +144,7 @@ export function mapProfile(stored: ProfileDocument | null, onSkipped: OnSkipped)
     ),
     krogerOptOut: field("krogerOptOut", fields.krogerOptOut, stored.krogerOptOut, profile.krogerOptOut),
     neverSuggest: neverSuggest.slice(-NEVER_SUGGEST_MAX),
+    forgottenTastes: forgottenTastes.slice(-FORGOTTEN_TASTES_MAX),
     updatedAt: updatedAtIsValid ? storedUpdatedAt.toISOString() : null,
   };
 }

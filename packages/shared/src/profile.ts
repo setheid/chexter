@@ -15,6 +15,7 @@ import { z } from "zod";
 import { taskTitleKey, TITLE_KEY_MAX_LENGTH } from "./cadence";
 import { normalizeItem } from "./items";
 import { krogerLocationIdSchema } from "./kroger";
+import { FORGOTTEN_TASTES_MAX, forgottenTasteSchema } from "./learned-tastes";
 import { NEVER_SUGGEST_MAX, neverSuggestEntrySchema } from "./never-suggest";
 import { PRODUCT_TYPE_KEY_MAX_LENGTH } from "./product-type-key";
 import { PRODUCT_TAGS, productTagLabel, type ProductTag } from "./product-tags";
@@ -216,20 +217,6 @@ export const productTypeRuleInputSchema = z
   })
   .superRefine(checkRule);
 
-/** A learned like or dislike. Phase 6 writes them; Phase 4 stores none. */
-export const weightedSchema = z.object({
-  key: z.string().min(1).max(120),
-  weight: z.number(),
-});
-
-const weightedListSchema = z.array(weightedSchema).max(500);
-
-export const likesSchema = z.object({
-  ingredients: weightedListSchema,
-  cuisines: weightedListSchema,
-  proteins: weightedListSchema,
-});
-
 /** A whole number in `min`–`max`, with one message for anything else, as the screen shows it. */
 const wholeNumberIn = (min: number, max: number, message: string) =>
   z.number({ error: message }).int(message).min(min, message).max(max, message);
@@ -255,9 +242,6 @@ export const profileSchema = z.object({
   servingsDefault: servingsDefaultSchema,
   /** Stored now; Phase 6's suggestions read it. */
   weeknightTimeBudgetMinutes: weeknightTimeBudgetSchema,
-  /** Learned by Phase 6. Not writable through the API. */
-  likes: likesSchema,
-  dislikes: weightedListSchema,
   /**
    * The task title keys (taskTitleKey) the user said never to suggest
    * repeating, oldest first. Not writable through PATCH: each is added by
@@ -287,6 +271,15 @@ export const profileSchema = z.object({
    * this field existed still parses.
    */
   neverSuggest: z.array(neverSuggestEntrySchema).max(NEVER_SUGGEST_MAX).default([]),
+  /**
+   * Learned tastes the user forgot in Preferences (Phase 6 T9), oldest first:
+   * each one's signals from before `at` are ignored. Not writable through
+   * PATCH: each is added by `POST /api/tastes/forget`. Defaults to empty so a
+   * profile cached before this field existed still parses. (Tastes
+   * themselves are worked out on read, never stored: the profile's `likes`
+   * and `dislikes`, which nothing wrote, are gone.)
+   */
+  forgottenTastes: z.array(forgottenTasteSchema).max(FORGOTTEN_TASTES_MAX).default([]),
   /** Null until the profile is first saved. */
   updatedAt: z.string().datetime().nullable(),
 });
@@ -298,8 +291,8 @@ export const recurrenceDismissalRequestSchema = z.strictObject({
 
 /**
  * The editable fields, each optional: the ones sent are saved, the rest kept.
- * `productTypeRules` replaces the whole list. Strict, so `likes` and
- * `dislikes` (or any other field) are a 400.
+ * `productTypeRules` replaces the whole list. Strict, so a field written
+ * elsewhere (`neverSuggest`, `forgottenTastes`) or any other is a 400.
  */
 export const updateProfileRequestSchema = z.strictObject({
   productTypeRules: z
@@ -313,8 +306,6 @@ export const updateProfileRequestSchema = z.strictObject({
   krogerOptOut: z.boolean().optional(),
 });
 
-export type Weighted = z.infer<typeof weightedSchema>;
-export type Likes = z.infer<typeof likesSchema>;
 export type ProductTypeRule = z.infer<typeof productTypeRuleSchema>;
 export type ProductTypeRuleInput = z.input<typeof productTypeRuleInputSchema>;
 export type Profile = z.infer<typeof profileSchema>;
@@ -329,12 +320,11 @@ export function emptyProfile(): Profile {
     defaultQualityTier: null,
     servingsDefault: null,
     weeknightTimeBudgetMinutes: null,
-    likes: { ingredients: [], cuisines: [], proteins: [] },
-    dislikes: [],
     recurrenceDismissals: [],
     krogerLocationId: null,
     krogerOptOut: false,
     neverSuggest: [],
+    forgottenTastes: [],
     updatedAt: null,
   };
 }

@@ -241,3 +241,51 @@ test("meal ideas: suggest, read one, pass on one, save one into the week, with t
     await expect(second.getByRole("button", { name: secondTitle, exact: true })).toBeFocused();
   });
 });
+
+test("meal ideas in Preferences: forget a taste, allow a never again, and undo, with the keyboard only", async ({
+  freshMember: { page, api },
+}) => {
+  // The seeded recipes on the meal plan are likes already; an idea passed on for good adds a never.
+  const batch = await api.suggestMeals();
+  const idea = batch.ideas[0]!;
+  const ingredient = idea.mainIngredients[0]!;
+  await api.ideaFeedback(batch.id, idea.id, {
+    kind: "notForMe",
+    reason: "ingredient",
+    trait: ingredient.itemKey,
+    never: true,
+  });
+  const learned = page.getByRole("region", { name: "Meal ideas" });
+  const never = learned.getByRole("list", { name: "Never: ingredients" });
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
+  await pressEnterOn(page, page.getByRole("button", { name: "Preferences" }));
+  await expect(never).toBeVisible();
+
+  await test.step("Forget a like: announced, and focus moves to the next chip", async () => {
+    const likes = learned.getByRole("list", { name: "More of: ingredients" });
+    const buttons = likes.getByRole("button");
+    const second = (await buttons.nth(1).getAttribute("aria-label"))!;
+    await pressEnterOn(page, buttons.first());
+    await expect(page.getByTestId("announcer")).toContainText(/^Chexter forgot /);
+    await expect(likes.getByRole("button", { name: second, exact: true })).toBeFocused();
+  });
+
+  await test.step("Allow the never again: its cluster's Undo takes focus once the chips are gone", async () => {
+    const name = ingredient.name.toLowerCase();
+    await pressEnterOn(page, never.getByRole("button", { name: `Allow ${name} again` }));
+    await expect(page.getByTestId("announcer")).toContainText(
+      `${name.charAt(0).toUpperCase()}${name.slice(1)} can be suggested again.`,
+    );
+    await expect(never).toBeHidden();
+    await expect(learned.getByRole("button", { name: "Undo" })).toBeFocused();
+  });
+
+  await test.step("Undo: the chip comes back and takes focus", async () => {
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("announcer")).toContainText("Undone.");
+    await expect(never.getByRole("button", { name: `Allow ${ingredient.name.toLowerCase()} again` })).toBeFocused();
+  });
+});

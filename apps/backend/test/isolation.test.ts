@@ -674,6 +674,69 @@ describe("meal ideas", () => {
     ]);
     expect((await as(bob).get("/api/profile")).json<Profile>().neverSuggest).toEqual([]);
   });
+
+  it("learns tastes from the caller's own recipes, plans and feedback, and corrects only the caller's", async () => {
+    const thighs = created(
+      await as(alice).post("/api/recipes", {
+        name: "Thighs",
+        servings: 4,
+        instructions: ["Roast"],
+        ingredients: [{ name: "chicken thighs", quantity: "2 lb", storeQuantity: "2 lbs" }],
+      }),
+    );
+    await createEntry(alice, thighs.id);
+    const batch = await alicesBatch();
+    const idea = batch.ideas.find((each) => each.cuisine)!;
+    expect(
+      (
+        await on(alice).post(`/api/meal-ideas/${batch.id}/ideas/${idea.id}/feedback`, {
+          kind: "notForMe",
+          reason: "cuisine",
+          trait: idea.cuisine,
+          never: true,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const tastesOf = async (user: TestUserSession) =>
+      (await on(user).get("/api/tastes")).json<{ likes: unknown[]; dislikes: unknown[]; neverSuggest: unknown[] }>();
+
+    const alices = await tastesOf(alice);
+    expect(alices.likes).not.toEqual([]);
+    expect(alices.neverSuggest).toEqual([expect.objectContaining({ kind: "cuisine", key: idea.cuisine })]);
+    expect(await tastesOf(bob)).toEqual({ likes: [], dislikes: [], neverSuggest: [] });
+    expect((await on(alice).get("/api/tastes")).body).not.toContain("userId");
+
+    // Bob's corrections touch only his own profile.
+    expect(
+      (
+        await ideas.inject({
+          method: "DELETE",
+          url: "/api/tastes/never-suggest",
+          headers: originHeaders,
+          cookies: bob.cookies,
+          payload: { kind: "cuisine", key: idea.cuisine },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await on(bob).post("/api/tastes/forget", { kind: "ingredient", key: "chicken thigh" })).statusCode).toBe(
+      200,
+    );
+    expect(await tastesOf(alice)).toEqual(alices);
+    expect((await as(alice).get("/api/profile")).json<Profile>().forgottenTastes).toEqual([]);
+    expect((await as(bob).get("/api/profile")).json<Profile>().forgottenTastes).toHaveLength(1);
+
+    // Undo too: Bob's puts back nothing of Alice's, and Alice's undoes only her own.
+    expect((await on(alice).post("/api/tastes/forget", { kind: "cuisine", key: "thai" })).statusCode).toBe(200);
+    expect((await on(bob).post("/api/tastes/unforget", { kind: "cuisine", key: "thai" })).statusCode).toBe(200);
+    expect((await on(bob).post("/api/tastes/never-suggest", { kind: "cuisine", key: "greek" })).statusCode).toBe(200);
+    const alicesProfile = (await as(alice).get("/api/profile")).json<Profile>();
+    expect(alicesProfile.forgottenTastes.map((taste) => taste.key)).toEqual(["thai"]);
+    expect(alicesProfile.neverSuggest).toEqual([{ kind: "cuisine", key: idea.cuisine }]);
+    expect(
+      (await on(alice).post("/api/tastes/unforget", { kind: "ingredient", key: "chicken thigh" })).statusCode,
+    ).toBe(200);
+    expect((await as(bob).get("/api/profile")).json<Profile>().forgottenTastes).toHaveLength(1);
+  });
 });
 
 describe("combine suggestions", () => {

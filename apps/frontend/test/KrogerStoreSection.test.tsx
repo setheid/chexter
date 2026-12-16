@@ -87,6 +87,7 @@ function WithChoice({
     <PreferencesView
       onError={onError}
       krogerEnabled={enabled}
+      llmEnabled={false}
       krogerOptOut={optOut}
       onKrogerOptOutChange={async (next) => {
         const saved = await saveOptOut(next);
@@ -438,7 +439,13 @@ describe("turning Kroger off", () => {
     profiles.getProfile.mockResolvedValue({ ...emptyProfile(), krogerOptOut: true });
     render(
       <LiveAnnouncer>
-        <PreferencesView onError={vi.fn()} krogerEnabled krogerOptOut={null} onKrogerOptOutChange={vi.fn()} />
+        <PreferencesView
+          onError={vi.fn()}
+          krogerEnabled
+          llmEnabled={false}
+          krogerOptOut={null}
+          onKrogerOptOutChange={vi.fn()}
+        />
       </LiveAnnouncer>,
     );
     expect(await screen.findByRole("region", { name: "Kroger" })).toBeVisible();

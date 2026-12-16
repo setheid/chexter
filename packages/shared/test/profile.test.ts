@@ -166,6 +166,17 @@ describe("the profile request", () => {
     expect(profileSchema.parse(emptyProfile())).toEqual(emptyProfile());
   });
 
+  it("reads a profile cached before T9 (likes and dislikes, no forgotten tastes) as forgetting nothing", () => {
+    const { forgottenTastes: _forgottenTastes, ...rest } = emptyProfile();
+    const older = { ...rest, likes: { ingredients: [], cuisines: [], proteins: [] }, dislikes: [] };
+    expect(profileSchema.parse(older)).toEqual(emptyProfile());
+  });
+
+  it("refuses forgotten tastes and never-suggest entries through PATCH", () => {
+    expect(updateProfileRequestSchema.safeParse({ forgottenTastes: [] }).success).toBe(false);
+    expect(updateProfileRequestSchema.safeParse({ neverSuggest: [] }).success).toBe(false);
+  });
+
   it("reads a profile cached before the Kroger store existed as having none", () => {
     const { krogerLocationId: _krogerLocationId, ...older } = emptyProfile();
     expect(profileSchema.parse(older)).toEqual(emptyProfile());
