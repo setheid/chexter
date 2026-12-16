@@ -153,4 +153,10 @@ describe("model settings", () => {
     });
     expect(parsed).toMatchObject({ LLM_MODEL_RECEIPTS: "claude-sonnet-5-5", LLM_USER_MONTHLY_BUDGET_USD: 1.5 });
   });
+
+  it("keeps the product check off unless it's turned on, and takes only on or off (Phase 6 T10)", () => {
+    expect(envSchema.parse(withSecret).LLM_PRODUCT_CHECK).toBe("off");
+    expect(envSchema.parse({ ...withSecret, LLM_PRODUCT_CHECK: "on" }).LLM_PRODUCT_CHECK).toBe("on");
+    expect(Object.keys(errors({ LLM_PRODUCT_CHECK: "yes" }) ?? {})).toEqual(["LLM_PRODUCT_CHECK"]);
+  });
 });

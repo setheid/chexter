@@ -662,4 +662,15 @@ export const FAKE_PRODUCTS: readonly FakeProductSpec[] = [
     promo: sale(2.5),
     allergens: WHEAT,
   }),
+  // Added last, so no UPC above moves. A deal code can't place (Phase 6 T10): "pork shoulder roast" has no type, so
+  // for "pork shoulder" or "pork" it's `ambiguous`, and it counts only once the product check says it's the item.
+  p({
+    brand: "Prairie Ranch",
+    description: "Prairie Ranch Pork Shoulder Roast",
+    categories: MEAT,
+    size: "1 lb",
+    soldBy: "WEIGHT",
+    regular: 2.99,
+    promo: sale(1.99),
+  }),
 ];

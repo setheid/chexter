@@ -740,7 +740,8 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
     let yours: string[] = [];
     let newItems: string[] = [];
     if (options.saleContext) {
-      const sales = await saleChecks.saleItemsFor(userId, { exploration: true, log });
+      // The product check it may run (T10) must leave the batch's own worst case in the user's budget.
+      const sales = await saleChecks.saleItemsFor(userId, { exploration: true, log, reserveMicros: worstCase });
       if (sales.status === "ok") {
         saleContext = "sales";
         const used = new Set(weekIdeas.flatMap((idea) => idea.anchors));

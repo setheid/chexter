@@ -1,6 +1,6 @@
 # Phase 6 Task Breakdown — Claude meal ideas
 
-**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14, T7, T8 and T9 2026-12-15). Eleven tasks in five batches, one PR per task, plus three checks the owner
+**Status:** planned 2026-12-08; in progress (T1 and T2 built 2026-12-08, T3 and T4 2026-12-09, T5 2026-12-11, T6 2026-12-14, T7, T8 and T9 2026-12-15, T10 2026-12-16). Eleven tasks in five batches, one PR per task, plus three checks the owner
 runs by hand (C1–C3). The owner settled the roadmap's open scope and UX questions on 2026-12-08
 ([Decided with the owner](#decided-with-the-owner-2026-12-08)), and limited ideas to three batches a week on
 2026-12-14 ([three batches a week](#three-batches-a-week)). The open questions at the end each have a recommended
@@ -832,17 +832,30 @@ The roadmap's section (moved from Phase 4, 4c), on T2's math.
 **Done when:** the tests pass; Preferences says in plain words what the app has learned, and each item can be removed.
 
 ### T10 — Ambiguous product matches
+
+> **Built differently in places:** see [T10's findings](#from-the-ambiguous-product-matches-work-t10-2026-12-16),
+> which win where they and this section disagree. Chiefly: only pairs that would be deals if confirmed are sent, and
+> a confirmed product with no type takes the item's; the 60 is on pairs sent; a load waits 3 seconds while the call
+> carries on to fill the cache; verdicts are kept per user, a user's checks queue, and a failure holds its pairs off;
+> the pairs are numbered, with no product id; and the relevance table moved into the shared package's source, so the
+> eval script can read it.
+
 The roadmap's "Ambiguous product matches" section, as written there, with these choices:
 - `matchProductToItem` gains `ambiguous`, by the roadmap's definition. `ingredientDeals` treats it as `null` unless a
-  verdict says the product is the item, and then as `close`.
+  verdict says the product is the item, and then as `close` (*built: with the item's type when the product has
+  none, see [findings](#from-the-ambiguous-product-matches-work-t10-2026-12-16)*).
 - The check runs in T4's sale-check service, after the searches, for both Meal planning's marks and the idea writer:
   one `productCheck` call with every ambiguous pair (the item key, and the product's description and categories), at
   most `AMBIGUOUS_CHECK_MAX` (60), items in the most recipes first, within 3 seconds. Verdicts are cached in memory
   by `(productId, itemKey)` for the search cache's life, and counted against the user whose request made the call.
+  (*Built: only the pairs that would be deals are sent, the 60 is on pairs sent, the call outlives a load's 3
+  seconds to fill the cache, and verdicts are kept per user, by `(userId, productId, itemKey)`; see
+  [findings](#from-the-ambiguous-product-matches-work-t10-2026-12-16).*)
 - **`LLM_PRODUCT_CHECK`** (`on | off`, default `off`) gates it, as well as `LLM_MODE`. It stays off in production until
   Kroger answers C1's second question.
 - **Eval cases** (`llm:eval -- --kind productCheck`): Phase 5's relevance table's new `ambiguous` rows, with the
-  verdict each should get.
+  verdict each should get. (*Built: the table moved to `@todo-app/shared/product-matches`; see
+  [findings](#from-the-ambiguous-product-matches-work-t10-2026-12-16).*)
 - **Tests:** the roadmap's list (the table's `ambiguous` rows; with the fake, `true` counts as `close`; a timeout, a
   spent budget and `LLM_MODE` off each give Phase 5's results), plus: the switch off gives Phase 5's results; verdicts
   are cached; the pairs sent carry no store id or price.
@@ -1534,3 +1547,113 @@ the build contradicts, so no one builds on the task's text alone.
   - **Later, if wanted:** the prototype's third direction showed where each taste came from ("Planned 6 times · 2
     recipes"), the roadmap's "Preferences shows why". It needs signal counts on each taste; it could come back as a
     detail on a chip.
+
+### From the ambiguous product matches work (T10, 2026-12-16)
+
+- **Built as planned:** `matchProductToItem` answers `ambiguous` by the roadmap's definition; `ingredientDeals` takes
+  the model's verdicts (`sameItem`) and counts a confirmed pair as `close`; the check
+  (`modules/kroger/product-checks.ts`, its prompt in `product-check-prompt.ts`) runs in T4's sale checks, after the
+  searches, for Meal planning's marks and the idea writer's sale list, through one helper both share
+  (`saleChecks.dealsFor`, T4's note); `LLM_PRODUCT_CHECK` (`on | off`, default `off`) gates it, as well as
+  `LLM_MODE`; the `productCheck` kind's fake answer (`lib/adapters/llm/fake-product-check.ts`); and
+  `llm:eval -- --kind productCheck`. Tests: `product-checks.test.ts` (backend), the relevance table and the
+  `ambiguous` cases in `deals.test.ts` (shared), the eval's checks in `llm-evals.test.ts`, and the switch in
+  `env.test.ts`.
+- **Where it differs from this doc, or adds to it:**
+  - **What's ambiguous.** As the roadmap says: the item's words appear in order, as whole words, in the product's
+    item, and either the item's type is unknown and the product's item doesn't end with it, or the product's type is
+    unknown. A produce item the product's item doesn't end with stays `null` whatever the types ("grape" in "grape
+    tomato"): where the words sit decides that, not a type. `DISTINCT_ITEMS` still wins.
+  - **Only pairs that could count are sent.** `ambiguousPairs` (shared) lists the `ambiguous` pairs that pass every
+    other check `ingredientDeals` makes (a deal now, in stock, a main-ingredient type, the item's rule), so nothing
+    is asked about a product that couldn't mark anything: a typical load with no undecided sale sends nothing.
+  - **A confirmed product with no type takes the item's**, as an exact match does. Without it, a pair that is
+    ambiguous because the product has no type ("pork shoulder roast") could never be a main ingredient, and the
+    check would change nothing.
+  - **The 60 is on pairs sent.** Kept verdicts answer past it; the pairs left unsent go first on the next load,
+    since the ones sent before are by then kept, held off after a failure, or waited for while their call runs.
+  - **A load waits 3 seconds; the call carries on** (`AMBIGUOUS_CHECK_TIME_LIMIT_MS`, and the call's own
+    `PRODUCT_CHECK_CALL_TIMEOUT_MS`, 30 seconds), and its verdicts are kept when it finishes, for the next load, as
+    the searches carry on past their answer. A call cut off at 3 seconds would be billed at its worst case and keep
+    nothing, so if the model usually took longer, every load would pay and none would gain. The load answers with
+    Phase 5's marks for what isn't settled by then; its log line says `late`. So Meal planning and the idea writer's
+    sale check can take up to 3 seconds longer when there's something to check.
+  - **Verdicts are kept per user,** in memory by `(userId, productId, itemKey)` for an hour (`VERDICT_TTL_MS`, the
+    search cache's), at most 10,000, the least recently used going first. The plan shared them, since a verdict is
+    about a product and an item, but a call carries item keys the user wrote, and an item key written as an
+    instruction could sway the verdicts on the call's other pairs; shared, those would mark other users' recipes
+    for an hour. Per user, one user's words only change their own marks, at the cost of each user's first check
+    of a pair. A pair the user's earlier load is already asking about is waited for (within the load's 3 seconds),
+    not sent again. Nothing is stored.
+  - **A user's checks queue rather than fail as `busy`.** The adapter allows one call per user and kind, and a
+    call can outlive its load by up to 30 seconds, while Meal planning reloads after every recipe save and the idea
+    writer runs its own sale check. A load that finds the user's call running puts its new pairs in one waiting
+    batch (at most 60, shared by every load that comes meanwhile), sent when the running call settles.
+  - **A failure holds its pairs off for 10 minutes** (`PRODUCT_CHECK_RETRY_MS`), as does a pair the model left
+    unanswered, or answered both ways: no verdict is kept, but the pair isn't sent again until then. So a call that
+    fails the same way every time (`invalid`, a spent budget) isn't sent and billed on every load.
+  - **The pairs are numbered, with no product id.** The model is sent `{ id, ingredient, product, categories }`
+    (the item key, the description and the categories) and answers `{ id, ingredient, sameItem }`, copying the
+    ingredient. The roadmap's `{ itemKey, productId, sameItem }` would send Kroger's product ids, which this doc's
+    list of what reaches Anthropic doesn't include. An answer for a number not sent, or whose ingredient isn't the
+    pair's (a miscopy, so it may be about another pair), is dropped and counted. The ingredient is compared with
+    accents, case and spacing aside, so "Jalapeno" settles "jalapeño". A second answer for a pair is counted as
+    duplicated, and two that disagree settle nothing. A pair with no verdict counts as no match that load and is
+    held off, as after a failure. The eval reports pairs dropped, answered twice and not answered.
+  - **The call:** the extraction model, effort `low`, with room for its answer sized from the pairs sent
+    (`productCheckMaxTokens`: 200, and 20 a pair plus a token a character of its item key), so 60 long item keys
+    aren't cut off at a fixed cap. 60 ordinary pairs come to about 2,000 tokens, and a worst case of about a quarter
+    of a cent on Haiku 5.5.
+  - **The idea writer's check leaves the batch's budget.** Its sale check runs just before its own calls, so
+    `saleItemsFor` takes a `reserveMicros` (the batch's worst case, what the ideas route checks before it starts),
+    and the product check sends nothing unless the user's budget covers its own worst case and that on top. Nothing
+    is held off then, so Meal planning's next load checks the pairs.
+  - **Deals are judged after the check.** `dealsFor` takes a clock, and reads it again once the verdicts are in,
+    so a promo that ends during the check's 3 seconds isn't shown.
+  - **The relevance table moved** from `packages/shared/test/fixtures/` to `packages/shared/src/product-matches.ts`,
+    a subpath of its own (`@todo-app/shared/product-matches`), since its `ambiguous` rows are the eval set: the
+    backend's test config refuses a file outside its root, and its scripts load the shared package from `dist`. No
+    screen imports it. An `ambiguous` row is `{ ambiguous: true }` (the model should say it's the item) or
+    `{ ambiguous: false }` (a near miss it should refuse). Five rows moved from `null`: chicken breast tenderloins
+    (chicken breast, chicken: true), pork shoulder roast (pork shoulder, pork: true), and the near misses chicken
+    noodle soup (chicken, noodle), beef jerky (beef) and ramp pesto (ramp). Ten rows were added: beef stew meat,
+    turkey breast roast, salmon portions, tilapia loins, chicken nuggets (for chicken nugget) and beef bouillon
+    cubes (for beef bouillon) as real cases; beef bouillon (for beef), beef ravioli, pork rinds, chicken pot pie,
+    chicken nuggets (for chicken) and penne pasta salad as near misses. 23 pairs in all, 12 of them the item.
+  - **The eval** is one case, every pair in one call, as a load sends them. It has the call's own 30-second limit,
+    so it judges the verdicts; the time it prints shows whether a load would have had them within 3 seconds. A
+    failure is labeled with the invented title and item ("taken wrongly: … for noodle").
+  - **The owner's first eval run** (2026-12-16, prompt `product-check-2026-12-16`): 21 of 23 verdicts right, $0.0005,
+    3.6 s. Both misses were real matches for an ingredient that is itself a prepared food (chicken nuggets for
+    chicken nugget, bouillon cubes for beef bouillon): the prompt's list of what to refuse (a ready meal, a broth, a
+    snack) wasn't said to be judged against the ingredient as named. Prompt `product-check-2026-12-16b` adds that,
+    with examples that aren't eval rows (fish sticks, chicken stock), so the eval still tests the rule rather than
+    the examples. Every near miss was refused. The owner's second run (2026-12-16, prompt
+    `product-check-2026-12-16b`): 23 of 23, $0.0005, 3.2 s. Both runs' times for 23 pairs are past a load's 3
+    seconds: on a cold cache, a load usually answers without verdicts and the next one has them, which is why the
+    call outlives the load.
+  - **The fake** says a product is the item unless its description has a word from a small table (soup, sauce,
+    seasoning, broth, bouillon, jerky, pesto, pie, salad, dressing, chips, rinds, ravioli, kit). The fake Kroger
+    catalog gains "Prairie Ranch Pork Shoulder Roast" on sale, last so no UPC moves: only the check can make it mark
+    a pork shoulder recipe. With the switch off, as in every test but T10's and in e2e, nothing changes.
+  - **`.env.example` keeps it off,** unlike receipt photos: a local `.env` with both modes real would send real
+    Kroger descriptions. Its comment says how to see it with the fakes.
+  - **No screen, so no session feature, e2e spec or axe state;** no new route or collection, so nothing for the
+    isolation suite or `ensureIndexes`. T1's test of a kind with no fake answer used `productCheck`, the last kind
+    without one; it now uses a made-up kind.
+  - **Entry JS unchanged** at 128.35 kB of 129; CSS 7.01 kB.
+  - **Local e2e:** Chromium only (WebKit isn't installed here, as T5's and later notes say). CI runs WebKit.
+- **Metrics** (for Phase 8): checks that reached the model are `llmUsage.calls.productCheck`. Each check's log line
+  has its counts: pairs, kept (`cached`), held off (`heldOff`), waited for (`shared`), sent, not sent, whether it
+  waited behind the user's running call (`queued`), the call's answered, dropped and duplicated, confirmed, and the
+  outcome (`ok`, an error kind, `budget` for one skipped to leave the idea writer's reserve, `late` or `none`). Verdicts aren't stored (Kroger's policy), so how many marks a
+  confirmed match made can't be counted after the fact.
+- **Not yet done:** `LLM_PRODUCT_CHECK` stays off in production until Kroger answers C1's second question.
+- **For later tasks:**
+  - **T11:** the README's configuration needs `LLM_PRODUCT_CHECK`, the "Meal ideas and the model" section the
+    product check (what it sends, that it's off until C1), and the tests: `product-checks.test.ts` (backend), and
+    the relevance table's new home. The roadmap's "Ambiguous product matches" needs the numbered pairs, the call
+    outliving the load, and the table's move.
+  - **C1:** a yes to the second question lets the owner turn `LLM_PRODUCT_CHECK` on; run the eval first.
+  - **Phase 7:** the cart builder's unclear matches can reuse `createProductChecks` (or `saleChecks.dealsFor`):
+    its verdicts are already about `(productId, itemKey)`.

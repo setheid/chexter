@@ -8,6 +8,7 @@
 import type { LlmKind, LlmRequest } from "./client";
 import { fakeCombines } from "./fake-combines";
 import { fakeIdeas, fakeRevision } from "./fake-ideas";
+import { fakeProductCheck } from "./fake-product-check";
 
 /** An answer in the shape of the request's schema; the metered client checks it. */
 export type FakeResponder = (request: LlmRequest<unknown>) => unknown;
@@ -62,4 +63,5 @@ export const FAKE_RESPONDERS: Partial<Record<LlmKind, FakeResponder>> = {
   ideas: (request) => fakeIdeas(request),
   ideasRevision: fakeRevision,
   combines: fakeCombines,
+  productCheck: fakeProductCheck,
 };

@@ -298,6 +298,12 @@ export function toDealProduct(product: KrogerProduct): DealProduct {
 export type MatchKind = "exact" | "close";
 
 /**
+ * What the matcher answers: a match, or `ambiguous` where a missing type
+ * leaves code unable to tell (Phase 6 T10), for the model to settle.
+ */
+export type ProductMatch = MatchKind | "ambiguous";
+
+/**
  * Items that end with another item's name but are something else: green
  * onions aren't onions, nor sweet potatoes potatoes. A product that is one of
  * these never matches the shorter item. Keys as `normalizeItem` writes them.
@@ -329,8 +335,16 @@ function indexOfRun(haystack: readonly string[], needle: readonly string[]): num
  *   in the product's item ("onion" in "red onion"), and the two types agree.
  *   Where the item's type is unknown, or is produce, the product's item must
  *   end with it ("grape tomato" isn't `grape`).
+ * - `ambiguous` (Phase 6 T10): the item's words appear as for `close`, but a
+ *   missing type leaves it undecided: the item's type is unknown and the
+ *   product's item doesn't end with it ("lamb shank" in "lamb shank osso
+ *   buco"), or the product's type is unknown ("pork shoulder" in "pork
+ *   shoulder roast"). It counts only when the model says the product is the
+ *   item (`ingredientDeals`' `sameItem`).
  * - null otherwise: "chicken thigh seasoning" isn't `chicken thigh`, nor
  *   "tomato sauce" `tomato`, nor "egg noodle" `egg`, since their types differ.
+ *   A produce item the product's item doesn't end with is null too, whatever
+ *   the types: where the item's words sit decides that, not a type.
  *
  * `itemTypeKey` is the item's type: the user's own for it, else
  * `productTypeKeyFor(itemKey)`.
@@ -339,7 +353,7 @@ export function matchProductToItem(
   itemKey: string,
   product: Pick<DealProduct, "itemKey" | "productTypeKey">,
   itemTypeKey: string | null = productTypeKeyFor(itemKey),
-): MatchKind | null {
+): ProductMatch | null {
   if (!itemKey || !product.itemKey) return null;
   if (product.itemKey === itemKey) return "exact";
   const item = keyWords(itemKey);
@@ -354,10 +368,9 @@ export function matchProductToItem(
     }
   }
   const endsWithItem = at + item.length === found.length;
-  if (itemTypeKey === null || ENDS_WITH_ITEM_TYPES.has(itemTypeKey)) {
-    if (!endsWithItem) return null;
-    if (itemTypeKey === null) return "close";
-  }
+  if (itemTypeKey === null) return endsWithItem ? "close" : "ambiguous";
+  if (ENDS_WITH_ITEM_TYPES.has(itemTypeKey) && !endsWithItem) return null;
+  if (product.productTypeKey === null) return "ambiguous";
   return product.productTypeKey === itemTypeKey ? "close" : null;
 }
 
@@ -551,6 +564,88 @@ function dealNotes({
   return notes;
 }
 
+/** What the deal math reads besides the products: the user's data and the store's clock. */
+type DealContext = {
+  purchaseItems: readonly { itemKey: string; products: readonly { upc: string | null }[] }[];
+  settings: readonly ItemSettingLike[];
+  profile: Pick<Profile, "productTypeRules" | "defaultQualityTier">;
+  now: Date;
+  timezone: string;
+};
+
+/** A product that would be a deal on an item, as `judgeProduct` found it. */
+type Candidate = {
+  match: ProductMatch;
+  detected: DetectedDeal;
+  /** The price, with its promo: a deal always has one. */
+  price: { regular: number; promo: number };
+  rule: ReturnType<typeof effectiveRule>;
+  brand: string | null;
+};
+
+/**
+ * Whether a product would be a deal on an item, before any verdict: it
+ * matches (an `ambiguous` match taken as the item, with the item's type when
+ * it has none of its own), its type is a main-ingredient type, it's in stock,
+ * it's a deal now, and the item's rule lets it through. Null otherwise.
+ */
+function judgeProduct(
+  itemKey: string,
+  itemType: string | null,
+  product: DealProduct,
+  { profile, now, timezone }: Pick<DealContext, "profile" | "now" | "timezone">,
+): Candidate | null {
+  const match = matchProductToItem(itemKey, product, itemType);
+  if (match === null) return null;
+  // A product named as the item, that neither its name nor its category
+  // types, takes the item's type: the user's setting fixes an untyped meat.
+  // So does one the model is asked about, since it counts only as the item.
+  const productType = product.productTypeKey ?? (match === "close" ? null : itemType);
+  if (productType === null || !(DEAL_INGREDIENT_TYPES as readonly string[]).includes(productType)) return null;
+  if (product.stockLevel === KROGER_STOCK_LEVELS.out) return null;
+  const detected = detectDeal(product.price, { now, timezone });
+  if (detected === null || product.price === null || product.price.promo === null) return null;
+
+  const rule = effectiveRule(profile, itemType ?? productType);
+  const brand = productBrand(product);
+  if (brand !== null && rule.avoidBrands.some((avoided) => sameBrand(avoided, brand))) return null;
+  if (rule.avoidTags.some((tag) => product.tags.includes(tag))) return null;
+  if (!rule.require.every((tag) => product.tags.includes(tag))) return null;
+  return { match, detected, price: { regular: product.price.regular, promo: product.price.promo }, rule, brand };
+}
+
+/** Each product once, as one search's product can come back from another's. */
+function uniqueProducts(products: readonly DealProduct[]): DealProduct[] {
+  return [...new Map(products.map((product) => [product.productId, product])).values()];
+}
+
+/** A pair for the model to settle (T10): an item, and a product matched to it as `ambiguous`. */
+export type AmbiguousPair = { itemKey: string; product: DealProduct };
+
+/**
+ * The `ambiguous` pairs that would be deals if the model said the product is
+ * the item: every other check `ingredientDeals` makes passes. In the terms'
+ * order (items in the most recipes first), each pair once. A pair that
+ * couldn't count anyway (not on sale, out of stock, refused by a rule, not a
+ * main ingredient) isn't listed, so nothing is asked about it.
+ */
+export function ambiguousPairs({
+  products,
+  terms,
+  ...context
+}: DealContext & { products: readonly DealProduct[]; terms: readonly string[] }): AmbiguousPair[] {
+  const index = indexSettings(context.settings);
+  const unique = uniqueProducts(products);
+  const pairs: AmbiguousPair[] = [];
+  for (const itemKey of new Set(terms)) {
+    const itemType = itemTypeOf(itemKey, index);
+    for (const product of unique) {
+      if (judgeProduct(itemKey, itemType, product, context)?.match === "ambiguous") pairs.push({ itemKey, product });
+    }
+  }
+  return pairs;
+}
+
 /**
  * The deals on each searched item, by item key; only items with at least
  * one. A product counts for an item when it matches (`exact`, or `close`),
@@ -559,6 +654,10 @@ function dealNotes({
  * the item map's). It counts for
  * every item it matches (a red onion on sale marks "red onion" and
  * "onion"), and once within each.
+ *
+ * An `ambiguous` match counts only when `sameItem` says the product is the
+ * item (the model's verdict, T10), and then as `close`, taking the item's
+ * type when it has none. Without `sameItem`, none counts, as in Phase 5.
  *
  * Left out: a product that's out of stock at the store (a sale the user can't
  * buy is no reason to cook), and a product of a brand or tag the item's rule
@@ -576,15 +675,13 @@ export function ingredientDeals({
   now,
   timezone,
   showSavings = SHOW_SAVINGS,
-}: {
+  sameItem = () => false,
+}: DealContext & {
   products: readonly DealProduct[];
   terms: readonly string[];
-  purchaseItems: readonly { itemKey: string; products: readonly { upc: string | null }[] }[];
-  settings: readonly ItemSettingLike[];
-  profile: Pick<Profile, "productTypeRules" | "defaultQualityTier">;
-  now: Date;
-  timezone: string;
   showSavings?: boolean;
+  /** Whether the model said the product is the item, for an `ambiguous` match. */
+  sameItem?: (itemKey: string, productId: string) => boolean;
 }): Map<string, ItemDeal[]> {
   const index = indexSettings(settings);
   const bought = new Map(
@@ -594,7 +691,7 @@ export function ingredientDeals({
     ]),
   );
   // One search's product can come back from another; each is judged once per item.
-  const unique = [...new Map(products.map((product) => [product.productId, product])).values()];
+  const unique = uniqueProducts(products);
   const deals = new Map<string, ItemDeal[]>();
 
   for (const itemKey of new Set(terms)) {
@@ -603,21 +700,11 @@ export function ingredientDeals({
     const ranked: (ItemDeal & { usual: boolean; preferred: boolean; productId: string })[] = [];
 
     for (const product of unique) {
-      const match = matchProductToItem(itemKey, product, itemType);
-      if (match === null) continue;
-      // A product named as the item, that neither its name nor its category
-      // types, takes the item's type: the user's setting fixes an untyped meat.
-      const productType = product.productTypeKey ?? (match === "exact" ? itemType : null);
-      if (productType === null || !(DEAL_INGREDIENT_TYPES as readonly string[]).includes(productType)) continue;
-      if (product.stockLevel === KROGER_STOCK_LEVELS.out) continue;
-      const detected = detectDeal(product.price, { now, timezone });
-      if (detected === null || product.price === null || product.price.promo === null) continue;
-
-      const rule = effectiveRule(profile, itemType ?? productType);
-      const brand = productBrand(product);
-      if (brand !== null && rule.avoidBrands.some((avoided) => sameBrand(avoided, brand))) continue;
-      if (rule.avoidTags.some((tag) => product.tags.includes(tag))) continue;
-      if (!rule.require.every((tag) => product.tags.includes(tag))) continue;
+      const candidate = judgeProduct(itemKey, itemType, product, { profile, now, timezone });
+      if (candidate === null) continue;
+      if (candidate.match === "ambiguous" && !sameItem(itemKey, product.productId)) continue;
+      const match: MatchKind = candidate.match === "ambiguous" ? "close" : candidate.match;
+      const { detected, rule, brand } = candidate;
 
       const usual = usualUpcs.has(upcKey(product.upc));
       const preferredTags = new Set(rule.preferTags.filter((tag) => product.tags.includes(tag)));
@@ -628,8 +715,8 @@ export function ingredientDeals({
         description: product.description,
         size: product.size,
         soldBy: product.soldBy,
-        promoPrice: product.price.promo,
-        regularPrice: showSavings ? product.price.regular : null,
+        promoPrice: candidate.price.promo,
+        regularPrice: showSavings ? candidate.price.regular : null,
         endsDay: detected.endsDay,
         tags: product.tags,
         notes: dealNotes({
