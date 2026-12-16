@@ -32,6 +32,7 @@ import {
   checkDraft,
   IDEA_BATCH_DAYS,
   IDEA_BATCHES_PER_WEEK,
+  IDEA_INGREDIENTS_MAX,
   IDEA_TITLE_MAX_LENGTH,
   IDEA_TRAIT_MAX_LENGTH,
   IDEAS_CLOSE,
@@ -97,6 +98,7 @@ import {
   revisionPromptText,
   type DraftToFix,
   type IdeaPromptContext,
+  type KeptIdea,
 } from "./prompts";
 
 // ---------------------------------------------------------------------------
@@ -157,12 +159,16 @@ export function ideasRequest(context: IdeaPromptContext): LlmRequest<IdeasOutput
   };
 }
 
-export function revisionRequest(context: IdeaPromptContext, drafts: readonly DraftToFix[]): LlmRequest<IdeasOutput> {
+export function revisionRequest(
+  context: IdeaPromptContext,
+  drafts: readonly DraftToFix[],
+  kept: readonly KeptIdea[] = [],
+): LlmRequest<IdeasOutput> {
   return {
     kind: "ideasRevision",
     tier: "generation",
     system: REVISION_SYSTEM_PROMPT,
-    content: [{ type: "text", text: revisionPromptText(context, drafts) }],
+    content: [{ type: "text", text: revisionPromptText(context, drafts, kept) }],
     schema: ideasOutputSchema,
     maxTokens: IDEAS_MAX_TOKENS,
     effort: "medium",
@@ -225,9 +231,15 @@ export function batchWorstCaseMicros(llm: LlmClient): number {
     },
     reasons: [],
   };
+  // The rest of the batch passed: every title and main ingredient as long as the schema allows.
+  const kept: KeptIdea[] = Array.from({ length: IDEAS_PER_BATCH - 1 }, () => ({
+    title: "x".repeat(IDEA_TITLE_MAX_LENGTH),
+    cuisine: "american",
+    mainIngredients: Array.from({ length: IDEA_INGREDIENTS_MAX }, () => "x".repeat(IDEA_TRAIT_MAX_LENGTH)),
+  }));
   return (
     llm.worstCaseMicros(ideasRequest(context)) +
-    IDEA_REVISIONS_MAX * llm.worstCaseMicros(revisionRequest(context, [longest]))
+    IDEA_REVISIONS_MAX * llm.worstCaseMicros(revisionRequest(context, [longest], kept))
   );
 }
 
@@ -835,6 +847,14 @@ export function createMealIdeas(options: MealIdeasOptions): MealIdeas {
           revisionRequest(
             context,
             failing.map(({ candidate, reasons }) => ({ draft: candidate.draft, reasons })),
+            // What passed, so a fixed draft can be a different dish from it: the check above compares them.
+            candidates
+              .filter((candidate) => candidate.anchors)
+              .map(({ draft }) => ({
+                title: draft.title,
+                cuisine: draft.cuisine,
+                mainIngredients: recipeTraits(draft, settings).ingredients,
+              })),
           ),
         );
       } catch (error) {

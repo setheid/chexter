@@ -1,10 +1,17 @@
 # Weekly Savers & Try Something New — Development Plan
 
-**Status:** superseded in part. The [roadmap](v2-roadmap.md)'s Phase 5 built Phase 0 below and a form of Weekly Savers (2026-12-07; [phase-5-tasks.md](phase-5-tasks.md)), differently:
+**Status:** superseded. The [roadmap](v2-roadmap.md)'s Phase 5 built Phase 0 below and a form of Weekly Savers (2026-12-07; [phase-5-tasks.md](phase-5-tasks.md)), differently:
 - **No price snapshots.** Kroger's Acceptable Use Policy rules them out. Searches run when the user opens Meal planning and are cached in memory for an hour.
 - **Marks, not dollars saved.** Saved recipes are marked by their main ingredients on sale and ranked by how many are, not by the dollars they save.
 
-Try Something New is the roadmap's Phase 6. Where this plan and the roadmap or a phase task doc differ, they win. Shares its Kroger pricing foundation with the [Kroger Cart Builder spec](agent-shopping-spec.md).
+The roadmap's Phase 6 built Try Something New (2026-12-16; [phase-6-tasks.md](phase-6-tasks.md)), differently:
+- **Asked for, never scheduled.** **Suggest meals** in Meal planning writes a batch, kept for seven days, with at most two refreshes a week. Nothing is written in the background (Kroger's policy rules out searches the user didn't start).
+- **Three dinners:** two close to home and one new, in a row above "Good this week". No other meal types.
+- **Marks only.** Ideas are marked by their main ingredients on sale, as recipes are, with no estimated cost or savings; that needs Phase 7's package math.
+- **Tastes are worked out on read** from planned meals, saved recipes and feedback on ideas, fading over time, not stored as a preference profile; Preferences shows them, each removable.
+- **Cuisine is the only trait the model extracts** (a tag on each recipe). There's no `recipeSuggestions` collection or extracted recipe traits: batches are kept in `mealIdeaBatches`, and a saved idea is an ordinary recipe.
+
+Where this plan and the roadmap or a phase task doc differ, they win. Shares its Kroger pricing foundation with the [Kroger Cart Builder spec](agent-shopping-spec.md).
 
 **Per-user data:** this plan predates per-user accounts. Every collection below that holds a user's data (`krogerSettings`, the pinned ingredient → product mappings, `weeklySavers`, `preferenceOverrides`, `recipeSuggestions`) carries `userId` and every query filters on the session's user. Only Kroger's own price data (the candidates in `priceSnapshots`) may be shared across users. The [roadmap](v2-roadmap.md)'s index table wins where it differs.
 

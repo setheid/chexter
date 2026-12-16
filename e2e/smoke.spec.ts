@@ -13,17 +13,25 @@ import {
 /** A store of the fake adapter's (e2e runs KROGER_MODE=fake), where chicken thighs are on sale. */
 const KROGER_STORE = "Example Market Exampleton";
 
+// The meal ideas' GET is polled, and between polls the service worker could answer it from its cache with an older
+// batch (still writing, or not yet saved), as meal-ideas.spec.ts notes. The reload checks below are about what the
+// server kept, too. The worker itself is covered by e2e/pwa.
+test.use({ serviceWorkers: "block" });
+
 /**
  * The enhancement plan's end-to-end smoke: an admin invites someone, they sign
  * up and use every feature once, and all of it survives a reload. Phase 4
  * added a repeating task and Purchase history. Phase 5 added a Kroger store,
  * chosen in Preferences, whose sales mark a seeded recipe in Meal planning.
+ * Phase 6 added meal ideas: three from the fake model, one saved as a recipe.
  */
 test("invite, sign up, and use every feature; everything survives a reload", async ({
   adminPage,
   newContext,
   unique,
 }) => {
+  // Every feature once, meal ideas' polling and save included, is more than the default 30 seconds on a slow runner.
+  test.slow();
   const email = `${unique("smoke").replace(/\W+/g, "-")}@example.com`;
   const displayName = unique("Smoke");
   const bucketName = unique("Bucket");
@@ -147,6 +155,24 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(details).toBeHidden();
   });
 
+  const ideaTitle = await test.step("Suggest meals gives three ideas, and one is saved as a recipe", async () => {
+    // e2e runs LLM_MODE=fake, so the ideas are the fake model's ("Example …").
+    const ideas = page.getByRole("region", { name: "Ideas for this week" });
+    await ideas.getByRole("button", { name: "Suggest meals" }).click();
+    const ideaCards = ideas.locator(".idea-card:not(.idea-placeholder)");
+    await expect(ideaCards).toHaveCount(3);
+    const idea = ideaCards.first();
+    const title = (await idea.getByRole("heading").textContent())!;
+    await idea.getByRole("button", { name: `Save ${title}` }).click();
+    const editor = page.getByRole("dialog", { name: "Save idea as a recipe" });
+    await expect(editor.getByLabel("Recipe name")).toHaveValue(title);
+    await editor.getByRole("button", { name: "Save recipe" }).click();
+    await expect(editor).toBeHidden();
+    await expect(idea.getByRole("button", { name: "Open recipe" })).toBeVisible();
+    await expect(page.locator(".recipe-card").filter({ hasText: title })).toHaveCount(1);
+    return title;
+  });
+
   const sundayLunch = page.locator(".week-day-column").nth(6).locator(".week-slot").nth(1);
 
   await test.step("add a recipe to an empty slot", async () => {
@@ -207,10 +233,11 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(nextWeekly).toContainText("Weekly");
   });
 
-  await test.step("after reload: the store is kept, so the recipe is still marked; the planned meal is still in its slot", async () => {
+  await test.step("after reload: the store is kept, so the recipe is still marked; the saved idea is in the recipe grid; the planned meal is still in its slot", async () => {
     await openMenu(page);
     await page.getByRole("button", { name: "Meal planning" }).click();
     await expect(seededRecipeCard.locator(".sale-chip")).toHaveText(/^\d+ on sale$/);
+    await expect(page.locator(".recipe-card").filter({ hasText: ideaTitle })).toHaveCount(1);
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await expect(sundayLunch.locator(".meal-chip-name")).toHaveText(SEEDED_RECIPE);
   });

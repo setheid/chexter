@@ -186,11 +186,18 @@ These show at the top of the review screen. They never silently drop out of the 
 ### Where an LLM helps
 
 Optional, and not in the first slice. Item keys for messy manual lines are already deterministic (Phase 4 T2), which leaves two places where code alone is weak:
-1. Choosing among candidates when relevance is unclear ("stock": broth or cattle feed?). Phase 6 builds this check for
+1. Choosing among candidates when relevance is unclear ("stock": broth or cattle feed?). Phase 6 built this check for
    Meal planning's sale marks ([v2-roadmap.md](v2-roadmap.md#ambiguous-product-matches)); the cart builder reuses it.
+   *Built 2026-12-16 (Phase 6 T10):* `matchProductToItem` answers `ambiguous` where a type leaves it undecided, and
+   `createProductChecks` (`apps/backend/src/modules/kroger/product-checks.ts`, also reachable as `saleChecks.dealsFor`)
+   asks the extraction model about those pairs and keeps its verdicts in memory, per user, for an hour, keyed by
+   `(productId, itemKey)`, which is what a cart line needs too. It runs only with `LLM_PRODUCT_CHECK=on` as well as
+   `LLM_MODE`, since it sends Kroger's product descriptions and categories to Anthropic: Kroger hasn't answered
+   whether that's allowed (the Phase 6 task doc's C1), and the owner turned it on while the app has only invited
+   users. Its eval set is the `ambiguous` rows of `packages/shared/src/product-matches.ts`.
 2. Parsing an amount out of a messy manual item ("a couple lemons, whatever's cheap").
 
-If used: Claude through Phase 6's model adapter, so `LLM_MODE`, the per-user `llmUsage` metering and the monthly budget apply. Use a small, cheap model with structured output validated by Zod, and only for items code could not resolve confidently. Scoring and package math stay in plain code so they are testable.
+If used: Claude through Phase 6's model adapter (`apps/backend/src/lib/adapters/llm`, built in T1), so `LLM_MODE`, the per-user `llmUsage` metering and the monthly budgets apply: $3 a user and $20 for the whole app each UTC month, in estimated dollars (`LLM_USER_MONTHLY_BUDGET_USD`, `LLM_TOTAL_MONTHLY_BUDGET_USD`), each call's worst case checked before it's sent. A new kind of call adds its kind to `LLM_KINDS`, a fake answer to `FAKE_RESPONDERS`, and an eval suite. Use a small, cheap model (`LLM_MODEL_EXTRACTION`, Haiku 5.5) with structured output validated by Zod, and only for items code could not resolve confidently. Scoring and package math stay in plain code so they are testable.
 
 ---
 

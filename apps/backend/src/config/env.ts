@@ -84,8 +84,8 @@ export const envSchema = mongoEnvSchema
     // recipe. C1's switch, should Kroger say no to item names.
     IDEAS_SALE_CONTEXT: z.enum(["on", "off"]).default("on"),
     // Whether the model settles product matches code can't decide (Phase 6 T10), as well as LLM_MODE: it sends
-    // product descriptions and categories from Kroger's search results. Off by default, and off in production
-    // until Kroger answers whether that's allowed (C1's second question).
+    // product descriptions and categories from Kroger's search results. Off by default, so a deploy sends them only
+    // once it's set on purpose: Kroger hasn't yet said whether that's allowed (C1's second question).
     LLM_PRODUCT_CHECK: z.enum(["on", "off"]).default("off"),
   })
   .superRefine((value, ctx) => {
