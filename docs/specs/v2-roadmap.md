@@ -711,6 +711,11 @@ first two parts are built and tested on the fakes; the two weeks are the owner's
 
 The [cart-builder spec](agent-shopping-spec.md) executes here, per user, triggered from meal planning.
 
+**Status:** planned 2026-12-16 ([phase-7-tasks.md](phase-7-tasks.md), 8 tasks, T1–T8, in five batches, plus the owner's
+checks C1–C3). The owner decided on 2026-12-16 to assume Kroger answers yes to every open question, the three conflicts
+below included, and to go ahead, since the app has no users beyond its invites. The task doc lists what changes if
+Kroger later says no. Where the task doc and the steps below differ, the task doc wins.
+
 **Metrics are coming in Phase 8** ([Owner metrics](#owner-metrics-decided-2026-12-14)). So they're easy to hook up
 then, each task here keeps the outcome of what it does in its stored documents as codes and counts (a run's lines by
 how each was picked, each chunk's send result), and names in its section the events Phase 8 should count. Nothing
