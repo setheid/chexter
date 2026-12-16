@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ambiguousPairs,
   DEAL_INGREDIENT_TYPES,
   detectDeal,
   GOOD_THIS_WEEK_MAX,
@@ -34,7 +35,7 @@ import {
   KROGER_STOCK_LEVELS,
 } from "../src/kroger-vocabulary";
 import { emptyProfile, productTypeRuleInputSchema, type Profile, type ProductTag } from "../src/profile";
-import { PRODUCT_MATCH_CASES } from "./fixtures/product-matches";
+import { expectedMatch, PRODUCT_MATCH_CASES, productMatchCategories } from "../src/product-matches";
 
 // Kroger's strings come from the vocabulary tables, never written here: these
 // tests check the logic, and kroger-vocabulary.test.ts checks the tables.
@@ -242,13 +243,16 @@ describe("matchProductToItem: the relevance table", () => {
         product({
           description: testCase.description,
           brand: testCase.brand,
-          categories: testCase.produce ? [PRODUCE] : ["Example Aisle"],
+          categories: productMatchCategories(testCase),
         }),
       );
       const results = Object.fromEntries(
         Object.keys(testCase.expect).map((itemKey) => [itemKey, matchProductToItem(itemKey, deal)]),
       );
-      expect(results).toEqual(testCase.expect);
+      const expected = Object.fromEntries(
+        Object.entries(testCase.expect).map(([itemKey, expectation]) => [itemKey, expectedMatch(expectation)]),
+      );
+      expect(results).toEqual(expected);
     });
   }
 
@@ -262,6 +266,43 @@ describe("matchProductToItem: the relevance table", () => {
   it("never matches an empty key", () => {
     expect(matchProductToItem("", { itemKey: "onion", productTypeKey: "produce" })).toBeNull();
     expect(matchProductToItem("onion", { itemKey: "", productTypeKey: "produce" })).toBeNull();
+  });
+
+  describe("ambiguous: where a missing type leaves it undecided (Phase 6 T10)", () => {
+    it("is ambiguous for an untyped item the product's item doesn't end with, and close when it does", () => {
+      expect(matchProductToItem("lamb shank", { itemKey: "lamb shank osso buco", productTypeKey: null })).toBe(
+        "ambiguous",
+      );
+      expect(matchProductToItem("lamb shank", { itemKey: "lamb shank osso buco", productTypeKey: "beef" })).toBe(
+        "ambiguous",
+      );
+      expect(matchProductToItem("lamb shank", { itemKey: "frozen lamb shank", productTypeKey: null })).toBe("close");
+    });
+
+    it("is ambiguous for a typed item when the product has no type", () => {
+      expect(matchProductToItem("pork shoulder", { itemKey: "pork shoulder roast", productTypeKey: null })).toBe(
+        "ambiguous",
+      );
+      // The user's own type for an item counts as its type.
+      expect(matchProductToItem("example cut", { itemKey: "example cut roast", productTypeKey: null }, "beef")).toBe(
+        "ambiguous",
+      );
+    });
+
+    it("stays null where the words or the types decide it", () => {
+      // Types that disagree.
+      expect(matchProductToItem("tomato", { itemKey: "tomato sauce", productTypeKey: "canned" })).toBeNull();
+      // A produce item the product's item doesn't end with: where the words sit decides, typed or not.
+      expect(matchProductToItem("grape", { itemKey: "grape tomato", productTypeKey: null })).toBeNull();
+      // The words aren't there, or a distinct item holds them.
+      expect(matchProductToItem("pork chop", { itemKey: "pork shoulder roast", productTypeKey: null })).toBeNull();
+      expect(matchProductToItem("onion", { itemKey: "green onion relish", productTypeKey: null })).toBeNull();
+    });
+
+    it("leaves exact and close as they were", () => {
+      expect(matchProductToItem("pork shoulder", { itemKey: "pork shoulder", productTypeKey: null })).toBe("exact");
+      expect(matchProductToItem("pork", { itemKey: "pork shoulder", productTypeKey: "pork" })).toBe("close");
+    });
   });
 });
 
@@ -710,6 +751,93 @@ describe("ingredientDeals", () => {
     expect(run([shank], ["lamb shank"], { settings: [{ itemKey: "lamb shank", productTypeKey: "spice" }] }).size).toBe(
       0,
     );
+  });
+  describe("an ambiguous match (Phase 6 T10)", () => {
+    // "Pork shoulder roast" has no type; "pork shoulder" is pork.
+    const roast = () => product({ description: "Example Farms Pork Shoulder Roast", brand: "Example Farms" });
+    const soup = () => product({ description: "Example Farms Chicken Noodle Soup", brand: "Example Farms" });
+
+    it("doesn't count without a verdict, as in Phase 5", () => {
+      expect(run([roast()], ["pork shoulder", "pork"]).size).toBe(0);
+    });
+
+    it("counts as close, with the item's type, when the model says the product is the item", () => {
+      const pork = roast();
+      const deals = run([pork, soup()], ["pork shoulder", "pork", "chicken"], {
+        sameItem: (itemKey, productId) => itemKey === "pork shoulder" && productId === pork.productId,
+      });
+      expect([...deals.keys()]).toEqual(["pork shoulder"]);
+      expect(deals.get("pork shoulder")).toEqual([expect.objectContaining({ match: "close" })]);
+      expect(deals.get("pork shoulder")?.[0].deal).toMatchObject({ productId: pork.productId, promoPrice: 3.49 });
+    });
+
+    it("never counts what a verdict can't change: a pair the model says isn't the item, or a product that fails another check", () => {
+      const pork = roast();
+      expect(run([pork], ["pork shoulder"], { sameItem: () => false }).size).toBe(0);
+      const regular = product({
+        description: "Example Farms Pork Shoulder Roast",
+        brand: "Example Farms",
+        price: { regular: 5, promo: null, effectiveAt: null, expiresAt: null },
+      });
+      const out = product({
+        description: "Example Farms Pork Shoulder Roast",
+        brand: "Example Farms",
+        stockLevel: KROGER_STOCK_LEVELS.out,
+      });
+      expect(run([regular, out], ["pork shoulder"], { sameItem: () => true }).size).toBe(0);
+    });
+
+    it("ranks a confirmed product as a close match: after an exact one", () => {
+      const pork = roast();
+      const exact = product({
+        description: "Example Farms Pork Shoulder",
+        brand: "Example Farms",
+        price: priceOff(0.5),
+      });
+      const deals = run([pork, exact], ["pork shoulder"], { sameItem: () => true });
+      expect(ids(deals.get("pork shoulder"))).toEqual([exact.productId, pork.productId]);
+    });
+  });
+
+  describe("ambiguousPairs", () => {
+    const pairs = (
+      products: KrogerProduct[],
+      terms: string[],
+      options: Partial<Parameters<typeof ambiguousPairs>[0]> = {},
+    ) =>
+      ambiguousPairs({ ...baseInput(), products: products.map(toDealProduct), terms, ...options }).map(
+        ({ itemKey, product: found }) => [itemKey, found.productId],
+      );
+
+    it("lists each ambiguous pair once, in the terms' order, and no exact or close match", () => {
+      const roast = product({ description: "Example Farms Pork Shoulder Roast", brand: "Example Farms" });
+      const chops = product({ description: "Example Farms Pork Chops", brand: "Example Farms" });
+      expect(pairs([roast, chops, roast], ["pork", "pork shoulder", "pork"])).toEqual([
+        ["pork", roast.productId],
+        ["pork shoulder", roast.productId],
+      ]);
+    });
+
+    it("leaves out a pair that couldn't count whatever the model said", () => {
+      const regular = product({
+        description: "Example Farms Pork Shoulder Roast",
+        brand: "Example Farms",
+        price: { regular: 5, promo: null, effectiveAt: null, expiresAt: null },
+      });
+      const out = product({
+        description: "Example Farms Pork Shoulder Roast",
+        brand: "Example Farms",
+        stockLevel: KROGER_STOCK_LEVELS.out,
+      });
+      const avoided = product({ description: "Testwood Pork Shoulder Roast", brand: "Testwood" });
+      // An untyped item and an untyped product: nothing makes it a main ingredient.
+      const pesto = product({ description: "Example Farms Ramp Pesto", brand: "Example Farms" });
+      expect(
+        pairs([regular, out, avoided, pesto], ["pork shoulder", "ramp"], {
+          profile: profileWith({ productTypeKey: "pork", avoidBrands: ["Testwood"] }),
+        }),
+      ).toEqual([]);
+    });
   });
 });
 

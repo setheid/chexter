@@ -89,6 +89,12 @@
       "require": "./dist/deals.js",
       "default": "./dist/deals.js"
     },
+    "./product-matches": {
+      "types": "./src/product-matches.ts",
+      "import": "./src/product-matches.ts",
+      "require": "./dist/product-matches.js",
+      "default": "./dist/product-matches.js"
+    },
     "./recipe-deals": {
       "types": "./src/recipe-deals.ts",
       "import": "./src/recipe-deals.ts",

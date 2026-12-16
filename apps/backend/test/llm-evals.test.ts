@@ -93,3 +93,66 @@ describe("the combines eval", () => {
     expect(marked.check({ pairs: SAME })).toEqual(["paired: a pair marked Not the same"]);
   });
 });
+
+describe("the product check eval", () => {
+  type Answer = { verdicts: { id: number; ingredient: string; sameItem: boolean }[] };
+  const [table] = EVAL_SUITES.productCheck!() as EvalCase<Answer>[];
+  const sent = () => {
+    const text = table.request.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+    return JSON.parse(text.split("\n").find((line) => line.startsWith("["))!) as {
+      id: number;
+      ingredient: string;
+      product: string;
+    }[];
+  };
+  // The verdicts the table expects, by product and ingredient.
+  const SAME = new Set([
+    "Example Farms® Organic Chicken Breast Tenderloins\nchicken breast",
+    "Example Farms® Organic Chicken Breast Tenderloins\nchicken",
+    "Sample Valley Pork Shoulder Roast\npork shoulder",
+    "Sample Valley Pork Shoulder Roast\npork",
+    "Sample Valley Beef Stew Meat\nbeef",
+    "Testwood Beef Bouillon Cubes\nbeef bouillon",
+    "Sample Valley Turkey Breast Roast\nturkey breast",
+    "Sample Valley Turkey Breast Roast\nturkey",
+    "Testwood Atlantic Salmon Portions Skin-On\nsalmon",
+    "Testwood Atlantic Salmon Portions Skin-On\natlantic salmon",
+    "Example Farms Tilapia Loins\ntilapia",
+    "Sample Valley Chicken Nuggets Frozen\nchicken nugget",
+  ]);
+  const right = (): Answer => ({
+    verdicts: sent().map(({ id, ingredient, product }) => ({
+      id,
+      ingredient,
+      sameItem: SAME.has(`${product}\n${ingredient}`),
+    })),
+  });
+
+  it("sends every ambiguous row of the relevance table, with its near misses, in one call", () => {
+    expect(sent()).toHaveLength(23);
+    expect(sent().filter(({ product, ingredient }) => SAME.has(`${product}\n${ingredient}`))).toHaveLength(SAME.size);
+  });
+
+  it("passes the verdicts the table expects", () => {
+    expect(table.check(right())).toEqual([]);
+  });
+
+  it("names each wrong verdict by its invented product and item, and what wasn't answered, was miscopied or was answered twice", () => {
+    const answer = right();
+    const soup = answer.verdicts.find((verdict) => verdict.ingredient === "noodle")!;
+    soup.sameItem = true;
+    const roast = answer.verdicts.find((verdict) => verdict.ingredient === "pork shoulder")!;
+    roast.sameItem = false;
+    answer.verdicts = answer.verdicts.filter((verdict) => verdict.ingredient !== "tilapia");
+    answer.verdicts.push({ id: 99, ingredient: "beef", sameItem: true });
+    const salmon = answer.verdicts.find((verdict) => verdict.ingredient === "salmon")!;
+    answer.verdicts.push({ ...salmon, sameItem: !salmon.sameItem });
+    expect(table.check(answer)).toEqual([
+      "an answer for no pair, or with its ingredient miscopied",
+      "1 pairs answered twice",
+      "2 pairs not answered, or answered both ways",
+      "taken wrongly: Placeholder Mills Chicken Noodle Soup 10.75 oz for noodle",
+      "missed: Sample Valley Pork Shoulder Roast for pork shoulder",
+    ]);
+  });
+});

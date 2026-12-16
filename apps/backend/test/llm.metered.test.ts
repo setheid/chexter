@@ -8,7 +8,13 @@ import { ObjectId } from "mongodb";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { isLlmError, LLM_KINDS, type LlmErrorKind, type LlmRequest } from "../src/lib/adapters/llm/client";
+import {
+  isLlmError,
+  LLM_KINDS,
+  type LlmErrorKind,
+  type LlmKind,
+  type LlmRequest,
+} from "../src/lib/adapters/llm/client";
 import {
   DEFAULT_LLM_BUDGETS,
   DEFAULT_LLM_MODELS,
@@ -347,7 +353,9 @@ describe("the fake", () => {
   it("fails loudly on a kind with no responder, and bills it at its worst case, as any transport that throws", async () => {
     const meter = createMemoryLlmMeter();
     const fake = new FakeLlmClient({ meter, now: () => NOW });
-    expect((await failureOf(fake.call(request({ kind: "productCheck" }), { userId: alice }))).kind).toBe("unavailable");
+    // Every kind has a responder since T10, so a kind the fake has never heard of stands in for a new one.
+    const unknownKind = "notYetAnswered" as LlmKind;
+    expect((await failureOf(fake.call(request({ kind: unknownKind }), { userId: alice }))).kind).toBe("unavailable");
     expect(meter.rows.get(`${utcMonth(NOW)}:total`)?.costMicros).toBe(fake.worstCaseMicros(request()));
   });
 });

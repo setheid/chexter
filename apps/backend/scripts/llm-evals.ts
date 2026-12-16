@@ -18,6 +18,7 @@ import {
   type DraftContext,
   type IdeasOutput,
 } from "@todo-app/shared/meal-ideas";
+import { PRODUCT_MATCH_CASES, productMatchCategories } from "@todo-app/shared/product-matches";
 import { receiptPhotoRows, type ReceiptPhotoItem } from "@todo-app/shared/receipts";
 import { productTypeKeyFor } from "@todo-app/shared/product-types";
 import { recipeTraits, repeatedDishReason } from "@todo-app/shared/tastes";
@@ -25,6 +26,12 @@ import { recipeTraits, repeatedDishReason } from "@todo-app/shared/tastes";
 import { SEED_RECIPES } from "../src/db/seed";
 import type { LlmKind, LlmRequest } from "../src/lib/adapters/llm/client";
 import { checkCombinePairs, type CombinesAnswer, combinesRequest } from "../src/modules/items/combine-suggestions";
+import {
+  type ProductCheckAnswer,
+  type ProductCheckPair,
+  productCheckRequest,
+  readVerdicts,
+} from "../src/modules/kroger/product-checks";
 import type { IdeaPromptContext } from "../src/modules/meal-ideas/prompts";
 import { ideasRequest } from "../src/modules/meal-ideas/service";
 import { type ReceiptAnswer, receiptRequest } from "../src/modules/purchases/receipt-photo";
@@ -406,10 +413,59 @@ function combinesCases(): EvalCase<CombinesAnswer>[] {
   ];
 }
 
+/**
+ * Product checks (T10): every `ambiguous` row of Phase 5's relevance table
+ * (`@todo-app/shared/product-matches`), as one call, as a Meal planning load
+ * sends them, each with the verdict it should get. A near miss that became
+ * `ambiguous` ("chicken noodle soup" for chicken) must get false. The call
+ * has the production call's own limit, not the load's 3 seconds, so the case
+ * judges the verdicts, and the time printed shows whether a load would have
+ * had them. A failure is labeled with the invented title and item, never the
+ * model's answer.
+ */
+function productCheckCases(): EvalCase<ProductCheckAnswer>[] {
+  const pairs: (ProductCheckPair & { expected: boolean })[] = PRODUCT_MATCH_CASES.flatMap((row, rowIndex) =>
+    Object.entries(row.expect).flatMap(([itemKey, expectation]) =>
+      expectation !== null && typeof expectation === "object"
+        ? [
+            {
+              itemKey,
+              productId: String(rowIndex),
+              description: row.description,
+              categories: productMatchCategories(row),
+              expected: expectation.ambiguous,
+            },
+          ]
+        : [],
+    ),
+  );
+  return [
+    {
+      name: "the relevance table's ambiguous rows",
+      request: productCheckRequest(pairs),
+      check: (answer) => {
+        const { verdicts, answered, dropped, duplicated } = readVerdicts(pairs, answer);
+        const failures: string[] = [];
+        if (dropped > 0) failures.push("an answer for no pair, or with its ingredient miscopied");
+        if (duplicated > 0) failures.push(`${duplicated} pairs answered twice`);
+        if (answered < pairs.length)
+          failures.push(`${pairs.length - answered} pairs not answered, or answered both ways`);
+        pairs.forEach((pair, index) => {
+          // A pair with no verdict is counted above.
+          if (verdicts[index] === undefined || verdicts[index] === pair.expected) return;
+          failures.push(`${pair.expected ? "missed" : "taken wrongly"}: ${pair.description} for ${pair.itemKey}`);
+        });
+        return failures;
+      },
+    },
+  ];
+}
+
 /** Each kind's cases, built when asked for. */
 export const EVAL_SUITES: Partial<Record<LlmKind, () => EvalCase<unknown>[]>> = {
   cuisine: cuisineCases as () => EvalCase<unknown>[],
   receipt: receiptCases as () => EvalCase<unknown>[],
   ideas: ideasCases as () => EvalCase<unknown>[],
   combines: combinesCases as () => EvalCase<unknown>[],
+  productCheck: productCheckCases as () => EvalCase<unknown>[],
 };

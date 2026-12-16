@@ -31,6 +31,7 @@ import { registerInviteRoutes } from "./modules/invites/routes";
 import { registerItemRoutes } from "./modules/items/routes";
 import { registerRecipeDealsRoutes, type RecipeDealsOptions } from "./modules/kroger/recipe-deals";
 import { registerKrogerRoutes } from "./modules/kroger/routes";
+import { createProductChecks } from "./modules/kroger/product-checks";
 import { createSaleChecks, type SaleChecks } from "./modules/kroger/sale-checks";
 import { registerMealIdeasRoutes } from "./modules/meal-ideas/routes";
 import { createMealIdeas, type MealIdeas } from "./modules/meal-ideas/service";
@@ -75,6 +76,10 @@ export type BuildAppOptions = {
   llm?: LlmClient | null;
   /** Reading receipt photos, while the model is on. Defaults to LLM_RECEIPT_PHOTOS. */
   receiptPhotos?: boolean;
+  /** Settling ambiguous product matches with the model (T10), while it's on. Defaults to LLM_PRODUCT_CHECK. */
+  productCheck?: boolean;
+  /** Test seam: the product check's time limit; AMBIGUOUS_CHECK_TIME_LIMIT_MS by default. */
+  productCheckTimeLimitMs?: number;
   /** Test seams for meal ideas: whether the prompt names sales (IDEAS_SALE_CONTEXT), and the clock. */
   mealIdeas?: { saleContext?: boolean; now?: () => Date };
   /**
@@ -302,6 +307,10 @@ export function buildApp(options: BuildAppOptions = {}) {
     createSaleChecks({
       kroger: app.kroger,
       log: app.log,
+      productChecks:
+        app.llm && (options.productCheck ?? env.LLM_PRODUCT_CHECK === "on")
+          ? createProductChecks({ llm: app.llm, timeLimitMs: options.productCheckTimeLimitMs })
+          : null,
       timeLimitMs: options.recipeDeals?.timeLimitMs,
       now: options.recipeDeals?.now,
     }),

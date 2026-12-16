@@ -28,6 +28,8 @@ export default defineConfig({
       LLM_MODE: "off",
       // Pinned for the same reason: a test that reads photos passes buildApp({ receiptPhotos: true }).
       LLM_RECEIPT_PHOTOS: "off",
+      // Pinned for the same reason: a test that settles product matches passes buildApp({ productCheck: true }).
+      LLM_PRODUCT_CHECK: "off",
     },
   },
 });

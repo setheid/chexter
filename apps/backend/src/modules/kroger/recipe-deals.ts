@@ -22,20 +22,22 @@
  * products alone, so what Meal planning marks doesn't hang on the ideas and
  * matches `saleItemsFor`'s `yours`; the ideas' items by both runs'. `partial`
  * and the term counts are the recipe run's.
+ *
+ * With the product check on (Phase 6 T10, LLM_PRODUCT_CHECK), the matches
+ * code can't decide are settled by the model after the searches, within its
+ * own time limit (product-checks.ts); a pair counts only when the model says
+ * the product is the item. Off, or failing, the marks are Phase 5's.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 import {
-  ingredientDeals,
   rankRecipesOnSale,
   searchTermFor,
   selectRecipeTerms,
-  toDealProduct,
   type Deal,
   type ItemDeal,
   type RankedRecipe,
 } from "@todo-app/shared/deals";
-import type { KrogerProduct } from "@todo-app/shared/kroger";
 import { EXPLORATION_TERMS_MAX } from "@todo-app/shared/meal-ideas";
 import { KROGER_TURNED_OFF_MESSAGE, recipeDealsResponseSchema, SHOW_SAVINGS } from "@todo-app/shared/recipe-deals";
 
@@ -187,25 +189,19 @@ export async function registerRecipeDealsRoutes(
     const readTimes = [run.oldestReadAt, ideaRun?.oldestReadAt ?? null].filter((time) => time !== null);
 
     // 4. The math. Nothing here is written anywhere. The recipes' items by their own run's products only, so
-    // another run's product never marks a recipe; the ideas' own items by both runs'.
+    // another run's product never marks a recipe; the ideas' own items by both runs'. The product check (T10),
+    // when it's on, settles both groups' undecided matches in one call, the recipes' first.
     const checkedAt = now();
     const [recipeProducts, ideaProducts] = newestReads([run, ideaRun]);
-    const dealsFor = (group: readonly string[], products: readonly KrogerProduct[]) =>
-      ingredientDeals({
-        products: products.map(toDealProduct),
-        terms: group,
-        purchaseItems,
-        settings,
-        profile,
-        now: checkedAt,
-        timezone,
-        showSavings,
-      });
-    const recipeDeals = dealsFor(terms, recipeProducts);
-    const dealsByItem = new Map<string, ItemDeal[]>([
-      ...recipeDeals,
-      ...dealsFor(extraTerms, [...recipeProducts, ...ideaProducts]),
-    ]);
+    const [recipeDeals, ideaDeals] = await saleChecks.dealsFor(
+      userId,
+      [
+        { terms, products: recipeProducts },
+        { terms: extraTerms, products: [...recipeProducts, ...ideaProducts] },
+      ],
+      { purchaseItems, settings, profile, now, timezone, showSavings, log: request.log },
+    );
+    const dealsByItem = new Map<string, ItemDeal[]>([...recipeDeals, ...ideaDeals]);
     const ranked = rankRecipesOnSale({ recipes, ingredientItems, dealsByItem: recipeDeals });
     const rankedIdeas = rankRecipesOnSale({
       recipes: ideaRecipes,
