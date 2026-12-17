@@ -659,6 +659,13 @@ describe("ingredientDeals", () => {
     expect(deals?.[2].deal.notes).toEqual([]);
   });
 
+  it("knows the usual by a receipt's UPC-A, check digit and all, as the cart does", () => {
+    const usual = product({ description: "Example Farms Chicken Thighs", upc: "0001234567890" });
+    const purchaseItems = [{ itemKey: "chicken thigh", products: [{ upc: "012345678905" }] }];
+    const deals = run([usual], ["chicken thigh"], { purchaseItems }).get("chicken thigh");
+    expect(deals?.[0].deal).toMatchObject({ usual: true, notes: ["Your usual"] });
+  });
+
   it("puts a preferred brand ahead of a bigger sale, and the organic onion first for 'prefers organic produce'", () => {
     const plain = product({ description: "Yellow Onions", categories: [PRODUCE], price: priceOff(2) });
     const organic = product({

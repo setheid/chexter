@@ -27,6 +27,7 @@ import {
 import { PRODUCT_TAGS, productTagLabel, type ProductTag } from "./product-tags";
 import { productTypeKeyFor, type ProductTypeKey } from "./product-types";
 import { effectiveRule, type Profile } from "./profile";
+import { upcKeys } from "./purchases";
 import { SHOW_SAVINGS, type Deal } from "./recipe-deals";
 
 export * from "./recipe-deals";
@@ -134,6 +135,11 @@ const PRODUCT_NAME_TAILS = [
   "bundle",
   "tray",
   "bag",
+  // A cheese or tofu block (Phase 7 T1).
+  "block",
+  // Paper towels and toilet paper: "… Double Rolls". Never "roll" alone, which would make a dinner roll "dinner".
+  "double roll",
+  "mega roll",
   "crown",
   "pt",
   "pint",
@@ -306,9 +312,24 @@ export type ProductMatch = MatchKind | "ambiguous";
 /**
  * Items that end with another item's name but are something else: green
  * onions aren't onions, nor sweet potatoes potatoes. A product that is one of
- * these never matches the shorter item. Keys as `normalizeItem` writes them.
+ * these never matches the shorter item, either way round: chocolate milk is
+ * neither milk nor chocolate for the cart (Phase 7 T1), nor almond milk
+ * almonds. Keys as `normalizeItem` writes them.
  */
-export const DISTINCT_ITEMS = ["green onion", "sweet potato", "turkey bacon"];
+export const DISTINCT_ITEMS = [
+  "green onion",
+  "sweet potato",
+  "turkey bacon",
+  "chocolate milk",
+  "strawberry milk",
+  "almond milk",
+  "oat milk",
+  "soy milk",
+  "coconut milk",
+  "condensed milk",
+  "evaporated milk",
+  "bread crumb",
+];
 
 /**
  * Types whose names end with what the thing is: a grape tomato is a tomato,
@@ -526,11 +547,6 @@ export type ItemDeal = {
   match: MatchKind;
 };
 
-/** A UPC as compared: Kroger pads to 13 digits, receipts and entries may not. */
-function upcKey(upc: string): string {
-  return upc.replace(/^0+/, "");
-}
-
 function sameBrand(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
@@ -687,7 +703,7 @@ export function ingredientDeals({
   const bought = new Map(
     purchaseItems.map((item) => [
       item.itemKey,
-      new Set(item.products.flatMap((product) => (product.upc ? [upcKey(product.upc)] : []))),
+      new Set(item.products.flatMap((product) => (product.upc ? upcKeys(product.upc) : []))),
     ]),
   );
   // One search's product can come back from another; each is judged once per item.
@@ -706,7 +722,7 @@ export function ingredientDeals({
       const match: MatchKind = candidate.match === "ambiguous" ? "close" : candidate.match;
       const { detected, rule, brand } = candidate;
 
-      const usual = usualUpcs.has(upcKey(product.upc));
+      const usual = upcKeys(product.upc).some((key) => usualUpcs.has(key));
       const preferredTags = new Set(rule.preferTags.filter((tag) => product.tags.includes(tag)));
       const preferredBrand = brand !== null && rule.preferBrands.some((preferred) => sameBrand(preferred, brand));
       const deal: Deal = {

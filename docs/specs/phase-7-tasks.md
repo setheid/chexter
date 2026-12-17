@@ -389,6 +389,13 @@ products.
 
 ### T1 — Cart contracts, package math and picking (shared, pure)
 
+> **Built differently in places:** see [T1's findings](#from-the-cart-picking-work-t1-2026-12-17), which win where they and this section
+> disagree. Chiefly: a `Need` is one shape for every family; `describeSurplus` takes no size; `productLineKey` also
+> removes sizes with no number and package phrases; new-for-you ranks a small surplus before price; costs per unit
+> compare only within one size family; a need over 24 packages is a `capped` review; `pickLine` takes the store's
+> `timezone`; `repickLine` takes the item's data as a third argument and refuses some choices; a by-weight line is never
+> sent while `BY_WEIGHT_QUANTITY_IS_POUNDS` is false; and `upcKeys` gives a code with a valid check digit one key.
+
 Everything that decides a line, as pure functions with table tests. No backend or screen yet. Three new subpaths,
 declared in `packages/shared/package.json`'s exports like `./deals`. Only the backend and the lazy cart screen import
 them.
@@ -407,13 +414,15 @@ them.
   - weight and volume units → their base;
   - no unit → a count;
   - a package unit (bag, can, jar, box, block, bunch, head, pack, package, pkg, bottle, carton, container, loaf,
-    tub, and plurals) → `{ family: "package", count }`;
+    tub, and plurals) → `{ family: "package", count }` (*built: `{ family: "package", amount, unit, quantity }`, the
+    shape every need has; see [findings](#from-the-cart-picking-work-t1-2026-12-17)*);
   - a part that isn't sold alone ("clove", "slice", "stalk") → null.
   - Unit tables are exported constants, documented, with a row per alias.
 - `manualNeed(title, notes)`, for a task added by hand:
   - first `parseTypedQuantity(notes)`;
   - else the title's leading amount and a unit word it knows ("2 lbs chicken thighs" is 2 lb, "3 lemons" is a count
-    of 3, "a bag of spinach" is 1 bag);
+    of 3, "a bag of spinach" is 1 bag) (*built: "24 pack water" is a count of 24, not 24 packages, and a number that's
+    part of the name, "7 grain bread", is no amount; see [findings](#from-the-cart-picking-work-t1-2026-12-17)*);
   - else null.
 - `packageFit(need, size)`:
   - like families: `packageCount = ceil(need ÷ size)` (with a small epsilon), and `bought`, `surplus`,
@@ -435,7 +444,8 @@ them.
   - 14 digits with a leading zero: that zero dropped.
   - 12 or 14 digits whose last digit is a valid GS1 check digit for the rest: also the code without its last digit,
     zero-padded. A receipt may print a UPC-A or a GTIN-14 with its check digit ("012345678905" →
-    "0001234567890").
+    "0001234567890"). (*Built: only the code without it. Padded with its check digit, the code reads as a different
+    product's Kroger code; see [findings](#from-the-cart-picking-work-t1-2026-12-17).*)
   - **Not 13 digits.** That is Kroger's own form, which has no check digit, and about 1 code in 10 ends in a digit
     that happens to be valid. Dropping it would give that code a second key matching a different product, which
     step 1 of picking would then count as relevant because it looks rated. A 13-digit code has one key: itself.
@@ -448,7 +458,8 @@ them.
     under Findings for T1.
 - `currentPrice(price, now)`: the promo when it's present, below regular and not expired, else regular; null when
   unpriced. `lineCost(price, packageCount)`. `describeSurplus(need, size, fit)`, for example "Buying 2 lb for 1.5 lb",
-  in the need's unit, or null.
+  in the need's unit, or null. *Built: `describeSurplus(need, fit)`, null too for a surplus that rounds away
+  ([findings](#from-the-cart-picking-work-t1-2026-12-17)).*
 - **Constants** (named, to be tuned after C3):
   - `SURPLUS_SMALL_SHARE` 0.5 (perishable 0.25): the most surplus that lets price move the pick;
   - `LARGE_SURPLUS_FACTOR` 3 (perishable 2): buying more than this times the need is `largeSurplus`;
@@ -459,11 +470,13 @@ them.
 - `productLineKey(product)`: `productBrand` lowercased, plus the description folded with size and package words
   removed. It has its own list (`PRODUCT_LINE_SIZE_WORDS`): a number followed by a unit of the size forms above ("16
   oz", "1/2 gal", "12 ct"), and package words ("bag", "box", "jar", "pack", "bottle", "carton", and the package units
-  of `needAmount`). Every other word and number is kept. It doesn't reuse what `deals.ts` strips: `PRODUCT_NAME_TAILS`
+  of `needAmount`). Every other word and number is kept (*built: also sizes with no number, such as "Half Gallon", and
+  package phrases, such as "Family Pack"; see [findings](#from-the-cart-picking-work-t1-2026-12-17)*). It doesn't reuse what `deals.ts` strips: `PRODUCT_NAME_TAILS`
   holds cut words (bone-in, boneless, skin-on, on the vine, crown) and `stripTails` drops a trailing ratio or percent,
   and each of those makes a different product.
 - `pickLine(input)`. The input: `{ itemKey, itemTypeKey, need, products: DealProduct[], sameItem, ratings, history,
-  rule: EffectiveRule, now }`, where `history` is the item's `purchaseItems.products`. It returns `{ status,
+  rule: EffectiveRule, now }`, where `history` is the item's `purchaseItems.products` (*built: also `timezone`, the
+  store's, for `promoEndsDay`, and `showSavings`; see [findings](#from-the-cart-picking-work-t1-2026-12-17)*). It returns `{ status,
   reviewReason, candidates, defaultUpc, pick, offer, rate, packageCount, surplusNote }`. The steps:
   1. **Relevant** (every UPC comparison here and below goes through `upcKeys`):
      - a product rated for the item (any status), or a size of an approved one;
@@ -493,23 +506,27 @@ them.
      - prefer tags and brands matched;
      - then the quality tier: `organic` has the tag; `storeBrand` is a brand in `KROGER_OWN_BRANDS`; `nameBrand` is
        any other brand;
-     - then cost per base unit, then package fit.
+     - then cost per base unit, then package fit (*built: a small surplus first, then cost per base unit, then the least
+       surplus; see [findings](#from-the-cart-picking-work-t1-2026-12-17)*).
 
      `pick: "newForYou"`.
   8. **The cheaper option:** an eligible product that is neither approved, size-approved, tried, rejected nor avoided.
      A tried product is asked about instead (step 9), so a line never both offers it and asks "Keep it?". It
      must beat the default by at least `CHEAPER_MIN_SHARE` (10%) per base unit, and at least `CHEAPER_MIN_DOLLARS`
      ($0.50) on the line, each priced with its own package count. Only the biggest saving is offered, as
-     `{ upc, savingPerLine }`.
+     `{ upc, savingPerLine }`. (*Built: only a product whose size is in the default's family, and none for a default
+     whose units don't compare with the need or that's capped; see [findings](#from-the-cart-picking-work-t1-2026-12-17).*)
   9. **To rate:** the item's most recently updated `tried` rating, with its stored brand and description, so the
      line can ask about it even when the store no longer has it.
   10. **No pick:** the review reason is, in this order:
       - `noMatch`: nothing relevant;
-      - `unavailable`: relevant, but nothing in stock with pickup;
+      - `unavailable`: relevant, but nothing in stock with pickup (*built: or with a price; see
+        [findings](#from-the-cart-picking-work-t1-2026-12-17)*);
       - `ruleUnmet`: in stock, but nothing carries the required tags;
       - `onlyAvoided`: every eligible product is avoided, rejected or tried.
   11. **A pick that needs review:** `noAmount`, `ambiguousUnits`, then `largeSurplus`, one reason per line, with the
-      pick kept.
+      pick kept. (*Built: `byWeight` first, only while `BY_WEIGHT_QUANTITY_IS_POUNDS` is false, and `capped` before
+      `largeSurplus`; see [findings](#from-the-cart-picking-work-t1-2026-12-17).*)
   12. **Candidates**, at most `CART_CANDIDATES_MAX` (8), in this order:
       - the default, the offer and the product to rate;
       - other approved and size-approved products;
@@ -518,8 +535,10 @@ them.
 
       Each candidate carries its fit and line cost for this line's need.
 - `repickLine(line, change)`: after a rating, a count, a swap or a search, the line worked out again. A product the
-  user chose stays chosen while it's a candidate.
-- `reviewGroup(line)`:
+  user chose stays chosen while it's a candidate. *Built: `repickLine(line, change, context)`, since a rating moves the
+  pick, and every line action is a `change`; see [findings](#from-the-cart-picking-work-t1-2026-12-17).*
+- `reviewGroup(line)` (*built: a line with no product, or a `byWeight` reason, stays `needsReview` once confirmed; an
+  offer or `confirmBrand` is a `question` only until the line is reviewed; see [findings](#from-the-cart-picking-work-t1-2026-12-17)*):
   - `needsReview` (a reason not yet confirmed);
   - `question` (an offer, a product to rate, or `confirmBrand`);
   - `ready`;
@@ -1315,3 +1334,141 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
 
 Each departure is also linked from the task's own section: a note under its heading naming the departures and linking
 its section here, and a mark on any bullet the build contradicts, so no one builds on the task's text alone.
+
+### From the cart picking work (T1, 2026-12-17)
+
+- **Built as planned:** `@todo-app/shared/package-math`, `@todo-app/shared/cart-picking` and
+  `@todo-app/shared/cart-runs`, declared in the package's exports, with a table of cases for each, and `upcKeys` (with
+  `sameUpc`) in `purchases.ts`. Only the tests import the new modules; the relevance table's fixes below are the one
+  change to live behavior.
+- **Where it differs from this doc, or adds to it:**
+  - **A `Need` is one shape:** `{ family, amount, unit, quantity }`. `amount` is in the family's base unit (ounces,
+    fluid ounces, items) or packages; `unit` and `quantity` are the amount as the line wrote it, with the unit's short
+    name ("lb", "fl oz", "bag", "" for a count), which the surplus note needs. `cartNeedSchema` reads it, and a test
+    checks the two agree.
+  - **`needAmount`** also reads count words (each, whole, large, medium, small, piece, ear, and dozen as 12) and more
+    parts not sold alone (sprig, leaf, stick, pinch, dash, handful). A unit it doesn't know is null, so the line asks
+    for a count. **`manualNeed`** reads the notes' first line, and "a couple", "a few", "some" and the like are no
+    amount. In a title, "N pack" or "N pk" is the product's own size, a count ("24 pack water" is 24, met by one
+    24-pack), while "2 packs" stays two packages. A number followed by a word that makes it part of the name
+    (`TITLE_NAME_WORDS`: grain, percent, calorie, cheese, spice, bean, layer, minute, seed, ply and a few more) is no
+    amount, so "7 grain bread" and "2 percent milk" aren't counts of 7 and 2. **`parseProductSize`** takes a leading
+    "~", more package words after the amount (tub, pouch, tray, clamshell, container), and "dozen" as 12 items
+    (`SIZE_COUNT_UNITS` is a table of how many items each unit is).
+  - **`packageFit(need, size, count?)`**: `count` works out the fit for a count the user set, and the result says when
+    the count was `capped`. A size it can't read is `ambiguous`. A need in packages is that many packages even for a
+    product sold by weight.
+  - **`describeSurplus(need, fit)`** takes no size: the fit carries what it needs. A surplus that rounds away at two
+    places (454 g for a pound) is null, not "Buying 1 lb for 1 lb".
+  - **More named helpers:** `isPerishable`, `hasSmallSurplus`, `isLargeSurplus`, `isPromoCurrent`, and
+    `SURPLUS_SMALL_SHARE_PERISHABLE` and `LARGE_SURPLUS_FACTOR_PERISHABLE` as constants of their own.
+  - **`productLineKey`** also removes sizes with no number ("Half Gallon", "Gallon", "Quart", "Pint") and package
+    phrases ("Family Pack", "Value Pack", "Family Size", "Party Size", "Jumbo Pack"), and the brand the description
+    leads with. Without the first, a gallon titled "… Milk Gallon" and a half gallon titled "… Milk Half Gallon" would
+    be two products. "Dozen" and "N dozen" are removed too, so a dozen eggs and 18 of the same are siblings.
+  - **`pickLine` takes `timezone`** (the store's, from `getStore`; null leaves `promoEndsDay` out) and `showSavings`
+    (default `SHOW_SAVINGS`). `sameItem` takes a product id.
+  - **Costs per base unit compare only within one size family:** the need's, when it's a weight, volume or count;
+    with a need in packages or none, the family every option shares, else only line costs compare. Dollars an ounce
+    never beat dollars an item, so a 2 lb bag of lemons never wins "3 lemons" over lemons by the each.
+  - **The default pick and new for you rank what fits first:** options whose units compare with the need before
+    those that don't (`ambiguous`), then options that cover it before those capped short of it, then a small surplus,
+    then price. Without a small surplus, the one nearest the need wins. New for you applies these within prefer and
+    tier, so a line with nothing approved doesn't default to a 5 lb bag for a 1 lb need when a 1 lb bag is there.
+  - **The cheaper option** is never a product whose units don't compare with the need, nor one whose size is in a
+    different family from the default's (a 2 lb bag against a 6-count), nor one that's capped. A default whose units
+    don't compare with the need, or that's capped, gets no offer: its line cost isn't for the need. Where a cost per
+    base unit can't be worked out (a size it can't read), the 10% applies to the line's cost.
+  - **No pick:** an unpriced product counts as `unavailable`, and its label says so. **A pick that needs review:**
+    `byWeight` comes first, and only while `BY_WEIGHT_QUANTITY_IS_POUNDS` is false. A new reason, `capped`, comes
+    before `largeSurplus`: the need takes more than `CART_PACKAGE_COUNT_MAX` packages, so the line buys less.
+    `hasSmallSurplus` is false for a capped fit.
+  - **Candidates:** ineligible ones are ordered by reason (`ruleUnmet`, `unpriced`, `noPickup`, `outOfStock`), so the
+    eight kept give a repick the same no-pick reason. The user's choice is kept among the first.
+  - **`repickLine(line, change, context)`** takes the item's data (`PickContext`: ratings, history, rule, need), since
+    a rating or a rule moves the pick. Every line action is a `LineChange`: `refresh`, `choose`, `count`, `confirm`,
+    `keepUsual`, `skip`, `unskip` and `search`. A rating is T4 writing it, then `refresh` with the new ratings; buy
+    elsewhere is T4 saving the store, then `skip` with `elsewhere`. A choice that isn't a candidate returns the line
+    unchanged, so T4 checks it first with `findCandidate` and refuses it. A product moved by a repick, not by the user,
+    clears `reviewed`. And:
+    - **Who may be chosen:** `isChoosable` says a candidate can be sent (in stock, with pickup and a price) and isn't
+      rejected or avoided. `choose` ignores any other, so T4 refuses it too. A product missing a required tag can be
+      chosen: otherwise a user with an organic rule could never buy milk at a store with no organic milk. To choose a
+      rejected product, the user rates it up first.
+    - **A user's choice is dropped** when a later rating rejects it or a rule avoids it, back to the default.
+      `keepUsual` drops it on purpose: keep usual after taking the offer goes back to the usual.
+    - **A count the user set stays while the size does.** A swap, keep usual or repick to a product of another size
+      works out that product's own count.
+    - **`choose` and `keepUsual` review the line only when its product needs no look.** A swap to a 5 lb pack for a
+      1 lb need is `largeSurplus`, unreviewed, until the user confirms it. Keep usual on a `noAmount` or `largeSurplus`
+      line answers the offer but leaves the amount to confirm. Either keeps an earlier review when the product doesn't
+      change.
+    - **A refused choice is judged by the item's data now.** `choose` annotates the stored candidate afresh before
+      `isChoosable`, so a product avoided or rated down since the line was built is refused, and the line comes back
+      as the same object. T4's own check on the stored candidate can be stale, so it treats `result === line` as
+      refused too.
+    - **`capped` survives a repick.** Unless the user set the count, the line keeps the picker's own fit; a fixed
+      count of 24 can't tell it's short of the need.
+    - **`notSearched` stays until a search.** T4 sets it with no candidates; only `search` brings new ones, so no
+      other change turns it into `noMatch`.
+    - **No offer once the user's own choice stands** (a swap, the offer taken, a search result): the offer and its
+      saving are against the default, which isn't in the cart. Keep usual brings it back, answered.
+    - **No clock:** `PickContext` has no `now`, and a candidate keeps the price its build worked out. A promo that ends
+      before Send isn't noticed by a repick; T4 searches again (see below).
+  - **More exports:** `lineFromPick` (a new line from its task and its pick), `findCandidate`, `isChoosable`,
+    `selectedCandidate`, `wouldSend` (the lines Send sends when no lines are named), `REVIEW_GROUPS`,
+    `UNSENDABLE_REVIEW_REASONS` and `TITLE_NAME_WORDS`.
+  - **`reviewGroup`:** a line with no product stays `needsReview` even once confirmed; a product to rate is a
+    `question` until it's rated, and an offer or a brand to confirm until the line is reviewed.
+  - **A by-weight line is never sent while `BY_WEIGHT_QUANTITY_IS_POUNDS` is false**, even once confirmed:
+    `UNSENDABLE_REVIEW_REASONS` holds `byWeight`, `wouldSend` refuses it and `reviewGroup` keeps it in `needsReview`.
+    Its label tells the user to add it in the Kroger app. While the constant is true, the reason never comes up.
+  - **The contract:** `CART_REASON_LABELS` is one table by kind (`review`, `unavailable`, `skip`, `failure`), read
+    through `cartLabel(kind, code)`, which says `CART_UNKNOWN_LABEL` for a code a newer server wrote. The words are a
+    first draft for T6's prototype to settle. `CART_FAILURES` starts as `unavailable`, `rateLimited`, `budget`,
+    `storeGone`, `interrupted`, `needsRelink` and `uncertain`; T4 and T5 add what they need. Also:
+    `cartRunResponseSchema` and `currentCartRunResponseSchema`, `CART_RUN_LINES_MAX` and `CART_LINE_ID_MAX_LENGTH`.
+    A candidate's `tags` are plain strings too, `needText` and `builtAt` may be null, and `estimatedTotal` is 0 with
+    nothing to send.
+  - **`upcKeys`:** a 12- or 14-digit code with a valid check digit has one key, the code without it, zero-padded; not
+    also the code padded whole, as planned. Padded with its check digit, "012345678905" reads as "0012345678905",
+    another product's Kroger code, which ratings and history would then make look rated or bought. A 14-digit code
+    without a valid check digit drops a leading zero; with neither, or a longer code, it keys as itself, so it still
+    matches its own copy (and never a 13-digit code). Spaces around a code are ignored. What this gives up: a
+    12-digit code that is a Kroger code missing its leading zero, and happens to end in a valid check digit, no
+    longer matches. T3 checks the receipt form (below).
+  - **The relevance table** gains 35 rows for the cart's items. Fixed narrowly where the matcher failed:
+    - `DISTINCT_ITEMS` adds chocolate, strawberry, almond, oat, soy, coconut, condensed and evaporated milk, which
+      aren't milk, and bread crumb, which isn't bread. It works either way round, so "chocolate" doesn't match
+      chocolate milk, nor "almond" almond milk, nor "coconut" coconut milk.
+    - `PRODUCT_NAME_TAILS` adds "block" (a cheese or tofu block), "double roll" and "mega roll" (paper towels).
+      Never "roll" alone, which would make a dinner roll "dinner".
+    - The item map types "butter stick" as butter, "creamer" as cream and "candy bar" as a snack.
+    - **This changes live behavior** in these places:
+      - A tofu product titled "… Block" now has tofu as its item, so a sale on it can mark a recipe's tofu.
+      - "milk" no longer matches the milks above, nor "coconut" coconut milk, for recipe deals as for the cart.
+      - The new types feed the purchase ledger's item type and the type rules (`effectiveRule`). Creamer now shows
+        as Cream in purchase history and takes the user's Cream rule: a Cream rule requiring organic makes every
+        non-organic creamer `ruleUnmet` on the cart. Butter sticks take the Butter rule, and candy bars the Snack rule.
+        The owner confirmed this (2026-12-17): creamer follows Cream rules. A user who wants it ruled apart can give
+        creamer a type of its own.
+      - The other fixes are to types that aren't main ingredients, so recipe deals don't change.
+    - No `ambiguous` rows were added, so the product check's eval set is unchanged and `llm:eval` wasn't run.
+  - **Not fixed:** the matcher needs an item's words together, so "greek yogurt" doesn't match "Greek Nonfat Plain
+    Yogurt". A rating or a purchase makes such a product relevant anyway; C3 will show whether it matters.
+- **For later tasks:**
+  - **T3:** `RatingLike` in `cart-picking.ts` is the shape picking reads. T3's `productRatingSchema` must fit it, and
+    can replace it. `updatedAt` is compared as an ISO string. When T3 checks a real receipt's code form, it also
+    checks whether a 12-digit code with a valid check digit can be a Kroger code missing its leading zero; if so,
+    `upcKeys` needs the code's source (as for 13 digits) rather than its old second key.
+  - **T4:** build each line with `pickLine` and `lineFromPick`, passing the store's `timezone`. Refuse a `choose` that
+    `findCandidate` doesn't find, whose candidate isn't `isChoosable`, or that `repickLine` returns as the same line
+    (refused by a rating or rule newer than the stored candidate). Carrying a rebuilt line's choices over isn't here:
+    T4 applies the previous line's choices to the new one with `repickLine` (`choose`, `count`, `skip`). Phase 5's
+    `ingredientDeals` now compares a user's usual products through `upcKeys` too (switched in T1), so the deals screen
+    and the cart agree on what's usual. A repick keeps each candidate's built price, so T4 should count a run's prices
+    stale once a candidate's `promoEndsDay` has passed, as well as after `pricesStale`'s age.
+  - **T5:** `wouldSend` is "the lines Send would send"; `estimatedTotal` sums them. A send that names lines must
+    refuse a `byWeight` one too (`UNSENDABLE_REVIEW_REASONS`).
+  - **T6:** group lines with `reviewGroup` in `REVIEW_GROUPS` order, and take the words from `cartLabel`.
+- **Metrics** (for Phase 8): none here, as planned.

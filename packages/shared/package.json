@@ -130,6 +130,24 @@
       "import": "./src/combine-suggestions.ts",
       "require": "./dist/combine-suggestions.js",
       "default": "./dist/combine-suggestions.js"
+    },
+    "./package-math": {
+      "types": "./src/package-math.ts",
+      "import": "./src/package-math.ts",
+      "require": "./dist/package-math.js",
+      "default": "./dist/package-math.js"
+    },
+    "./cart-picking": {
+      "types": "./src/cart-picking.ts",
+      "import": "./src/cart-picking.ts",
+      "require": "./dist/cart-picking.js",
+      "default": "./dist/cart-picking.js"
+    },
+    "./cart-runs": {
+      "types": "./src/cart-runs.ts",
+      "import": "./src/cart-runs.ts",
+      "require": "./dist/cart-runs.js",
+      "default": "./dist/cart-runs.js"
     }
   },
   "scripts": {
