@@ -36,6 +36,53 @@ export const purchaseQuantitySchema = z.object({
 });
 export type PurchaseQuantity = z.infer<typeof purchaseQuantitySchema>;
 
+/** Kroger's product codes: 13 digits, zero-padded, with no check digit. */
+const KROGER_UPC_LENGTH = 13;
+
+/** Whether a code's last digit is the GS1 check digit of the digits before it. */
+function hasCheckDigit(code: string): boolean {
+  let sum = 0;
+  for (let i = code.length - 2, weight = 3; i >= 0; i--, weight = 4 - weight) sum += Number(code[i]) * weight;
+  return (10 - (sum % 10)) % 10 === Number(code[code.length - 1]);
+}
+
+/**
+ * The forms a stored product code may take as a Kroger code, for comparing
+ * codes from different places (Phase 7 T1): ratings, purchase history and
+ * product lookups compare codes only through this, never as plain strings.
+ * Receipts save 4–14 digits, PLUs included; Kroger's are 13.
+ * - A code that isn't all digits has none.
+ * - Up to 13 digits: zero-padded to 13 ("4011" → "0000000004011").
+ * - 12 or 14 digits whose last is a valid check digit (a receipt's UPC-A or
+ *   GTIN-14): only the code without it, zero-padded ("012345678905" →
+ *   "0001234567890"). Not the code padded with its check digit too: that
+ *   reads as a different product's Kroger code, which would then look rated
+ *   or bought.
+ * - 14 digits without a valid check digit: without a leading zero. With
+ *   neither, the code itself, which matches only itself.
+ * - Never a 13-digit code's check digit: that's Kroger's own form, which has
+ *   none, and about 1 code in 10 ends in a digit that happens to be valid.
+ *   Dropping it would match a different product.
+ *
+ * Two codes are the same product when they share a key (`sameUpc`).
+ */
+export function upcKeys(code: string): string[] {
+  const trimmed = code.trim();
+  if (!/^\d+$/.test(trimmed)) return [];
+  if ((trimmed.length === 12 || trimmed.length === 14) && hasCheckDigit(trimmed)) {
+    return [trimmed.slice(0, -1).padStart(KROGER_UPC_LENGTH, "0")];
+  }
+  if (trimmed.length <= KROGER_UPC_LENGTH) return [trimmed.padStart(KROGER_UPC_LENGTH, "0")];
+  if (trimmed.length === 14 && trimmed.startsWith("0")) return [trimmed.slice(1)];
+  return [trimmed];
+}
+
+/** Whether two product codes are the same product: they share a key (`upcKeys`). */
+export function sameUpc(a: string, b: string): boolean {
+  const keys = upcKeys(b);
+  return upcKeys(a).some((key) => keys.includes(key));
+}
+
 const upcSchema = z.string().min(1).max(32);
 const brandSchema = z.string().min(1).max(PURCHASE_BRAND_MAX_LENGTH);
 const descriptionSchema = z.string().min(1).max(PURCHASE_DESCRIPTION_MAX_LENGTH);

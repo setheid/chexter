@@ -228,8 +228,8 @@ export const PRODUCT_TYPE_BY_ITEM: Readonly<Record<string, ProductTypeKey>> = Ob
     "swiss",
   ]),
   ...byType("yogurt", ["yogurt"]),
-  ...byType("butter", ["butter"]),
-  ...byType("cream", ["cream", "half and half"]),
+  ...byType("butter", ["butter", "butter stick"]),
+  ...byType("cream", ["cream", "creamer", "half and half"]),
   ...byType("egg", ["egg"]),
   ...byType("chicken", [
     "chicken",
@@ -268,7 +268,7 @@ export const PRODUCT_TYPE_BY_ITEM: Readonly<Record<string, ProductTypeKey>> = Ob
     "tuna",
   ]),
   ...byType("tofu", ["tempeh", "tofu"]),
-  ...byType("snack", ["chip", "cookie", "ice cream", "popcorn", "pretzel"]),
+  ...byType("snack", ["candy bar", "chip", "cookie", "ice cream", "popcorn", "pretzel"]),
   ...byType("beverage", ["beer", "coffee", "juice", "kombucha", "soda", "tea", "water", "wine"]),
 ]);
 

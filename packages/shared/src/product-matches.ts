@@ -490,4 +490,184 @@ export const PRODUCT_MATCH_CASES: ProductMatchCase[] = [
     brand: "Testwood",
     expect: { "olive oil": "close", "extra virgin olive oil": "exact", olive: null },
   },
+
+  // The cart's items (Phase 7 T1): the cart buys everything, not just main ingredients
+  {
+    description: "Example Farms® 2% Reduced Fat Milk",
+    brand: "Example Farms",
+    expect: { milk: "close", "2% reduced fat milk": "exact", "chocolate milk": null },
+  },
+  {
+    description: "Sample Valley Vitamin D Whole Milk 1 gal",
+    brand: "Sample Valley",
+    expect: { milk: "close", "whole milk": "exact" },
+  },
+  {
+    description: "Testwood® 1% Lowfat Chocolate Milk",
+    brand: "Testwood",
+    // Chocolate milk isn't what a list means by milk (`DISTINCT_ITEMS`).
+    expect: { milk: null, "chocolate milk": "close", "1% lowfat milk": null },
+  },
+  {
+    description: "Example Unsweetened Almond Milk 64 fl oz",
+    brand: "Example",
+    expect: { milk: null, "almond milk": "close", almond: null },
+  },
+  {
+    description: "Sample Valley Oat Milk Original",
+    brand: "Sample Valley",
+    expect: { milk: null, "oat milk": "exact" },
+  },
+  {
+    description: "Testwood 1% Lowfat Strawberry Milk 1/2 gal",
+    brand: "Testwood",
+    expect: { milk: null, strawberry: null, "strawberry milk": "close" },
+  },
+  {
+    description: "Example Soy Milk Original 64 fl oz",
+    brand: "Example",
+    expect: { milk: null, "soy milk": "exact" },
+  },
+  {
+    description: "Sample Valley Unsweetened Coconut Milk 13.5 fl oz",
+    brand: "Sample Valley",
+    expect: { milk: null, coconut: null, "coconut milk": "close" },
+  },
+  {
+    description: "Example Sweetened Condensed Milk 14 oz",
+    brand: "Example",
+    expect: { milk: null, "condensed milk": "close" },
+  },
+  {
+    description: "Testwood Evaporated Milk 12 fl oz",
+    brand: "Testwood",
+    expect: { milk: null, "evaporated milk": "exact" },
+  },
+  {
+    description: "Testwood Milk Chocolate Candy Bar 1.55 oz",
+    brand: "Testwood",
+    // A candy bar is a snack, so it's no milk.
+    expect: { milk: null },
+  },
+  {
+    description: "Sample Valley Cage Free Large Brown Eggs 18 ct",
+    brand: "Sample Valley",
+    expect: { egg: "close", "brown egg": "close", "egg noodle": null },
+  },
+  {
+    description: "Example Farms® Unsalted Butter 16 oz",
+    brand: "Example Farms",
+    expect: { butter: "close", "unsalted butter": "exact", "peanut butter": null },
+  },
+  {
+    description: "Example Farms® Salted Butter Sticks 4 ct",
+    brand: "Example Farms",
+    expect: { butter: "close" },
+  },
+  {
+    description: "Testwood Creamy Peanut Butter 16 oz",
+    brand: "Testwood",
+    expect: { butter: null, "peanut butter": "close" },
+  },
+  {
+    description: "Sample Valley Butter Crackers 13.7 oz",
+    brand: "Sample Valley",
+    expect: { butter: null, cracker: "close" },
+  },
+  {
+    description: "Sample Valley Sharp Cheddar Cheese 8 oz Block",
+    brand: "Sample Valley",
+    expect: { "cheddar cheese": "close", cheese: "close", cheddar: "close" },
+  },
+  {
+    description: "Example Cheddar Cheese Crackers 7 oz",
+    brand: "Example",
+    expect: { "cheddar cheese": null, cheese: null, cracker: "close" },
+  },
+  {
+    description: "Testwood Whole Wheat Bread 20 oz",
+    brand: "Testwood",
+    expect: { bread: "close", "whole wheat bread": "exact" },
+  },
+  {
+    description: "Example Italian Style Bread Crumbs 15 oz",
+    brand: "Example",
+    expect: { bread: null, "bread crumb": "close" },
+  },
+  {
+    description: "Sample Valley Panko Breadcrumbs 8 oz",
+    brand: "Sample Valley",
+    expect: { bread: null, breadcrumb: "close" },
+  },
+  {
+    description: "Sample Valley Long Grain White Rice 2 lb Bag",
+    brand: "Sample Valley",
+    expect: { rice: "close", "white rice": "close" },
+  },
+  {
+    description: "Testwood Seasoned Rice Vinegar 12 fl oz",
+    brand: "Testwood",
+    expect: { rice: null, "rice vinegar": "close", vinegar: "close" },
+  },
+  {
+    description: "Example Light Tasting Olive Oil 17 fl oz",
+    brand: "Example",
+    expect: { "olive oil": "close", olive: null },
+  },
+  {
+    description: "Testwood Medium Roast Ground Coffee 12 oz",
+    brand: "Testwood",
+    expect: { coffee: "close", "ground coffee": "close" },
+  },
+  {
+    description: "Example French Vanilla Coffee Creamer 32 fl oz",
+    brand: "Example",
+    expect: { coffee: null, creamer: "close" },
+  },
+  {
+    description: "Bananas",
+    brand: null,
+    produce: true,
+    expect: { banana: "exact" },
+  },
+  {
+    description: "Example Farms Banana Peppers 16 fl oz Jar",
+    brand: "Example Farms",
+    expect: { banana: null, "banana pepper": "exact" },
+  },
+  {
+    description: "Example Farms® Greek Nonfat Plain Yogurt 32 oz",
+    brand: "Example Farms",
+    expect: { yogurt: "close" },
+  },
+  {
+    description: "Testwood Yogurt Covered Pretzels 8 oz",
+    brand: "Testwood",
+    expect: { yogurt: null, pretzel: "close" },
+  },
+  {
+    description: "Testwood Honey Oat Cereal 12 oz",
+    brand: "Testwood",
+    expect: { cereal: "close" },
+  },
+  {
+    description: "Example Paper Towels 6 ct",
+    brand: "Example",
+    expect: { "paper towel": "exact" },
+  },
+  {
+    description: "Sample Valley Select-A-Size Paper Towels Double Rolls",
+    brand: "Sample Valley",
+    expect: { "paper towel": "close" },
+  },
+  {
+    description: "Testwood Lemon Dish Soap 19.4 fl oz",
+    brand: "Testwood",
+    expect: { "dish soap": "close", soap: "close" },
+  },
+  {
+    description: "Example Foaming Hand Soap 7.5 fl oz",
+    brand: "Example",
+    expect: { "dish soap": null, soap: "close" },
+  },
 ];

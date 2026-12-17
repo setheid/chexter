@@ -134,6 +134,11 @@ const PRODUCT_NAME_TAILS = [
   "bundle",
   "tray",
   "bag",
+  // A cheese or tofu block (Phase 7 T1).
+  "block",
+  // Paper towels and toilet paper: "… Double Rolls". Never "roll" alone, which would make a dinner roll "dinner".
+  "double roll",
+  "mega roll",
   "crown",
   "pt",
   "pint",
@@ -306,9 +311,24 @@ export type ProductMatch = MatchKind | "ambiguous";
 /**
  * Items that end with another item's name but are something else: green
  * onions aren't onions, nor sweet potatoes potatoes. A product that is one of
- * these never matches the shorter item. Keys as `normalizeItem` writes them.
+ * these never matches the shorter item, either way round: chocolate milk is
+ * neither milk nor chocolate for the cart (Phase 7 T1), nor almond milk
+ * almonds. Keys as `normalizeItem` writes them.
  */
-export const DISTINCT_ITEMS = ["green onion", "sweet potato", "turkey bacon"];
+export const DISTINCT_ITEMS = [
+  "green onion",
+  "sweet potato",
+  "turkey bacon",
+  "chocolate milk",
+  "strawberry milk",
+  "almond milk",
+  "oat milk",
+  "soy milk",
+  "coconut milk",
+  "condensed milk",
+  "evaporated milk",
+  "bread crumb",
+];
 
 /**
  * Types whose names end with what the thing is: a grape tomato is a tomato,
