@@ -15,7 +15,9 @@
  * - a brand to avoid ("Valuemax"), on sale and cheapest;
  * - a near miss for relevance: "chicken thigh seasoning" under "chicken thighs";
  * - a second store whose promos differ, and which offers no pickup;
- * - a store with no time zone.
+ * - a store with no time zone;
+ * - two products the fake cart answers its own way: one it doesn't confirm
+ *   and one it refuses (Phase 7 T2).
  */
 
 export type FakeStoreSpec = {
@@ -673,4 +675,36 @@ export const FAKE_PRODUCTS: readonly FakeProductSpec[] = [
     regular: 2.99,
     promo: sale(1.99),
   }),
+  // Added last, so no UPC above moves. Phase 7's fake cart answers these two its own way (user-fake.ts), so e2e can
+  // drive a send that Kroger doesn't confirm and one it refuses: adding the crackers times out (`unknown`), and
+  // adding the soda is refused (400, CART-9999), adding nothing else in that call.
+  p({
+    brand: "Crunchwell",
+    description: "Example Unconfirmed Crackers",
+    categories: PANTRY,
+    size: "9 oz",
+    soldBy: "UNIT",
+    regular: 3.17,
+  }),
+  p({
+    brand: "Fizzbrook",
+    description: "Example Refused Soda",
+    categories: ["Example Beverages"],
+    size: "2 l",
+    soldBy: "UNIT",
+    regular: 1.83,
+  }),
 ];
+
+function upcOf(description: string): string {
+  const spec = FAKE_PRODUCTS.find((product) => product.description === description);
+  if (!spec) throw new Error(`The fake catalog has no "${description}"`);
+  return spec.upc;
+}
+
+/** Adding this product to the fake cart answers `unknown` (a timeout), as if Kroger's answer was lost. */
+export const FAKE_UNCONFIRMED_UPC = upcOf("Example Unconfirmed Crackers");
+/** Adding this product to the fake cart is refused: 400 with `FAKE_REFUSED_CODE`, and none of its call's items added. */
+export const FAKE_REFUSED_UPC = upcOf("Example Refused Soda");
+/** An invented cart error code, in the shape of Kroger's. */
+export const FAKE_REFUSED_CODE = "CART-9999";

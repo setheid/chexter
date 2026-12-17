@@ -9,6 +9,7 @@ const settings = (overrides: Partial<KrogerSettings>): KrogerSettings => ({
   mode: "off",
   productsDailyBudget: 8000,
   locationsDailyBudget: 1200,
+  cartDailyBudget: 4000,
   ...overrides,
 });
 

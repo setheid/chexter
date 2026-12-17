@@ -61,6 +61,7 @@ export default tseslint.config(
       "apps/backend/src/app.ts",
       "apps/backend/src/modules/*/routes.ts",
       "apps/backend/src/modules/kroger/recipe-deals.ts",
+      "apps/backend/src/modules/kroger/connection-routes.ts",
       "apps/backend/test/auth.routes.test.ts",
     ],
     rules: { "@typescript-eslint/require-await": "off" },

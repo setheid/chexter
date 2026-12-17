@@ -129,7 +129,7 @@ describe("real Kroger client: requests", () => {
     }
     expect(h.calls).toHaveLength(0);
     expect(h.tokenCalls).toHaveLength(0);
-    expect(h.usage.counts).toEqual({ products: 0, locations: 0, token: 0 });
+    expect(h.usage.counts).toEqual({ products: 0, locations: 0, token: 0, cart: 0 });
   });
 
   it("finds stores by ZIP, and returns null for a store Kroger doesn't know", async () => {
@@ -522,11 +522,11 @@ describe("real Kroger client: usage", () => {
     });
     await search(h);
     await h.client.getStore(STORE);
-    expect(h.usage.counts).toEqual({ products: 2, locations: 1, token: 1 });
+    expect(h.usage.counts).toEqual({ products: 2, locations: 1, token: 1, cart: 0 });
   });
 
   it("refuses a call past the budget without sending it", async () => {
-    const h = harness({ budgets: { products: 1, locations: 5 } });
+    const h = harness({ budgets: { products: 1, locations: 5, cart: 1 } });
     await search(h);
     expect(await kindOf(search(h))).toBe("budget");
     expect(h.calls).toHaveLength(1);

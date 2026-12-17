@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { constants as zlib } from "node:zlib";
@@ -17,11 +18,20 @@ import Fastify, {
 } from "fastify";
 
 import { env, isProduction } from "./config/env";
-import { createKrogerClient, type KrogerClient } from "./lib/adapters/kroger";
+import { KROGER_CALLBACK_PATH, krogerCartSettings, type KrogerCartSettings } from "./config/kroger-cart";
+import {
+  createKrogerClient,
+  createKrogerUserClient,
+  FakeKrogerUserClient,
+  type KrogerClient,
+  type KrogerSettings,
+  type KrogerUserClient,
+} from "./lib/adapters/kroger";
 import { createLlmClient, type LlmClient } from "./lib/adapters/llm";
 import { registerApiCacheHeaders } from "./lib/cache-headers";
 import { sendError } from "./lib/http";
 import { isQuietRequest, loggerOptions } from "./lib/request-log";
+import { createTokenCipher, TOKEN_ENC_KEY_BYTES } from "./lib/token-cipher";
 import { decorateSessionRequest } from "./modules/auth/require-session";
 import { registerAuthRoutes } from "./modules/auth/routes";
 import type { SignupHooks } from "./modules/auth/service";
@@ -29,6 +39,8 @@ import { getSessionIdentity } from "./modules/auth/session";
 import { registerBucketRoutes } from "./modules/buckets/routes";
 import { registerInviteRoutes } from "./modules/invites/routes";
 import { registerItemRoutes } from "./modules/items/routes";
+import { createKrogerConnections, type KrogerConnections } from "./modules/kroger/connection";
+import { registerKrogerCallbackRoutes, registerKrogerConnectionRoutes } from "./modules/kroger/connection-routes";
 import { registerRecipeDealsRoutes, type RecipeDealsOptions } from "./modules/kroger/recipe-deals";
 import { registerKrogerRoutes } from "./modules/kroger/routes";
 import { createProductChecks } from "./modules/kroger/product-checks";
@@ -69,6 +81,24 @@ export type BuildAppOptions = {
    * Unset, KROGER_MODE picks one (lib/adapters/kroger).
    */
   kroger?: KrogerClient | null;
+  /**
+   * The Kroger user client (Phase 7 T2), as a test seam: a
+   * FakeKrogerUserClient, or null for off. Unset, KROGER_MODE picks one, and
+   * the cart sign-in also needs its settings (config/kroger-cart.ts). Either
+   * way, nothing while the Kroger client is off.
+   */
+  krogerUser?: KrogerUserClient | null;
+  /**
+   * Test seam for the cart sign-in's key and callback. Unset, they come from
+   * the environment; with a `krogerUser` given, a random key and
+   * FRONTEND_ORIGIN's callback, as fake mode makes.
+   */
+  krogerCart?: KrogerCartSettings;
+  /**
+   * Test seam: how long a refresh Kroger refused with `invalid_grant` waits
+   * for another process's save. REFRESH_RACE_GRACE_MS by default.
+   */
+  krogerRefreshGraceMs?: number;
   /**
    * The model client, as a test seam: a FakeLlmClient, or null for off.
    * Unset, LLM_MODE picks one (lib/adapters/llm).
@@ -115,6 +145,13 @@ declare module "fastify" {
   interface FastifyInstance {
     /** The one way to reach Kroger; null when KROGER_MODE is off, and every Kroger route 404s. */
     kroger: KrogerClient | null;
+    /** Acts for a signed-in Kroger user (Phase 7 T2): sign-in and cart adds. Null while the cart sign-in is off. */
+    krogerUser: KrogerUserClient | null;
+    /**
+     * Each user's Kroger sign-in, and their access token for a cart send (Phase 7 T2). Null while the cart sign-in
+     * is off, and the session's `krogerCart` says so.
+     */
+    krogerConnections: KrogerConnections | null;
     /** The one way to reach a model; null when LLM_MODE is off, and every model feature is hidden. */
     llm: LlmClient | null;
     /** Kroger searches shared by Meal planning's marks and the idea writer; answers `off` while Kroger is off. */
@@ -233,6 +270,42 @@ function sendNotFound(_request: FastifyRequest, reply: FastifyReply) {
   return reply.code(404).send({ message: "Not found" });
 }
 
+type KrogerCart = { user: KrogerUserClient; settings: KrogerCartSettings };
+
+/**
+ * The cart sign-in's client and settings, or null while it's off: with the
+ * Kroger client off, with a `krogerUser` of null, or in real mode without
+ * TOKEN_ENC_KEY and a good KROGER_REDIRECT_URI (krogerCartSettings warns why).
+ */
+function resolveKrogerCart(
+  options: BuildAppOptions,
+  kroger: KrogerClient | null,
+  krogerSettings: KrogerSettings,
+  log: FastifyInstance["log"],
+): KrogerCart | null {
+  if (!kroger || options.krogerUser === null) return null;
+  if (options.krogerUser !== undefined) {
+    const settings = options.krogerCart ?? {
+      key: randomBytes(TOKEN_ENC_KEY_BYTES),
+      redirectUri: `${new URL(env.FRONTEND_ORIGIN).origin}${KROGER_CALLBACK_PATH}`,
+    };
+    return { user: options.krogerUser, settings };
+  }
+  const settings =
+    options.krogerCart ??
+    krogerCartSettings(
+      {
+        mode: env.KROGER_MODE,
+        tokenEncKey: env.TOKEN_ENC_KEY,
+        redirectUri: env.KROGER_REDIRECT_URI,
+        frontendOrigin: env.FRONTEND_ORIGIN,
+      },
+      log,
+    );
+  const user = settings ? createKrogerUserClient(krogerSettings, log) : null;
+  return settings && user ? { user, settings } : null;
+}
+
 export function buildApp(options: BuildAppOptions = {}) {
   // FRONTEND_ORIGIN is validated as a URL; reduce it to the exact form browsers
   // send in the Origin header (scheme://host[:port], no trailing slash).
@@ -268,20 +341,28 @@ export function buildApp(options: BuildAppOptions = {}) {
   });
 
   decorateSessionRequest(app);
+  const krogerSettings: KrogerSettings = {
+    mode: env.KROGER_MODE,
+    clientId: env.KROGER_CLIENT_ID,
+    clientSecret: env.KROGER_CLIENT_SECRET,
+    productsDailyBudget: env.KROGER_PRODUCTS_DAILY_BUDGET,
+    locationsDailyBudget: env.KROGER_LOCATIONS_DAILY_BUDGET,
+    cartDailyBudget: env.KROGER_CART_DAILY_BUDGET,
+  };
+  app.decorate("kroger", options.kroger !== undefined ? options.kroger : createKrogerClient(krogerSettings, app.log));
+  const krogerCart = resolveKrogerCart(options, app.kroger, krogerSettings, app.log);
+  app.decorate("krogerUser", krogerCart?.user ?? null);
   app.decorate(
-    "kroger",
-    options.kroger !== undefined
-      ? options.kroger
-      : createKrogerClient(
-          {
-            mode: env.KROGER_MODE,
-            clientId: env.KROGER_CLIENT_ID,
-            clientSecret: env.KROGER_CLIENT_SECRET,
-            productsDailyBudget: env.KROGER_PRODUCTS_DAILY_BUDGET,
-            locationsDailyBudget: env.KROGER_LOCATIONS_DAILY_BUDGET,
-          },
-          app.log,
-        ),
+    "krogerConnections",
+    krogerCart
+      ? createKrogerConnections({
+          user: krogerCart.user,
+          cipher: createTokenCipher(krogerCart.settings.key),
+          redirectUri: krogerCart.settings.redirectUri,
+          log: app.log,
+          refreshGraceMs: options.krogerRefreshGraceMs,
+        })
+      : null,
   );
   app.decorate(
     "llm",
@@ -435,6 +516,16 @@ export function buildApp(options: BuildAppOptions = {}) {
           kroger.close?.();
         });
         api.register(registerKrogerRoutes, { prefix: "/kroger", kroger: app.kroger });
+        // The cart sign-in (Phase 7 T2): off, its routes don't exist (404), as for Kroger itself.
+        if (app.krogerConnections) {
+          api.register(registerKrogerConnectionRoutes, { prefix: "/kroger", connections: app.krogerConnections });
+          api.register(registerKrogerCallbackRoutes, {
+            prefix: "/kroger",
+            connections: app.krogerConnections,
+            frontendOrigin,
+            fakeSignIn: app.krogerUser instanceof FakeKrogerUserClient ? app.krogerUser : null,
+          });
+        }
         api.register(registerRecipeDealsRoutes, {
           prefix: "/recipe-deals",
           kroger: app.kroger,

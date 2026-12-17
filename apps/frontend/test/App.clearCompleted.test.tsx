@@ -31,7 +31,7 @@ const signedIn: MeResponse = {
   authenticated: true,
   user: { id: "u1", email: "ada@example.com", displayName: "Ada", role: "member" },
   expiresAt: "2026-12-01T00:00:00.000Z",
-  features: { kroger: false, llm: false, receiptPhotos: false },
+  features: { kroger: false, llm: false, receiptPhotos: false, krogerCart: false },
 };
 const grace: MeResponse = {
   ...signedIn,

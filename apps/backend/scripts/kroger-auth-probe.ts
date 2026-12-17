@@ -4,7 +4,8 @@
  *   pnpm kroger:auth-probe              # sign in, add ONE test item to the cart, probe cart endpoints
  *   pnpm kroger:auth-probe -- --no-add  # sign in and test token lifetime/refresh only; touches no cart
  *
- * Stop the backend dev server first: this script listens on the redirect URI's port (3001).
+ * Stop the backend dev server first: this script listens on KROGER_REDIRECT_URI's port and path, the app's own
+ * callback (http://localhost:3001/api/kroger/callback since Phase 7 T2; register it in Kroger's portal, C1).
  * Opens your browser to Kroger's consent page, catches the callback, exchanges the code (PKCE).
  * Never prints or saves credentials, codes, or tokens; only status codes, lifetimes, and error bodies.
  */

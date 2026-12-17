@@ -2,6 +2,7 @@ import { config } from "dotenv";
 import { z } from "zod";
 
 import { hasPrices, hasRefusalFallbacks } from "../lib/adapters/llm/prices";
+import { parseTokenEncKey } from "../lib/token-cipher";
 import { mongoEnvSchema } from "./mongo-env";
 
 config();
@@ -55,8 +56,21 @@ export const envSchema = mongoEnvSchema
     // reported to allow 10,000 Products and 1,600 Locations calls a day.
     KROGER_PRODUCTS_DAILY_BUDGET: z.coerce.number().int().positive().default(8000),
     KROGER_LOCATIONS_DAILY_BUDGET: z.coerce.number().int().positive().default(1200),
-    // Phase 7's sign-in with Kroger. Unused until then.
-    KROGER_REDIRECT_URI: z.string().optional(),
+    // The cart sign-in's callback (Phase 7 T2): an absolute URL whose path is /api/kroger/callback, on https
+    // unless on localhost. A value that breaks that never stops startup (config/kroger-cart.ts): in real mode it
+    // turns the cart sign-in off with a warning, as a missing one does; in fake mode it's ignored with a warning.
+    KROGER_REDIRECT_URI: z.preprocess(blankIsUnset, z.string().optional()),
+    // Seals each user's Kroger tokens (lib/token-cipher.ts): base64 of exactly 32 bytes, refused otherwise.
+    // Required for the cart sign-in in real mode; fake mode makes a random one per process. Never logged.
+    TOKEN_ENC_KEY: z.preprocess(
+      blankIsUnset,
+      z
+        .string()
+        .refine((value) => parseTokenEncKey(value) !== null, "TOKEN_ENC_KEY must be base64 of exactly 32 bytes")
+        .optional(),
+    ),
+    // Cart calls a UTC day the server may make before it refuses more. Kroger is reported to allow 5,000.
+    KROGER_CART_DAILY_BUDGET: z.coerce.number().int().positive().default(4000),
     // Which model client the server uses (Phase 6 T1): "real" calls the
     // Anthropic API, "fake" answers from invented responses, "off" hides every
     // model feature. Off by default, so a deploy calls the API only once it is

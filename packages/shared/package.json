@@ -148,6 +148,12 @@
       "import": "./src/cart-runs.ts",
       "require": "./dist/cart-runs.js",
       "default": "./dist/cart-runs.js"
+    },
+    "./kroger-connection": {
+      "types": "./src/kroger-connection.ts",
+      "import": "./src/kroger-connection.ts",
+      "require": "./dist/kroger-connection.js",
+      "default": "./dist/kroger-connection.js"
     }
   },
   "scripts": {

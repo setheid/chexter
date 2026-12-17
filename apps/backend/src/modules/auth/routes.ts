@@ -79,6 +79,7 @@ export async function registerAuthRoutes(app: FastifyInstance, options: AuthRout
     kroger: app.kroger !== null,
     llm: app.llm !== null,
     receiptPhotos: app.receiptReader !== null,
+    krogerCart: app.krogerConnections !== null,
   };
 
   app.get("/session", async (request, reply) => {

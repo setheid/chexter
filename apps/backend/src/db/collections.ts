@@ -1,6 +1,7 @@
 import type { BucketSystemRole, CuisineSource, RecipeType, Recurrence, UserRole, UserStatus } from "@todo-app/shared";
 import type { SingleAmount } from "@todo-app/shared/shopping-list";
 import type { DraftCheckCode, IdeaDraft, NeverSuggestEntry, SaleContext } from "@todo-app/shared/meal-ideas";
+import type { KrogerReturnTo } from "@todo-app/shared/kroger-connection";
 import type { TasteKind } from "@todo-app/shared/learned-tastes";
 import type { ProductTypeRule, QualityTier } from "@todo-app/shared/profile";
 import type { MonthlyCount, PurchaseQuantity, PurchaseSource } from "@todo-app/shared/purchases";
@@ -424,21 +425,66 @@ export type ItemSettingDocument = {
 
 /**
  * Calls the server made to Kroger's API (Phase 5 T2): one row per UTC day per
- * endpoint ("products", "locations", "token"), counted by the adapter's
- * usage.ts. Counts only: nothing about what was asked or returned. Rows go 35
- * days after the day's first call (TTL on `createdAt`).
+ * endpoint ("products", "locations", "token", and Phase 7's "cart"), counted
+ * by the adapter's usage.ts. Counts only: nothing about what was asked or
+ * returned. Rows go 35 days after the day's first call (TTL on `createdAt`).
  */
 export type KrogerUsageDocument = {
   _id?: ObjectId;
   /** "2026-12-02": the UTC day. */
   day: string;
-  endpoint: "products" | "locations" | "token";
+  endpoint: "products" | "locations" | "token" | "cart";
   count: number;
   createdAt: Date;
 };
 
 /** How long a day's Kroger call counts are kept. */
 export const KROGER_USAGE_TTL_SECONDS = 35 * 24 * 60 * 60;
+
+/**
+ * A user's Kroger sign-in for the cart (Phase 7 T2): one per user, written
+ * when a sign-in finishes and by each refresh, deleted by Disconnect. Both
+ * tokens are sealed (lib/token-cipher.ts) with the user's id and the field's
+ * name as additional data, so neither can be opened as another user's or as
+ * the other field. Nothing else about the Kroger account is kept.
+ */
+export type KrogerTokenDocument = {
+  _id?: ObjectId;
+  userId: ObjectId;
+  accessTokenEnc: string;
+  refreshTokenEnc: string;
+  accessTokenExpiresAt: Date;
+  /** `needsRelink` once Kroger refused a refresh, or the stored tokens no longer open. */
+  status: "linked" | "needsRelink";
+  linkedAt: Date;
+  /** When a refresh last replaced the tokens; null until the first. */
+  refreshedAt: Date | null;
+  updatedAt: Date;
+};
+
+/**
+ * A sign-in that has started and not yet come back from Kroger (Phase 7 T2):
+ * one per user, since a new sign-in replaces the last, used once. The state is
+ * kept only as its SHA-256, and the PKCE verifier sealed. The callback deletes
+ * it whatever the outcome; one that never comes back goes by TTL.
+ */
+export type KrogerSignInDocument = {
+  _id?: ObjectId;
+  userId: ObjectId;
+  /** SHA-256 hex of the `state` sent to Kroger. */
+  stateHash: string;
+  verifierEnc: string;
+  returnTo: KrogerReturnTo;
+  createdAt: Date;
+};
+
+/**
+ * How long a pending sign-in is good for. The TTL index is longer
+ * (KROGER_SIGN_IN_TTL_SECONDS), since its monitor runs only about once a
+ * minute, so the callback checks this itself.
+ */
+export const KROGER_SIGN_IN_MAX_AGE_MS = 10 * 60 * 1000;
+export const KROGER_SIGN_IN_TTL_SECONDS = 15 * 60;
 
 /**
  * What the model cost (Phase 6 T1): per UTC month, one row per user and one
@@ -573,6 +619,14 @@ export function taskCompletionsCollection(): Collection<TaskCompletionDocument> 
 
 export function krogerUsageCollection(): Collection<KrogerUsageDocument> {
   return getDb().collection<KrogerUsageDocument>("krogerUsage");
+}
+
+export function krogerTokensCollection(): Collection<KrogerTokenDocument> {
+  return getDb().collection<KrogerTokenDocument>("krogerTokens");
+}
+
+export function krogerSignInsCollection(): Collection<KrogerSignInDocument> {
+  return getDb().collection<KrogerSignInDocument>("krogerSignIns");
 }
 
 export function llmUsageCollection(): Collection<LlmUsageDocument> {
@@ -718,6 +772,12 @@ export async function ensureIndexes(): Promise<void> {
     // One row per day per endpoint: the usage counter's budget check relies on it.
     krogerUsageCollection().createIndex({ day: 1, endpoint: 1 }, { unique: true }),
     krogerUsageCollection().createIndex({ createdAt: 1 }, { expireAfterSeconds: KROGER_USAGE_TTL_SECONDS }),
+    // One Kroger sign-in per user.
+    krogerTokensCollection().createIndex({ userId: 1 }, { unique: true }),
+    // One pending sign-in per user (a new one replaces it), found by its state's hash on the way back.
+    krogerSignInsCollection().createIndex({ userId: 1 }, { unique: true }),
+    krogerSignInsCollection().createIndex({ stateHash: 1 }, { unique: true }),
+    krogerSignInsCollection().createIndex({ createdAt: 1 }, { expireAfterSeconds: KROGER_SIGN_IN_TTL_SECONDS }),
     // One row per month per user, and one for the app's total (userId null).
     llmUsageCollection().createIndex({ month: 1, userId: 1 }, { unique: true }),
     llmUsageCollection().createIndex({ createdAt: 1 }, { expireAfterSeconds: LLM_USAGE_TTL_SECONDS }),
