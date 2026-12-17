@@ -95,6 +95,11 @@ export type BuildAppOptions = {
    */
   krogerCart?: KrogerCartSettings;
   /**
+   * Test seam: how long a refresh Kroger refused with `invalid_grant` waits
+   * for another process's save. REFRESH_RACE_GRACE_MS by default.
+   */
+  krogerRefreshGraceMs?: number;
+  /**
    * The model client, as a test seam: a FakeLlmClient, or null for off.
    * Unset, LLM_MODE picks one (lib/adapters/llm).
    */
@@ -355,6 +360,7 @@ export function buildApp(options: BuildAppOptions = {}) {
           cipher: createTokenCipher(krogerCart.settings.key),
           redirectUri: krogerCart.settings.redirectUri,
           log: app.log,
+          refreshGraceMs: options.krogerRefreshGraceMs,
         })
       : null,
   );

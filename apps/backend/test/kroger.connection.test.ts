@@ -51,6 +51,8 @@ beforeAll(async () => {
     kroger: new FakeKrogerClient(),
     krogerUser: fake,
     krogerCart: { key, redirectUri: CALLBACK },
+    // No wait after an invalid_grant here; the wait itself has tests of its own.
+    krogerRefreshGraceMs: 0,
   });
 });
 
@@ -77,6 +79,8 @@ function as(user: TestUserSession | null, instance: FastifyInstance = app) {
     get: (url: string) => instance.inject({ method: "GET", url, cookies }),
     post: (url: string, payload?: object) =>
       instance.inject({ method: "POST", url, headers: originHeaders, cookies, payload }),
+    patch: (url: string, payload: object) =>
+      instance.inject({ method: "PATCH", url, headers: originHeaders, cookies, payload }),
   };
 }
 
@@ -298,6 +302,37 @@ describe("signing in on the fake", () => {
     );
     expect(landing(await as(alice).get(Allow.path))).toEqual({ kroger: "failed", return: "cart" });
     expect(fake.calls.at(-1)?.call).not.toBe("exchangeCode");
+  });
+
+  it("links nothing for a user who turned Kroger off after pressing Connect", async () => {
+    const { path } = await connect(alice, "cart");
+    const { Allow } = await fakePage(path);
+    // Turned off in Preferences, in another tab, while on Kroger's page.
+    expect((await as(alice).patch("/api/profile", { krogerOptOut: true })).statusCode).toBe(200);
+    const exchanges = fake.calls.filter((call) => call.call === "exchangeCode").length;
+    expect(landing(await as(alice).get(Allow.path))).toEqual({ kroger: "failed", return: "cart" });
+    // The code was never spent, and the sign-in is used up.
+    expect(fake.calls.filter((call) => call.call === "exchangeCode").length).toBe(exchanges);
+    expect(await krogerSignInsCollection().findOne({ userId: alice.userId })).toBeNull();
+    expect((await connectionOf(alice)).status).toBe("none");
+  });
+
+  it("links nothing when the user disconnects after pressing Connect", async () => {
+    const { path } = await connect(alice, "cart");
+    const { Allow } = await fakePage(path);
+    expect((await as(alice).post("/api/kroger/disconnect")).statusCode).toBe(204);
+    expect(await krogerSignInsCollection().findOne({ userId: alice.userId })).toBeNull();
+    expect(landing(await as(alice).get(Allow.path))).toMatchObject({ kroger: "failed" });
+    expect((await connectionOf(alice)).status).toBe("none");
+  });
+
+  it("has no HEAD route, so a HEAD can't use the sign-in up before the browser's GET", async () => {
+    const { path } = await connect(alice, "cart");
+    const { Allow } = await fakePage(path);
+    const head = await app.inject({ method: "HEAD", url: Allow.path, cookies: alice.cookies });
+    expect(head.statusCode).toBe(404);
+    expect(await krogerSignInsCollection().findOne({ userId: alice.userId })).not.toBeNull();
+    expect(landing(await as(alice).get(Allow.path))).toEqual({ kroger: "linked", return: "cart" });
   });
 
   it("keeps the tokens and the verifier sealed in the raw documents", async () => {
@@ -552,6 +587,78 @@ describe("refreshing the access token", () => {
     expect((await connectionOf(alice)).status).toBe("linked");
   });
 
+  describe("an invalid_grant another process may have caused", () => {
+    /** Connections on the app's fake and key that wait `graceMs` after an invalid_grant, logging to `warnings`. */
+    function waiting(graceMs: number, warnings: string[]) {
+      return createKrogerConnections({
+        user: fake,
+        cipher: createTokenCipher(key),
+        redirectUri: CALLBACK,
+        log: { info: () => {}, warn: (_fields, message) => warnings.push(message) },
+        refreshGraceMs: graceMs,
+      });
+    }
+
+    it("waits for that process's save, and uses its tokens without calling the link needsRelink", async () => {
+      await signIn(alice);
+      const competing = { accessToken: "fake-access-competing", refreshToken: "fake-refresh-competing" };
+      const statuses: string[] = [];
+      let saved: Promise<void> | undefined;
+      const refresh = vi.spyOn(fake, "refresh").mockImplementationOnce(() => {
+        // The other process's refresh spent this token at Kroger, and its save lands a moment after this answer.
+        saved = new Promise((resolve) => setTimeout(resolve, 150)).then(async () => {
+          statuses.push((await krogerTokensCollection().findOne({ userId: alice.userId }))!.status);
+          await storeTokens(alice, competing);
+        });
+        return Promise.reject(new KrogerAuthError("invalidGrant"));
+      });
+      const warnings: string[] = [];
+      try {
+        const token = await waiting(5000, warnings).withAccessToken(alice.userId, echo, { forceRefresh: true });
+        expect(token).toBe(competing.accessToken);
+      } finally {
+        refresh.mockRestore();
+        await saved;
+      }
+      // Still linked when the other save landed: never marked, never logged.
+      expect(statuses).toEqual(["linked"]);
+      expect(warnings).toEqual([]);
+      expect((await connectionOf(alice)).status).toBe("linked");
+    });
+
+    it("calls it needsRelink once the wait is over with the token still stored", async () => {
+      await signIn(alice);
+      fake.failNext({ call: "refresh", as: "invalidGrant" });
+      const warnings: string[] = [];
+      const started = Date.now();
+      expect(
+        await linkErrorKind(waiting(250, warnings).withAccessToken(alice.userId, echo, { forceRefresh: true })),
+      ).toBe("needsRelink");
+      expect(Date.now() - started).toBeGreaterThanOrEqual(240);
+      expect(warnings).toEqual(["Kroger link needs relink"]);
+      expect((await connectionOf(alice)).status).toBe("needsRelink");
+    });
+
+    it("stops waiting when the user disconnects meanwhile, as notLinked", async () => {
+      await signIn(alice);
+      const refresh = vi.spyOn(fake, "refresh").mockImplementationOnce(() => {
+        setTimeout(() => void connections().disconnect(alice.userId), 100);
+        return Promise.reject(new KrogerAuthError("invalidGrant"));
+      });
+      const warnings: string[] = [];
+      try {
+        const started = Date.now();
+        expect(
+          await linkErrorKind(waiting(5000, warnings).withAccessToken(alice.userId, echo, { forceRefresh: true })),
+        ).toBe("notLinked");
+        expect(Date.now() - started).toBeLessThan(2000);
+      } finally {
+        refresh.mockRestore();
+      }
+      expect(warnings).toEqual([]);
+    });
+  });
+
   it("leaves the link alone when Kroger is unavailable", async () => {
     await signIn(alice);
     fake.failNext({ call: "refresh", as: "unavailable" });
@@ -597,7 +704,13 @@ describe("the token endpoint's answers, through fetch", () => {
       fetch: (_input, init) => Promise.resolve(respond(init?.signal ?? null)),
       tokenTimeoutMs: 20,
     });
-    return createKrogerConnections({ user, cipher: createTokenCipher(key), redirectUri: CALLBACK, log: silent });
+    return createKrogerConnections({
+      user,
+      cipher: createTokenCipher(key),
+      redirectUri: CALLBACK,
+      log: silent,
+      refreshGraceMs: 0,
+    });
   }
 
   const json = (status: number, body: unknown) =>
@@ -745,6 +858,7 @@ describe("request logs", () => {
       kroger: new FakeKrogerClient(),
       krogerUser: logFake,
       krogerCart: { key, redirectUri: CALLBACK },
+      krogerRefreshGraceMs: 0,
       logger: { level: "trace", stream },
     });
     const secrets: string[] = [];

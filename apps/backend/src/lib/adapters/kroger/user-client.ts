@@ -20,7 +20,12 @@ import type { KrogerLog } from "./client";
 /** What a successful token request gives. `expiresInSeconds` is the access token's lifetime. */
 export type KrogerUserTokens = { accessToken: string; refreshToken: string; expiresInSeconds: number };
 
-/** One line of a cart add: Kroger's UPC and how many. For a product sold by weight, `quantity` is pounds (T1). */
+/**
+ * One line of a cart add: Kroger's UPC and how many, always a whole number of
+ * 1 or more (`checkCartItems` throws otherwise). For a product sold by weight
+ * it's whole pounds: T1's `packageFit` rounds a by-weight need up to them
+ * (`BY_WEIGHT_QUANTITY_IS_POUNDS`), so 1.5 lb is sent as 2.
+ */
 export type CartItem = { upc: string; quantity: number };
 
 /**

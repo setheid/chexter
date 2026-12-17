@@ -22,10 +22,19 @@
  *   act between a call's effect and its answer.
  *
  * Its state is in memory, so fake links don't outlive the process (nor do
- * their sealed tokens: fake mode's key is random per process too).
+ * their sealed tokens: fake mode's key is random per process too). It stays
+ * bounded on a long-running dev or e2e server:
+ * - A code is forgotten once used, and a started sign-in once one of its
+ *   codes is. Either is forgotten anyway past KROGER_SIGN_IN_MAX_AGE_MS, when
+ *   the app's own pending sign-in has expired.
+ * - It keeps at most FAKE_SIGN_INS_MAX finished sign-ins, dropping the
+ *   oldest. A dropped one's tokens are unknown to it, as a revoked grant's are.
+ * - `keepHistory: false` (as the app builds it) keeps no `calls` or `issued`,
+ *   and only each sign-in's current tokens, so `cartOf` takes only those.
  */
 import { createHash, randomBytes } from "node:crypto";
 
+import { KROGER_SIGN_IN_MAX_AGE_MS } from "../../../db/collections";
 import { FAKE_REFUSED_CODE, FAKE_REFUSED_UPC, FAKE_UNCONFIRMED_UPC } from "./fake-catalog";
 import {
   checkCartItems,
@@ -42,6 +51,9 @@ export const FAKE_SIGN_IN_PATH = "/api/kroger/fake-sign-in";
 
 export const FAKE_ACCESS_TOKEN_LIFETIME_SECONDS = 1800;
 
+/** The most finished sign-ins the fake keeps; past it, the oldest is dropped. */
+export const FAKE_SIGN_INS_MAX = 1000;
+
 export type FakeKrogerUserCall =
   | { call: "authorizeUrl"; state: string; codeChallenge: string; redirectUri: string }
   | { call: "exchangeCode"; code: string; codeVerifier: string; redirectUri: string }
@@ -52,13 +64,17 @@ export type FakeKrogerUserCall =
 export type FakeKrogerUserFault =
   { call: "exchangeCode" | "refresh"; as: KrogerAuthErrorKind } | { call: "addToCart"; as: CartAddOutcome };
 
-type Pending = { codeChallenge: string; redirectUri: string };
+/** A sign-in `authorizeUrl` started, by its state. */
+type Pending = { codeChallenge: string; redirectUri: string; startedAt: number };
+
+/** A code the sign-in page gave out, with the sign-in it's for. */
+type IssuedCode = { state: string; codeChallenge: string; redirectUri: string; issuedAt: number };
 
 type Family = {
   accessToken: string;
   refreshToken: string;
   expiresAt: number;
-  /** Every token this sign-in has had, so a test can find its cart by any of them. */
+  /** Every token this sign-in has had (only its current two without `keepHistory`), so `cartOf` takes any of them. */
   tokens: Set<string>;
   cart: Map<string, number>;
 };
@@ -72,21 +88,29 @@ function fakeToken(kind: "access" | "refresh"): string {
 }
 
 export class FakeKrogerUserClient implements KrogerUserClient {
+  /** Every call, oldest first; empty without `keepHistory`. */
   readonly calls: FakeKrogerUserCall[] = [];
-  /** Every token pair the fake has given out, oldest first. */
+  /** Every token pair the fake has given out, oldest first; empty without `keepHistory`. */
   readonly issued: KrogerUserTokens[] = [];
   now: () => Date;
   accessTokenLifetimeSeconds: number;
   /** Test seam: runs after a call has had its effect and before it answers. */
   beforeReply: ((call: FakeKrogerUserCall) => Promise<void> | void) | null = null;
+  private readonly keepHistory: boolean;
   private readonly pending = new Map<string, Pending>();
-  private readonly codes = new Map<string, Pending & { used: boolean }>();
+  private readonly codes = new Map<string, IssuedCode>();
   private readonly families: Family[] = [];
   private readonly faults: FakeKrogerUserFault[] = [];
 
-  constructor(options: { now?: () => Date; accessTokenLifetimeSeconds?: number } = {}) {
+  /**
+   * `keepHistory` (on by default, for tests) keeps `calls`, `issued` and every
+   * token each sign-in has had. The app turns it off, so its memory doesn't
+   * grow with each call.
+   */
+  constructor(options: { now?: () => Date; accessTokenLifetimeSeconds?: number; keepHistory?: boolean } = {}) {
     this.now = options.now ?? (() => new Date());
     this.accessTokenLifetimeSeconds = options.accessTokenLifetimeSeconds ?? FAKE_ACCESS_TOKEN_LIFETIME_SECONDS;
+    this.keepHistory = options.keepHistory ?? true;
   }
 
   /** The next call of `fault.call` fails as told, once. Faults queue in order. */
@@ -95,8 +119,13 @@ export class FakeKrogerUserClient implements KrogerUserClient {
   }
 
   authorizeUrl(input: { state: string; codeChallenge: string; redirectUri: string }): string {
-    this.calls.push({ call: "authorizeUrl", ...input });
-    this.pending.set(input.state, { codeChallenge: input.codeChallenge, redirectUri: input.redirectUri });
+    this.record({ call: "authorizeUrl", ...input });
+    this.forgetExpired();
+    this.pending.set(input.state, {
+      codeChallenge: input.codeChallenge,
+      redirectUri: input.redirectUri,
+      startedAt: this.now().getTime(),
+    });
     const url = new URL(FAKE_SIGN_IN_PATH, input.redirectUri);
     url.searchParams.set("state", input.state);
     return url.toString();
@@ -107,11 +136,13 @@ export class FakeKrogerUserClient implements KrogerUserClient {
    * started, and the callback its links go to; null for a state it never saw.
    */
   issueCode(state: string): { code: string; redirectUri: string } | null {
+    this.forgetExpired();
     const pending = this.pending.get(state);
     if (!pending) return null;
     const code = `fake-code-${randomBytes(12).toString("base64url")}`;
-    this.codes.set(code, { ...pending, used: false });
-    return { code, redirectUri: pending.redirectUri };
+    const { codeChallenge, redirectUri } = pending;
+    this.codes.set(code, { state, codeChallenge, redirectUri, issuedAt: this.now().getTime() });
+    return { code, redirectUri };
   }
 
   async exchangeCode(
@@ -119,21 +150,20 @@ export class FakeKrogerUserClient implements KrogerUserClient {
     signal?: AbortSignal,
   ): Promise<KrogerUserTokens> {
     const call: FakeKrogerUserCall = { call: "exchangeCode", ...input };
-    this.calls.push(call);
+    this.record(call);
     signal?.throwIfAborted();
     this.throwFault("exchangeCode");
+    this.forgetExpired();
     const issued = this.codes.get(input.code);
-    if (
-      !issued ||
-      issued.used ||
-      issued.codeChallenge !== s256(input.codeVerifier) ||
-      issued.redirectUri !== input.redirectUri
-    ) {
+    if (!issued || issued.codeChallenge !== s256(input.codeVerifier) || issued.redirectUri !== input.redirectUri) {
       throw new KrogerAuthError("invalidGrant");
     }
-    issued.used = true;
+    // Good once: a used code is forgotten, so using it again is invalidGrant, as an unknown one is.
+    this.codes.delete(input.code);
+    this.pending.delete(issued.state);
     const family: Family = { accessToken: "", refreshToken: "", expiresAt: 0, tokens: new Set(), cart: new Map() };
     this.families.push(family);
+    if (this.families.length > FAKE_SIGN_INS_MAX) this.families.shift();
     const tokens = this.rotate(family);
     await this.beforeReply?.(call);
     return tokens;
@@ -141,7 +171,7 @@ export class FakeKrogerUserClient implements KrogerUserClient {
 
   async refresh(refreshToken: string, signal?: AbortSignal): Promise<KrogerUserTokens> {
     const call: FakeKrogerUserCall = { call: "refresh", refreshToken };
-    this.calls.push(call);
+    this.record(call);
     signal?.throwIfAborted();
     this.throwFault("refresh");
     const family = this.families.find((f) => f.refreshToken === refreshToken);
@@ -155,7 +185,7 @@ export class FakeKrogerUserClient implements KrogerUserClient {
     checkCartItems(items);
     signal?.throwIfAborted();
     const call: FakeKrogerUserCall = { call: "addToCart", accessToken, items: items.map((item) => ({ ...item })) };
-    this.calls.push(call);
+    this.record(call);
     const fault = this.takeFault("addToCart");
     let outcome: CartAddOutcome;
     const family = this.families.find((f) => f.accessToken === accessToken);
@@ -185,14 +215,26 @@ export class FakeKrogerUserClient implements KrogerUserClient {
     family.accessToken = fakeToken("access");
     family.refreshToken = fakeToken("refresh");
     family.expiresAt = this.now().getTime() + this.accessTokenLifetimeSeconds * 1000;
+    if (!this.keepHistory) family.tokens.clear();
     family.tokens.add(family.accessToken).add(family.refreshToken);
     const tokens = {
       accessToken: family.accessToken,
       refreshToken: family.refreshToken,
       expiresInSeconds: this.accessTokenLifetimeSeconds,
     };
-    this.issued.push(tokens);
+    if (this.keepHistory) this.issued.push(tokens);
     return { ...tokens };
+  }
+
+  private record(call: FakeKrogerUserCall): void {
+    if (this.keepHistory) this.calls.push(call);
+  }
+
+  /** Forgets started sign-ins and codes past KROGER_SIGN_IN_MAX_AGE_MS: the app's pending sign-in for each has expired. */
+  private forgetExpired(): void {
+    const oldest = this.now().getTime() - KROGER_SIGN_IN_MAX_AGE_MS;
+    for (const [state, pending] of this.pending) if (pending.startedAt < oldest) this.pending.delete(state);
+    for (const [code, issued] of this.codes) if (issued.issuedAt < oldest) this.codes.delete(code);
   }
 
   private takeFault<C extends FakeKrogerUserFault["call"]>(call: C): Extract<FakeKrogerUserFault, { call: C }> | null {

@@ -8,8 +8,9 @@ import {
   FAKE_REFUSED_UPC,
   FAKE_UNCONFIRMED_UPC,
 } from "../src/lib/adapters/kroger/fake-catalog";
+import { KROGER_SIGN_IN_MAX_AGE_MS } from "../src/db/collections";
 import { isKrogerAuthError } from "../src/lib/adapters/kroger/user-client";
-import { FAKE_SIGN_IN_PATH, FakeKrogerUserClient } from "../src/lib/adapters/kroger/user-fake";
+import { FAKE_SIGN_IN_PATH, FAKE_SIGN_INS_MAX, FakeKrogerUserClient } from "../src/lib/adapters/kroger/user-fake";
 
 const REDIRECT = "http://localhost:3101/api/kroger/callback";
 const VERIFIER = "a-verifier-made-up-for-this-test-a-verifier";
@@ -164,5 +165,63 @@ describe("fake Kroger user client", () => {
       "addToCart",
       "refresh",
     ]);
+  });
+});
+
+describe("the fake's memory, on a long-running server", () => {
+  /** Starts a sign-in and gets its code from the page, as the browser would. */
+  function startAndIssue(fake: FakeKrogerUserClient, state: string) {
+    fake.authorizeUrl({ state, codeChallenge: CHALLENGE, redirectUri: REDIRECT });
+    return fake.issueCode(state)!.code;
+  }
+
+  it("forgets a used code and the sign-in it finished", async () => {
+    const fake = new FakeKrogerUserClient();
+    const code = startAndIssue(fake, "state-1");
+    await fake.exchangeCode({ code, codeVerifier: VERIFIER, redirectUri: REDIRECT });
+    expect(fake.issueCode("state-1")).toBeNull();
+    expect(await authKind(fake.exchangeCode({ code, codeVerifier: VERIFIER, redirectUri: REDIRECT }))).toBe(
+      "invalidGrant",
+    );
+  });
+
+  it("forgets a sign-in and its codes once the app's own pending sign-in has expired", async () => {
+    let now = new Date("2026-12-17T12:00:00.000Z");
+    const fake = new FakeKrogerUserClient({ now: () => now });
+    const code = startAndIssue(fake, "state-1");
+    now = new Date(now.getTime() + KROGER_SIGN_IN_MAX_AGE_MS - 1);
+    expect(fake.issueCode("state-1")).not.toBeNull();
+    now = new Date(now.getTime() + 2);
+    expect(await authKind(fake.exchangeCode({ code, codeVerifier: VERIFIER, redirectUri: REDIRECT }))).toBe(
+      "invalidGrant",
+    );
+    expect(fake.issueCode("state-1")).toBeNull();
+  });
+
+  it("keeps no calls, token pairs or past tokens without keepHistory, and still works", async () => {
+    const fake = new FakeKrogerUserClient({ keepHistory: false });
+    const first = await fake.exchangeCode({
+      code: startAndIssue(fake, "state-1"),
+      codeVerifier: VERIFIER,
+      redirectUri: REDIRECT,
+    });
+    const fresh = await fake.refresh(first.refreshToken);
+    expect(await fake.addToCart(fresh.accessToken, [{ upc: MILK, quantity: 1 }])).toEqual({ outcome: "added" });
+    expect(fake.calls).toEqual([]);
+    expect(fake.issued).toEqual([]);
+    expect(fake.cartOf(fresh.refreshToken)).toEqual([{ upc: MILK, quantity: 1 }]);
+    expect(fake.cartOf(first.accessToken)).toEqual([]);
+    expect(await authKind(fake.refresh(first.refreshToken))).toBe("invalidGrant");
+  });
+
+  it(`keeps at most ${FAKE_SIGN_INS_MAX} finished sign-ins, dropping the oldest`, async () => {
+    const fake = new FakeKrogerUserClient({ keepHistory: false });
+    const signIn = (state: string) =>
+      fake.exchangeCode({ code: startAndIssue(fake, state), codeVerifier: VERIFIER, redirectUri: REDIRECT });
+    const oldest = await signIn("state-0");
+    const second = await signIn("state-1");
+    for (let index = 2; index <= FAKE_SIGN_INS_MAX; index++) await signIn(`state-${index}`);
+    expect(await authKind(fake.refresh(oldest.refreshToken))).toBe("invalidGrant");
+    expect(await authKind(fake.refresh(second.refreshToken))).toBe("resolved");
   });
 });

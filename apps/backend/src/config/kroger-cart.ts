@@ -6,12 +6,16 @@
  *
  * - `off`: no sign-in.
  * - `real`: on only with both TOKEN_ENC_KEY and a KROGER_REDIRECT_URI that
- *   follows `redirectUriProblem`'s rule. Otherwise a warning says why, and
- *   it's off: the connect routes 404 and the session's `krogerCart` is false.
+ *   follows `redirectUriProblem`'s rule and is on FRONTEND_ORIGIN's host.
+ *   Otherwise a warning says why, and it's off: the connect routes 404 and
+ *   the session's `krogerCart` is false.
  * - `fake`: always on. The callback defaults to FRONTEND_ORIGIN's (Vite
- *   proxies `/api` in development); a set value that breaks the rule is
- *   ignored with a warning. With no key, a random one is made for this
- *   process, with a warning, so fake links don't outlive a restart.
+ *   proxies `/api` in development); a set value that breaks the rule, or is
+ *   on another host, is ignored with a warning. The key is always one made
+ *   for this process, and TOKEN_ENC_KEY is ignored: the fake keeps its tokens
+ *   in memory, so a link sealed under a lasting key would still open after a
+ *   restart, read as linked, and fail on first use. Under this process's key
+ *   it reads `needsRelink` instead.
  *
  * Warnings name the setting and the reason, never the value.
  */
@@ -23,7 +27,7 @@ import { parseTokenEncKey, TOKEN_ENC_KEY_BYTES } from "../lib/token-cipher";
 export const KROGER_CALLBACK_PATH = "/api/kroger/callback";
 
 export type KrogerCartSettings = {
-  /** TOKEN_ENC_KEY, decoded. */
+  /** TOKEN_ENC_KEY, decoded, in `real` mode; one made for this process in `fake`. */
   key: Buffer;
   /** The callback Kroger redirects to, exactly as registered with Kroger. */
   redirectUri: string;
@@ -46,7 +50,11 @@ function isLocalHost(hostname: string): boolean {
  * Why `value` can't be the callback, or null when it can: it must be an
  * absolute URL whose path is KROGER_CALLBACK_PATH, on https unless its host is
  * localhost or 127.0.0.1, with no query, fragment or credentials (the
- * callback adds its own query, and OAuth forbids a fragment).
+ * callback adds its own query, and OAuth forbids a fragment). It must also be
+ * written in the URL parser's normal form: the raw value is what Kroger
+ * receives and compares with the one registered, and the parser forgives what
+ * that comparison may not (a trailing `?` or `#`, a dot segment, a default
+ * port, capitals in the host, spaces around it).
  */
 export function redirectUriProblem(value: string): string | null {
   let url: URL;
@@ -62,7 +70,26 @@ export function redirectUriProblem(value: string): string | null {
   if (url.search !== "" || url.hash !== "" || url.username !== "" || url.password !== "") {
     return "has a query, fragment or credentials";
   }
+  // With no query, fragment or credentials, the normal form is the origin and path. Not `href`: it keeps an empty
+  // `?` or `#`.
+  if (value !== `${url.origin}${url.pathname}`) {
+    return "not in normal form (a trailing ? or #, a dot segment, a default port, capitals in the host, or spaces)";
+  }
   return null;
+}
+
+/**
+ * Why a callback that follows the rule still can't serve the app at
+ * `frontendOrigin`, or null when it can. The session cookie is host-only
+ * (`__Host-` in production), so a browser never sends it to a callback on
+ * another host, and every sign-in would end with no session. Only the host is
+ * compared: a cookie ignores the port, so development's callback on
+ * localhost:3001 serves the app on localhost:5173.
+ */
+function hostProblem(redirectUri: string, frontendOrigin: string): string | null {
+  return new URL(redirectUri).hostname === new URL(frontendOrigin).hostname
+    ? null
+    : "not on FRONTEND_ORIGIN's host, so the session cookie never reaches it";
 }
 
 export function krogerCartSettings(
@@ -71,11 +98,14 @@ export function krogerCartSettings(
   makeKey: () => Buffer = () => randomBytes(TOKEN_ENC_KEY_BYTES),
 ): KrogerCartSettings | null {
   if (input.mode === "off") return null;
-  // The env schema refuses a malformed key at startup; read again so a caller that skips it gets null, not a throw.
-  const key = input.tokenEncKey === undefined ? null : parseTokenEncKey(input.tokenEncKey);
-  const problem = input.redirectUri === undefined ? null : redirectUriProblem(input.redirectUri);
+  const problem =
+    input.redirectUri === undefined
+      ? null
+      : (redirectUriProblem(input.redirectUri) ?? hostProblem(input.redirectUri, input.frontendOrigin));
 
   if (input.mode === "real") {
+    // The env schema refuses a malformed key at startup; read again so a caller that skips it gets null, not a throw.
+    const key = input.tokenEncKey === undefined ? null : parseTokenEncKey(input.tokenEncKey);
     const reasons: string[] = [];
     if (!key) reasons.push("TOKEN_ENC_KEY isn't set");
     if (input.redirectUri === undefined) reasons.push("KROGER_REDIRECT_URI isn't set");
@@ -98,8 +128,5 @@ export function krogerCartSettings(
       redirectUri = input.redirectUri;
     }
   }
-  if (!key) {
-    log.warn({}, "TOKEN_ENC_KEY isn't set; fake Kroger links last until the server restarts");
-  }
-  return { key: key ?? makeKey(), redirectUri };
+  return { key: makeKey(), redirectUri };
 }

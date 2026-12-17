@@ -58,7 +58,8 @@ export function createKrogerUserClient(settings: KrogerSettings, log: KrogerUser
     case "off":
       return null;
     case "fake":
-      return new FakeKrogerUserClient();
+      // No history: nothing in the app reads it, and a long-running dev or e2e server would keep every call.
+      return new FakeKrogerUserClient({ keepHistory: false });
     case "real": {
       if (!settings.clientId || !settings.clientSecret) {
         throw new Error("KROGER_MODE=real needs KROGER_CLIENT_ID and KROGER_CLIENT_SECRET");

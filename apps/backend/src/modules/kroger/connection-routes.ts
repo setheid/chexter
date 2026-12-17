@@ -12,7 +12,8 @@
  *   top-level navigation from Kroger, which should land in the app, never on
  *   a JSON 401. `GET /callback` finishes the sign-in for the session's user,
  *   if any, and redirects to the app with the outcome. The outcome and where
- *   to return come from the server, never from the query. In `fake` mode it
+ *   to return come from the server, never from the query. It has no HEAD
+ *   route, since running it uses the sign-in up. In `fake` mode it
  *   also serves the fake's sign-in page, `GET /fake-sign-in`.
  *
  * Every reply is no-store. `/api/kroger/*` is logged by route pattern
@@ -164,7 +165,9 @@ export async function registerKrogerCallbackRoutes(
 ): Promise<void> {
   registerNoStore(app);
 
-  app.get("/callback", async (request, reply) => {
+  // GET only. Fastify would give it a HEAD route running the same handler, and a HEAD with the user's cookie (a link
+  // checker, a prefetch, an extension) would then use up the sign-in before the browser's own GET arrived.
+  app.get("/callback", { exposeHeadRoute: false }, async (request, reply) => {
     const callback: SignInCallback = {
       code: param(request.query, "code"),
       state: param(request.query, "state"),

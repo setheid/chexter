@@ -9,7 +9,9 @@
  *   the last), and is used once: finishing deletes it whatever the outcome,
  *   and one older than KROGER_SIGN_IN_MAX_AGE_MS fails.
  * - It's found by the state's hash and the session's user together, so a
- *   state from one user's sign-in can't finish another's.
+ *   state from one user's sign-in can't finish another's. It links nothing
+ *   for a user who has turned Kroger off since starting it, and Disconnect
+ *   deletes it, so a callback that arrives after either fails.
  * - Tokens are sealed (lib/token-cipher.ts) under the user's id and the
  *   field's name.
  * - Refreshes are serialized per user: an in-process lock, and a
@@ -18,14 +20,16 @@
  *   is saved before the new access token is used, since Kroger has spent the
  *   old one.
  * - A link needs signing in again (`needsRelink`) when Kroger answers a
- *   refresh with `invalid_grant`, or its stored tokens no longer open (the key
- *   was lost or changed). Kroger being down, or refusing the app's own
+ *   refresh with `invalid_grant` and no other process saves new tokens within
+ *   REFRESH_RACE_GRACE_MS, or its stored tokens no longer open (the key was
+ *   lost or changed). Kroger being down, or refusing the app's own
  *   credentials, leaves it linked: reconnecting can't fix either.
  *
  * Logs carry outcomes and reasons only: never a code, state, verifier or
  * token. Each line names its outcome, for Phase 8's counts.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import type { KrogerConnectionStatus, KrogerReturnTo, KrogerSignInOutcome } from "@todo-app/shared/kroger-connection";
 import type { ObjectId } from "mongodb";
@@ -38,11 +42,26 @@ import {
 } from "../../db/collections";
 import { isKrogerAuthError, type KrogerUserClient, type KrogerUserTokens } from "../../lib/adapters/kroger";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
+import type { OnSkipped } from "../../lib/stored-documents";
 import { isTokenCipherError, tokenAad, type TokenCipher } from "../../lib/token-cipher";
 import { hashToken } from "../../lib/tokens";
+import { getProfile } from "../profile/service";
 
 /** An access token with less than this left is refreshed before it's used. */
 export const ACCESS_TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
+
+/**
+ * How long a refresh that Kroger refused with `invalid_grant` waits for
+ * another process to save new tokens before it calls the link needsRelink.
+ * Kroger may have spent the refresh token for another process (a second
+ * replica, or a deploy's overlap) that hasn't saved yet. That save comes one
+ * seal and one write after Kroger answers, so the wait is generous, and only a
+ * link that really needs signing in again pays it.
+ */
+export const REFRESH_RACE_GRACE_MS = 2000;
+
+/** How often that wait reads the stored refresh token again. */
+const REFRESH_RACE_POLL_MS = 100;
 
 const STATE_BYTES = 32;
 const VERIFIER_BYTES = 32;
@@ -98,10 +117,18 @@ export function isKrogerLinkError(error: unknown, kind?: KrogerLinkErrorKind): e
 export interface KrogerConnections {
   /** Starts a sign-in, replacing any the user has pending, and gives Kroger's sign-in page for it. */
   startSignIn(userId: ObjectId, returnTo: KrogerReturnTo, log?: ConnectionLog): Promise<{ authorizeUrl: string }>;
-  /** Finishes the sign-in the callback names, for the session's user (null with no session). */
+  /**
+   * Finishes the sign-in the callback names, for the session's user (null
+   * with no session). It fails, linking nothing, for a user who has turned
+   * Kroger off.
+   */
   finishSignIn(userId: ObjectId | null, callback: SignInCallback, log?: ConnectionLog): Promise<SignInResult>;
   getConnection(userId: ObjectId, log?: ConnectionLog): Promise<KrogerConnection>;
-  /** Deletes the user's tokens. Kroger has no revoke endpoint that we know of. */
+  /**
+   * Deletes the user's tokens and any sign-in they have pending, so a
+   * callback still on its way links nothing. Kroger has no revoke endpoint
+   * that we know of.
+   */
   disconnect(userId: ObjectId, log?: ConnectionLog): Promise<void>;
   /**
    * Runs `fn` with a valid access token: one with under
@@ -127,6 +154,8 @@ export type KrogerConnectionsOptions = {
   log: ConnectionLog;
   /** Test seam: the clock. */
   now?: () => Date;
+  /** Test seam: how long an `invalid_grant` waits for another process's save. REFRESH_RACE_GRACE_MS by default. */
+  refreshGraceMs?: number;
 };
 
 type OpenTokens = {
@@ -169,6 +198,7 @@ function createKeyedLock() {
 export function createKrogerConnections(options: KrogerConnectionsOptions): KrogerConnections {
   const { user, cipher, redirectUri } = options;
   const now = options.now ?? (() => new Date());
+  const refreshGraceMs = options.refreshGraceMs ?? REFRESH_RACE_GRACE_MS;
   const withLock = createKeyedLock();
 
   function seal(userId: ObjectId, tokens: KrogerUserTokens) {
@@ -223,6 +253,26 @@ export function createKrogerConnections(options: KrogerConnectionsOptions): Krog
     }
   }
 
+  /**
+   * Whether the user's stored refresh token stops being `seenEnc` (replaced,
+   * or the link deleted) within `refreshGraceMs`. Read at once, then every
+   * REFRESH_RACE_POLL_MS. Wall time, not `now`: the wait is real whatever the
+   * clock seam says.
+   */
+  async function replacedWithinGrace(userId: ObjectId, seenEnc: string): Promise<boolean> {
+    const deadline = Date.now() + refreshGraceMs;
+    for (;;) {
+      const unchanged = await krogerTokensCollection().countDocuments(
+        { userId, refreshTokenEnc: seenEnc },
+        { limit: 1 },
+      );
+      if (unchanged === 0) return true;
+      const left = deadline - Date.now();
+      if (left <= 0) return false;
+      await sleep(Math.min(REFRESH_RACE_POLL_MS, left));
+    }
+  }
+
   /** A refresh, after any other for this user in this process, of the tokens the caller last saw. */
   function refreshTokens(userId: ObjectId, seen: OpenTokens, log: ConnectionLog): Promise<OpenTokens> {
     return withLock(userId.toHexString(), async () => {
@@ -236,11 +286,16 @@ export function createKrogerConnections(options: KrogerConnectionsOptions): Krog
       } catch (error) {
         if (!isKrogerAuthError(error)) throw error;
         if (error.kind === "invalidGrant") {
-          if (await markNeedsRelink(userId, current.refreshTokenEnc, "invalidGrant", log)) {
+          // Another process's refresh may have spent the token sent here, and its save not landed yet: only a
+          // token still stored once the wait is over is spent for good. The mark is a compare-and-swap too, for a
+          // save that lands between the last read and it.
+          if (
+            !(await replacedWithinGrace(userId, current.refreshTokenEnc)) &&
+            (await markNeedsRelink(userId, current.refreshTokenEnc, "invalidGrant", log))
+          ) {
             log.info({ outcome: "invalidGrant" }, "Kroger token refresh");
             throw new KrogerLinkError("needsRelink");
           }
-          // Another process replaced the tokens since they were read: its refresh spent the one sent here.
           log.info({ outcome: "lostRace" }, "Kroger token refresh");
           return storedTokens(userId, log);
         }
@@ -317,6 +372,12 @@ export function createKrogerConnections(options: KrogerConnectionsOptions): Krog
       if (now().getTime() - pending.createdAt.getTime() > KROGER_SIGN_IN_MAX_AGE_MS) {
         return finish("failed", "expired", returnTo);
       }
+      // Connect refuses a user who turned Kroger off, but they may have turned it off since (in another tab, or
+      // while on Kroger's page). Checked before the code is spent, so Kroger grants nothing either.
+      const onSkipped: OnSkipped = ({ kind, id, error }) => {
+        log.warn({ kind, id, err: error }, `Left a stored ${kind} that fails its schema out of the Kroger sign-in`);
+      };
+      if ((await getProfile(userId, onSkipped)).krogerOptOut) return finish("failed", "optedOut", returnTo);
       if (callback.error !== undefined) {
         return finish(callback.error === "access_denied" ? "declined" : "failed", "kroger", returnTo);
       }
@@ -368,6 +429,8 @@ export function createKrogerConnections(options: KrogerConnectionsOptions): Krog
     },
 
     async disconnect(userId, log = options.log) {
+      // The pending sign-in first: a callback still on its way then finds none, and links nothing.
+      await krogerSignInsCollection().deleteOne({ userId });
       const { deletedCount } = await krogerTokensCollection().deleteOne({ userId });
       log.info({ outcome: deletedCount > 0 ? "disconnected" : "notLinked" }, "Kroger disconnected");
     },

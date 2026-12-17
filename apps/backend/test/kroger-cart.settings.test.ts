@@ -14,7 +14,8 @@ const ORIGIN = "http://localhost:5173";
 /** The probe's callback, which every local .env made before T2 holds. */
 const OLD_PROBE_CALLBACK = "http://localhost:3001/kroger/callback";
 const LOCAL_CALLBACK = `http://localhost:3001${KROGER_CALLBACK_PATH}`;
-const DEPLOYED_CALLBACK = `https://app.example.com${KROGER_CALLBACK_PATH}`;
+const DEPLOYED_ORIGIN = "https://app.example.com";
+const DEPLOYED_CALLBACK = `${DEPLOYED_ORIGIN}${KROGER_CALLBACK_PATH}`;
 
 function recorder() {
   const warnings: { fields: Record<string, unknown>; message: string }[] = [];
@@ -59,6 +60,22 @@ describe("the callback's rule", () => {
     ];
     for (const [uri, reason] of refused) expect(redirectUriProblem(uri), uri).toMatch(reason);
   });
+
+  it("refuses one the URL parser would rewrite, since the value as written is what Kroger compares", () => {
+    for (const uri of [
+      `${DEPLOYED_CALLBACK}?`,
+      `${DEPLOYED_CALLBACK}#`,
+      "https://app.example.com/api/x/../kroger/callback",
+      `https://App.Example.com${KROGER_CALLBACK_PATH}`,
+      `https://app.example.com:443${KROGER_CALLBACK_PATH}`,
+      ` ${DEPLOYED_CALLBACK}`,
+      `${DEPLOYED_CALLBACK} `,
+    ]) {
+      expect(redirectUriProblem(uri), JSON.stringify(uri)).toMatch(/normal form/);
+    }
+    // A port that isn't the default is part of the normal form.
+    expect(redirectUriProblem(`https://app.example.com:8443${KROGER_CALLBACK_PATH}`)).toBeNull();
+  });
 });
 
 describe("krogerCartSettings", () => {
@@ -73,12 +90,47 @@ describe("krogerCartSettings", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("real: is on with the key and a good callback", () => {
+  it("real: is on with the key and a good callback on FRONTEND_ORIGIN's host", () => {
     const { warnings, log } = recorder();
-    const settings = krogerCartSettings(input({ tokenEncKey: keyText, redirectUri: DEPLOYED_CALLBACK }), log);
+    const settings = krogerCartSettings(
+      input({ tokenEncKey: keyText, redirectUri: DEPLOYED_CALLBACK, frontendOrigin: DEPLOYED_ORIGIN }),
+      log,
+    );
     expect(settings?.key.equals(key)).toBe(true);
     expect(settings?.redirectUri).toBe(DEPLOYED_CALLBACK);
     expect(warnings).toEqual([]);
+  });
+
+  it("real: takes a callback on another port of the same host, as development's is", () => {
+    const { warnings, log } = recorder();
+    const settings = krogerCartSettings(input({ tokenEncKey: keyText, redirectUri: LOCAL_CALLBACK }), log);
+    expect(settings?.redirectUri).toBe(LOCAL_CALLBACK);
+    expect(warnings).toEqual([]);
+  });
+
+  it("real: is off, with a warning, for a callback on another host than FRONTEND_ORIGIN's", () => {
+    const cases: [string, string][] = [
+      // The platform's own hostname beside the app's domain.
+      [`https://app-backend.example.net${KROGER_CALLBACK_PATH}`, DEPLOYED_ORIGIN],
+      // localhost and 127.0.0.1 are different hosts to a cookie.
+      [`http://127.0.0.1:3001${KROGER_CALLBACK_PATH}`, ORIGIN],
+    ];
+    for (const [redirectUri, frontendOrigin] of cases) {
+      const { warnings, log } = recorder();
+      expect(
+        krogerCartSettings(input({ tokenEncKey: keyText, redirectUri, frontendOrigin }), log),
+        redirectUri,
+      ).toBeNull();
+      expect(warnings).toEqual([
+        {
+          fields: {
+            reasons: ["KROGER_REDIRECT_URI: not on FRONTEND_ORIGIN's host, so the session cookie never reaches it"],
+          },
+          message: "Kroger cart sign-in is off; carts can be built but not sent",
+        },
+      ]);
+      expect(JSON.stringify(warnings)).not.toContain(redirectUri);
+    }
   });
 
   it("real: is off, with a warning naming why, without the key, the callback, or with the old callback", () => {
@@ -104,27 +156,44 @@ describe("krogerCartSettings", () => {
     }
   });
 
-  it("fake: defaults the callback to FRONTEND_ORIGIN's, and makes a random key with a warning", () => {
+  it("fake: defaults the callback to FRONTEND_ORIGIN's, and makes a random key, with no warning", () => {
     const { warnings, log } = recorder();
     const made = randomBytes(32);
     const settings = krogerCartSettings(input({ mode: "fake", frontendOrigin: `${ORIGIN}/` }), log, () => made);
     expect(settings).toEqual({ key: made, redirectUri: `${ORIGIN}${KROGER_CALLBACK_PATH}` });
-    expect(warnings.map((warning) => warning.message)).toEqual([
-      "TOKEN_ENC_KEY isn't set; fake Kroger links last until the server restarts",
-    ]);
+    expect(warnings).toEqual([]);
     // Each process makes its own.
     expect(krogerCartSettings(input({ mode: "fake" }), log)!.key.equals(made)).toBe(false);
   });
 
-  it("fake: uses a good callback and key as given, with no warning", () => {
+  it("fake: uses a good callback as given, and its own key whatever TOKEN_ENC_KEY says", () => {
     const { warnings, log } = recorder();
+    const made = randomBytes(32);
     const settings = krogerCartSettings(
       input({ mode: "fake", tokenEncKey: keyText, redirectUri: LOCAL_CALLBACK }),
       log,
+      () => made,
     );
-    expect(settings?.key.equals(key)).toBe(true);
-    expect(settings?.redirectUri).toBe(LOCAL_CALLBACK);
+    // The fake's tokens die with the process, so a lasting key would only make its dead links read as linked.
+    expect(settings).toEqual({ key: made, redirectUri: LOCAL_CALLBACK });
     expect(warnings).toEqual([]);
+  });
+
+  it("fake: ignores a callback on another host with a warning, and uses the default", () => {
+    const { warnings, log } = recorder();
+    const settings = krogerCartSettings(
+      input({ mode: "fake", redirectUri: `http://127.0.0.1:3001${KROGER_CALLBACK_PATH}` }),
+      log,
+    );
+    expect(settings?.redirectUri).toBe(`${ORIGIN}${KROGER_CALLBACK_PATH}`);
+    expect(warnings).toEqual([
+      {
+        fields: {
+          reason: "KROGER_REDIRECT_URI: not on FRONTEND_ORIGIN's host, so the session cookie never reaches it",
+        },
+        message: "Kroger redirect ignored in fake mode; using FRONTEND_ORIGIN's",
+      },
+    ]);
   });
 
   it("fake: ignores the old callback with a warning, and uses the default", () => {
@@ -234,10 +303,7 @@ describe("startup with the environment's settings", () => {
     try {
       expect(app.krogerConnections).not.toBeNull();
       expect(app.krogerUser!.constructor.name).toBe("FakeKrogerUserClient");
-      expect(messages).toEqual([
-        "Kroger redirect ignored in fake mode; using FRONTEND_ORIGIN's",
-        "TOKEN_ENC_KEY isn't set; fake Kroger links last until the server restarts",
-      ]);
+      expect(messages).toEqual(["Kroger redirect ignored in fake mode; using FRONTEND_ORIGIN's"]);
       const page = await app.inject({ method: "GET", url: "/api/kroger/fake-sign-in?state=unknown" });
       expect(page.statusCode).toBe(404);
       expect(page.headers["content-type"]).toMatch(/^text\/html/);
