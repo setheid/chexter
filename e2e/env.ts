@@ -30,6 +30,10 @@ export const serverEnv = {
   TRUST_PROXY_HOPS: "0",
   // The invented catalog: e2e never calls Kroger.
   KROGER_MODE: "fake",
+  // The cart sign-in on the fake (Phase 7 T2): a key made here, not a secret (it seals only fake tokens), so a
+  // restart of the e2e server keeps its links, and the callback on the e2e server's own origin.
+  TOKEN_ENC_KEY: Buffer.alloc(32, "e2e-only").toString("base64"),
+  KROGER_REDIRECT_URI: `${BASE_URL}/api/kroger/callback`,
   // The fake model: e2e never calls Anthropic.
   LLM_MODE: "fake",
   LLM_RECEIPT_PHOTOS: "on",

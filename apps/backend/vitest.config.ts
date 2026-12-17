@@ -30,6 +30,10 @@ export default defineConfig({
       LLM_RECEIPT_PHOTOS: "off",
       // Pinned for the same reason: a test that settles product matches passes buildApp({ productCheck: true }).
       LLM_PRODUCT_CHECK: "off",
+      // Pinned blank (read as unset) so a developer's .env can't hand tests its key or callback: a test that signs
+      // in to Kroger passes buildApp({ krogerUser, krogerCart }).
+      TOKEN_ENC_KEY: "",
+      KROGER_REDIRECT_URI: "",
     },
   },
 });

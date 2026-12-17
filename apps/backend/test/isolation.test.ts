@@ -16,6 +16,7 @@ import {
 import type { CombineSuggestion, CombineSuggestionsResponse } from "@todo-app/shared/combine-suggestions";
 import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
 import type { SavedKrogerStoreResponse } from "@todo-app/shared/kroger";
+import type { ConnectKrogerResponse, KrogerConnectionResponse } from "@todo-app/shared/kroger-connection";
 import type { MealIdeaBatch, MealIdeasResponse } from "@todo-app/shared/meal-ideas";
 import type { Profile } from "@todo-app/shared/profile";
 import type { RecipeDealsResponse } from "@todo-app/shared/recipe-deals";
@@ -24,6 +25,8 @@ import type { ListPurchaseEventsResponse, ListPurchaseItemsResponse, PurchaseEve
 import {
   bucketsCollection,
   itemSettingsCollection,
+  krogerSignInsCollection,
+  krogerTokensCollection,
   llmUsageCollection,
   mealPlansCollection,
   profilesCollection,
@@ -34,6 +37,7 @@ import {
 } from "../src/db/collections";
 import { buildApp } from "../src/app";
 import { FakeKrogerClient } from "../src/lib/adapters/kroger/fake";
+import { FakeKrogerUserClient } from "../src/lib/adapters/kroger/user-fake";
 import { FakeLlmClient } from "../src/lib/adapters/llm/fake";
 import { utcMonth } from "../src/lib/adapters/llm/usage";
 import {
@@ -165,7 +169,7 @@ const resources: Resource[] = [
 ];
 
 beforeAll(async () => {
-  app = await startTestServer({ kroger: new FakeKrogerClient() });
+  app = await startTestServer({ kroger: new FakeKrogerClient(), krogerUser: new FakeKrogerUserClient() });
 });
 
 afterAll(async () => {
@@ -354,6 +358,67 @@ describe("Kroger store", () => {
     const bobSearch = await as(bob).get("/api/kroger/stores?zip=00001");
     expect(bobSearch.json()).toEqual(aliceSearch.json());
     expect(await profilesCollection().countDocuments()).toBe(0);
+  });
+});
+
+describe("Kroger sign-in", () => {
+  /** A sign-in started by `user`, and its fake page's Allow link as a path. */
+  async function startSignIn(user: TestUserSession) {
+    const { authorizeUrl } = (
+      await as(user).post("/api/kroger/connect", { returnTo: "cart" })
+    ).json<ConnectKrogerResponse>();
+    const page = await app.inject({
+      method: "GET",
+      url: new URL(authorizeUrl).pathname + new URL(authorizeUrl).search,
+    });
+    const href = /<a href="([^"]+)">Allow<\/a>/.exec(page.body)![1].replaceAll("&amp;", "&");
+    const allow = new URL(href);
+    return `${allow.pathname}${allow.search}`;
+  }
+
+  const connection = async (user: TestUserSession) =>
+    (await as(user).get("/api/kroger/connection")).json<KrogerConnectionResponse>().status;
+
+  it("keeps each user's pending sign-in apart: another's state finishes nothing and deletes nothing", async () => {
+    const aliceAllow = await startSignIn(alice);
+    const bobAllow = await startSignIn(bob);
+    expect(await krogerSignInsCollection().countDocuments()).toBe(2);
+
+    const stolen = await as(bob).get(aliceAllow);
+    expect(new URL(stolen.headers.location as string).searchParams.get("kroger")).toBe("failed");
+    expect(await connection(bob)).toBe("none");
+    expect(await krogerSignInsCollection().countDocuments({ userId: alice.userId })).toBe(1);
+
+    const own = await as(alice).get(aliceAllow);
+    expect(new URL(own.headers.location as string).searchParams.get("kroger")).toBe("linked");
+    expect(await connection(alice)).toBe("linked");
+    expect(await connection(bob)).toBe("none");
+    // Bob's own sign-in is still his to finish.
+    expect(await krogerSignInsCollection().countDocuments({ userId: bob.userId })).toBe(1);
+    const bobOwn = await as(bob).get(bobAllow);
+    expect(new URL(bobOwn.headers.location as string).searchParams.get("kroger")).toBe("linked");
+  });
+
+  it("shows each user only their own connection, and one's disconnect never touches the other's", async () => {
+    await as(alice).get(await startSignIn(alice));
+    expect(await connection(alice)).toBe("linked");
+    expect(await connection(bob)).toBe("none");
+
+    expect((await as(bob).post("/api/kroger/disconnect")).statusCode).toBe(204);
+    expect(await connection(alice)).toBe("linked");
+    expect(await krogerTokensCollection().countDocuments({ userId: alice.userId })).toBe(1);
+
+    expect((await as(alice).post("/api/kroger/disconnect")).statusCode).toBe(204);
+    expect(await connection(alice)).toBe("none");
+  });
+
+  it("starts a sign-in for the caller only, replacing only the caller's", async () => {
+    await startSignIn(alice);
+    const before = await krogerSignInsCollection().findOne({ userId: alice.userId });
+    await startSignIn(bob);
+    expect(await krogerSignInsCollection().findOne({ userId: alice.userId })).toEqual(before);
+    const body = (await as(bob).get("/api/kroger/connection")).body;
+    expect(body).not.toContain("userId");
   });
 });
 

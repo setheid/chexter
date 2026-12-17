@@ -30,7 +30,7 @@ async function rows() {
 describe("Kroger usage counter", () => {
   it("counts per UTC day and endpoint, and stores nothing else", async () => {
     let now = DAY_ONE;
-    const usage = createMongoKrogerUsage({ products: 10, locations: 10 }, () => now);
+    const usage = createMongoKrogerUsage({ products: 10, locations: 10, cart: 1 }, () => now);
     await usage.take("products");
     await usage.take("products");
     await usage.take("token");
@@ -49,7 +49,7 @@ describe("Kroger usage counter", () => {
   });
 
   it("refuses Products and Locations calls past their budgets, without counting them", async () => {
-    const usage = createMongoKrogerUsage({ products: 2, locations: 1 }, () => DAY_ONE);
+    const usage = createMongoKrogerUsage({ products: 2, locations: 1, cart: 1 }, () => DAY_ONE);
     await usage.take("products");
     await usage.take("products");
     await expect(usage.take("products")).rejects.toMatchObject({ kind: "budget" });
@@ -61,14 +61,26 @@ describe("Kroger usage counter", () => {
     ]);
   });
 
+  it("refuses cart calls past their budget, and counts them on their own row (Phase 7 T2)", async () => {
+    const usage = createMongoKrogerUsage({ products: 1, locations: 1, cart: 2 }, () => DAY_ONE);
+    await usage.take("cart");
+    await usage.take("cart");
+    await expect(usage.take("cart")).rejects.toMatchObject({ kind: "budget" });
+    await usage.take("products");
+    expect(await rows()).toEqual([
+      { day: "2026-12-02", endpoint: "cart", count: 2 },
+      { day: "2026-12-02", endpoint: "products", count: 1 },
+    ]);
+  });
+
   it("never refuses the token", async () => {
-    const usage = createMongoKrogerUsage({ products: 1, locations: 1 }, () => DAY_ONE);
+    const usage = createMongoKrogerUsage({ products: 1, locations: 1, cart: 1 }, () => DAY_ONE);
     for (let i = 0; i < 3; i++) await usage.take("token");
     expect(await rows()).toEqual([{ day: "2026-12-02", endpoint: "token", count: 3 }]);
   });
 
   it("counts exactly up to the budget under concurrent calls on a new day", async () => {
-    const usage = createMongoKrogerUsage({ products: 5, locations: 1 }, () => DAY_ONE);
+    const usage = createMongoKrogerUsage({ products: 5, locations: 1, cart: 1 }, () => DAY_ONE);
     const results = await Promise.allSettled(Array.from({ length: 12 }, () => usage.take("products")));
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(5);
     expect(results.filter((r) => r.status === "rejected")).toHaveLength(7);
@@ -76,7 +88,7 @@ describe("Kroger usage counter", () => {
   });
 
   it("counts every concurrent token request on a new day", async () => {
-    const usage = createMongoKrogerUsage({ products: 1, locations: 1 }, () => DAY_ONE);
+    const usage = createMongoKrogerUsage({ products: 1, locations: 1, cart: 1 }, () => DAY_ONE);
     await Promise.all(Array.from({ length: 12 }, () => usage.take("token")));
     expect(await rows()).toEqual([{ day: "2026-12-02", endpoint: "token", count: 12 }]);
   });

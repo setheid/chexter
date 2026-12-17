@@ -615,6 +615,13 @@ the vine).
 
 ### T2 — Kroger sign-in and tokens
 
+> **Built differently in places:** see [T2's findings](#from-the-kroger-sign-in-work-t2-2026-12-17), which win where
+> they and this section disagree. Chiefly: token calls are counted and never refused, so `KrogerAuthError` has no
+> `budget` kind; `withAccessToken` also throws `notLinked`, and takes no signal; the contract is a new subpath,
+> `@todo-app/shared/kroger-connection`; the app decorates `krogerUser` and `krogerConnections`; the fake's unconfirmed
+> crackers add the call's items before answering `unknown`; and the callback rule also refuses a query, fragment or
+> credentials.
+
 Per-user Kroger sign-in, the encrypted tokens, the refresh rule, and the user client that T5 sends carts through. No
 cart is sent in this task.
 - **Env** (`env.ts`, `.env.example` with a comment for each):
@@ -660,6 +667,8 @@ cart is sent in this task.
   }
   class KrogerAuthError extends Error { kind: "invalidGrant" | "unavailable" | "budget" }
   ```
+  (*Built: `kind: "invalidGrant" | "unavailable"`. Token calls are never refused for budget; see
+  [findings](#from-the-kroger-sign-in-work-t2-2026-12-17).*)
   - **Real:** the authorize URL is `KROGER_API_BASE/connect/oauth2/authorize` with `scope=cart.basic:write`,
     `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge` and `code_challenge_method=S256`.
     - Token calls: Basic auth, a 10 s timeout, counted as `token`.
@@ -727,7 +736,8 @@ cart is sent in this task.
     400 `invalid_request`, 500 and a timeout → `unavailable`, the link still `linked`;
   - a token sealed under another key: `getConnection` reads `needsRelink`, and `withAccessToken` sets it and throws
     `needsRelink`, with no cipher error escaping;
-  - disconnect; `cart` and `token` calls counted and refused past the budget;
+  - disconnect; `cart` and `token` calls counted and refused past the budget (*built: both counted, and only `cart`
+    refused; see [findings](#from-the-kroger-sign-in-work-t2-2026-12-17)*);
   - the real client through `fetch`: the authorize URL's parameters, the exchange and refresh bodies, each
     `addToCart` outcome, and exactly one `fetch` for a timeout, a 500 or a dropped connection (never retried);
   - captured logs; isolation for `/connect`, `/connection`, `/disconnect` and `/callback`; the indexes.
@@ -1472,3 +1482,94 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     refuse a `byWeight` one too (`UNSENDABLE_REVIEW_REASONS`).
   - **T6:** group lines with `reviewGroup` in `REVIEW_GROUPS` order, and take the words from `cartLabel`.
 - **Metrics** (for Phase 8): none here, as planned.
+
+### From the Kroger sign-in work (T2, 2026-12-17)
+
+- **Built as planned:** `TOKEN_ENC_KEY`, `KROGER_REDIRECT_URI` and `KROGER_CART_DAILY_BUDGET` in `env.ts` and
+  `.env.example`; the token cipher (`lib/token-cipher.ts`); `krogerTokens` and `krogerSignIns` with their indexes;
+  `cart` in `krogerUsage`; the user client (`user-client.ts`, `user-real.ts`, `user-fake.ts`) with the two magic
+  products appended last (UPCs 0000000000060 and 0000000000061); the connection service
+  (`modules/kroger/connection.ts`); the routes (`connection-routes.ts`); and `features.krogerCart`. On the fake a user
+  can connect, refresh and disconnect through the API. Nothing sends a cart.
+- **Where it differs from this doc, or adds to it:**
+  - **Token calls are counted and never refused** (by the usage counter), so `KrogerAuthError` has no `budget` kind
+    and only `cart` calls are refused past their budget. Phase 5 decided the token is never refused
+    (`kroger.usage.test.ts`, "never refuses the token"), since every other call needs one. A budget on `token` would
+    let users' refreshes lock the app's own token out of product search. A user's token calls are bounded anyway: by
+    connect's limit (10 an hour) and, from T5, by the send limit.
+  - **The settings live in `config/kroger-cart.ts`** (`krogerCartSettings`, `redirectUriProblem`,
+    `KROGER_CALLBACK_PATH`). The callback rule also refuses a query, a fragment or credentials in the URL: the
+    callback adds its own query, and OAuth forbids a fragment. Warnings name the setting and the rule, never the
+    value. `buildApp` takes `krogerUser` and `krogerCart` (the key and callback) as test seams. With a `krogerUser`
+    given and no `krogerCart`, it makes a random key and uses `FRONTEND_ORIGIN`'s callback, as fake mode does.
+  - **`createKrogerUserClient` is in the adapter's `index.ts`**, beside `createKrogerClient`, not in
+    `user-client.ts`, so the three user-client files don't import one another in a circle.
+  - **The app decorates two things:** `app.krogerUser` (the user client) and `app.krogerConnections` (the service).
+    Both are null while the cart sign-in is off. The session's `krogerCart` is `app.krogerConnections !== null`.
+  - **The contract is a subpath of its own,** `@todo-app/shared/kroger-connection`: `connectKrogerRequestSchema`
+    (strict, `returnTo` only), `connectKrogerResponseSchema`, `krogerConnectionResponseSchema` (`status` read as a
+    plain string, `linkedAt` an ISO time or null), `KROGER_RETURN_TO`, `KROGER_SIGN_IN_OUTCOMES`,
+    `KROGER_CONNECTION_STATUSES`, and the redirect's query names (`KROGER_OUTCOME_PARAM`, `KROGER_RETURN_PARAM`).
+  - **`withAccessToken(userId, fn, { forceRefresh, log })`** throws `KrogerLinkError` with kind `notLinked` (no
+    record: never connected, or disconnected mid-send), `needsRelink` or `unavailable`. `fn`'s own errors pass
+    through. It takes no abort signal: a refresh, once started, runs to the end and is saved, since stopping it
+    midway could spend the refresh token without keeping its replacement.
+  - **Races with another process,** beyond the lock and the compare-and-swap:
+    - A refresh Kroger answers with `invalid_grant` marks the link `needsRelink` only while the stored refresh token
+      is still the one it sent. If another process has saved new tokens since (its refresh spent this one), the mark
+      matches nothing and the tokens are read again.
+    - A refresh's save compares the refresh token alone, not the status. So a link another process has just marked
+      `needsRelink` (its own refresh lost to this one at Kroger) is set back to `linked` with the good tokens.
+  - **Token answers:** a refresh whose 200 leaves out `refresh_token` keeps the one sent; an exchange without one is
+    `unavailable`. A 429 from the token endpoint is `unavailable`. The OAuth `error` code is logged only when it looks
+    like one (`[a-z_]`); anything else is logged as `other`.
+  - **Cart answers:** any 2xx is `added`, not only 204. Redirects aren't followed, and a 3xx is `unknown` (`server`).
+    Kroger's code is kept only when it has a code's shape (`CART-2216`); free text is never kept. A 4xx whose body
+    fails to arrive is still `rejected`, with no code. `addToCart` throws only when nothing was sent: malformed
+    items (none, a UPC that isn't digits, a quantity that isn't a whole number of 1 or more), a usage counter that
+    failed, or a caller that aborted before the call. A caller's abort during the call is `unknown` (`network`).
+  - **The fake's unconfirmed crackers** add the call's items to the fake cart and then answer `unknown` (a timeout):
+    the answer was lost, which is what the warning before "Send these again" is about. The refused soda adds nothing,
+    as planned. `fake.cartOf(token)` reads a sign-in's cart by any token it has had; `fake.issued` lists every token
+    pair given out; `fake.beforeReply` lets a test act between a call's effect and its answer.
+  - **The fake sign-in page** is in the callback's plugin, so it needs no session, as Kroger's own page doesn't. It's
+    served on the callback's origin, has one line saying it isn't Kroger besides its two links, and answers 404 for a
+    state the fake never started.
+  - **The callback** reads `code`, `state` and `error` only as single strings of at most 2,048 characters. A callback
+    that finds no pending sign-in of its own returns to `preferences`. A pending sign-in sealed under another key (a
+    fake-mode restart) fails without calling Kroger. An unexpected error (a database write) is logged and still
+    redirects, as `failed`.
+  - **`getConnection`** gives `linkedAt` for a `needsRelink` link too; it's null only with no link.
+  - **README:** the three settings are in its Configuration table, and the adapter paragraph no longer calls
+    `KROGER_REDIRECT_URI` unused. T8 still writes the "Kroger cart" section and checks these rows.
+  - **Tests pin** `TOKEN_ENC_KEY` and `KROGER_REDIRECT_URI` blank (`vitest.config.ts`), so a developer's `.env` can't
+    hand a test its key or callback. `e2e/env.ts` makes its key in code (`Buffer.alloc`), so no key-shaped string is
+    committed.
+- **Bundle:** the entry's JS went from 128.35 kB to 128.37 kB of its 129 kB budget (`features.krogerCart` in the
+  session schema). Its CSS is unchanged at 7.01 kB.
+- **For later tasks:**
+  - **T5:** send each chunk as `app.krogerConnections.withAccessToken(userId, (token) =>
+    app.krogerUser.addToCart(token, items, signal))`, and after `unauthorized` once more with `{ forceRefresh: true }`.
+    `KrogerLinkError` `needsRelink` and `notLinked` both stop the send as `needsRelink` (nothing was sent). An
+    `unavailable` refresh sent nothing either, so its lines go back to not sent. `addToCart` throwing also means
+    nothing was sent. A spent cart budget is `rateLimited` with `retryAfterMs: null`. The send route's `onRequest`
+    refusal can call `getConnection`, which marks a link whose tokens don't open as `needsRelink`. On the fake,
+    `fake.cartOf(token)` shows what a send added, and a chunk holding `FAKE_REFUSED_UPC` adds none of its items, so
+    `CART_REJECT_ADDS_NOTHING` can be tested both ways. `--cart-probe` goes on the existing `kroger:auth-probe`,
+    which already reads `KROGER_REDIRECT_URI`.
+  - **T7:** the shapes are in `@todo-app/shared/kroger-connection`. Reading `?kroger=` and `return=` happens in the
+    entry chunk, and that module builds zod schemas when it loads. So the entry should take only the constants:
+    move them to a module of their own, or compare against the literal strings. POST `/connect` answers 429 past 10
+    an hour and 409 with `KROGER_TURNED_OFF_MESSAGE`. The fake page's links read "Allow" and "Deny".
+  - **T8:** the deep dive still names the probe's old `http://localhost:3001/kroger/callback` as "ours". It's
+    history now: the app's callback is `/api/kroger/callback` (C1).
+- **Metrics** (for Phase 8): each a log line naming its outcome, with no code, state, verifier or token:
+  - "Kroger sign-in started" (`returnTo`);
+  - "Kroger sign-in finished" (`outcome`: `linked`, `declined` or `failed`). Its `reason` is one of `linked`,
+    `kroger` (an error from Kroger's page, `access_denied` included), `noSession`, `noState`, `unknownState`,
+    `expired`, `noCode`, `undecryptable`, `invalidGrant` or `unavailable`;
+  - "Kroger token refresh" (`outcome`: `refreshed`, `lostRace`, `invalidGrant` or `unavailable`);
+  - "Kroger link needs relink" (`reason`: `invalidGrant` or `undecryptable`), once per link;
+  - "Kroger disconnected" (`outcome`: `disconnected` or `notLinked`);
+  - "Kroger refused the app's token request; check its configuration" (error level: `status`, `error`);
+  - the day's `token` and `cart` calls, in `krogerUsage`.

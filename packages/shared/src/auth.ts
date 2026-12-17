@@ -34,12 +34,17 @@ export const loginRequestSchema = z.object({
  * and every on-sale mark. `llm` (Phase 6 T1) is false while LLM_MODE is off,
  * and the screens hide every model feature. `receiptPhotos` (Phase 6 T5) is
  * false while either LLM_MODE or LLM_RECEIPT_PHOTOS is off, and "Add several"
- * has no Photo tab. A session cached before a field existed reads it as off.
+ * has no Photo tab. `krogerCart` (Phase 7 T2) is true while the Kroger cart
+ * sign-in is on: always with the fake, and with the real client only once
+ * TOKEN_ENC_KEY and KROGER_REDIRECT_URI are set; while it's false the cart can
+ * be built and reviewed but not sent. A session cached before a field existed
+ * reads it as off.
  */
 export const sessionFeaturesSchema = z.object({
   kroger: z.boolean(),
   llm: z.boolean().default(false),
   receiptPhotos: z.boolean().default(false),
+  krogerCart: z.boolean().default(false),
 });
 
 // Every session belongs to a user, so `user` is present exactly when
@@ -50,7 +55,7 @@ export const meResponseSchema = z.discriminatedUnion("authenticated", [
     authenticated: z.literal(true),
     user: userSchema,
     expiresAt: z.iso.datetime(),
-    features: sessionFeaturesSchema.default({ kroger: false, llm: false, receiptPhotos: false }),
+    features: sessionFeaturesSchema.default({ kroger: false, llm: false, receiptPhotos: false, krogerCart: false }),
   }),
 ]);
 

@@ -9,6 +9,10 @@ import {
   ensureIndexes,
   invitesCollection,
   itemSettingsCollection,
+  KROGER_SIGN_IN_MAX_AGE_MS,
+  KROGER_SIGN_IN_TTL_SECONDS,
+  krogerSignInsCollection,
+  krogerTokensCollection,
   KROGER_USAGE_TTL_SECONDS,
   krogerUsageCollection,
   LLM_USAGE_TTL_SECONDS,
@@ -371,6 +375,52 @@ describe("ensureIndexes", () => {
     const row = { day: "2026-12-02", endpoint: "products" as const, count: 1, createdAt: new Date() };
     await krogerUsageCollection().insertOne({ ...row });
     await expect(krogerUsageCollection().insertOne({ ...row })).rejects.toMatchObject({ code: DUPLICATE_KEY });
+  });
+
+  it("keeps one Kroger sign-in per user", async () => {
+    expect(await findIndex(krogerTokensCollection(), { userId: 1 })).toMatchObject({ unique: true });
+    const userId = new ObjectId();
+    const now = new Date();
+    const row = {
+      userId,
+      accessTokenEnc: "v1.a.b.c",
+      refreshTokenEnc: "v1.d.e.f",
+      accessTokenExpiresAt: now,
+      status: "linked" as const,
+      linkedAt: now,
+      refreshedAt: null,
+      updatedAt: now,
+    };
+    await krogerTokensCollection().insertOne({ ...row });
+    await expect(krogerTokensCollection().insertOne({ ...row })).rejects.toMatchObject({ code: DUPLICATE_KEY });
+    await krogerTokensCollection().insertOne({ ...row, userId: new ObjectId() });
+    const explain = await krogerTokensCollection().find({ userId }).explain("queryPlanner");
+    expect(winningIndexName(explain)).toBe("userId_1");
+  });
+
+  it("keeps one pending Kroger sign-in per user and per state, and lets them go after 15 minutes", async () => {
+    expect(await findIndex(krogerSignInsCollection(), { userId: 1 })).toMatchObject({ unique: true });
+    expect(await findIndex(krogerSignInsCollection(), { stateHash: 1 })).toMatchObject({ unique: true });
+    expect(await findIndex(krogerSignInsCollection(), { createdAt: 1 })).toMatchObject({
+      expireAfterSeconds: KROGER_SIGN_IN_TTL_SECONDS,
+    });
+    // The TTL monitor runs about once a minute, so the index outlasts the age the callback checks.
+    expect(KROGER_SIGN_IN_TTL_SECONDS).toBe(15 * 60);
+    expect(KROGER_SIGN_IN_MAX_AGE_MS).toBe(10 * 60 * 1000);
+    const row = {
+      userId: new ObjectId(),
+      stateHash: "a".repeat(64),
+      verifierEnc: "v1.a.b.c",
+      returnTo: "cart" as const,
+      createdAt: new Date(),
+    };
+    await krogerSignInsCollection().insertOne({ ...row });
+    await expect(krogerSignInsCollection().insertOne({ ...row, stateHash: "b".repeat(64) })).rejects.toMatchObject({
+      code: DUPLICATE_KEY,
+    });
+    await expect(krogerSignInsCollection().insertOne({ ...row, userId: new ObjectId() })).rejects.toMatchObject({
+      code: DUPLICATE_KEY,
+    });
   });
 
   it("keeps one model usage row per month per user and one for the app, and lets them go after 400 days", async () => {

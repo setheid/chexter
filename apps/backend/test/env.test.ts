@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -70,6 +72,61 @@ describe("Kroger settings", () => {
     });
     expect(parsed.KROGER_PRODUCTS_DAILY_BUDGET).toBe(100);
     expect(errors({ KROGER_PRODUCTS_DAILY_BUDGET: "0" })).not.toBeNull();
+  });
+});
+
+describe("Kroger cart settings (Phase 7 T2)", () => {
+  const withSecret = { ...base, COOKIE_SECRET: "a-generated-secret-of-some-length" };
+  const errors = (env: Record<string, string>) => {
+    const parsed = envSchema.safeParse({ ...withSecret, ...env });
+    return parsed.success ? null : parsed.error.flatten().fieldErrors;
+  };
+
+  it("defaults the cart budget under Kroger's reported 5,000, and reads it as a number", () => {
+    const parsed = envSchema.parse(withSecret);
+    expect(parsed.KROGER_CART_DAILY_BUDGET).toBe(4000);
+    expect(parsed.TOKEN_ENC_KEY).toBeUndefined();
+    expect(parsed.KROGER_REDIRECT_URI).toBeUndefined();
+    expect(envSchema.parse({ ...withSecret, KROGER_CART_DAILY_BUDGET: "25" }).KROGER_CART_DAILY_BUDGET).toBe(25);
+    expect(Object.keys(errors({ KROGER_CART_DAILY_BUDGET: "0" }) ?? {})).toEqual(["KROGER_CART_DAILY_BUDGET"]);
+  });
+
+  it("takes a key that is base64 of exactly 32 bytes, and refuses any other", () => {
+    expect(errors({ TOKEN_ENC_KEY: randomBytes(32).toString("base64") })).toBeNull();
+    for (const bad of [randomBytes(16).toString("base64"), randomBytes(32).toString("hex"), "not-a-key"]) {
+      expect(errors({ TOKEN_ENC_KEY: bad })?.TOKEN_ENC_KEY).toEqual([
+        "TOKEN_ENC_KEY must be base64 of exactly 32 bytes",
+      ]);
+    }
+  });
+
+  it("reads a blank key or callback as unset", () => {
+    const parsed = envSchema.parse({ ...withSecret, TOKEN_ENC_KEY: "", KROGER_REDIRECT_URI: " " });
+    expect(parsed.TOKEN_ENC_KEY).toBeUndefined();
+    expect(parsed.KROGER_REDIRECT_URI).toBeUndefined();
+  });
+
+  it("never stops startup over the callback, even the probe's old one, in either mode", () => {
+    for (const mode of ["real", "fake"]) {
+      for (const uri of [
+        "http://localhost:3001/kroger/callback",
+        "not a url",
+        "http://app.example.com/api/kroger/callback",
+      ]) {
+        expect(
+          errors({
+            KROGER_MODE: mode,
+            KROGER_CLIENT_ID: "an-id",
+            KROGER_CLIENT_SECRET: "a-secret",
+            KROGER_REDIRECT_URI: uri,
+          }),
+        ).toBeNull();
+      }
+    }
+  });
+
+  it("starts real mode without the key or the callback: the cart sign-in is off, not the server", () => {
+    expect(errors({ KROGER_MODE: "real", KROGER_CLIENT_ID: "an-id", KROGER_CLIENT_SECRET: "a-secret" })).toBeNull();
   });
 });
 
