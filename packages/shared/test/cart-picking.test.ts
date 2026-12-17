@@ -831,8 +831,80 @@ describe("repickLine", () => {
   it("takes the offer this once", () => {
     const { offer, line, context } = setUp();
     const next = repickLine(line, { kind: "choose", upc: offer.upc }, context);
-    expect(next).toMatchObject({ selectedUpc: offer.upc, chosenBy: "offer", reviewed: true });
+    expect(next).toMatchObject({ selectedUpc: offer.upc, chosenBy: "offer", reviewed: true, offer: null });
     expect(reviewGroup(next)).toBe("ready");
+    expect(repickLine(next, { kind: "refresh" }, context).offer).toBeNull();
+  });
+
+  it("offers nothing once the user swaps: a saving would be against a product not in the cart", () => {
+    const { other, line, context } = setUp();
+    const swapped = repickLine(line, { kind: "choose", upc: other.upc }, context);
+    expect(swapped).toMatchObject({ selectedUpc: other.upc, offer: null });
+  });
+
+  it("ignores a choice a rating or rule refuses since the candidate was stored", () => {
+    const { other, line, context } = setUp();
+    const avoiding = { ...context, rule: ruleFor("milk", { avoidBrands: ["Testwood"] }) };
+    expect(line.candidates.find((candidate) => candidate.upc === other.upc)?.avoided).toBe(false);
+    expect(repickLine(line, { kind: "choose", upc: other.upc }, avoiding)).toBe(line);
+    const rejecting = { ...context, ratings: [...context.ratings, rated(other, "rejected")] };
+    expect(repickLine(line, { kind: "choose", upc: other.upc }, rejecting)).toBe(line);
+  });
+
+  it("stays capped after any later change, so a short buy is never sent unlooked at", () => {
+    const can = product({
+      description: "Sample Valley Diced Tomatoes",
+      brand: "Sample Valley",
+      size: "1 ct",
+      regular: 1.0,
+    });
+    const context = input({
+      itemKey: "diced tomato",
+      itemTypeKey: null,
+      need: needAmount({ numeric: 30, unit: "" }),
+      products: [can],
+      ratings: [rated(can, "approved")],
+    });
+    const line = lineFromPick({ ...basis, itemKey: "diced tomato" }, pickLine(context));
+    expect(line.reviewReason).toBe("capped");
+    const skipped = repickLine(line, { kind: "skip", reason: "haveIt" }, context);
+    for (const next of [
+      repickLine(line, { kind: "refresh" }, context),
+      repickLine(skipped, { kind: "unskip" }, context),
+    ]) {
+      expect(next).toMatchObject({
+        status: "needsReview",
+        reviewReason: "capped",
+        packageCount: CART_PACKAGE_COUNT_MAX,
+      });
+      expect(wouldSend(next)).toBe(false);
+    }
+    const counted = repickLine(line, { kind: "count", packageCount: CART_PACKAGE_COUNT_MAX }, context);
+    expect(counted).toMatchObject({ reviewReason: null, countSetByUser: true });
+  });
+
+  it("keeps notSearched until a search, rather than saying nothing matched", () => {
+    const { line, context } = setUp();
+    const unsearched: CartLine = {
+      ...line,
+      status: "needsReview",
+      reviewReason: "notSearched",
+      candidates: [],
+      selectedUpc: null,
+      chosenBy: null,
+      offer: null,
+    };
+    const skipped = repickLine(unsearched, { kind: "skip", reason: "haveIt" }, context);
+    expect(skipped.reviewReason).toBe("notSearched");
+    expect(repickLine(skipped, { kind: "unskip" }, context)).toMatchObject({
+      status: "needsReview",
+      reviewReason: "notSearched",
+    });
+    expect(repickLine(unsearched, { kind: "refresh" }, context).reviewReason).toBe("notSearched");
+    const empty = pickLine({ ...context, products: [] });
+    expect(repickLine(unsearched, { kind: "search", term: "milk", result: empty }, context).reviewReason).toBe(
+      "noMatch",
+    );
   });
 
   it("swaps to another candidate, and keeps it after a refresh", () => {
@@ -992,7 +1064,21 @@ describe("repickLine", () => {
     const taken = repickLine(line, { kind: "choose", upc: offer.upc }, context);
     const kept = repickLine(taken, { kind: "keepUsual" }, context);
     expect(kept).toMatchObject({ selectedUpc: usual.upc, chosenBy: "default", reviewed: true });
+    expect(kept.offer?.upc).toBe(offer.upc);
     expect(reviewGroup(kept)).toBe("ready");
+  });
+
+  it("doesn't let keep usual confirm an amount the user wasn't asked about", () => {
+    const { usual, offer, context } = setUp();
+    const noAmount = { ...context, need: null };
+    const line = lineFromPick({ ...basis, need: null, needText: null }, pickLine(noAmount));
+    expect(line).toMatchObject({ reviewReason: "noAmount", offer: { upc: offer.upc } });
+    const kept = repickLine(line, { kind: "keepUsual" }, noAmount);
+    expect(kept).toMatchObject({ selectedUpc: usual.upc, reviewed: false });
+    expect(reviewGroup(kept)).toBe("needsReview");
+    expect(wouldSend(kept)).toBe(false);
+    const confirmed = repickLine(line, { kind: "confirm" }, noAmount);
+    expect(repickLine(confirmed, { kind: "keepUsual" }, noAmount).reviewed).toBe(true);
   });
 
   it("takes a search's candidates, and a choice from them is by search", () => {

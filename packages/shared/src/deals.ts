@@ -27,6 +27,7 @@ import {
 import { PRODUCT_TAGS, productTagLabel, type ProductTag } from "./product-tags";
 import { productTypeKeyFor, type ProductTypeKey } from "./product-types";
 import { effectiveRule, type Profile } from "./profile";
+import { upcKeys } from "./purchases";
 import { SHOW_SAVINGS, type Deal } from "./recipe-deals";
 
 export * from "./recipe-deals";
@@ -546,11 +547,6 @@ export type ItemDeal = {
   match: MatchKind;
 };
 
-/** A UPC as compared: Kroger pads to 13 digits, receipts and entries may not. */
-function upcKey(upc: string): string {
-  return upc.replace(/^0+/, "");
-}
-
 function sameBrand(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
@@ -707,7 +703,7 @@ export function ingredientDeals({
   const bought = new Map(
     purchaseItems.map((item) => [
       item.itemKey,
-      new Set(item.products.flatMap((product) => (product.upc ? [upcKey(product.upc)] : []))),
+      new Set(item.products.flatMap((product) => (product.upc ? upcKeys(product.upc) : []))),
     ]),
   );
   // One search's product can come back from another; each is judged once per item.
@@ -726,7 +722,7 @@ export function ingredientDeals({
       const match: MatchKind = candidate.match === "ambiguous" ? "close" : candidate.match;
       const { detected, rule, brand } = candidate;
 
-      const usual = usualUpcs.has(upcKey(product.upc));
+      const usual = upcKeys(product.upc).some((key) => usualUpcs.has(key));
       const preferredTags = new Set(rule.preferTags.filter((tag) => product.tags.includes(tag)));
       const preferredBrand = brand !== null && rule.preferBrands.some((preferred) => sameBrand(preferred, brand));
       const deal: Deal = {

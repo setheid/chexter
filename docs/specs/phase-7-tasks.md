@@ -1399,8 +1399,20 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
       `keepUsual` drops it on purpose: keep usual after taking the offer goes back to the usual.
     - **A count the user set stays while the size does.** A swap, keep usual or repick to a product of another size
       works out that product's own count.
-    - **`choose` reviews the line only when the chosen product needs no look.** A swap to a 5 lb pack for a 1 lb need
-      is `largeSurplus`, unreviewed, until the user confirms it.
+    - **`choose` and `keepUsual` review the line only when its product needs no look.** A swap to a 5 lb pack for a
+      1 lb need is `largeSurplus`, unreviewed, until the user confirms it. Keep usual on a `noAmount` or `largeSurplus`
+      line answers the offer but leaves the amount to confirm. Either keeps an earlier review when the product doesn't
+      change.
+    - **A refused choice is judged by the item's data now.** `choose` annotates the stored candidate afresh before
+      `isChoosable`, so a product avoided or rated down since the line was built is refused, and the line comes back
+      as the same object. T4's own check on the stored candidate can be stale, so it treats `result === line` as
+      refused too.
+    - **`capped` survives a repick.** Unless the user set the count, the line keeps the picker's own fit; a fixed
+      count of 24 can't tell it's short of the need.
+    - **`notSearched` stays until a search.** T4 sets it with no candidates; only `search` brings new ones, so no
+      other change turns it into `noMatch`.
+    - **No offer once the user's own choice stands** (a swap, the offer taken, a search result): the offer and its
+      saving are against the default, which isn't in the cart. Keep usual brings it back, answered.
     - **No clock:** `PickContext` has no `now`, and a candidate keeps the price its build worked out. A promo that ends
       before Send isn't noticed by a repick; T4 searches again (see below).
   - **More exports:** `lineFromPick` (a new line from its task and its pick), `findCandidate`, `isChoosable`,
@@ -1450,10 +1462,11 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     checks whether a 12-digit code with a valid check digit can be a Kroger code missing its leading zero; if so,
     `upcKeys` needs the code's source (as for 13 digits) rather than its old second key.
   - **T4:** build each line with `pickLine` and `lineFromPick`, passing the store's `timezone`. Refuse a `choose` that
-    `findCandidate` doesn't find, or whose candidate isn't `isChoosable`. Carrying a rebuilt line's choices over isn't
-    here: T4 applies the previous line's choices to the new one with `repickLine` (`choose`, `count`, `skip`). Phase
-    5's `ingredientDeals` still compares a user's usual products with leading zeros stripped, not through `upcKeys`;
-    switch it when T4 reads history. A repick keeps each candidate's built price, so T4 should count a run's prices
+    `findCandidate` doesn't find, whose candidate isn't `isChoosable`, or that `repickLine` returns as the same line
+    (refused by a rating or rule newer than the stored candidate). Carrying a rebuilt line's choices over isn't here:
+    T4 applies the previous line's choices to the new one with `repickLine` (`choose`, `count`, `skip`). Phase 5's
+    `ingredientDeals` now compares a user's usual products through `upcKeys` too (switched in T1), so the deals screen
+    and the cart agree on what's usual. A repick keeps each candidate's built price, so T4 should count a run's prices
     stale once a candidate's `promoEndsDay` has passed, as well as after `pricesStale`'s age.
   - **T5:** `wouldSend` is "the lines Send would send"; `estimatedTotal` sums them. A send that names lines must
     refuse a `byWeight` one too (`UNSENDABLE_REVIEW_REASONS`).

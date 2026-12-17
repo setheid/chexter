@@ -790,14 +790,20 @@ function sameSize(a: CartCandidate | undefined, b: CartCandidate | undefined): b
  *   `keepUsual` drops it on purpose. Otherwise the default is chosen, and a
  *   line whose product moved that way, not by the user, is no longer
  *   reviewed.
- * - A choice the user may not make returns the line unchanged.
+ * - A choice the user may not make, judged by the item's data now, not the
+ *   stored candidate, returns the line itself (the same object, unchanged).
  * - A count the user set stays while the product's size does; a product of
  *   another size gets its own count.
- * - A choice whose product still needs a look (`largeSurplus` and the like)
- *   isn't reviewed until the user confirms it.
+ * - A `choose` or `keepUsual` whose product still needs a look
+ *   (`largeSurplus` and the like) isn't reviewed until the user confirms it,
+ *   unless the line already had that product and had been reviewed.
+ * - The offer is a question about the default: once the user's own choice
+ *   stands, the line has none.
+ * - `notSearched` stays until a search: no other change brings candidates.
  */
 export function repickLine(line: CartLine, change: LineChange, context: PickContext): CartLine {
   const next: CartLine = { ...line };
+  const indexes = buildIndexes(context);
   let candidates = line.candidates;
   switch (change.kind) {
     case "search":
@@ -824,7 +830,8 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
       break;
     case "choose": {
       const found = findCandidate(line, change.upc);
-      if (found === undefined || !isChoosable(found)) return line;
+      // The stored candidate may predate a rating or rule that now refuses it.
+      if (found === undefined || !isChoosable(annotate(found, context, indexes).candidate)) return line;
       const offerKeys = line.offer ? upcKeys(line.offer.upc) : [];
       const chosenBy: CartChosenBy = upcKeys(found.upc).some((key) => offerKeys.includes(key))
         ? "offer"
@@ -840,7 +847,6 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
       break;
   }
 
-  const indexes = buildIndexes(context);
   const options = candidates.map((candidate) => annotate(candidate, context, indexes));
   const choice = choose(options, context);
   const chosenOption =
@@ -856,15 +862,28 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
   const previous = line.selectedUpc === null ? undefined : findCandidate(line, line.selectedUpc);
   if (next.countSetByUser && !sameSize(previous, selected?.candidate)) next.countSetByUser = false;
   if (!next.countSetByUser) next.packageCount = selected?.fit.packageCount ?? 1;
-  const fit = selected === undefined ? null : packageFit(context.need, selected.size, next.packageCount);
+  // The picker's own fit keeps `capped`, which a fixed count of 24 can't tell.
+  const fit =
+    selected === undefined
+      ? null
+      : next.countSetByUser
+        ? packageFit(context.need, selected.size, next.packageCount)
+        : selected.fit;
+  const keepNotSearched = line.reviewReason === "notSearched" && change.kind !== "search";
   const reviewReason =
-    selected === undefined || fit === null ? noPickReason(options) : pickedReason(selected, fit, context);
-  if (change.kind === "choose" && reviewReason !== null) next.reviewed = false;
+    selected === undefined || fit === null
+      ? keepNotSearched
+        ? "notSearched"
+        : noPickReason(options)
+      : pickedReason(selected, fit, context);
+  if (userMoved && reviewReason !== null && !(line.reviewed && selectedUpc === line.selectedUpc)) {
+    next.reviewed = false;
+  }
   next.reviewReason = reviewReason;
   next.status = next.skipReason !== null ? "skipped" : reviewReason === null ? "matched" : "needsReview";
   next.surplusNote = fit === null ? null : describeSurplus(context.need, fit);
   next.pick = choice.pick;
-  next.offer = choice.offer;
+  next.offer = userChoice === undefined ? choice.offer : null;
   next.rate = choice.rate;
   next.candidates = orderCandidates(
     options,

@@ -57,7 +57,12 @@ function hasCheckDigit(code: string): boolean {
  *   GTIN-14): only the code without it, zero-padded ("012345678905" →
  *   "0001234567890"). Not the code padded with its check digit too: that
  *   reads as a different product's Kroger code, which would then look rated
- *   or bought.
+ *   or bought. The cost: a 12-digit code that is really Kroger's form with
+ *   its leading zero dropped, and happens to end in a valid check digit
+ *   (about 1 in 10), loses that digit and no longer matches its product.
+ *   Which form a receipt prints isn't known yet; if it can be that one, the
+ *   fix is knowing where a code came from (as for 13 digits), not a second
+ *   key (Phase 7 T3).
  * - 14 digits without a valid check digit: without a leading zero. With
  *   neither, the code itself, which matches only itself.
  * - Never a 13-digit code's check digit: that's Kroger's own form, which has
