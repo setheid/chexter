@@ -1,6 +1,6 @@
 # Kroger Cart Builder — Spec
 
-**Status:** scheduled as [v2-roadmap.md](v2-roadmap.md) Phase 7. Revised 2026-11-23 to match the roadmap, the [Kroger deep dive](kroger-api-deep-dive.md)'s live probes, and the Phase 4 plan. Where this spec and the roadmap differ, the roadmap wins. The prerequisites are built in earlier phases:
+**Status:** scheduled as [v2-roadmap.md](v2-roadmap.md) Phase 7, and broken into tasks in [phase-7-tasks.md](phase-7-tasks.md) (planned 2026-12-16), which wins where it differs from this spec. Revised 2026-11-23 to match the roadmap, the [Kroger deep dive](kroger-api-deep-dive.md)'s live probes, and the Phase 4 plan. Where this spec and the roadmap differ, the roadmap wins. The prerequisites are built in earlier phases:
 - Phase 4 ([phase-4-tasks.md](phase-4-tasks.md)): structured grocery lines, item keys, the store remembered per item, the purchase ledger, and the preference profile.
 - Phase 5 ([phase-5-tasks.md](phase-5-tasks.md), built 2026-12-07): store selection (`krogerLocationId` on the profile), the Kroger adapter with its in-memory cache, and the matching functions. There are no price snapshots: Kroger's Acceptable Use Policy rules them out. [What Phase 5 built for this](#what-phase-5-built-for-this-2026-12-07) says what to build on.
 

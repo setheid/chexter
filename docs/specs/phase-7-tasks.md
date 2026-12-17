@@ -1,0 +1,1317 @@
+# Phase 7 Task Breakdown — Load my Kroger cart
+
+**Status:** planned 2026-12-16. Eight tasks in five batches, one PR per task, plus three checks the owner runs by hand
+(C1–C3). The owner decided on 2026-12-16 to assume Kroger answers yes to every open question and to go ahead
+([Decided with the owner](#decided-with-the-owner-2026-12-16)). The open questions at the end each have a recommended
+answer, and none blocks work.
+Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 7). Executes the [cart-builder spec](agent-shopping-spec.md), which the
+roadmap overrides where they differ, and this doc overrides both. Phases 1–6 are built (Phase 6 on 2026-12-16). Builds
+on Phase 5's Kroger adapter, store and deal math ([phase-5-tasks.md](phase-5-tasks.md)), Phase 6's product check
+([phase-6-tasks.md](phase-6-tasks.md), T10), and Phase 4's Groceries lines, ledger, item settings and profile
+([phase-4-tasks.md](phase-4-tasks.md)). Written so it can be picked up with no prior conversation context.
+
+**Goal:** after planning the week, the user presses **Build Kroger cart**. The server takes every Groceries task for an
+item bought at Kroger, searches the user's Kroger store for each, and picks a product per line. It picks only
+products the user has approved, and among those the cheapest per unit once package sizes are counted. The review
+screen lists every line with its product, size, price and package count:
+- lines that need a look come first, then lines with a question (a cheaper option, a product to rate, a brand to
+  confirm), then the rest;
+- the user can swap a product, skip a line, buy an item elsewhere, change a count, or take a cheaper option this once.
+
+**Send to Kroger cart** signs the user in to Kroger once (OAuth with PKCE) and adds the lines to their Kroger cart in
+chunks, recording each line as added, rejected or unknown. The success screen links to the Kroger app. The app never
+checks out. Each added line is recorded as a purchase in the ledger. A product sent that the user hadn't approved is
+marked **tried**, and the next cart asks for a thumbs up or down.
+
+**Roadmap done-when:** finish planning Sunday night, tap one button, review the lines in under two minutes, and the
+cart is waiting in the Kroger app. Built and tested on the fakes; C3 is the owner's real week.
+
+## Decided with the owner (2026-12-16)
+
+- **Assume Kroger answers yes, and go ahead.** The app has no users beyond the owner's invites, so waiting on Kroger's
+  developer support (asked 2026-12-02, no reply) blocks nothing worth protecting. The roadmap's three conflicts with
+  the Acceptable Use Policy's Cart section are assumed allowed and built as planned:
+  - each added line writes a `cartRunSent` purchase signal with the product's UPC, brand and description;
+  - cart runs are kept after the send, with each line's product and send result;
+  - a sent product the user hadn't approved is marked **tried** on the item's settings.
+
+  Product approvals by thumbs up store Kroger UPCs, and are assumed allowed too.
+- **The API unknowns are assumed favorable as well** (deep dive, "Still unverified"). Each assumption is a named
+  constant, and C2 checks it by hand when convenient, without blocking:
+  - one `PUT /v1/cart/add` accepts `CART_CHUNK_SIZE` (25) items;
+  - for a product sold by weight (listed as "1 lb"), `quantity` is a whole number of pounds;
+  - adding an item already in the cart raises its quantity, which the Cart section calls acceptable;
+  - refresh tokens last long enough that relinking is rare. Their expiry is handled with **Reconnect Kroger**;
+  - a call Kroger refuses with a 4xx adds none of its items, so a refused chunk can be split and sent again
+    (`CART_REJECT_ADDS_NOTHING`). Unlike the others, this one starts **false** and is turned on only once C2
+    confirms it. A wrong guess here would silently add good items to the cart several times, and that breaks
+    "Sending never guesses". While it's false, a refused chunk of more than one line is marked `unknown` (T5).
+- **Data is still kept to what's needed** (decided in this plan; the owner's assumption doesn't ask for more):
+  - candidates, the products searched for a line with their prices, live only on an open run, and are removed when
+    the run is sent;
+  - a sent run keeps each line's chosen product and result, and expires 180 days after the send;
+  - nothing from Kroger is logged.
+- **If Kroger says no later**, each part is a small, contained change, recorded here so no one has to work it out
+  then:
+  - *Purchase signal:* stop passing `upc`, `brand` and `description` to `recordSignal` from the sender (T5). The
+    occurrence and the count stay, so staple scores still work.
+  - *Kept runs:* delete a run's lines once it's settled, keeping only its counts (T5's strip step, widened).
+  - *Tried:* stop calling `markTried` (T5). A product sent stays unrated and is offered as a cheaper option again.
+  - *Approvals:* keep the thumbs on the device instead (a larger change: T3's storage and T4's reads).
+
+  Record the reply under Findings when it comes.
+
+## Decisions (made in this plan; challenge them in review, not mid-task)
+
+- **One open run per user, rebuilt in place.** A user has at most one run that isn't sent, enforced by a partial
+  unique index on `{ userId }` where `open: true`. **Build** rebuilds that document: it keeps the previous lines long
+  enough to carry the user's choices over (skips, swaps, counts, a cheaper option taken), matched by task id. A sent
+  run is never rebuilt; the next build makes a new document. A run that isn't wanted is deleted, so there's no
+  `discarded` status.
+- **Statuses:**
+  - `building` and `needsApproval` (open);
+  - `sending`, `sentToCart` and `sendStopped` (sent);
+  - `failed` (a first build that found nothing to show: Kroger down or busy, the store gone, or interrupted).
+
+  The roadmap's list gains `building` and `failed` and loses `discarded`. A **rebuild** that fails doesn't become
+  `failed`: the run goes back to `needsApproval` with its previous lines, and the failure shows as a banner (T4), so a
+  Kroger outage never throws away a review.
+- **Stuck work is told apart from slow work by a heartbeat.** While a build or send runs, its process bumps the run's
+  `heartbeatAt` every `CART_HEARTBEAT_MS` (30 s) on a timer, and `app.cartRuns` keeps the ids of the runs it's working
+  on. A run is stuck only when it isn't in this process's set **and** its `heartbeatAt` is older than `CART_STUCK_MS`
+  (2 minutes), which means the server restarted. A stuck build is repaired on read to `failed: "interrupted"` (or, on
+  a rebuild, to `needsApproval` with that failure), and a stuck send on read and by the sweep to `sendStopped`. A live
+  build or send can take minutes (45 s of searches, up to 60 lookups, the product check; a send of 100 lines), and
+  that is never repaired.
+- **A build runs in the background of the request that asked for it**, like Phase 6's idea batches.
+  `POST /api/cart-runs` answers 202 with the run `building`. The screen polls `GET /api/cart-runs/:id`, with the id
+  the 202 returned, until it's `needsApproval` or `failed`. A send works the same way (202, then `sending` until it
+  settles). `GET /current` is only for opening the view. No `jobs` collection: the work runs in the process that took
+  the request.
+- **Searches go through Phase 5's shared runs.** A build calls `app.saleChecks.searches(userId, locationId, terms,
+  { kind: "cart" })`, so a term Meal planning searched within the hour costs nothing. It takes the run's answer after
+  `CART_SEARCH_TIME_LIMIT_MS` (45 s). A line whose term didn't finish by then is `needsReview` with the new reason
+  `notSearched`, and can be searched again from the review.
+- **Which tasks:** every active task in the user's Groceries bucket (the system one) whose item has no store set, so
+  it's bought at Kroger. Item keys are those of the ledger: `shopping.itemKey` for a generated line, else
+  `groceryItemKey(title)`, then the user's merges. The review's **Include items you buy elsewhere** toggle rebuilds
+  with every active Groceries task. Generated lines from other weeks are included: Groceries holds what's left to buy.
+  At most `CART_RUN_LINES_MAX` (100) lines, by the tasks' order (`priorityOrder`). The run records how many were left
+  out, and the review says so. A run carries `weekIso`, the Monday of the week the screen was showing, for display
+  and metrics only.
+- **Not for a user who turned Kroger off** (`krogerOptOut`), a user with no store, or a store that lists no pickup
+  (`pickup: false`). Each is refused in `onRequest`, before any body is read, with a message the screen shows. The
+  store checks need only the profile and `getStore` (cached an hour), never the body. With
+  `KROGER_MODE=off` the routes don't exist (404), as Phase 5's don't.
+- **Approvals are the user's decisions, kept per item on its settings** (`itemSettings.products`, T3): each
+  `{ upc, brand, description, status: approved | tried | rejected, updatedAt }`, under the item's key after merges, so
+  they sit with its purchases. Only the user sets `approved` and `rejected` (a thumbs up or down, or confirming a
+  brand's first product). Only a send sets `tried`, and it never overrides the other two. When an item reaches its cap
+  of entries, `tried` marks go first: an automatic mark never pushes out the user's own decision. Purchase history
+  shows them and lets the user change any.
+- **Other sizes count as approved** when two products have the same `productLineKey`: the same brand (from
+  `productBrand`) and the same description once size and package words are removed. Every other word and number is
+  kept. "Kroger® 2% Reduced Fat Milk" in a gallon and in a half gallon are one product line. Chocolate milk of the same
+  brand isn't, and neither is 1% milk, ground turkey 85/15 beside 93/7, or boneless thighs beside bone-in. Approval is
+  by product, never by brand: one "Kroger" approval mustn't make every Kroger milk a pick.
+- **Picking is pure code in the shared package** (T1: `@todo-app/shared/package-math` and
+  `@todo-app/shared/cart-picking`), so every rule in the spec's "Choosing the product" is a table test. The backend
+  only feeds it products, verdicts, ratings and history. The model never picks a product. It only settles whether an
+  ambiguous product is the item (Phase 6 T10's check, reused).
+- **A product the user has rated, or bought before, is relevant to the item whatever the matcher says.** The user
+  has already said what it is. Otherwise relevance is Phase 5's `matchProductToItem`: `exact` and `close` count, and
+  `ambiguous` counts only with the model's yes.
+- **Approved products are looked up even when a search misses them.** A rated UPC that isn't in the line's search
+  results is fetched with `getProduct(upc, locationId)`: at most 3 a line and 60 a build. The cache wrapper starts
+  caching `getProduct` for an hour, as it does searches (T4).
+- **Prices.** A line is priced at the product's current price: `promo` when present, below `regular` and not
+  expired, else `regular`. That is not Phase 5's deal threshold, which decides only what's marked as a deal. The
+  estimated total is ours, worked out on read, and always shown with "Kroger's total may differ. Digital coupons
+  aren't included." `SHOW_SAVINGS` hides regular prices as it does in Phase 5. Kroger's strings and prices are shown
+  unchanged, and unit prices are never shown (they'd be our figure, not Kroger's).
+- **What's shown as the store** comes from `getStore` (cached an hour) on each read. A run stores the store's id and
+  nothing else about it, as the profile does.
+- **Sending never guesses** (roadmap step 4, made precise; T5):
+  - When a send starts, every line it will send is marked `queued`, so another run can see what this one is about to
+    add. A queued line has had no call yet: a stop or a crash puts it back to not sent.
+  - Lines go in chunks of `CART_CHUNK_SIZE`, one at a time. Each chunk's lines are marked `pending` before the call,
+    so a crash leaves an exact record.
+  - A 204 marks the chunk's lines `added`.
+  - A 4xx other than 401 and 429 on a single line marks it `rejected`, with Kroger's error code. On a chunk of more
+    than one line, it's split in halves and sent again until each rejected line is found, but only once C2 has
+    confirmed that a refused call adds nothing (`CART_REJECT_ADDS_NOTHING`). Until then the chunk's lines are
+    `unknown`, and the send goes on with the next chunk: a 4xx isn't an outage.
+  - A 401 refreshes the token and sends the chunk once more.
+  - A 429 or a spent budget stops the send with the chunk's lines not sent. Nothing ambiguous happened, so they can be
+    sent later.
+  - A timeout, 5xx or dropped connection marks the chunk's lines `unknown` and stops the send. The user is told which
+    items to check in their Kroger cart before sending them again. The cart client never retries a `PUT`, unlike the
+    GETs, which retry.
+- **Sending again warns.** "Send these again" (for `unknown` lines) and sending a line whose task's occurrence was
+  sent in another run within `SENT_BEFORE_DAYS` (14) both need `again: true`. A line counts as sent there when it is,
+  or may soon be, in the Kroger cart: its `sendResult` is `added`, `unknown`, `pending` or `queued`. A line that was
+  skipped, rejected or never tried doesn't count. The window is on each line's `queuedAt`, set when a send marks it
+  `queued`, not on `sentAt`, which is set only when a send settles: a send still running, or interrupted by a
+  restart, has no `sentAt` and must still count. It's per line, not the run's `sendStartedAt`, because a follow-up
+  send moves `sendStartedAt`, and that would stretch the window for the lines the first send added. The screen asks
+  for `again` with a dialog
+  saying the Kroger cart doesn't sync with the app and these will be added again. "Send the rest" (lines never
+  attempted) needs no warning.
+- **Lines that need review aren't sent until they're looked at.** A `needsReview` line with a product is sent once
+  the user confirms it, changes its count, swaps it, or takes an offer. Until then Send leaves it out, and the dialog
+  before sending says how many are left out. A line whose task was completed or deleted after the build is left out
+  too, and shown as done.
+- **Kroger sign-in** (T2): the authorization-code flow with PKCE (S256), scope `cart.basic:write` only.
+  - The pending sign-in (an encrypted verifier, the state's SHA-256, where to return) is a `krogerSignIns`
+    document: one per user, used once, gone after 10 minutes.
+  - Tokens are in `krogerTokens`, one per user, each sealed with AES-256-GCM. A fresh 12-byte IV is used per seal,
+    and the user's id and field name are the additional data, so a ciphertext can't be moved to another user or
+    field.
+  - Refreshes are serialized per user with an in-process lock and a compare-and-swap on the stored refresh token. The
+    new refresh token is saved before the new access token is used.
+  - A refused refresh (`invalid_grant` in the body) marks the link `needsRelink`, and so does a stored token that
+    no longer decrypts (a lost or changed key). A Kroger outage, or Kroger refusing the app's own credentials
+    (`invalid_client`), leaves it linked: the user can't fix either by reconnecting.
+  - The callback redirects to the app with an outcome and never takes a return address from the request.
+- **The cart sign-in is a feature of its own:** `features.krogerCart`. It's on in `fake` mode, and in `real` mode
+  only when both `TOKEN_ENC_KEY` and `KROGER_REDIRECT_URI` are set. A real deploy without them still starts, logs a
+  warning, and offers the dry run (build and review) without Send. The connect routes 404 then.
+- **Every run, sign-in and token route answers `no-store`** (`registerNoStore`), so neither the browser nor the
+  service worker keeps Kroger's data. `/api/kroger/*` is already logged by route pattern (`request-log.ts`), so the
+  callback's code and state never reach a log line.
+- **Ledger effects follow the send, and can't be lost** (T5).
+  - Each added line records `cartRunSent` on its task's occurrence key: the generated line's
+    `groceryOccurrenceKey`, else `taskOccurrenceKey`, which is what completing the task records.
+  - A key worked out again later can differ: editing a generated line's title sets `shopping: null`, so completion
+    would fall back to `taskOccurrenceKey`. The sender therefore writes the key it used onto the task
+    (`todos.cartOccurrenceKey`), and completion and the next build both prefer it. A title edit doesn't clear it. So
+    sending and then completing count one purchase, in either order, even with a rename in between.
+  - Generating a week's list does clear it. Generation reuses an item's still-active generated task and writes the
+    new week's `shopping` onto it ([meal-plans/service.ts](../../apps/backend/src/modules/meal-plans/service.ts)), so
+    the task now stands for a new week's purchase. Left in place, the old week's key would make the next build warn
+    "sent before" and record the new week's purchase on the old week's event, counting two purchases as one.
+  - The run carries `effectsPendingSince` until its signals and tried marks are written. A `startSweep` loop repeats
+    the writes for any run still pending after a minute, as the completion effects do.
+  - These are the app's record of a purchase, like a completed task's, so the record limits don't refuse them
+    (`user-limits.ts`). Sends are rate-limited, need a linked Kroger account, and are deduplicated by occurrence.
+- **Record limits** (CLAUDE.md):
+  - A build writes one document per user, rebuilt in place. A sent run expires 180 days after the send, and a failed
+    one after 7 days or at the user's next build. Builds and sends are rate-limited, so `cartRuns` gets no entry in
+    `USER_LIMITS`.
+  - A line action that writes an item setting (buy elsewhere, a rating) first checks that the run is reviewable and
+    the line exists, then goes through the items service, which checks `itemSettings` before writing (T4).
+- **Bundle:** the review screen, its hook and dialogs are a lazy chunk (`KrogerCartView`). The Kroger account section
+  loads with Preferences, and ratings with Purchase history. The entry chunk gains only:
+  - the `cart` view and its nav item;
+  - the Groceries list's button;
+  - reading `?kroger=` on return from Kroger;
+  - T2's `features.krogerCart` in the session schema;
+  - T3's change to the item-setting contract (`productRatingSchema`, `products`, `productRating`), which the entry
+    loads (Phase 6's Findings).
+
+  The Shopping List panel's button loads with Meal planning. The entry is at 128.35 kB of its 129 kB budget, so keep
+  these small. T2, T3, T6 and T7 each record the entry's size before and after in their PR. Raise the budget only
+  with a reason written here.
+- **Logs:** counts, codes, durations and statuses. Never logged: a UPC, product, term, item key, task title, token,
+  code, state, verifier or price.
+
+**Rule for every task:** never read, print or commit `.env` values. `TOKEN_ENC_KEY`, the Kroger credentials and any
+token live only in the local `.env` and in Railway; `apps/backend/.env.example` has placeholders. No test, CI job or
+e2e spec calls Kroger's token or cart endpoints: the fake user client answers them. `pnpm kroger:auth-probe` is run by
+the owner by hand and prints statuses only. No real cart, product, receipt, store or account data goes in the repo, a
+test, a CI artifact or this doc. The fake catalog is invented (CLAUDE.md, "Never commit").
+
+## What exists today (read before starting)
+
+- **The Kroger adapter** ([lib/adapters/kroger](../../apps/backend/src/lib/adapters/kroger)): `KrogerClient` with app
+  credentials only (`product.compact`). `searchProducts` is cached an hour by `withKrogerCache`; `getProduct(idOrUpc,
+  locationId)` exists but isn't cached. `KrogerError` kinds: `rateLimited`, `unavailable`, `badRequest`, `budget`.
+  Daily budgets per endpoint in `krogerUsage` (`products`, `locations`, `token`). The real client retries GETs and
+  holds off after outages. The fake (`fake.ts`, `fake-catalog.ts`) has three stores (00000002 has no pickup), about 60
+  invented products, one size each, and `failNext`. New products go **last** in the catalog, so no UPC moves.
+- **Sale checks** ([sale-checks.ts](../../apps/backend/src/modules/kroger/sale-checks.ts)): `searches(userId,
+  locationId, terms, { kind })` shares one run per user and set of terms ([searches.ts](../../apps/backend/src/modules/kroger/searches.ts):
+  4 at a time, answer at a time limit, the rest keep going to fill the cache). `RunKind` is
+  `recipes | exploration | ideas`.
+- **The product check** ([product-checks.ts](../../apps/backend/src/modules/kroger/product-checks.ts), Phase 6 T10):
+  `verdicts(userId, pairs, log, { reserveMicros })` settles `ambiguous` pairs with the extraction model. It keeps
+  verdicts per user for an hour and waits `AMBIGUOUS_CHECK_TIME_LIMIT_MS` (3 s) while its call carries on for up to
+  30 s. It's created in `app.ts` only when `LLM_MODE` and `LLM_PRODUCT_CHECK` are on, and passed into `createSaleChecks`.
+- **Deal math** ([deals.ts](../../packages/shared/src/deals.ts)): `toDealProduct` (item key, type, tags),
+  `matchProductToItem` (`exact | close | ambiguous | null`), `productTags`, `productBrand`, `productItemKey`,
+  `searchTermFor`, `detectDeal`. The relevance table is
+  [product-matches.ts](../../packages/shared/src/product-matches.ts) (also the product check's eval set). It was built
+  for main ingredients; the cart buys everything (milk, eggs, coffee, paper towels).
+- **Profile** ([profile.ts](../../packages/shared/src/profile.ts)): product-type rules, `effectiveRule(profile,
+  typeKey)` (require, prefer and avoid tags and brands, quality tier), `defaultQualityTier` (`storeBrand | nameBrand |
+  organic`; null picks the cheapest), `krogerLocationId`, `krogerOptOut`. Kroger's own brands: `KROGER_OWN_BRANDS` in
+  [items.ts](../../packages/shared/src/items.ts).
+- **Groceries tasks** ([collections.ts](../../apps/backend/src/db/collections.ts), `TodoShopping`): a generated line
+  carries `shopping: { itemKey, weekIso, occurrenceKey, quantity: { numeric, unit, packaged } | null, quantityText,
+  fromRecipeIds }`. A task added by hand has none, and one whose title was edited has `shopping: null`. The Groceries
+  bucket is found by `system: "groceries"`, never by name. Amount parsing: `parseTypedQuantity`, `parseLeadingAmount`,
+  `isPackagedUnit` ([shopping-list.ts](../../packages/shared/src/shopping-list.ts), [amounts.ts](../../packages/shared/src/amounts.ts)).
+- **Item settings** ([item-settings.ts](../../packages/shared/src/item-settings.ts),
+  [items/service.ts](../../apps/backend/src/modules/items/service.ts)): store (null is Kroger), name, type, `mergeInto`,
+  `distinctFrom`. `PATCH /api/items` saves the fields sent, and `distinctFrom` is changed one mark at a time with a
+  pipeline update; copy that pattern for ratings. The record limit is checked before writing.
+- **The ledger** ([purchases/service.ts](../../apps/backend/src/modules/purchases/service.ts)): `recordSignal(userId,
+  { source, ref, at, occurrenceKey, rawText, itemKey, upc, brand, description, quantity })` is idempotent per
+  `(source, ref)`. `cartRunSent` is already the strongest source, and its product fields win in either order.
+  `recordTaskPurchase` uses `shopping.occurrenceKey ?? taskOccurrenceKey(id)`. `purchaseItems.products` holds each
+  item's products bought, with `upc`, `brand` and `count` (receipts and manual adds often have a brand and no UPC).
+- **Routes and limits** (CLAUDE.md, "Limiting requests"): the API-wide limiter is on the `/api` scope. Phase 5's
+  Kroger routes set their own limit with `config.rateLimit` and `PER_USER`
+  ([replies.ts](../../apps/backend/src/modules/kroger/replies.ts)), which runs as a preHandler, after the body is read.
+  **Phase 7 doesn't copy that.** Each of its route limits follows Phase 6's pattern
+  ([meal-ideas/routes.ts](../../apps/backend/src/modules/meal-ideas/routes.ts), also combine suggestions and receipt
+  photos): `app.createRateLimit`, keyed through `getSessionIdentity`, and checked in `onRequest`, so a request over its
+  limit is refused before its body is read. `sendKrogerFailure` turns a `KrogerError` into a reply. Refusals that need
+  no body go in `onRequest`. The Origin check covers every non-GET. `registerNoStore` sets `no-store` on a plugin's
+  routes.
+- **Background work:** Phase 6's meal ideas run in-process with `close()` in `preClose` and `idle()` in `onClose`
+  ([app.ts](../../apps/backend/src/app.ts)); copy that wiring. `startSweep` ([sweep.ts](../../apps/backend/src/lib/sweep.ts))
+  for repair loops.
+- **Session features** ([auth.ts](../../packages/shared/src/auth.ts)): `kroger`, `llm`, `receiptPhotos`, each
+  defaulted so an older cached session parses.
+- **Env** ([env.ts](../../apps/backend/src/config/env.ts)): `KROGER_REDIRECT_URI` is validated as an optional string
+  and unused. `.env.example` sets it to the probe's `http://localhost:3001/kroger/callback`. There's no
+  `TOKEN_ENC_KEY` yet.
+- **Frontend:** no router; `App.tsx` switches views (`lib/views.ts`), and screens load lazily through `lazyScreen`.
+  - `ShoppingListPanel.tsx` generates the week's list and links to Groceries. `BucketBoard.tsx` shows a list, with
+    `storeOfTodo` for store labels.
+  - `KrogerStoreSection.tsx` is in Preferences. `PurchaseItemDetails.tsx` shows an item's purchases.
+  - `useMealIdeas.ts` is the polling pattern to copy (the newest GET wins, offline asks once). `useCanWrite`
+    disables writes offline, and `useAnnouncer` makes live announcements.
+- **Probes:** `pnpm kroger:auth-probe` already did PKCE, a refresh and a one-item cart add (deep dive, third run).
+- **Tests:** the isolation suite runs every endpoint as two users, and `collections.indexes.test.ts` checks
+  `ensureIndexes`. Playwright runs offline on the fakes (`e2e/env.ts`: `KROGER_MODE=fake`, `LLM_MODE=fake`), with the
+  axe scan (`e2e/a11y`), keyboard-only specs and the contrast test. Specs share one admin account and run serially.
+
+## How the work is batched
+
+Eight tasks in five batches. **Every task is its own branch and its own PR** into `main`. Tasks in a batch touch mostly
+different files and can run at the same time. A batch starts once every PR in the previous one has merged, except
+where noted. The owner does C1 with batch 1; C2 follows T5; C3 follows T7.
+
+| Batch | Tasks (one PR each) | Needs |
+|---|---|---|
+| 1 — Groundwork | **T1** Cart contracts, package math and picking ∥ **T2** Kroger sign-in and tokens ∥ **T3** Product ratings | Phase 6. T3 merges after T1 (`upcKeys`; see Known overlaps) |
+| 2 — Runs | **T4** Cart runs API: build and review | T1, T3. T6's prototype can start now, from T1's contract |
+| 3 — Send and review | **T5** Sending to the cart ∥ **T6** Build and review screens | T5: T2, T4. T6: T4 and the owner's approval of its prototype |
+| 4 — Hand-off | **T7** Connect, send and success screens | T2, T5, T6 |
+| 5 — Close-out | **T8** Docs, roadmap, smoke spec | All; C2 if run |
+
+Known overlaps:
+- T1 creates `@todo-app/shared/cart-runs`, `package-math` and `cart-picking`. T4–T7 read them; a change a later task
+  needs is made in that task's PR and noted under Findings.
+- T1 adds `upcKeys` to `purchases.ts`. T3's rating writes match entries through it, so T3 merges after T1. If T3 is
+  ready first, it adds the helper exactly as T1 specifies it, and T1 rebases onto that copy.
+- T2 adds env variables, `krogerTokens`, `krogerSignIns` and the `cart` usage endpoint in `collections.ts`, the user
+  client beside the adapter, and `features.krogerCart`. T5 calls its `withAccessToken`; T7 shows its connection.
+- T3 changes the item-setting contract, `items/service.ts` and `PurchaseItemDetails.tsx`. T4 reads the ratings, T5
+  calls `markTried`, and T6 shows them.
+- T4 adds `cartRuns` and `app.cartRuns`, `RunKind: "cart"`, the `getProduct` cache, a per-call time limit on
+  `verdicts`, and `app.productChecks`. T5 adds the send and the effects sweep to the same module.
+- T4 adds the optional `cartOccurrenceKey` to `TodoDocument`, and its builder reads it. T5 writes it and makes
+  `recordTaskPurchase` prefer it, and makes list generation (`meal-plans/service.ts`) unset it whenever it writes a
+  new `shopping` onto an existing task. Until T5 merges, nothing sets it.
+- T6 adds the `cart` view to `App.tsx`, `views.ts` and `Sidebar.tsx`, and buttons to `ShoppingListPanel.tsx` and
+  `BucketBoard.tsx`. T7 adds the Preferences section, the return from Kroger in `App.tsx`, and Send to T6's screen.
+
+**Rules for every PR** (Phase 6's, plus the cart's):
+- `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm e2e` are green, and CI is green.
+- A new endpoint is added to the isolation suite. A new collection's indexes are in `ensureIndexes` and its test.
+- A new view, dialog or state is in the axe scan, has a keyboard-only spec, and disables its writes offline. New
+  colors go into the contrast test.
+- A stepper at its bound is `aria-disabled`, ignores the press and isn't styled with `opacity` (CLAUDE.md).
+- The bundle budget passes.
+- Each new route has a captured-log test that finds no UPC, product description, search term, item key, task title,
+  token, code, state or verifier in any line. A test reads raw `krogerTokens` and `krogerSignIns` documents and finds
+  no plaintext token or verifier.
+- No test reaches the network: the real user client is tested through its `fetch` seam.
+- A refusal that needs no body is an `onRequest` hook, with a test that the body isn't read. That includes each
+  route's own rate limit ("Rate limit N an hour per user" below always means `app.createRateLimit` in `onRequest`,
+  keyed through `getSessionIdentity`).
+- Keep the PR to its task. Anything found for a later task goes under Findings with that task's number. Anything built
+  differently from this doc is written into the doc in the same PR, under Findings, and linked from the task's own
+  section: a note under its heading naming the departures, and a mark on any bullet the build contradicts.
+
+## The owner's checks
+
+### C1 — Kroger portal and keys (with batch 1; needed before production, not before merging)
+- In Kroger's developer portal, register the app's callbacks: `https://app.example.com/api/kroger/callback` (the real
+  host, not this placeholder) and `http://localhost:3001/api/kroger/callback`. Keep the probe's
+  `http://localhost:3001/kroger/callback` until the probes move to the new one (T2 points `.env.example` there).
+  Confirm the Cart product is still on the app.
+- Generate a `TOKEN_ENC_KEY` for local development and a separate one for production
+  (`node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`). Put them in the local `.env` and in
+  Railway's variables, never anywhere else. Set `KROGER_REDIRECT_URI` per environment, to the new
+  `/api/kroger/callback` path: once T2 merges, a value with the probe's old path turns the cart sign-in off in `real`
+  mode (it's ignored in `fake` mode), so update the local `.env` and any Railway variable set for the Phase 5 probe.
+- Losing the production key logs every user out of Kroger: each link reads as `needsRelink` and the user reconnects.
+  It loses no other data.
+
+Record the date under Findings, with no values.
+
+### C2 — Live cart probe (local, after T5; doesn't block)
+`pnpm kroger:auth-probe -- --cart-probe` (T5 adds the flag) signs in, then:
+1. adds three ordinary products in one call;
+2. adds one by-weight product at quantity 2;
+3. adds one of the first three again;
+4. with the cart emptied of step 1's items first, adds two other ordinary products and one invented UPC that matches
+   no product, in one call.
+
+It prints statuses only. Check the Kroger app and answer:
+- Did all three appear from one call?
+- What amount did quantity 2 of the by-weight product show?
+- Did the repeated add raise the quantity or add a second line?
+- Was step 4's call refused (it prints the status), and did either of its two good products appear in the cart?
+- Does `CART_SITE_URL` open the cart on a phone and on a desktop?
+
+Then empty those items from the cart in Kroger's app.
+- **What goes in the repo:** the date and the five answers, in words. No product names, UPCs or store.
+- **Outcome**, applied by T8 or whenever it runs:
+  - If more than one item per call fails, lower `CART_CHUNK_SIZE`.
+  - If step 4 was refused and neither good product appeared, set `CART_REJECT_ADDS_NOTHING` to true, so a refused
+    chunk is split to find its bad line. If either appeared, or Kroger accepted the call, leave it false.
+  - If quantity isn't pounds, change the by-weight rule in `package-math.ts`. The fallback is: by-weight lines are
+    `needsReview` (`byWeight`) and aren't sent.
+  - If a repeated add makes a second line, nothing changes. The warning already says the item is added again.
+
+### C3 — Production check (after T7; the roadmap's done-when)
+With `KROGER_MODE=real` and C1 done in production: plan a real week, generate the list, build the cart, and review it,
+timing the review. Then send it and check the Kroger app. Record the date, the review's time, and the run's counts:
+lines by pick (`approved`, `confirmBrand`, `newForYou`), by review reason, skipped, and by send result. No items or
+products.
+
+## Batch 1 — Groundwork
+
+### T1 — Cart contracts, package math and picking (shared, pure)
+
+Everything that decides a line, as pure functions with table tests. No backend or screen yet. Three new subpaths,
+declared in `packages/shared/package.json`'s exports like `./deals`. Only the backend and the lazy cart screen import
+them.
+
+**`@todo-app/shared/package-math`** (`package-math.ts`):
+- `parseProductSize(size, soldBy)` → `{ family: "weight" | "volume" | "count"; amount: number; byWeight: boolean } |
+  null`.
+  - Base units: ounces for weight, fluid ounces for volume, items for count.
+  - Forms: "16 oz", "1 lb", "2.5 lb", "1/2 gal", "1 gal", "17 fl oz", "16.9 fl oz", "1 qt", "1 pt", "1 l", "500 ml",
+    "1 kg", "454 g", "12 ct", "1 each", "1 ea", "6 pk", and a size followed by a package word ("3 lb bag").
+  - "oz" alone is weight: Kroger writes "fl oz" for volume.
+  - `soldBy: "WEIGHT"` is `{ family: "weight", amount: 16, byWeight: true }` whatever the size says. Phase 5's T1
+    found every by-weight product listed as "1 lb", priced per pound.
+  - Anything else is null.
+- `needAmount(quantity)`, from `TodoShopping.quantity` (`{ numeric, unit, packaged }`):
+  - weight and volume units → their base;
+  - no unit → a count;
+  - a package unit (bag, can, jar, box, block, bunch, head, pack, package, pkg, bottle, carton, container, loaf,
+    tub, and plurals) → `{ family: "package", count }`;
+  - a part that isn't sold alone ("clove", "slice", "stalk") → null.
+  - Unit tables are exported constants, documented, with a row per alias.
+- `manualNeed(title, notes)`, for a task added by hand:
+  - first `parseTypedQuantity(notes)`;
+  - else the title's leading amount and a unit word it knows ("2 lbs chicken thighs" is 2 lb, "3 lemons" is a count
+    of 3, "a bag of spinach" is 1 bag);
+  - else null.
+- `packageFit(need, size)`:
+  - like families: `packageCount = ceil(need ÷ size)` (with a small epsilon), and `bought`, `surplus`,
+    `surplusShare`;
+  - a package need: `packageCount = ceil(count)`, surplus unknown;
+  - a count need against a count size: `ceil(n ÷ ct)`;
+  - a count need against weight or volume, a weight need against a count size, and weight against volume:
+    `{ ambiguous: true }`, with `packageCount: 1`;
+  - a null need: `{ noAmount: true }`, with `packageCount: 1`;
+  - a by-weight product: `packageCount = ceil(pounds)`, the assumed meaning of `quantity`
+    (`BY_WEIGHT_QUANTITY_IS_POUNDS = true`, C2), with a count need ambiguous.
+  - `packageCount` is capped at `CART_PACKAGE_COUNT_MAX` (24).
+- `upcKeys(code)` (in `purchases.ts`, beside the purchase schemas, since T3's service uses it too): the 13-digit forms
+  a stored code may take in Kroger's API, whose `upc` is 13 digits, zero-padded, with no check digit. Ratings, history
+  and lookups compare codes only through it, never as plain strings. Receipts save 4–14 digits (phase-4 T11), PLUs
+  included.
+  - A code that isn't all digits has no keys.
+  - Up to 13 digits: zero-padded to 13 ("4011" → "0000000004011").
+  - 14 digits with a leading zero: that zero dropped.
+  - 12 or 14 digits whose last digit is a valid GS1 check digit for the rest: also the code without its last digit,
+    zero-padded. A receipt may print a UPC-A or a GTIN-14 with its check digit ("012345678905" →
+    "0001234567890").
+  - **Not 13 digits.** That is Kroger's own form, which has no check digit, and about 1 code in 10 ends in a digit
+    that happens to be valid. Dropping it would give that code a second key matching a different product, which
+    step 1 of picking would then count as relevant because it looks rated. A 13-digit code has one key: itself.
+  - Two codes are the same product when they share a key. The order of keys is the order lookups try them: the
+    check-digit-dropped form first for 12 and 14 digits, the plain form first otherwise.
+  - Which form a real order receipt prints isn't known yet. T3 checks one locally and records the form under
+    Findings, in words, with no codes. If it's an EAN-13 with its check digit (13 digits, which the rule above
+    can't tell from Kroger's), T3 doesn't widen the 13-digit rule. Instead it stores where a rating's code came from
+    (`codeSource: "kroger" | "receipt"`) and drops a check digit only from a 13-digit receipt code, and notes this
+    under Findings for T1.
+- `currentPrice(price, now)`: the promo when it's present, below regular and not expired, else regular; null when
+  unpriced. `lineCost(price, packageCount)`. `describeSurplus(need, size, fit)`, for example "Buying 2 lb for 1.5 lb",
+  in the need's unit, or null.
+- **Constants** (named, to be tuned after C3):
+  - `SURPLUS_SMALL_SHARE` 0.5 (perishable 0.25): the most surplus that lets price move the pick;
+  - `LARGE_SURPLUS_FACTOR` 3 (perishable 2): buying more than this times the need is `largeSurplus`;
+  - `PERISHABLE_TYPES`: produce, milk, cheese, yogurt, butter, cream, egg, chicken, beef, pork, turkey, seafood,
+    tofu, bread.
+
+**`@todo-app/shared/cart-picking`** (`cart-picking.ts`): the spec's "Choosing the product", one function per step.
+- `productLineKey(product)`: `productBrand` lowercased, plus the description folded with size and package words
+  removed. It has its own list (`PRODUCT_LINE_SIZE_WORDS`): a number followed by a unit of the size forms above ("16
+  oz", "1/2 gal", "12 ct"), and package words ("bag", "box", "jar", "pack", "bottle", "carton", and the package units
+  of `needAmount`). Every other word and number is kept. It doesn't reuse what `deals.ts` strips: `PRODUCT_NAME_TAILS`
+  holds cut words (bone-in, boneless, skin-on, on the vine, crown) and `stripTails` drops a trailing ratio or percent,
+  and each of those makes a different product.
+- `pickLine(input)`. The input: `{ itemKey, itemTypeKey, need, products: DealProduct[], sameItem, ratings, history,
+  rule: EffectiveRule, now }`, where `history` is the item's `purchaseItems.products`. It returns `{ status,
+  reviewReason, candidates, defaultUpc, pick, offer, rate, packageCount, surplusNote }`. The steps:
+  1. **Relevant** (every UPC comparison here and below goes through `upcKeys`):
+     - a product rated for the item (any status), or a size of an approved one;
+     - a product whose UPC is in the item's history;
+     - else `matchProductToItem` `exact` or `close`, or `ambiguous` with `sameItem` true.
+
+     Everything else is dropped. Relevance is the user's word first, then the matcher's.
+  2. **Eligible:**
+     - relevant and priced;
+     - not `TEMPORARILY_OUT_OF_STOCK`;
+     - `fulfillment.curbside === true`;
+     - carrying every tag the rule requires.
+
+     A candidate that isn't eligible says why: `outOfStock`, `noPickup`, `unpriced` or `ruleUnmet`.
+  3. **Approval** per product: its own rating; else `sizeApproved` when it shares a `productLineKey` with an approved
+     product; else none.
+  4. **Never auto-picked:** tried, rejected, unrated, or avoided (its brand in `rule.avoidBrands` by `productBrand`,
+     case aside, or a tag in `rule.avoidTags`). An avoid rule beats an approval.
+  5. **The default pick, from the eligible approved and size-approved:** each one's `packageFit` and `lineCost`.
+     - Keep those with a small surplus; if none has one, keep those with the least surplus.
+     - Take the lowest cost per base unit, at current prices. Ties go to the most bought (the history count by UPC),
+       then fewer packages, then UPC. So two half gallons on sale can beat the usual gallon.
+     - `pick: "approved"`.
+  6. **Else a brand from history:** eligible, unrated and not avoided products whose UPC, or whose brand, is in the
+     item's history are chosen as in step 5, as `pick: "confirmBrand"`. The review asks "Is this your usual …?".
+  7. **Else new for you:** eligible products that are neither tried, rejected nor avoided, ranked by:
+     - prefer tags and brands matched;
+     - then the quality tier: `organic` has the tag; `storeBrand` is a brand in `KROGER_OWN_BRANDS`; `nameBrand` is
+       any other brand;
+     - then cost per base unit, then package fit.
+
+     `pick: "newForYou"`.
+  8. **The cheaper option:** an eligible product that is neither approved, size-approved, tried, rejected nor avoided.
+     A tried product is asked about instead (step 9), so a line never both offers it and asks "Keep it?". It
+     must beat the default by at least `CHEAPER_MIN_SHARE` (10%) per base unit, and at least `CHEAPER_MIN_DOLLARS`
+     ($0.50) on the line, each priced with its own package count. Only the biggest saving is offered, as
+     `{ upc, savingPerLine }`.
+  9. **To rate:** the item's most recently updated `tried` rating, with its stored brand and description, so the
+     line can ask about it even when the store no longer has it.
+  10. **No pick:** the review reason is, in this order:
+      - `noMatch`: nothing relevant;
+      - `unavailable`: relevant, but nothing in stock with pickup;
+      - `ruleUnmet`: in stock, but nothing carries the required tags;
+      - `onlyAvoided`: every eligible product is avoided, rejected or tried.
+  11. **A pick that needs review:** `noAmount`, `ambiguousUnits`, then `largeSurplus`, one reason per line, with the
+      pick kept.
+  12. **Candidates**, at most `CART_CANDIDATES_MAX` (8), in this order:
+      - the default, the offer and the product to rate;
+      - other approved and size-approved products;
+      - other eligible products, by cost;
+      - relevant products that aren't eligible, each with its reason.
+
+      Each candidate carries its fit and line cost for this line's need.
+- `repickLine(line, change)`: after a rating, a count, a swap or a search, the line worked out again. A product the
+  user chose stays chosen while it's a candidate.
+- `reviewGroup(line)`:
+  - `needsReview` (a reason not yet confirmed);
+  - `question` (an offer, a product to rate, or `confirmBrand`);
+  - `ready`;
+  - `skipped`;
+  - `done` (the task is no longer active).
+- `estimatedTotal(lines)`: the lines that Send would send.
+
+**`@todo-app/shared/cart-runs`** (`cart-runs.ts`), the API's contracts:
+- `cartCandidateSchema`, with Kroger's strings unchanged:
+  - `productId`, `upc`, `brand`, `description`, `size`, `soldBy`, `byWeight`;
+  - `price` (current), `promoPrice`, `regularPrice` (null when `SHOW_SAVINGS` is false and a promo shows),
+    `promoEndsDay`;
+  - `stockLevel`, `tags`, `approval`, `bought` (in the history), `avoided`, `eligible`, `unavailableReason`;
+  - `packageCount` and `lineCost`.
+- `cartLineSchema`:
+  - `id`, `todoId`, `title`, `itemKey`, `need`, `needText`;
+  - `status` (`matched | needsReview | skipped`), `reviewReason`, `reviewed`;
+  - `skipReason` (`haveIt | elsewhere`), `pick`, `chosenBy` (`default | offer | swap | search`);
+  - `selectedUpc`, `offer`, `rate`, `packageCount`, `countSetByUser`, `surplusNote`, `searchTerm`;
+  - `candidates` (empty once sent), `selected` (after the send, what was sent), `sendResult`
+    (`queued | pending | added | rejected | unknown` or null), `rejectCode`, `taskActive`.
+- `cartRunSchema`:
+  - `id`, `status`, `weekIso`, `store` (as `getStore` returns it, or null), `includeOtherStores`, `leftOut`;
+  - `builtAt`, `pricesAsOf`, `pricesStale`, `stale`;
+  - `lines`, `estimatedTotal`, `sentAt`, `sendSummary` (added, rejected, unknown and not sent);
+  - `sentBefore` (`{ count, lastSentAt } | null`);
+  - `failure` (a code or null): why a `failed` run failed, why a `needsApproval` run's last rebuild failed (shown as
+    a banner over its kept lines), or why a send stopped.
+- Requests:
+  - `buildCartRunRequestSchema`: `{ weekOf: Day, includeOtherStores?: boolean }`.
+  - `updateCartLineRequestSchema`, a union of strict objects, one action each:
+    - `{ choose: { upc } }`, `{ keepUsual: true }`;
+    - `{ skip: "haveIt" }`, `{ unskip: true }`, `{ buyElsewhere: { store } }` (through `storeNameSchema`; Kroger's
+      names refused);
+    - `{ packageCount }` (1–`CART_PACKAGE_COUNT_MAX`), `{ confirm: true }`;
+    - `{ rate: { upc, rating: "up" | "down" } }`.
+  - `searchCartLineRequestSchema`: `{ term }`, 3–127 characters after trimming.
+  - `sendCartRunRequestSchema`: `{ requestId: uuid, lineIds?: string[], again?: boolean }`.
+- Values that may grow (statuses, reasons, codes) are read as plain strings in the response schemas, so a tab on an
+  older build still parses a new value (the lesson of #18). The server writes them from typed constants.
+- The messages the screen shows for each reason and failure, in one table (`CART_REASON_LABELS`), so the API and the
+  screen agree.
+
+**The relevance table:** add the cart's broader items to `product-matches.ts`, with real cases and near misses. Items:
+milk, egg, butter, cheddar cheese, bread, rice, olive oil, coffee, banana, yogurt, cereal, paper towel, dish soap. Near
+misses: milk chocolate for milk, egg noodle for egg, peanut butter and butter cracker for butter, rice vinegar for rice,
+breadcrumb for bread. Where the matcher fails one, fix it narrowly (`DISTINCT_ITEMS`, a type) and note it. New
+`ambiguous` rows join the product check's eval set; run `pnpm llm:eval -- --kind productCheck` if any are added.
+
+**Tests:** table tests for each function. Picking cases, one per rule:
+- approved is cheapest per unit; two half gallons beat the gallon;
+- a cheaper unapproved product is offered, never picked, just under and just over each threshold;
+- tried is never auto-picked and is asked about, and is never the offer, even when it's the cheapest;
+- a receipt's PLU and 12-digit UPC with its check digit match Kroger's 13-digit form, through ratings and history;
+- rejected is never offered but stays a candidate;
+- avoid beats approval;
+- size siblings count as approved;
+- ties go to the most bought;
+- nothing approved: prefer, then tier, then price; a brand from history becomes `confirmBrand`;
+- a required tag with none available is `ruleUnmet`; out of stock and no curbside are `unavailable`;
+- an ambiguous product counts only with a yes; a rated product counts despite a null match;
+- perishable against pantry surplus; `ambiguousUnits`; `noAmount`.
+
+Also tests for size parsing, `manualNeed`, `reviewGroup` and `estimatedTotal`; for `upcKeys` (a PLU, 12 and 14
+digits with and without a valid check digit, a 13-digit code ending in a valid check digit keeping one key, a
+leading-zero 14-digit code, a non-digit code); and for
+`productLineKey`: one gallon and a half gallon of the same milk share a key; near misses of one brand don't (93/7 and
+85/15 ground turkey, boneless and bone-in thighs, 0% and 2% yogurt, whole and chocolate milk, tomatoes and tomatoes on
+the vine).
+
+**Done when:** the tests pass; nothing outside the shared package imports the new modules yet.
+
+**Metrics** (for Phase 8): none here. Picks and reasons are stored on each line as codes (T4).
+
+### T2 — Kroger sign-in and tokens
+
+Per-user Kroger sign-in, the encrypted tokens, the refresh rule, and the user client that T5 sends carts through. No
+cart is sent in this task.
+- **Env** (`env.ts`, `.env.example` with a comment for each):
+  - `TOKEN_ENC_KEY`: base64 of exactly 32 bytes, refused otherwise.
+  - `KROGER_REDIRECT_URI`, when set, is used only if it's an absolute URL whose path is `/api/kroger/callback`, on
+    `https` unless its host is `localhost` or `127.0.0.1`. A value that breaks the rule never stops startup, since
+    today's `.env.example` value (the probe's `/kroger/callback`) breaks it and is in every local `.env`. In `real`
+    mode it turns the cart sign-in off with a warning, as a missing value does. In `fake` mode it's ignored with a
+    warning, and the default below applies. `.env.example` moves to `http://localhost:3001/api/kroger/callback`; the
+    auth probe reads the same variable and listens there (stop the dev server first, as now). The PR description
+    tells developers to update their local `.env`, and the owner to update Railway (C1).
+  - `KROGER_CART_DAILY_BUDGET` (default 4,000, under the reported 5,000).
+  - In `real` mode the cart sign-in is on only with both `TOKEN_ENC_KEY` and `KROGER_REDIRECT_URI`. Without them,
+    startup logs a warning and continues. In `fake` mode the redirect defaults to `${FRONTEND_ORIGIN}/api/kroger/callback`
+    (Vite proxies `/api` in development). The key defaults to a random one per process, with a warning, so fake links
+    don't outlive a restart. `e2e/env.ts` sets both (an invented key, and `${BASE_URL}/api/kroger/callback`).
+- **Token cipher** (`lib/token-cipher.ts`): `createTokenCipher(key)` → `seal(plain, aad)` and `open(sealed, aad)`.
+  AES-256-GCM, a random 12-byte IV per seal, output `v1.<iv>.<tag>.<ciphertext>` in base64url. `aad` is
+  `${userIdHex}:${field}`. A tampered value, the wrong key or the wrong `aad` throws, and the error carries no input.
+  The version prefix leaves room for key rotation (Phase 8).
+- **Collections** (`collections.ts`, `ensureIndexes`):
+  - `krogerTokens`: `{ userId, accessTokenEnc, refreshTokenEnc, accessTokenExpiresAt, status: "linked" |
+    "needsRelink", linkedAt, refreshedAt, updatedAt }`, unique on `userId`.
+  - `krogerSignIns`: `{ userId, stateHash, verifierEnc, returnTo: "cart" | "preferences", createdAt }`. Unique on
+    `userId` (a new sign-in replaces the last) and on `stateHash`. TTL 15 minutes on `createdAt`, and 10 minutes
+    checked in code, since the TTL monitor runs about once a minute.
+  - `krogerUsage`'s endpoint gains `"cart"`, with its budget.
+- **User client** (`lib/adapters/kroger/user-client.ts`, with `user-real.ts` and `user-fake.ts`; picked by
+  `KROGER_MODE`, and a test seam on `buildApp({ krogerUser })`):
+  ```ts
+  type KrogerUserTokens = { accessToken: string; refreshToken: string; expiresInSeconds: number };
+  type CartAddOutcome =
+    | { outcome: "added" }
+    | { outcome: "rejected"; status: number; code: string | null }   // a 4xx other than 401/429: nothing added
+    | { outcome: "unauthorized" }                                     // 401: nothing added
+    | { outcome: "rateLimited"; retryAfterMs: number | null }         // 429 or the day's budget: nothing added
+    | { outcome: "unknown"; cause: "timeout" | "network" | "server" }; // may have been added
+  interface KrogerUserClient {
+    authorizeUrl(input: { state: string; codeChallenge: string; redirectUri: string }): string;
+    exchangeCode(input: { code: string; codeVerifier: string; redirectUri: string }, signal?: AbortSignal): Promise<KrogerUserTokens>;
+    refresh(refreshToken: string, signal?: AbortSignal): Promise<KrogerUserTokens>;
+    addToCart(accessToken: string, items: { upc: string; quantity: number }[], signal?: AbortSignal): Promise<CartAddOutcome>;
+  }
+  class KrogerAuthError extends Error { kind: "invalidGrant" | "unavailable" | "budget" }
+  ```
+  - **Real:** the authorize URL is `KROGER_API_BASE/connect/oauth2/authorize` with `scope=cart.basic:write`,
+    `response_type=code`, `client_id`, `redirect_uri`, `state`, `code_challenge` and `code_challenge_method=S256`.
+    - Token calls: Basic auth, a 10 s timeout, counted as `token`.
+    - `exchangeCode` and `refresh` are never retried: a code is single use, and a refresh that timed out may already
+      have rotated the token.
+    - The answer is read from the body's `error` field, not the status alone. Only `invalid_grant` is
+      `invalidGrant`: the user's grant is gone, and reconnecting fixes it. Anything else is `unavailable`, which
+      leaves every link alone: a 401 or `invalid_client` (the app's own credentials, such as a rotated secret not yet
+      in Railway), another 4xx such as `invalid_request` (our bug), a network error, a timeout or a 5xx. A 401,
+      `invalid_client` or other 4xx is logged at error level as a configuration problem, with the status and the
+      error code only.
+    - `addToCart`: `PUT KROGER_API_BASE/cart/add` with the user's bearer token, `{ items }`, a 15 s timeout, counted
+      as `cart`, and never retried. A 204 is `added`, and the other outcomes are as typed. Kroger's error code
+      (`CART-…`) is read from the body when present.
+    - Logs carry the endpoint, status and duration only.
+  - **Fake:** codes come from its sign-in page and are good once. Tokens are `fake-…`, their lifetime can be set,
+    and refreshes rotate.
+    - `failNext({ call, as })`, a call log, and each token family's cart contents, for tests.
+    - Two products appended to the fake catalog drive e2e: adding "Example Unconfirmed Crackers" answers `unknown`
+      (a timeout), and adding "Example Refused Soda" answers `rejected` (400, an invented code `CART-9999`). A
+      refused call adds none of its items to the fake cart, so tests can check `CART_REJECT_ADDS_NOTHING` either way.
+- **Connection service** (`modules/kroger/connection.ts`):
+  - `startSignIn(userId, returnTo)` makes a 32-byte state and verifier and replaces the user's pending sign-in. It
+    stores the state's SHA-256 and the verifier sealed, and returns the authorize URL.
+  - `finishSignIn(userId, { code, state, error })`:
+    - finds and deletes the pending sign-in by the state's hash **and** the session's user, so one user's state can't
+      finish another's sign-in, and a used or expired one fails;
+    - exchanges the code and seals both tokens;
+    - returns `linked | declined | failed` and the pending `returnTo`.
+  - `getConnection(userId)` → `{ status: "none" | "linked" | "needsRelink", linkedAt }`. A `linked` record whose
+    refresh token doesn't `open` (sealed under another key: a fake-mode restart, or a lost production key) is set to
+    `needsRelink` and read as such, so Preferences offers **Reconnect Kroger** rather than "Connected".
+  - `disconnect(userId)` deletes the tokens. Kroger has no revoke endpoint that we know of.
+  - `withAccessToken(userId, fn, { forceRefresh })`: an access token with under 5 minutes left is refreshed first.
+    - Refreshes are serialized per user: an in-process lock, and a compare-and-swap on the stored
+      `refreshTokenEnc`. A loser reads the stored tokens again.
+    - The new refresh token is persisted before the new access token is used.
+    - `invalidGrant` sets `needsRelink` and throws `needsRelink`. `unavailable` leaves the link alone and throws
+      `unavailable`.
+    - A stored token that fails to `open` is handled the same as `invalidGrant`: set `needsRelink`, log the kind
+      only (`undecryptable`), and throw `needsRelink`. The cipher's error never leaves this function, so a send
+      stops cleanly with `needsRelink` instead of failing in the background.
+- **Routes** (a plugin at `/api/kroger`, registered when `features.krogerCart` is on; `registerNoStore`):
+  - `POST /connect` `{ returnTo }` → `{ authorizeUrl }`.
+    - `requireSession`, then an `onRequest` refusal for `krogerOptOut` (409).
+    - Rate limit 10 an hour per user.
+  - `GET /callback?code&state` or `?error&state` → a 302 to `${FRONTEND_ORIGIN}/?kroger=<outcome>&return=<returnTo>`.
+    - It's in a plugin of its own, without `requireSession`: a top-level navigation should land in the app, not
+      on a JSON 401. It reads the session with `getSessionIdentity`, and with none it redirects with `failed`.
+    - `error=access_denied` is `declined`. The outcome and `returnTo` come from the server, never from the query.
+  - `POST /disconnect` → 204. `GET /connection` → the connection.
+  - **Fake only:** `GET /fake-sign-in?state=` serves a plain HTML page with no script or inline style. It reads
+    "Example Kroger sign-in (fake)" and has two links: **Allow** goes to the callback with a fake code, and **Deny**
+    with `error=access_denied`. In `real` mode the route doesn't exist.
+- **`features.krogerCart`** on `GET /api/auth/session`, defaulted to false in `sessionFeaturesSchema`.
+- **Tests:**
+  - the cipher: round trip, tamper, wrong key, wrong `aad`, distinct IVs;
+  - env: each rule of the key and the redirect; `real` without them, or with the old `/kroger/callback` redirect
+    (feature off, startup continues); `fake` with the old redirect (ignored, the default used);
+  - on the fake: connect → fake page → callback; denied; a state that's wrong, expired, used, or another user's;
+    no session; tokens sealed in the raw document;
+  - refreshes: rotation persisted before use (the fake records the order), two at once sharing one, a
+    compare-and-swap loser reading again, `invalidGrant` → `needsRelink`, `unavailable` → still linked;
+  - the token endpoint's answers through `fetch`: 400 `invalid_grant` → `invalidGrant`; 401 `invalid_client`,
+    400 `invalid_request`, 500 and a timeout → `unavailable`, the link still `linked`;
+  - a token sealed under another key: `getConnection` reads `needsRelink`, and `withAccessToken` sets it and throws
+    `needsRelink`, with no cipher error escaping;
+  - disconnect; `cart` and `token` calls counted and refused past the budget;
+  - the real client through `fetch`: the authorize URL's parameters, the exchange and refresh bodies, each
+    `addToCart` outcome, and exactly one `fetch` for a timeout, a 500 or a dropped connection (never retried);
+  - captured logs; isolation for `/connect`, `/connection`, `/disconnect` and `/callback`; the indexes.
+- **Bundle:** `features.krogerCart` lands in the entry chunk with the session schema. Record the entry's size before
+  and after.
+
+**Done when:** the tests pass; on the fake, a user can connect and disconnect through the API; nothing sends a cart
+yet.
+
+**Metrics** (for Phase 8): sign-ins started, and finished by outcome (`linked`, `declined`, `failed`); refreshes by
+outcome; links marked `needsRelink`; disconnects. Counts only; the log line for each names its outcome.
+
+### T3 — Product ratings
+
+The user's thumbs up and down on products, kept on the item's settings, and shown on Purchase history. T4 reads them
+and T5 marks tried ones.
+- **Contract** (`item-settings.ts`):
+  - `productRatingSchema`: `{ upc: /^\d{1,14}$/, brand: string | null, description: string | null, status:
+    "approved" | "tried" | "rejected", updatedAt }`, with the lengths of `purchases.ts` (brand 60, description 240).
+    Both are nullable because a purchase can carry a UPC with no description (a bulk add with no receipt line, or a
+    cart signal whose description was too long).
+  - `itemSettingSchema.products`, defaulted to `[]` so a cached setting still parses.
+  - `ITEM_PRODUCT_RATINGS_MAX` (30).
+  - `updateItemSettingRequestSchema.productRating?: { upc, brand, description, rating: "up" | "down" | null }`, one
+    product at a time, like `distinctFrom`. Null takes the rating back.
+- **Service** (`items/service.ts`):
+  - Every write of a product's text (a rating, `markTried`, a merge) applies `recordSignal`'s rule first: a brand or
+    description longer than its limit is stored as null, never cut short. Kroger's text is never trusted to fit, and
+    one entry over a limit would fail `itemSettingSchema`, which skips the whole setting on read: store, name and
+    merge included.
+  - A product's entry is found by T1's `upcKeys`, not by the plain string: a rating given from the cart carries
+    Kroger's 13-digit code, and one from Purchase history carries the code as the receipt printed it. An entry stores
+    the code it was given.
+  - A rating is saved with one pipeline update, so two at once both land. It replaces the product's entry and puts it
+    newest. Past the cap, it drops the oldest `tried` entry, and only when there's none, the oldest entry.
+  - `markTried(userId, itemKey, product)`, for T5: adds `tried` only when the product has no entry, and never touches
+    `approved` or `rejected`. At the cap it drops the oldest `tried` entry to make room. When every entry is
+    `approved` or `rejected`, it writes nothing: a tried mark never pushes out a decision the user made.
+  - `ratingsFor(userId, itemKeys)`, for T4.
+  - Ratings are saved under the item's key after merges (`resolveItemKey`). A merge copies the source's ratings onto
+    the target, where the target's own rating for a UPC wins, then trims the result to the cap by the same rule
+    (oldest `tried` first).
+  - A rating on an item with no setting makes one, so it's counted against `itemSettings` before writing.
+- **Purchase history** (`PurchaseItemDetails.tsx`, the lazy chunk): a **Products** section in an item's details.
+  - It lists the products bought (`item.products`: brand, description, count) and any rated but never bought, with
+    Kroger's words as stored.
+  - Each with a UPC has **👍** and **👎** toggle buttons with `aria-pressed`. Their accessible names say what they
+    do: "Pick Kroger® 2% Reduced Fat Milk for my cart", "Don't pick …". A product with no description is named by
+    its brand, else as "this product".
+  - A tried one reads "Tried. Rate it so your cart knows." Products with no UPC (a brand from a receipt) show no
+    buttons.
+  - One line explains: "Products you approve are picked for your Kroger cart. Others are offered, never picked."
+  - Hidden when Kroger is off for the user. Disabled offline.
+- **Tests:**
+  - the contract: a setting without `products` parses;
+  - the service: up, down, back, two ratings at once, `markTried` never overriding, the merge carrying ratings, the
+    record limit;
+  - a rating from Purchase history on a PLU, then one from the cart on its 13-digit form, leaves one entry;
+  - the cap: a rating drops the oldest `tried` before any decision; `markTried` at a cap of 30 approvals and
+    rejections writes nothing; a merge of two full lists is trimmed to 30 with every decision kept that fits;
+  - text over a limit: a 260-character description through `markTried`, a rating and a merge is stored as null,
+    and the setting still parses on `GET /api/items`; a rating with a null description is accepted;
+  - the route;
+  - e2e: bulk-add a purchase with a UPC from the fake catalog, rate it on Purchase history, reload, still pressed;
+  - axe states (products with and without ratings); a keyboard-only spec.
+- **Bundle:** the contract change lands in the entry chunk. Record the entry's size before and after.
+
+**Done when:** the tests pass; a product can be approved, rejected and cleared on Purchase history.
+
+**Metrics** (for Phase 8): ratings by kind (up, down, cleared), and where they were given (Purchase history now; cart
+review in T6, through the same request with a `from` field the request may carry). Counts only.
+
+## Batch 2 — Runs
+
+### T4 — Cart runs API: build and review
+
+The dry run: building a run from the Groceries list, and every review action, with app credentials only. No sign-in.
+Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builder.ts`, `mapper.ts`, `staleness.ts`.
+- **Collection `cartRuns`** (the document; the API's shape is T1's):
+  - `userId`, `open` (`true` while building or awaiting approval; unset once sent or failed), `status`, `buildId`,
+    `heartbeatAt` (see the Decisions);
+  - `weekIso`, `locationId`, `includeOtherStores`, `leftOut`;
+  - `lines`: embedded, each with `baseItemKey` (before merges, what `recordSignal` takes), `occurrenceKey` and
+    `purchaseQuantity` (the task's `shopping.quantity` as a `PurchaseQuantity`, `{ numeric, unit }`, else null: what
+    completing the task records) and `queuedAt` (when a send last marked it `queued`, T5; the `sentBefore` window)
+    as well as T1's fields;
+  - `sourceHash`, `builtAt`, `pricesAsOf`, `failure`;
+  - `sendStartedAt` (set when each send starts, T5), `sentAt` (set when a send settles), `sendRequestId`,
+    `estimatedTotal` (written at send), `effectsPendingSince` (T5);
+  - `createdAt`, `updatedAt`, `expiresAt`.
+
+  `expiresAt` is set by each state change, not by `createdAt`, since the open run is rebuilt in place and keeps its
+  `createdAt` for months:
+  - each build sets it 180 days after `builtAt`, so only an open run nobody has rebuilt in 180 days goes;
+  - a send sets it 180 days after `sentAt`;
+  - a first build that becomes `failed` sets it 7 days ahead;
+  - a rebuild that fails or is interrupted leaves it as it was. The run is still open, with the user's lines and
+    choices, and must not expire a week later.
+
+  Indexes:
+  - `{ userId: 1, createdAt: -1 }`;
+  - unique `{ userId: 1 }` where `{ open: true }`;
+  - `{ userId: 1, sendStartedAt: -1 }` (the `sentBefore` helper);
+  - `{ effectsPendingSince: 1 }` where it's a date (T5's sweep);
+  - TTL on `expiresAt` (`expireAfterSeconds: 0`).
+
+  The roadmap's `(userId, weekIso, status)` index is replaced: nothing queries by week.
+- **Service, decorated as `app.cartRuns`** (`createCartRuns({ kroger, saleChecks, productChecks, log, now })`, with
+  `close()` in `preClose` and `idle()` in `onClose`, as `mealIdeas` has).
+  - `app.ts` decorates `app.productChecks` (null while the model or `LLM_PRODUCT_CHECK` is off) and passes it to both
+    the sale checks and the cart runs.
+- **Routes** (at `/api/cart-runs`, registered when `app.kroger` exists; `requireSession`; `registerNoStore`):
+  - `POST /` `{ weekOf, includeOtherStores }` → 202 with the run `building`.
+    - A build already running with the same `includeOtherStores` is answered as it stands (202), so a double press
+      starts one build.
+    - A `building` run that is stuck (see the Decisions), or one building with a different `includeOtherStores`, is
+      superseded: the same document gets a new `buildId` and a new build starts. The old build's save then matches
+      nothing. So **Try again** after a restart, and the include toggle pressed mid-build, both work.
+    - A new build deletes the user's `failed` runs, so retries don't pile up documents.
+    - `onRequest` refusals, none of which needs the body, in this order: the session; the route's rate limit, so a
+      request over it costs no Kroger call; `krogerOptOut` (409, `KROGER_TURNED_OFF_MESSAGE`); no store (409); and
+      last the store through `getStore` (cached an hour), the only one that may call Kroger. A store unlisted or
+      with no time zone is a 409, and so is one with `pickup: false` ("Your store doesn't offer pickup. Choose
+      another in Preferences."). A `KrogerError` from `getStore` goes through `sendKrogerFailure`.
+    - In the handler, since it depends on the body's `includeOtherStores`: no line to build is a 409 ("Nothing on
+      your Groceries list is bought at Kroger").
+    - Rate limit 10 an hour per user.
+  - `GET /current`, for opening the view: the open run; else the user's newest run by `createdAt` when it's
+    `failed`, or its `sendStartedAt` is in the last 7 days (for the sending, failed, success and stopped screens);
+    else `{ run: null }`. A first send unsets `open` when it starts and sets `sentAt` only when it settles. A send a
+    restart interrupted never gets a `sentAt`, and a failed build has neither. So "newest run" and `sendStartedAt`
+    are what find them, not `open` or `sentAt`.
+  - `GET /:id`: what the screen polls while a run is `building` or `sending`, with the id from the 202.
+  - `PATCH /:id/lines/:lineId` → `{ line, estimatedTotal }`. A run that isn't `needsApproval` is a 409. Rate-limited
+    only by the API-wide limit.
+  - `POST /:id/lines/:lineId/search` `{ term }` → `{ line }`. Rate limit 30 an hour per user.
+  - `DELETE /:id`: an unsent run, 204; a sent one, 409.
+- **The build** (`builder.ts`, in the background):
+  1. **Read** the profile (store, rules, tier), item settings (stores, types, merges, ratings), purchase items (each
+     item's products), the active tasks in the Groceries bucket, and the open run's lines (for carrying over).
+  2. **Lines**, one per task, in `priorityOrder`:
+     - `baseItemKey` is `shopping.itemKey ?? groceryItemKey(title)`, and `itemKey` the same with merges followed;
+     - leave the task out when its item has a store, unless `includeOtherStores`;
+     - `need` is `needAmount(shopping.quantity)`, else `manualNeed(title, notes)`;
+     - `needText` is `shopping.quantityText`, else `notes`;
+     - `occurrenceKey` is `cartOccurrenceKey ?? shopping.occurrenceKey ?? taskOccurrenceKey(todoId)`, so a task
+       sent before and renamed since keeps the key its send recorded (see the Decisions);
+     - `purchaseQuantity` is `shopping.quantity`'s `{ numeric, unit }`, else null;
+     - at most `CART_RUN_LINES_MAX`, with the rest counted in `leftOut`;
+     - a title that names no item is a `noMatch` line.
+  3. **Search** each line's `searchTermFor(itemKey)` once: `saleChecks.searches(…, { kind: "cart" })` (add `cart`
+     to `RunKind`), answered at `CART_SEARCH_TIME_LIMIT_MS`.
+     - A line with no usable term is `noMatch`, with a search box in review.
+     - A term not finished is `notSearched`.
+     - A run stopped by a spent budget or a rate limit leaves its unsearched lines `notSearched`.
+     - The build fails only when at least one term was asked for and none finished, with the code from the run's
+       `everyTermFailedWith` (`krogerUnavailable` or `krogerBusy`). With no term to ask for (every line `noMatch`,
+       such as a list holding only "TP"), Kroger was never called: the run is saved as `needsApproval` with its
+       `noMatch` lines and their search boxes.
+  4. **Approved lookups:** rated UPCs none of whose `upcKeys` is among a line's results go through `getProduct`, with
+     each key tried in order until one is found. Each try counts toward the caps: at most 3 a line, 60 a build and 4
+     at a time; a failure is ignored. `withKrogerCache` starts caching `getProduct` by (store, id) for
+     `PRODUCT_CACHE_TTL_MS`, with "not found" kept and concurrent misses shared, as `getStore`'s are.
+  5. **The product check**, when `app.productChecks` exists:
+     - the `ambiguous` pairs whose product would otherwise be eligible, at most `AMBIGUOUS_CHECK_MAX`, lines in
+       order;
+     - through `verdicts(…, { timeLimitMs })`, which gains a per-call time limit. The build is in the background, so
+       it waits the call's full `PRODUCT_CHECK_CALL_TIMEOUT_MS` rather than a page load's 3 seconds.
+  6. **Pick** each line with T1's `pickLine`, then carry over the open run's choices by `todoId`:
+     - a skip;
+     - a chosen product still among the candidates, with its `chosenBy`;
+     - a count the user set;
+     - `reviewed`, when the reason and the product are the same.
+  7. **Save** when the document's `buildId` is still this build's (a newer build wins). Set `status:
+     "needsApproval"`, the lines, `builtAt`, `pricesAsOf` (the run's `oldestReadAt`), `sourceHash`, `expiresAt`, and
+     `failure: null`. A failure depends on what the run had:
+     - **A rebuild** (the run has lines from an earlier build): the previous lines are kept unchanged, with their
+       skips, swaps, counts and offers taken, and the run goes back to `needsApproval` with `failure` set. The review
+       shows it as a banner ("Couldn't rebuild: Kroger isn't answering. Try again"), and `open` stays set.
+       `expiresAt` isn't touched.
+     - **A first build** (nothing to show): `status: "failed"` with its code, `open` unset and `expiresAt` 7 days
+       ahead, so the next build starts a new document. It has no lines, so no candidates or prices outlive it.
+- **Review actions** (PATCH), each through T1's `repickLine` and one `findOneAndUpdate` on the line (`arrayFilters`
+  by line id, the filter requiring `status: "needsApproval"` and the same `buildId`):
+  - `choose`: a UPC among the line's candidates (else 400). `chosenBy` is `offer` for the offer, `default` for the
+    default, and `swap` otherwise. A product that misses only the rule's required tags (`ruleUnmet`) may be chosen
+    (the spec's "chosen by hand"). One with no price, out of stock, or with no pickup is refused: the cart is pickup
+    only.
+  - `keepUsual`: back to the default.
+  - `skip: "haveIt"` and `unskip`.
+  - **The actions that write an item setting** (`buyElsewhere` and `rate`) first read the run and refuse, as the
+    other actions would, a run that isn't `needsApproval` (409) or a line that isn't on it (404). Only then does the
+    items service check the record limit and write (CLAUDE.md: the limit comes after every other check). A rebuild
+    can still start between that read and the line's update. The 409 then says the choice was saved and the list is
+    being rebuilt: the setting is what the user asked for, and the next build reads it.
+  - `buyElsewhere: { store }`: saves the item's store through `updateItemSetting`. `limit-reached` is a 409, and
+    nothing changes on the line. Then the line is skipped as `elsewhere`. Kroger's own names are refused (400):
+    that's not elsewhere.
+  - `packageCount`: sets the count, `countSetByUser`, and counts as reviewed.
+  - `confirm`: marks a `needsReview` line with a product as reviewed.
+  - `rate`: saves through T3's service, with the candidate's brand and description (Kroger's text, so T3's rule
+    applies: one over its limit is stored as null). Then the line is picked again with the new ratings. A thumbs
+    down on the default moves the pick; a thumbs up on a `confirmBrand` pick makes it `approved`. The request carries
+    `from: "cart"` for T3's metric.
+- **Search** (`/search`): searches the user's term at the store (through the cache) and replaces the line's
+  candidates. Relevance is waived, since the user named it, but eligibility isn't. Nothing is auto-picked unless an
+  approved product is among them. `searchTerm` is the user's, and a product chosen from it has `chosenBy: "search"`.
+- **Worked out on read** (the mapper):
+  - `stale`: the eligible Groceries tasks' ids, `updatedAt` and status, and their items' stores, hashed and compared
+    with `sourceHash`;
+  - `taskActive` per line;
+  - `pricesStale`: `pricesAsOf` older than an hour;
+  - `estimatedTotal`;
+  - `sentBefore`: lines whose occurrence key is on a line of another run of the user's, whose `sendResult` there is
+    `added`, `unknown`, `pending` or `queued`, and whose `queuedAt` there is in the last `SENT_BEFORE_DAYS`. The
+    runs to look in are found by `sendStartedAt` in the window (a line's `queuedAt` is never later than its run's
+    newest `sendStartedAt`), then each line is checked by its own `queuedAt`. That includes a run still `sending`
+    and one a restart left `sendStopped` (`interrupted`), neither of which has a `sentAt`. A line there that was
+    skipped, rejected or never tried (a send that stopped on `krogerBusy` or `needsRelink` puts its lines back to not
+    sent) isn't in the Kroger cart, and doesn't count. `lastSentAt` is the newest counted line's `queuedAt`. T5's 409
+    uses the same helper;
+  - a stuck `building` run (see the Decisions) is repaired on read, written back with a filter on its `buildId`:
+    to `failed: "interrupted"`, or, when it has lines from an earlier build, to `needsApproval` with those lines and
+    `failure: "interrupted"`, so its review actions work again;
+  - the store, through `getStore`.
+- **Tests:**
+  - building on the fake: an approved product picked; two half gallons beating the gallon (the fake catalog gains
+    "Kroger® 2% Reduced Fat Milk" in "1/2 gal" on sale, appended last); an offer; `newForYou`; `confirmBrand` from a
+    bulk-added brand; each review reason;
+  - the include toggle; the cap and `leftOut`; carrying over;
+  - each refusal (opt-out, no store, no pickup at store 00000002, unlisted, nothing to buy), and that the `onRequest`
+    ones don't read the body;
+  - interrupted and superseded builds: a build slower than `CART_STUCK_MS` but still beating its heartbeat isn't
+    read as interrupted; `POST /` on a stuck build, and with the other `includeOtherStores` mid-build, starts a new
+    build whose save wins; a new build deletes earlier `failed` runs;
+  - a rebuild that fails (`failNext` on every search) keeps the previous lines and choices, stays open, shows its
+    `failure`, and keeps its `expiresAt`, as an interrupted rebuild repaired on read does; a first build that fails is
+    `failed`;
+  - a list of only `noMatch` lines saves a `needsApproval` run without calling Kroger;
+  - `GET /current` returning a failed first build, a run `sending`, and a send a restart left `sendStopped`
+    (`interrupted`, no `sentAt`), each ahead of an older sent run;
+  - `expiresAt` set by a build, a send and a failed first build;
+  - approved lookups finding a product rated under a receipt's PLU or check-digit form (the fake catalog's 13-digit
+    UPCs);
+  - `notSearched` after `failNext`; a spent budget;
+  - the product check settling an ambiguous product (fake model); approved lookups through `getProduct`, and the
+    cache test for it;
+  - each PATCH action, its 400s and 409s; `choose` refusing an unpriced, out-of-stock or no-pickup product and
+    accepting a `ruleUnmet` one; `buyElsewhere` and `rate` on a run that's `building` answering 409 with no item
+    setting written, and at the record limit on such a run answering the run's 409, not `limit-reached`;
+  - search; delete; `stale` after a task is added or completed;
+  - `sentBefore` counting `added`, `unknown`, `pending` and `queued` lines, and not skipped, rejected or never-sent
+    ones; counting a run still `sending` and one repaired to `sendStopped` (`interrupted`), neither with a `sentAt`;
+  - isolation for every route; the indexes; captured logs; rate limits.
+
+**Done when:** the tests pass; on the fakes, a build turns a generated list into a run whose lines follow every
+picking rule, and every review action works through the API.
+
+**Metrics** (for Phase 8): builds by outcome (`needsApproval`, each `failure` code); lines by `pick` and by
+`reviewReason`; terms searched, skipped and not searched; approved lookups; product-check pairs sent (already counted
+by T10's log line); review actions by kind (`chosenBy`, `skipReason`, `countSetByUser` and `reviewed` are on each
+line, so a sent run's choices can be counted after the fact).
+
+## Batch 3 — Send and review
+
+### T5 — Sending to the Kroger cart
+
+The send, its records, and what follows it, in `modules/cart-runs/sender.ts`.
+- **`POST /api/cart-runs/:id/send`** `{ requestId, lineIds?, again? }` → 202 with the run `sending`.
+  - `onRequest` refusals: no Kroger link (409, code `notLinked`), and `needsRelink` (409, code `needsRelink`).
+  - Rate limit 10 an hour per user.
+  - **First send:** `needsApproval` → `sending`, in one `findOneAndUpdate` on the status, so two tabs or a double
+    press can't both send. `sendRequestId` and `sendStartedAt` are saved in that same update. A follow-up send sets
+    `sendStartedAt` again when it starts. A retry with the same `requestId` answers the run as it stands.
+    A different one while sending is a 409.
+  - **Follow-up send** (a run `sendStopped`): `lineIds` names lines whose result is null or `unknown`. An `unknown`
+    line needs `again: true`.
+  - **Lines sent:** a selected product; `matched`, or `needsReview` and reviewed; not skipped; the task still active
+    (checked now); and no result yet, or named in a follow-up.
+  - A line whose occurrence was sent in another run within `SENT_BEFORE_DAYS` needs `again: true`. Without it the
+    answer is 409, code `sentBefore`, with the count. "Sent" means T4's helper: a line there whose `sendResult` is
+    `added`, `unknown`, `pending` or `queued`, whose `queuedAt` is in the window.
+- **At the start of the first send:** each line's chosen product is copied to `selected` (`upc`, `brand`,
+  `description`, `size`, current price), and every line's candidates are removed. `open` is unset, so the next build
+  starts a new run.
+- **At the start of every send**, in the same write that sets `sendStartedAt`: every line the send will send is
+  marked `queued`, with `queuedAt` set to that time. From then on another run's `sentBefore` counts them, even though
+  no call has been made for them yet. A line goes from `queued` to `pending` when its chunk's call is about to be
+  made. Lines a follow-up doesn't send keep their `queuedAt`, so the first send's lines stay in the window they had.
+- **Chunks** of `CART_CHUNK_SIZE`, one at a time, each sent through `withAccessToken`. Before each call, its lines are
+  marked `pending` and saved. The quantity is the line's `packageCount` (for a by-weight product, pounds; T1).
+  - While the send runs, the run's id is in `app.cartRuns`' in-flight set and its `heartbeatAt` is bumped on the
+    timer (see the Decisions), so a long send is never taken for a stuck one.
+  - Every write the sender makes filters on `status: "sending"` and its `sendRequestId`. If the run was repaired as
+    stuck anyway (another process's sweep, during a deploy), the write matches nothing and the sender stops, rather
+    than writing over the repaired state.
+
+  Each `addToCart` outcome:
+  - `added`: the chunk's lines are `added`, and their effects follow (below).
+  - `unauthorized`: refresh with `forceRefresh` and send the chunk once more. A second `unauthorized`, or
+    `needsRelink`, puts the lines back to not sent and stops the run (`needsRelink`).
+  - Whenever the run stops, the lines still `queued` go back to not sent (null) in the same write: no call was made
+    for them.
+  - `rejected` on a single line: the line is `rejected`, with Kroger's code.
+  - `rejected` on more than one line depends on `CART_REJECT_ADDS_NOTHING` (see Decided with the owner):
+    - **false** (the default until C2 confirms it): Kroger may have added the chunk's good items, so resending them
+      could add them again. The chunk's lines are `unknown` (with Kroger's code kept as `rejectCode`), and the send
+      goes on with the next chunk, since a 4xx isn't an outage. The run settles as `sendStopped` (`unconfirmed`), and
+      the user checks those items in the Kroger cart.
+    - **true:** split the chunk in halves and send each, recursively, down to single lines. A send makes at most twice
+      as many calls as it has lines.
+  - `rateLimited`, or a spent budget: the lines go back to not sent and the run stops (`krogerBusy`).
+  - `unknown`: the chunk's lines are `unknown` and the run stops (`unconfirmed`). Never retried.
+- **Settling:** `sentToCart` when every line sent is `added` or `rejected` and none is left; else `sendStopped`, with
+  its `failure` code. `sentAt` is set, `expiresAt` is 180 days after it, and `estimatedTotal` is the added lines'.
+  - A stuck `sending` run (not in this process's in-flight set, and no heartbeat for `CART_STUCK_MS`: the server
+    restarted) is repaired on read and by the sweep: `pending` lines become `unknown`, `queued` lines go back to not
+    sent, and the run `sendStopped` (`interrupted`). It keeps its `sendStartedAt` and its lines' `queuedAt`, so its
+    `unknown` lines still count for `sentBefore` and `GET /current` still finds it. It never settles, so the repair
+    sets `expiresAt` itself: 180 days after `sendStartedAt`.
+- **Effects** (`effectsPendingSince` set before the first chunk; cleared once every added line's effects are written):
+  - `recordSignal(userId, { source: "cartRunSent", ref: line.id, at: sentAt, occurrenceKey, rawText: title,
+    itemKey: baseItemKey, upc, brand, description, quantity })`.
+    - `brand` is Kroger's field, else `productBrand`.
+    - A description longer than `PURCHASE_DESCRIPTION_MAX_LENGTH` is stored as null, never cut short.
+    - `quantity` is the line's stored `purchaseQuantity` (`{ numeric, unit }` or null), the same value completing
+      its task records. Never the line's `need`, which is in base units and isn't a `PurchaseQuantity`.
+  - `cartOccurrenceKey: line.occurrenceKey` on the line's task (one `updateMany` per chunk, filtered on the user),
+    written before its signal. `recordTaskPurchase` uses `todo.cartOccurrenceKey ?? shopping?.occurrenceKey ??
+    taskOccurrenceKey(id)`, so a rename between the send and the completion can't split one purchase into two.
+  - List generation (`meal-plans/service.ts`) adds `$unset: { cartOccurrenceKey: "" }` to the update that writes a
+    new `shopping` onto an existing generated task (see the Decisions). A renamed task (`shopping: null`) is never
+    reused by generation, so the rename case keeps its key.
+  - `markTried(userId, itemKey, selected)` when the product wasn't approved or size-approved when sent.
+  - A sweep (`startSweep`, every minute) runs the effects for any run still pending after a minute. It skips a run
+    still `sending`: the sender writes those effects itself, and clearing `effectsPendingSince` before its later
+    chunks are added would lose their effects if the process then died. A stuck send is repaired first, and then
+    swept. Both writes are idempotent.
+- **`POST /api/cart-runs/:id/mark-done`** → `{ completed }`: completes the still-active tasks of the added lines
+  through the todos service, so each completion's own effects run. Its signal lands on the same event, and the
+  purchase counts once.
+- **`kroger:auth-probe -- --cart-probe`** (for C2): after signing in, it searches the owner's store at run time:
+  1. three ordinary products in one call;
+  2. a by-weight product at quantity 2;
+  3. one of the three again;
+  4. after the owner empties the cart and presses Enter, two other ordinary products and an invented UPC in one call.
+
+  It prints statuses and counts, never products or UPCs.
+- **Tests** (fake user client):
+  - every line added, with one ledger event per line from `cartRunSent` on the task's occurrence key; completing a
+    task later adds a signal to the same event, not a second event, and so does completing a generated line renamed
+    after the send (`shopping: null`);
+  - a generated task sent in week 1 and never completed, then reused by week 2's list: its `cartOccurrenceKey` is
+    gone, the week 2 build uses week 2's key with no `sentBefore` warning, and sending it makes a second ledger event;
+  - the signal's `quantity` equal to the one completing the task records: a generated line's `{ numeric, unit }`,
+    and null for a task added by hand;
+  - `tried` marked only for products that weren't approved; candidates removed; `open` unset;
+  - the same `requestId` answering without sending again; a second send refused without `again`; `sentBefore`;
+  - while run A is `sending` (its later chunks still `queued`), a new run B built from the same tasks is refused
+    without `again`; so is B after a restart repaired A to `sendStopped` (`interrupted`);
+  - `queued` lines back to not sent when a send stops on a rate limit and when a stuck send is repaired; the repair
+    setting `expiresAt` from `sendStartedAt`;
+  - a follow-up send 10 days after the first: a new run 5 days later is warned about the follow-up's lines only, not
+    the first send's, and `lastSentAt` is the follow-up's;
+  - an `unknown` chunk stopping the run, with exactly one call for it in the fake's log; a follow-up for the lines
+    never sent without `again`, and for `unknown` lines only with it;
+  - a rejected single line; a rejected chunk with `CART_REJECT_ADDS_NOTHING` false (its lines `unknown`, exactly one
+    call for it, the next chunk still sent, the run `unconfirmed`) and true (split down to its one bad line);
+  - `unauthorized` → refresh → sent; `invalidGrant` → `needsRelink` and the lines not sent; a token that won't
+    decrypt → `needsRelink`; a rate limit; a spent budget;
+  - a task completed after the build left out;
+  - stuck and slow sends: a send slower than `CART_STUCK_MS` that keeps its heartbeat isn't repaired, and the effects
+    sweep leaves it alone; a send with no heartbeat (a simulated restart) is repaired; a sender whose run was
+    repaired under it writes nothing more; the effects sweep after a repair;
+  - `mark-done` completing tasks, with the ledger counting each once;
+  - isolation; captured logs; the rate limit; the `onRequest` refusals not reading the body.
+
+**Done when:** the tests pass; on the fakes, a built run is sent, its lines recorded as added, rejected or unknown, and
+the ledger shows each purchase once.
+
+**Metrics** (for Phase 8): sends by outcome (`sentToCart`, each `sendStopped` code); follow-ups; chunks by outcome;
+lines by `sendResult`; Kroger's reject codes (codes only); `mark-done` uses and tasks completed; the time from build to
+send. All are on the run, except the time.
+
+### T6 — Build and review screens (frontend; the dry run)
+
+> **Start with the `ui-feature` skill:** a clickable prototype in `prototype/` with mock data typed from T1's
+> contract. It covers the whole flow, including T7's states (connect, sending, success, stopped, the send dialogs), so
+> the owner approves it once. It can start in batch 2. Record what the owner chose under Findings; then build T6's part.
+
+- **Entry:**
+  - The **Shopping List** tab shows **Build Kroger cart** once the week's list is generated. It's in the Meal planning
+    chunk.
+  - The **Groceries** list's header shows **Build Kroger cart**. It's in the entry chunk, so keep it to a button.
+  - With no store chosen, each reads **Choose your Kroger store** and opens Preferences. Each is hidden when Kroger is
+    off on the server or for the user.
+  - A press builds (`POST /api/cart-runs`, with the screen's `weekOf`) and opens the cart view.
+- **The view** (`cart`, "Kroger cart" in `views.ts`, with a nav item while Kroger is on for the user):
+  - It's a lazy screen, `KrogerCartView.tsx`, with `useCartRun.ts` and `lib/cartRunsApi.ts` in its chunk.
+  - The view opens on `GET /current`. While the run is `building` or `sending`, the hook polls `GET /:id` every
+    1.5 s, with the id from the 202 (or from `/current`), as `useMealIdeas` polls. The newest GET wins, and offline it
+    asks once.
+  - With no run: "Nothing to review. Build a cart from your Groceries list." and the button.
+- **Review:**
+  - **Header:** the store as Kroger lists it, "Prices as of 3:41 PM", the estimated total with "Kroger's total may
+    differ. Digital coupons aren't included.", and counts.
+  - **Banners:**
+    - stale: "Your Groceries list changed. Rebuild";
+    - prices over an hour old: "Prices may have changed. Rebuild";
+    - `leftOut`: "12 more items weren't included. A cart takes up to 100.";
+    - a failed build, with its reason and Try again;
+    - a failed rebuild over the kept lines: "Couldn't rebuild: <reason>. Try again", with the review still usable.
+  - **Include items you buy elsewhere:** a switch that rebuilds.
+  - **Groups,** each a heading with a count, in T1's `reviewGroup` order.
+- **A line:**
+  - the task's title and need ("Need 1.5 lb");
+  - the product verbatim (brand · description · size), with its price and promo as Kroger returns them, "/lb" for by
+    weight, and its sale end;
+  - the package count stepper (1–24; `aria-disabled` at each end, no opacity);
+  - the surplus note, "New for you", and the tag notes ("Labeled gluten-free, as your rule requires");
+  - **actions:** **Swap** (a dialog of the candidates, eligible first; one that isn't eligible says why, and avoided
+    and rejected ones can still be chosen), **Skip — already have it**, and **Buy elsewhere** (a dialog with the store
+    field and the user's stores as suggestions);
+  - **rows:**
+    - the offer: "Simple Truth Organic® Whole Milk is $0.80 cheaper this week (on sale)", with **Keep usual** and
+      **Switch this time**;
+    - to rate: "You tried … last time. Keep it?", with 👍 and 👎;
+    - a brand to confirm: "Is this your usual Meadowbrook?", with 👍 and 👎;
+    - needs review: the reason's words, and **Looks right** when a product is selected;
+    - no product: a **Search Kroger** field.
+- **Focus and announcements:**
+  - An action that moves a line to another group keeps focus at the same place in the list, as `BucketBoard` does.
+  - Each action is announced with the new total ("Skipped milk. Estimated total $54.20.").
+  - Dialogs return focus to the button that opened them.
+- **Discard cart** deletes the open run, after a confirmation.
+- **Offline:** every write is disabled, and the run shown is the last one fetched (no-store, so only while the page is
+  open).
+- **No Send yet.** T7 adds the footer. Until then the footer says "Sending to Kroger comes next."; remove it in T7.
+- **Bundle:** record the entry and the new chunk's sizes before and after.
+- **Tests:**
+  - the hook: polling, newest wins, offline;
+  - each line variant;
+  - e2e `e2e/kroger-cart.spec.ts`: a recipe planned with chicken thighs, milk and spaghetti → generate → build →
+    review shows the groups; swap a line; skip one; buy one elsewhere (the Groceries task gets the store label, and
+    the next build leaves it out); switch to a cheaper option; rate a product;
+  - a keyboard-only spec;
+  - axe states in `e2e/a11y`: building, a review with every group, stale, prices old, nothing to review, failed, a
+    failed rebuild, and the swap and buy-elsewhere dialogs;
+  - the contrast test for any new color.
+
+**Done when:** the tests pass; on the fakes, a planned week becomes a reviewed cart in the app, every review action
+works by keyboard, and nothing is sent.
+
+**Metrics** (for Phase 8): none beyond T4's: the screen's choices are stored on the lines.
+
+## Batch 4 — Hand-off
+
+### T7 — Connect, send and success screens
+
+Build what T6's approved prototype shows for these states.
+- **Preferences, Kroger account** (`KrogerAccountSection.tsx`, beside the store section):
+  - "Not connected", with **Connect Kroger**;
+  - "Connected on Dec 16", with **Disconnect** (confirmed);
+  - "Kroger needs you to sign in again", with **Reconnect Kroger**.
+
+  One line explains what connecting allows: "Chexter adds items to your Kroger cart when you ask. It can't check out
+  or see your orders." Hidden when `features.krogerCart` is off or Kroger is off for the user.
+- **Connecting:** `POST /api/kroger/connect { returnTo }`, then `window.location.assign(authorizeUrl)`.
+  - On return, `App.tsx` reads `?kroger=` and `return=` once, removes them with `history.replaceState`, opens the
+    return view (`cart` or `preferences`), and announces the outcome: "Kroger connected." / "You didn't connect
+    Kroger." / "Kroger couldn't be connected. Try again."
+  - Kept tiny: it's in the entry chunk.
+- **Send** (the review's footer):
+  - **Send to Kroger cart (17 items)**. Not connected, it reads **Connect Kroger to send** and connects with
+    `returnTo: "cart"`. With `needsRelink`, it reads **Reconnect Kroger**.
+  - **Before sending,** one dialog when either applies:
+    - `needsReview` lines not looked at: "3 items need a look and won't be sent. Send the other 17?";
+    - `sentBefore`: "You sent 12 of these on Sunday. Your Kroger cart doesn't sync with Chexter, so sending adds them
+      again." The send then carries `again: true`.
+  - **Sending:** progress ("Adding to your Kroger cart…"), polled.
+- **Success** (`sentToCart`):
+  - "Added 17 items to your Kroger cart", with our estimated total and Kroger's caveat;
+  - rejected lines, each with "Kroger didn't accept this item";
+  - **Open Kroger** (`CART_SITE_URL`, `https://www.kroger.com/cart`, checked in C2) and **Mark these done**, which
+    marks the added tasks complete and announces how many;
+  - the sent lines, read-only.
+- **Stopped** (`sendStopped`):
+  - `unconfirmed`: "Kroger didn't confirm these 8 items. Check your Kroger cart before sending them again.", with the
+    list, **Send these again** (a dialog: they may already be in the cart, and this adds them again) and **Send the
+    rest** for lines never sent.
+  - `krogerBusy`: "Kroger is busy. Send the rest later."
+  - `needsRelink`: **Reconnect Kroger**, then **Send the rest**.
+  - `interrupted`: as `unconfirmed`.
+- **Tests:**
+  - e2e:
+    - connect on the fake page with **Allow**, then **Deny**;
+    - send → success → Mark these done → the tasks completed in Groceries;
+    - build again after sending → the send dialog warns;
+    - a list with "Example Unconfirmed Crackers" → stopped with that chunk's items to check → **Send these again**
+      after the dialog;
+    - tried, then rated: switch to a cheaper option, send, build again, and the line asks "You tried … Keep it?";
+  - unit tests for the return from Kroger (each outcome, the query removed, the announcement);
+  - axe states: the account section's three states, both send dialogs, sending, success, stopped;
+  - a keyboard-only spec.
+
+**Done when:** the tests pass; on the fakes, the whole flow runs by keyboard: connect, review, send, success, mark
+done, and recovery from an unconfirmed chunk.
+
+**Metrics** (for Phase 8): from T2 and T5. The screen adds none.
+
+## Batch 5 — Close-out
+
+### T8 — Docs, roadmap, smoke spec
+
+- **C2's answers**, if in: record them under Findings and apply their outcome (chunk size, the by-weight rule,
+  `CART_REJECT_ADDS_NOTHING`, `CART_SITE_URL`). If not, leave the assumptions marked as such.
+- **Kroger's reply**, if it has come: record it, and apply any change from
+  [Decided with the owner](#decided-with-the-owner-2026-12-16).
+- **README:**
+  - **Configuration:** `TOKEN_ENC_KEY`, `KROGER_REDIRECT_URI` (now the app's callback), `KROGER_CART_DAILY_BUDGET`.
+  - **A "Kroger cart" section:**
+    - the flow;
+    - how a product is picked, and approvals;
+    - what's stored, for how long, and what's removed at send;
+    - tokens sealed, and refreshes;
+    - sending, and what each result means;
+    - the fakes, including the two magic products;
+    - the assumptions;
+    - where the code is.
+  - **Purchase history:** ratings.
+  - **Testing, End-to-end tests and Accessibility scan:** the new specs and states.
+  - **Deployment:** C1's portal registration, the key per environment, and that the cart sign-in stays off until both
+    are set.
+- **`e2e/smoke.spec.ts`** gains: build a cart from the list it already generated, send it on the fake, and see the
+  success screen.
+- **`v2-roadmap.md`:**
+  - Phase 7's status, what landed and its departures;
+  - the collections table (`cartRuns` with its real indexes, `krogerTokens`, `krogerSignIns`);
+  - the env list;
+  - Key libraries ("Token crypto": built);
+  - open questions 3 and 5;
+  - Owner metrics' Kroger line, with which cart counts are kept, now that Kroger's answers are assumed yes.
+- **Cart-builder spec:** status, and a pointer here.
+- **Deep dive:** C2's answers in "Verified", if run; the Acceptable use section's Phase 7 bullet.
+- **This doc:** the status line, the owner's checks, and each Findings item closed with the task that handled it.
+- **The production check (C3)** stays recommended; record it here when run.
+
+**Done when:** the docs say what the phase built and how it departed from the roadmap; CI is green.
+
+## Deferred or ruled out
+
+- **Reading, syncing or removing from the Kroger cart:** the API has no read endpoint (deep dive). Sending is
+  fire-and-record.
+- **Checkout, delivery and pickup slots:** never from the app; the flow ends at Kroger's site.
+- **The cart's `modality` field:** the plain payload works (deep dive); not sent.
+- **Kroger's banner sites** (Ralphs, King Soopers…) for **Open Kroger**: one link to kroger.com, checked in C2. A link
+  per chain (`KROGER_CHAINS`) can follow if a banner's user needs it.
+- **Multi-store comparison** (spec, "Multi-store path"): out of scope, and Kroger's policy forbids comparing prices with
+  other retailers.
+- **Pricing a whole meal idea** ("est. cost/serving", deferred from Phase 6): the package math exists now, but it
+  needs a search per ingredient for each idea. Later, if wanted.
+- **Stock on an idea card** (deferred from Phase 6): later, on the same footing.
+- **Brand swaps feeding learned tastes** (deferred from Phase 6): ruled out. Ratings are the brand memory, per item and
+  product. Learned tastes are about recipes (ingredients, proteins, cuisines), and a brand says nothing about what to
+  cook.
+- **The model parsing messy manual amounts** ("a couple lemons, whatever's cheap"; spec, "Where an LLM helps" item 2):
+  deferred. `noAmount` puts the line in review, where a count is one press.
+- **Merging two lines for one item** (a task added by hand beside a generated one): each task is its own line, as it
+  is its own purchase. Revisit if C3 shows duplicates.
+- **Key rotation for `TOKEN_ENC_KEY`** (a previous key for decrypting): Phase 8's security work. The ciphertext's
+  version prefix leaves room for it.
+- **Kroger's Identity API** (which account is connected): not requested. It needs another scope, and the policy forbids
+  using the profile id to map or store data about the customer.
+- **A scheduled or recurring cart:** ruled out. The policy forbids adding items without the customer's explicit
+  request.
+
+## Open questions
+
+Each has a recommended answer that the plan assumes. None blocks a task.
+
+1. **Items per cart call.** Recommended: 25 (`CART_CHUNK_SIZE`), assumed accepted. C2 checks three in one call; a
+   failure lowers it.
+2. **`quantity` for items sold by weight.** Recommended: whole pounds of a "1 lb" item, assumed. C2 checks it; the
+   fallback is `needsReview` (`byWeight`) and not sent.
+3. **Surplus and offer thresholds** (T1's constants). Recommended: as listed. Tune from C3's run.
+4. **The review as a view or a dialog.** Recommended: a view with its own nav item, since a run can be returned to
+   until it's sent. T6's prototype settles it.
+5. **How long runs are kept.** Recommended: 180 days, with candidates removed at send. Phase 8's metrics read sent
+   runs' codes.
+6. **Lines a run takes.** Recommended: 100, by the Groceries list's order, with the rest counted and shown.
+7. **The "sent before" window.** Recommended: 14 days, longer than a week's plan, shorter than a month of reorders.
+8. **Kroger's answers.** Assumed yes to all, by the owner on 2026-12-16
+   ([Decided with the owner](#decided-with-the-owner-2026-12-16)).
+9. **Whether a refused cart call adds nothing.** Recommended: don't assume it (`CART_REJECT_ADDS_NOTHING` false), so
+   a refused chunk of several lines is `unknown` and the user checks it. C2's step 4 settles it; true lets the sender
+   split the chunk to find its bad line.
+
+## Findings
+
+Each task adds its own section here ("From the … work (Tn, date)"), as in Phases 4–6:
+- what it found for later tasks, with their numbers;
+- where the build differs from this doc;
+- under "Metrics", the events Phase 8 should count (counts and codes only, never a product, item, term or UPC).
+
+Each departure is also linked from the task's own section: a note under its heading naming the departures and linking
+its section here, and a mark on any bullet the build contradicts, so no one builds on the task's text alone.
