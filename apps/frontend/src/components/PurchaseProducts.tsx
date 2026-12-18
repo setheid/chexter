@@ -9,7 +9,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { ItemSetting, ProductRating, ProductRatingStatus } from "@todo-app/shared/item-settings";
-import { sameUpc, type PurchaseItem } from "@todo-app/shared/purchases";
+import { sameUpc, upcKeys, type PurchaseItem } from "@todo-app/shared/purchases";
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import "./PurchaseProducts.css";
@@ -56,6 +56,15 @@ const STATUS_TEXT: Record<ProductRatingStatus, string> = {
 
 /** A code a rating can hold (`productUpcSchema`). */
 const RATEABLE_UPC = /^\d{1,14}$/;
+
+/**
+ * The product a code names (`upcKeys`), for what's pending and in flight: one
+ * product bought under two codes, a receipt's and Kroger's, is two rows with
+ * one rating, so pressing either row locks and shows both.
+ */
+function productKey(upc: string): string {
+  return upcKeys(upc)[0] ?? upc;
+}
 
 /** Words as a request takes them: trimmed, and null when nothing is left. */
 function words(text: string | null): string | null {
@@ -126,11 +135,12 @@ export function PurchaseProducts({ item, settingKey, setting, onRate }: Props) {
   // with the key it was rated under. The answer is the settings of the item
   // that key is merged into, which this screen may not know of yet.
   const [saved, setSaved] = useState<{ key: string; setting: ItemSetting } | null>(null);
-  // Ratings sent and not yet answered, by code, shown as pressed meanwhile.
+  // Ratings sent and not yet answered, by product (`productKey`), shown as pressed meanwhile.
   const [pending, setPending] = useState<Record<string, Thumbs>>({});
   // Products rated but never bought whose rating was taken back here (`rowsOf`).
   const [kept, setKept] = useState<Row[]>([]);
-  // Refs, not disabled buttons: disabling a focused button drops its focus.
+  // Products being saved, by `productKey`. Refs, not disabled buttons:
+  // disabling a focused button drops its focus.
   const saving = useRef(new Set<string>());
   // A list taller than its box scrolls, and may hold no button to reach it by.
   const listRef = useRef<HTMLUListElement>(null);
@@ -154,23 +164,29 @@ export function PurchaseProducts({ item, settingKey, setting, onRate }: Props) {
   if (rows.length === 0) return null;
 
   const statusOf = (row: Row): ProductRatingStatus | null => {
-    if (row.upc === null || !(row.upc in pending)) return row.status;
-    const rating = pending[row.upc];
+    const key = row.upc === null ? null : productKey(row.upc);
+    if (key === null || !(key in pending)) return row.status;
+    const rating = pending[key];
     return rating ? STATUS_OF[rating] : null;
   };
 
   async function press(row: Row, thumbs: "up" | "down") {
     const upc = row.upc;
-    if (upc === null || saving.current.has(upc)) return;
+    if (upc === null) return;
+    const product = productKey(upc);
+    if (saving.current.has(product)) return;
     const rating = statusOf(row) === STATUS_OF[thumbs] ? null : thumbs;
-    saving.current.add(upc);
-    setPending((current) => ({ ...current, [upc]: rating }));
+    saving.current.add(product);
+    setPending((current) => ({ ...current, [product]: rating }));
     if (rating === null && row.count === null) {
-      setKept((current) => [...current.filter((other) => other.upc !== upc), { ...row, status: null }]);
+      setKept((current) => [
+        ...current.filter((other) => other.upc === null || !sameUpc(other.upc, upc)),
+        { ...row, status: null },
+      ]);
     }
     const key = settingKey;
     const answer = await onRate({ upc, brand: words(row.brand), description: words(row.description) }, rating);
-    saving.current.delete(upc);
+    saving.current.delete(product);
     if (answer) {
       // Two answers can arrive in either order: the one saved last holds both ratings.
       setSaved((current) => ({
@@ -178,7 +194,7 @@ export function PurchaseProducts({ item, settingKey, setting, onRate }: Props) {
         setting: (current?.key === key ? newer(current.setting, answer) : undefined) ?? answer,
       }));
     }
-    setPending(({ [upc]: _answered, ...rest }) => rest);
+    setPending(({ [product]: _answered, ...rest }) => rest);
   }
 
   return (

@@ -404,7 +404,10 @@ describe("merging an item with ratings", () => {
     await rate("skim milk", OAT, "up");
     expect((await patch({ itemKey: "skim milk", mergeInto: "2% milk" })).statusCode).toBe(200);
     await rate("2% milk", MILK, "up");
-    expect((await patch({ itemKey: "2% milk", mergeInto: "milk" })).statusCode).toBe(200);
+    const merged = await patch({ itemKey: "2% milk", mergeInto: "milk" });
+    expect(merged.statusCode).toBe(200);
+    // The answer is 2% milk as saved, without the copy it gave up.
+    expect(statuses(merged.json<ItemSetting>().products)).toEqual([[MILK.upc, "approved"]]);
 
     expect(statuses(await productsOf("milk")).sort()).toEqual([
       [MILK.upc, "approved"],
@@ -432,6 +435,29 @@ describe("merging an item with ratings", () => {
     expect(statuses(await productsOf("2% milk"))).toEqual([[MILK.upc, "approved"]]);
   });
 
+  it("copies back another merged item's rating of a product when the copy it gave way to is taken back", async () => {
+    await rate("2% milk", MILK, "up");
+    await rate("skim milk", MILK, "down");
+    await rate("skim milk", OAT, "up");
+    expect((await patch({ itemKey: "2% milk", mergeInto: "milk" })).statusCode).toBe(200);
+    expect((await patch({ itemKey: "skim milk", mergeInto: "milk" })).statusCode).toBe(200);
+    // 2% milk's copy came first, so skim milk's gave way.
+    expect(statuses(await productsOf("milk")).sort()).toEqual([
+      [MILK.upc, "approved"],
+      [OAT.upc, "approved"],
+    ]);
+
+    expect((await patch({ itemKey: "2% milk", mergeInto: null })).statusCode).toBe(200);
+
+    expect(statuses(await productsOf("milk")).sort()).toEqual([
+      [MILK.upc, "rejected"],
+      [OAT.upc, "approved"],
+    ]);
+    // It's skim milk's copy now, so taking skim milk back takes it too.
+    expect((await patch({ itemKey: "skim milk", mergeInto: null })).statusCode).toBe(200);
+    expect(await productsOf("milk")).toEqual([]);
+  });
+
   it("lets the merged item's decision replace a tried mark on the target, and nothing else", async () => {
     const eggs = { upc: "0001234567892", brand: null, description: null };
     await rate("2% milk", MILK, "down");
@@ -450,6 +476,74 @@ describe("merging an item with ratings", () => {
     ]);
   });
 
+  /** Runs `write` while every compare-and-swap on a target's list loses its race. */
+  async function losingCopies<T>(write: () => Promise<T>): Promise<T> {
+    const original = originalCollectionMethod("updateOne");
+    const spy = vi.spyOn(Collection.prototype, "updateOne").mockImplementation(async function (
+      this: Collection,
+      ...args: unknown[]
+    ) {
+      const [filter] = args as [Record<string, unknown>];
+      if (this.collectionName === "itemSettings" && "_id" in filter && "products" in filter) {
+        // Another write changed the target's list since it was read.
+        return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedCount: 0, upsertedId: null };
+      }
+      return original.apply(this, args);
+    } as never);
+    try {
+      return await write();
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("keeps the copies an item holds when its merge's copies lose every race, and copies them when it's saved again", async () => {
+    await rate("skim milk", OAT, "up");
+    expect((await patch({ itemKey: "skim milk", mergeInto: "2% milk" })).statusCode).toBe(200);
+    await rate("2% milk", MILK, "up");
+    await rate("milk", { upc: "0001234567892", brand: null, description: null }, "up");
+    const log = { info: vi.fn(), warn: vi.fn() };
+
+    await losingCopies(() => updateItemSetting(userId, { itemKey: "2% milk", mergeInto: "milk" }, log));
+
+    expect(log.warn).toHaveBeenCalledWith("An item's product ratings weren't copied to the item it was combined with");
+    expect(statuses(await productsOf("milk"))).toEqual([["0001234567892", "approved"]]);
+    // 2% milk still holds skim milk's copy, though skim milk is merged into milk now.
+    expect(statuses(await productsOf("2% milk")).sort()).toEqual([
+      [MILK.upc, "approved"],
+      [OAT.upc, "approved"],
+    ]);
+
+    expect((await patch({ itemKey: "2% milk", mergeInto: "milk" })).statusCode).toBe(200);
+
+    expect(statuses(await productsOf("milk")).sort()).toEqual([
+      [MILK.upc, "approved"],
+      [OAT.upc, "approved"],
+      ["0001234567892", "approved"],
+    ]);
+    expect(statuses(await productsOf("2% milk"))).toEqual([[MILK.upc, "approved"]]);
+    // Skim milk's copy kept its origin: taking skim milk back takes only it.
+    expect((await patch({ itemKey: "skim milk", mergeInto: null })).statusCode).toBe(200);
+    expect(statuses(await productsOf("milk")).sort()).toEqual([
+      [MILK.upc, "approved"],
+      ["0001234567892", "approved"],
+    ]);
+  });
+
+  it("drops the copies a failed copy left when that item's merge is taken back", async () => {
+    await rate("skim milk", OAT, "up");
+    expect((await patch({ itemKey: "skim milk", mergeInto: "2% milk" })).statusCode).toBe(200);
+    await rate("2% milk", MILK, "up");
+    await losingCopies(() => updateItemSetting(userId, { itemKey: "2% milk", mergeInto: "milk" }));
+
+    const response = await patch({ itemKey: "2% milk", mergeInto: null });
+
+    expect(response.statusCode).toBe(200);
+    // Skim milk is merged into milk, not 2% milk, so its rating isn't 2% milk's.
+    expect(statuses(response.json<ItemSetting>().products)).toEqual([[MILK.upc, "approved"]]);
+    expect(statuses(await productsOf("2% milk"))).toEqual([[MILK.upc, "approved"]]);
+  });
+
   it("finishes a merge whose copies lose every race to other writes, and logs it", async () => {
     const event = await app.inject({
       method: "POST",
@@ -463,24 +557,10 @@ describe("merging an item with ratings", () => {
     await rate(itemKey, MILK, "up");
     await rate("milk", OAT, "up");
     const log = { info: vi.fn(), warn: vi.fn() };
-    const original = originalCollectionMethod("updateOne");
-    const spy = vi.spyOn(Collection.prototype, "updateOne").mockImplementation(async function (
-      this: Collection,
-      ...args: unknown[]
-    ) {
-      const [filter] = args as [Record<string, unknown>];
-      if (this.collectionName === "itemSettings" && "_id" in filter && "products" in filter) {
-        // Another write changed the target's list since it was read.
-        return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedCount: 0, upsertedId: null };
-      }
-      return original.apply(this, args);
-    } as never);
-    let result: Awaited<ReturnType<typeof updateItemSetting>>;
-    try {
-      result = await updateItemSetting(userId, { itemKey, mergeInto: "milk", distinctFrom: { add: "oat milk" } }, log);
-    } finally {
-      spy.mockRestore();
-    }
+
+    const result = await losingCopies(() =>
+      updateItemSetting(userId, { itemKey, mergeInto: "milk", distinctFrom: { add: "oat milk" } }, log),
+    );
 
     expect(result).toMatchObject({ itemKey, mergeInto: "milk", distinctFrom: ["oat milk"] });
     expect(log.warn).toHaveBeenCalledWith("An item's product ratings weren't copied to the item it was combined with");
@@ -519,7 +599,7 @@ describe("merging an item with ratings", () => {
     }
   }
 
-  it("carries a rating saved while its item is merged to the item it's merged into", async () => {
+  it("saves a rating that races its item's merge under the item it's merged into, as the user's own there", async () => {
     await rate("2% milk", OAT, "up");
 
     const saved = await ratedWhileMerging(() => rate("2% milk", MILK, "up"));
@@ -529,16 +609,22 @@ describe("merging an item with ratings", () => {
       [MILK.upc, "approved"],
       [OAT.upc, "approved"],
     ]);
-    // It's a copy like the others: taking the merge back takes it back, and 2% milk still has it.
+    // Nothing was written to 2% milk, which no merge would copy: it's milk's own rating, as if the merge came first.
+    expect(statuses(await productsOf("2% milk"))).toEqual([[OAT.upc, "approved"]]);
     expect((await patch({ itemKey: "2% milk", mergeInto: null })).statusCode).toBe(200);
-    expect(await productsOf("milk")).toEqual([]);
-    expect(statuses(await productsOf("2% milk")).sort()).toEqual([
-      [MILK.upc, "approved"],
-      [OAT.upc, "approved"],
-    ]);
+    expect(statuses(await productsOf("milk"))).toEqual([[MILK.upc, "approved"]]);
   });
 
-  it("takes back the merge's copy of a rating taken back while its item is merged", async () => {
+  it("replaces the target's own rating of the product with one that races the merge", async () => {
+    await rate("milk", MILK, "down");
+
+    const saved = await ratedWhileMerging(() => rate("2% milk", MILK, "up"));
+
+    expect(statuses(saved.products)).toEqual([[MILK.upc, "approved"]]);
+    expect(statuses(await productsOf("milk"))).toEqual([[MILK.upc, "approved"]]);
+  });
+
+  it("takes back the target's entry for a rating taken back while its item is merged", async () => {
     await rate("2% milk", MILK, "up");
     await rate("2% milk", OAT, "up");
 
@@ -546,7 +632,43 @@ describe("merging an item with ratings", () => {
 
     expect(saved.itemKey).toBe("milk");
     expect(statuses(saved.products)).toEqual([[OAT.upc, "approved"]]);
+    // 2% milk keeps its own, which count again if the merge is taken back.
+    expect(statuses(await productsOf("2% milk"))).toHaveLength(2);
+  });
+
+  it("puts a tried mark that races its item's merge on the item it's merged into", async () => {
+    await rate("2% milk", OAT, "up");
+
+    await ratedWhileMerging(() => markTried(userId, "2% milk", MILK));
+
+    expect(statuses(await productsOf("milk")).sort()).toEqual([
+      [MILK.upc, "tried"],
+      [OAT.upc, "approved"],
+    ]);
     expect(statuses(await productsOf("2% milk"))).toEqual([[OAT.upc, "approved"]]);
+  });
+
+  it("refuses a rating that races a merge into an item with no setting at the limit, before writing anything", async () => {
+    const now = new Date();
+    await itemSettingsCollection().insertMany(
+      Array.from({ length: USER_LIMITS.itemSettings.max }, (_, index) => ({
+        userId,
+        itemKey: index === 0 ? "2% milk" : `filler ${index}`,
+        createdAt: now,
+        updatedAt: now,
+      })),
+    );
+    const log = { info: vi.fn(), warn: vi.fn() };
+
+    const result = await ratedWhileMerging(() =>
+      updateItemSetting(userId, { itemKey: "2% milk", productRating: { ...MILK, rating: "up" } }, log),
+    );
+
+    expect(result).toBe("limit-reached");
+    expect(await itemSettingsCollection().findOne({ userId, itemKey: "milk" })).toBeNull();
+    expect(await productsOf("2% milk")).toEqual([]);
+    // Nothing saved, so nothing counted.
+    expect(log.info).not.toHaveBeenCalled();
   });
 
   it("takes a merge back when the target's stored list isn't one", async () => {

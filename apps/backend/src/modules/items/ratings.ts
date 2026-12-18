@@ -16,6 +16,12 @@
  * A merge copies the source's ratings onto the target, each marked with the
  * item it came from (`copiedFrom`), so taking that item's merge back removes
  * exactly its copies.
+ *
+ * A rating or a tried mark is written to the item its key is merged into,
+ * and only while that item isn't merged itself (`writeUnmerged`). A merge
+ * saves `mergeInto` and reads the source's ratings in one write, so either
+ * the merge reads the rating and copies it, or the rating sees the merge and
+ * goes to the target. Nothing is written where no merge will copy it.
  */
 import type { FastifyBaseLogger } from "fastify";
 import type { ObjectId, WithId } from "mongodb";
@@ -36,8 +42,8 @@ import { wouldExceedLimit } from "../../lib/user-limits";
 import { resolveItemKey } from "../purchases/service";
 import { emptyItemSetting, mapItemSetting, storedProducts } from "./mapper";
 
-/** A merge's copy that loses its race reads again and retries, up to this many tries in all. */
-const COPY_ATTEMPTS = 5;
+/** A write that loses its race to another reads again and retries, up to this many tries in all. */
+const ATTEMPTS = 5;
 
 /** A product as a rating or a tried mark takes it: Kroger's words, or the receipt's. */
 export type RatedProduct = { upc: string; brand?: string | null; description?: string | null };
@@ -93,26 +99,56 @@ function removeAt(list: string, index: unknown) {
 }
 
 /**
- * Runs `pipeline` on `itemKey`'s setting, making it if there is none, and
- * returns it as saved. Two first saves at once: the other inserted it, so
- * this one updates it.
+ * A setting that isn't merged into another item, as `mergeTargetOf` reads it:
+ * `$gt: ""` matches only a string with something in it.
  */
-async function upsertWith(
+const NOT_MERGED = { mergeInto: { $not: { $gt: "" } } };
+
+/**
+ * Runs `pipeline` on `itemKey`'s setting, making it if there is none, while
+ * `itemKey` isn't merged into another item, and returns it as saved. Null
+ * when it's merged now, or another save made the setting first: the upsert's
+ * insert collides with it. The caller resolves the key again and retries.
+ */
+async function writeUnmerged(
   userId: ObjectId,
   itemKey: string,
   pipeline: Record<string, unknown>[],
-): Promise<WithId<ItemSettingDocument>> {
-  const write = async () =>
-    (await itemSettingsCollection().findOneAndUpdate({ userId, itemKey }, pipeline, {
+): Promise<WithId<ItemSettingDocument> | null> {
+  try {
+    return await itemSettingsCollection().findOneAndUpdate({ userId, itemKey, ...NOT_MERGED }, pipeline, {
       upsert: true,
       returnDocument: "after",
-    }))!;
-  try {
-    return await write();
+    });
   } catch (error) {
     if (!isDuplicateKeyError(error)) throw error;
-    return write();
+    return null;
   }
+}
+
+/** The stored list once `change` is saved: its entry replaced, past the cap the oldest `tried` mark dropped. */
+function ratedList(change: ProductRatingChange, now: Date): unknown {
+  const without = withoutEntry(STORED_LIST, upcForms(change.upc));
+  if (change.rating === null) return without;
+  const entry: StoredProductRating = {
+    upc: change.upc,
+    ...savedProductWords(change),
+    status: change.rating === "up" ? "approved" : "rejected",
+    updatedAt: now,
+  };
+  return {
+    $let: {
+      vars: { list: { $concatArrays: [without, { $literal: [entry] }] } },
+      in: {
+        $cond: [
+          { $lte: [{ $size: "$$list" }, ITEM_PRODUCT_RATINGS_MAX] },
+          "$$list",
+          // The new entry is a decision, never `tried`, so it's never the one dropped.
+          { $let: { vars: { tried: oldestTried("$$list") }, in: removeAt("$$list", { $max: ["$$tried", 0] }) } },
+        ],
+      },
+    },
+  };
 }
 
 /**
@@ -127,8 +163,10 @@ async function upsertWith(
  * settings limit first. Taking back a rating that isn't there writes nothing,
  * and logs nothing: `log` gets the metric only for a rating saved.
  *
- * If the item was merged while the rating was saved, the merge copied its
- * ratings without this one, so the rating follows it (`carryRating`).
+ * If the item is merged after its key was resolved, the write finds it merged
+ * and the rating starts again from the item it's merged into, limit check
+ * and all, so it's never refused once written, and lands as the user's own
+ * rating there, as it would have had the merge come first.
  */
 export async function rateProduct(
   userId: ObjectId,
@@ -136,81 +174,25 @@ export async function rateProduct(
   change: ProductRatingChange,
   log?: RatingLog,
 ): Promise<ItemSetting | "limit-reached"> {
-  const key = await resolveItemKey(userId, itemKey);
-  const previous = await itemSettingsCollection().findOne({ userId, itemKey: key });
-  if (change.rating === null && !hasEntryFor(previous, change.upc)) {
-    return previous ? mapItemSetting(previous) : emptyItemSetting(key);
-  }
-  if (!previous && (await wouldExceedLimit(userId, "itemSettings"))) {
-    return "limit-reached";
-  }
-
-  const now = new Date();
-  const forms = upcForms(change.upc);
-  let products: unknown = withoutEntry(STORED_LIST, forms);
-  if (change.rating !== null) {
-    const entry: StoredProductRating = {
-      upc: change.upc,
-      ...savedProductWords(change),
-      status: change.rating === "up" ? "approved" : "rejected",
-      updatedAt: now,
-    };
-    products = {
-      $let: {
-        vars: { list: { $concatArrays: [products, { $literal: [entry] }] } },
-        in: {
-          $cond: [
-            { $lte: [{ $size: "$$list" }, ITEM_PRODUCT_RATINGS_MAX] },
-            "$$list",
-            // The new entry is a decision, never `tried`, so it's never the one dropped.
-            { $let: { vars: { tried: oldestTried("$$list") }, in: removeAt("$$list", { $max: ["$$tried", 0] }) } },
-          ],
-        },
-      },
-    };
-  }
-  const saved = await upsertWith(userId, key, [
-    { $set: { products, updatedAt: now, createdAt: { $ifNull: ["$createdAt", now] } } },
-  ]);
-  if (log) logProductRated(log, change);
-  const mergedInto = await resolveItemKey(userId, key);
-  return mergedInto === key ? mapItemSetting(saved) : carryRating(userId, key, mergedInto, saved, change, log);
-}
-
-/**
- * A rating saved on `source` after a merge into `target` read `source`'s
- * ratings: the merge saves `mergeInto` and reads the ratings in one write,
- * and a rating resolves its key before it writes, so one of the two always
- * sees the other. Copies the product's entry to `target` as the merge would
- * have, or for a rating taken back, removes the merge's copy of it. Returns
- * `target`'s setting.
- *
- * A copy that would make `target`'s setting is counted against the limit
- * first. Here the rating is already saved on `source`, where it counts
- * again if the merge is taken back.
- */
-async function carryRating(
-  userId: ObjectId,
-  source: string,
-  target: string,
-  saved: ItemSettingDocument,
-  change: ProductRatingChange,
-  log?: RatingLog,
-): Promise<ItemSetting | "limit-reached"> {
-  const entry = storedRatingEntries(saved).find((rating) => sameUpc(rating.upc, change.upc));
-  if (entry) {
-    const exists = (await itemSettingsCollection().countDocuments({ userId, itemKey: target }, { limit: 1 })) > 0;
-    if (!exists && (await wouldExceedLimit(userId, "itemSettings"))) {
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    const key = await resolveItemKey(userId, itemKey);
+    const previous = await itemSettingsCollection().findOne({ userId, itemKey: key });
+    if (change.rating === null && !hasEntryFor(previous, change.upc)) {
+      return previous ? mapItemSetting(previous) : emptyItemSetting(key);
+    }
+    if (!previous && (await wouldExceedLimit(userId, "itemSettings"))) {
       return "limit-reached";
     }
-    if (!(await copyRatings(userId, source, target, [entry]))) {
-      log?.warn("A product rating wasn't copied to the item its item was just combined with");
+    const now = new Date();
+    const saved = await writeUnmerged(userId, key, [
+      { $set: { products: ratedList(change, now), updatedAt: now, createdAt: { $ifNull: ["$createdAt", now] } } },
+    ]);
+    if (saved) {
+      if (log) logProductRated(log, change);
+      return mapItemSetting(saved);
     }
-  } else {
-    await uncopyRatings(userId, source, target, change.upc);
   }
-  const stored = await itemSettingsCollection().findOne({ userId, itemKey: target });
-  return stored ? mapItemSetting(stored) : emptyItemSetting(target);
+  throw new Error("A product rating lost every race to merges of its item");
 }
 
 /**
@@ -229,7 +211,6 @@ async function carryRating(
 export async function markTried(userId: ObjectId, itemKey: string, product: RatedProduct): Promise<void> {
   const upc = product.upc.trim();
   if (!productUpcSchema.safeParse(upc).success) return;
-  const key = await resolveItemKey(userId, itemKey);
   const now = new Date();
   const entry: StoredProductRating = { upc, ...savedProductWords(product), status: "tried", updatedAt: now };
   const add = { $literal: [entry] };
@@ -262,7 +243,7 @@ export async function markTried(userId: ObjectId, itemKey: string, product: Rate
       },
     },
   };
-  await upsertWith(userId, key, [
+  const pipeline = [
     { $set: { nextProducts: next } },
     {
       $set: {
@@ -273,7 +254,12 @@ export async function markTried(userId: ObjectId, itemKey: string, product: Rate
       },
     },
     { $unset: "nextProducts" },
-  ]);
+  ];
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    // Merged after its key was resolved: the mark goes to the item it's merged into.
+    if (await writeUnmerged(userId, await resolveItemKey(userId, itemKey), pipeline)) return;
+  }
+  throw new Error("A tried mark lost every race to merges of its item");
 }
 
 /** Each item's ratings, by its key as given (already followed through the user's merges), for T4. */
@@ -336,7 +322,7 @@ export async function copyRatings(
     updatedAt: rating.updatedAt,
     copiedFrom: rating.copiedFrom ?? source,
   }));
-  for (let attempt = 1; attempt <= COPY_ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
     const stored = await itemSettingsCollection().findOne({ userId, itemKey: target }, { projection: { products: 1 } });
     const own = storedRatingEntries(stored);
     const added = copies.filter((copy) => own.every((entry) => !sameUpc(entry.upc, copy.upc) || givesWay(entry, copy)));
@@ -364,18 +350,39 @@ export async function copyRatings(
 
 /**
  * Removes from `target` the ratings `source`'s merge copied there, once that
- * merge is taken back or pointed elsewhere, or with `upc`, only its copy of
- * that product. A product the user rated on `target` since has an entry of
- * its own, which stays. `$elemMatch` matches only a list, so a stored
- * `products` that isn't one is left alone: it holds no copies, and `$pull`
- * would fail on it.
+ * merge is taken back or pointed elsewhere. A product the user rated on
+ * `target` since has an entry of its own, which stays. `$elemMatch` matches
+ * only a list, so a stored `products` that isn't one is left alone: it holds
+ * no copies, and `$pull` would fail on it.
+ *
+ * Another item still merged into `target` may have rated a removed product
+ * too, and its copy gave way to `source`'s (`givesWay`). So for each product
+ * removed, the newest of those items' own ratings of it is copied in its
+ * place. False when that copy lost every race (`copyRatings`).
  */
-export async function uncopyRatings(userId: ObjectId, source: string, target: string, upc?: string): Promise<void> {
-  const copy = upc === undefined ? { copiedFrom: source } : { copiedFrom: source, upc: { $in: upcForms(upc) } };
-  await itemSettingsCollection().updateOne(
+export async function uncopyRatings(userId: ObjectId, source: string, target: string): Promise<boolean> {
+  const copy = { copiedFrom: source };
+  const before = await itemSettingsCollection().findOneAndUpdate(
     { userId, itemKey: target, products: { $elemMatch: copy } },
     { $pull: { products: copy }, $set: { updatedAt: new Date() } },
+    { projection: { products: 1 } },
   );
+  const removed = storedRatingEntries(before).filter((entry) => entry.copiedFrom === source);
+  if (removed.length === 0) return true;
+  const merged = await itemSettingsCollection()
+    .find({ userId, mergeInto: target, itemKey: { $ne: source } }, { projection: { itemKey: 1, products: 1 } })
+    .toArray();
+  const refills: StoredProductRating[] = [];
+  for (const setting of merged) {
+    for (const entry of storedRatingEntries(setting)) {
+      if (entry.copiedFrom !== undefined || !removed.some((gone) => sameUpc(gone.upc, entry.upc))) continue;
+      const refill = { ...entry, copiedFrom: setting.itemKey };
+      const at = refills.findIndex((other) => sameUpc(other.upc, entry.upc));
+      if (at < 0) refills.push(refill);
+      else if (entry.updatedAt > refills[at].updatedAt) refills[at] = refill;
+    }
+  }
+  return copyRatings(userId, target, target, refills);
 }
 
 /**

@@ -102,7 +102,9 @@ async function saveDistinctFrom(
  * it never had one. It gets copies of `source`'s product ratings, where its
  * own rating of a product wins (Phase 7 T3), and `source` keeps only its own.
  * The merge is saved by now, so copies that lose every race to other writes
- * are left out and logged, not refused: the request still finishes.
+ * are left out and logged, not refused: the request still finishes. Then
+ * `source` keeps the copies it holds from items merged into it, which are
+ * merged into `target` now, so saving this merge again copies them.
  */
 async function settleMerge(
   userId: ObjectId,
@@ -130,10 +132,11 @@ async function settleMerge(
       if (!isDuplicateKeyError(error)) throw error;
     }
   }
-  if (!(await copyRatings(userId, source, target, sourceRatings))) {
+  if (await copyRatings(userId, source, target, sourceRatings)) {
+    await dropCopies(userId, source);
+  } else {
     log?.warn("An item's product ratings weren't copied to the item it was combined with");
   }
-  await dropCopies(userId, source);
 }
 
 /**
@@ -158,7 +161,8 @@ async function settleMerge(
  * other field (the request schema refuses one). A merge copies the item's
  * ratings onto the target, and taking it back or pointing it elsewhere
  * removes those copies from the old target. `log` gets the rating's metric,
- * and word of a merge whose copies weren't written.
+ * and word of a merge whose copies weren't written. A merge change answers
+ * the setting as it is once the copies are settled.
  */
 export async function updateItemSetting(
   userId: ObjectId,
@@ -211,8 +215,8 @@ export async function updateItemSetting(
   // item's own on its first save, and the merge target's when settleMerge
   // will make one to carry this item's store or its ratings.
   const store = set.store !== undefined ? set.store : (previous?.store ?? null);
-  const ratings = storedRatingEntries(previous);
-  const target = set.mergeInto && (store || ratings.length > 0) ? set.mergeInto : null;
+  const hasRatings = storedRatingEntries(previous).length > 0;
+  const target = set.mergeInto && (store || hasRatings) ? set.mergeInto : null;
   const makesTarget =
     target !== null && (await itemSettingsCollection().countDocuments({ userId, itemKey: target }, { limit: 1 })) === 0;
   if (await wouldExceedLimit(userId, "itemSettings", (previous ? 0 : 1) + (makesTarget ? 1 : 0))) {
@@ -239,12 +243,22 @@ export async function updateItemSetting(
       return refuseField("mergeInto", "That item was just combined with this one");
     }
     const before = mergeTargetOf(previous);
+    let ratings = storedRatingEntries(saved);
     if (before && before !== set.mergeInto) {
-      await uncopyRatings(userId, itemKey, before);
+      if (!(await uncopyRatings(userId, itemKey, before))) {
+        log?.warn("Product ratings weren't copied back to an item when another item was taken out of it");
+      }
+      // Nothing can be merged into an item while it's merged, so any copies it
+      // holds are ones a failed copy left (settleMerge), from items merged into
+      // `before` now. They stay with `before`'s items, not with this one.
+      await dropCopies(userId, itemKey);
+      ratings = ratings.filter((entry) => entry.copiedFrom === undefined);
     }
     if (set.mergeInto) {
-      await settleMerge(userId, itemKey, set.mergeInto, saved.store ?? null, storedRatingEntries(saved), log);
+      await settleMerge(userId, itemKey, set.mergeInto, saved.store ?? null, ratings, log);
     }
+    // The copies it held may be gone now.
+    saved = (await itemSettingsCollection().findOne({ userId, itemKey })) ?? saved;
   }
   if (rebuild) {
     await rebuildTouched();

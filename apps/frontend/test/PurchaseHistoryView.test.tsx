@@ -615,6 +615,32 @@ describe("PurchaseHistoryView product ratings (Phase 7 T3)", () => {
     await waitFor(() => expect(pick).toHaveAttribute("aria-pressed", "false"));
   });
 
+  it("shows and locks both rows of a product bought under two codes while one's rating is in flight", async () => {
+    const twoCodes = item("milk", "Milk", {
+      products: [
+        // The same product: a receipt's UPC-A (its check digit, 5), and Kroger's 13 digits.
+        { upc: "012345678905", brand: "Example", description: "Example Whole Milk", count: 3, lastAt: daysAgo(1) },
+        { upc: MILK_UPC, brand: "Example", description: "Example 2% Reduced Fat Milk", count: 2, lastAt: daysAgo(2) },
+      ],
+    });
+    const view = await renderView({ items: [twoCodes] });
+    await view.user.click(row("Milk"));
+    const products = within(screen.getByRole("region", { name: "Products" }));
+    let answer: (saved: ItemSetting) => void = () => {};
+    mockedApi.updateItemSetting.mockReturnValueOnce(new Promise<ItemSetting>((resolve) => (answer = resolve)));
+
+    await view.user.click(products.getByRole("button", { name: "Pick Example Whole Milk for my cart" }));
+
+    const other = products.getByRole("button", { name: "Pick Example 2% Reduced Fat Milk for my cart" });
+    expect(other).toHaveAttribute("aria-pressed", "true");
+    await view.user.click(products.getByRole("button", { name: "Don't pick Example 2% Reduced Fat Milk for my cart" }));
+    expect(mockedApi.updateItemSetting).toHaveBeenCalledTimes(1);
+
+    answer(setting("milk", { products: [rated("012345678905", "approved")], updatedAt: "2026-12-18T10:00:00.000Z" }));
+    await waitFor(() => expect(view.onItemSettingsChanged).toHaveBeenCalled());
+    expect(other).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("keeps a product rated but never bought in its place, with the focus, when its rating is taken back", async () => {
     const whole = rated("0001234567892", "approved", { description: "Example Whole Milk" });
     const { user, products } = await openMilk([

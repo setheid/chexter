@@ -769,7 +769,8 @@ outcome; links marked `needsRelink`; disconnects. Counts only; the log line for 
 > `recordSignal` applies it too; the brand and description limits moved to `item-settings.ts`; queries match codes
 > with a new `upcForms`; `productRating` comes alone, with an optional `from`; taking a merge back, or pointing it
 > elsewhere, removes the ratings it copied, and each copy keeps the item it came from through chained merges; a merged
-> item's decision replaces a `tried` mark on the target; a rating saved during a merge follows it; `rateProduct` logs
+> item's decision replaces a `tried` mark on the target; a rating or tried mark is written only to an item that isn't
+> merged, so one saved during a merge lands on the target; `rateProduct` logs
 > its own metric, and only for a rating it saved; `markTried` isn't refused by the settings limit; a malformed entry is
 > left out on read rather than failing the setting; Purchase history shows the ratings saved under the item a merged
 > item is merged into; approved and rejected products show a status line too; and the axe scan has no `tried` state
@@ -1666,7 +1667,14 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     pick them. The copy is a read and a compare-and-swap on the target's list, retried, not one pipeline; merges are
     rare. If the process dies between saving the merge and copying, the target lacks the copies (no sweep); the source
     still has them. The same if every try loses its race to other writes: the merge request still succeeds, finishes
-    its rebuild, and logs a warning.
+    its rebuild, and logs a warning. The source then keeps the copies it holds from items merged into it (see chained
+    merges), so saving its merge again copies them; once its merge is taken back or pointed elsewhere they're dropped,
+    since those items are merged into the old target, not into it. A merge change answers the source's setting as it
+    is once the copies are settled.
+  - **A copy that gave way comes back** (from the second code review). When two items merged into one target rated a
+    product, the first copy is kept and the second gives way. Taking back the first item's merge copies, for each
+    product it removes, the newest own rating among the items still merged into the target, so the target doesn't
+    lose a rating one of them still holds.
   - **Chained merges keep each copy's origin** (from the code review). Merges stay one hop, so merging B into C moves
     an item A already merged into B over to C. A copy B holds from A keeps `copiedFrom: A` on C, and B's copies are
     removed from B, which keeps only its own. Taking A's merge back then removes A's copies from C, and taking B's
@@ -1675,12 +1683,17 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     rating still wins over a copy, except a `tried` mark, which a send made, not the user. If the merge is taken
     back, the copy goes and the `tried` mark doesn't come back: the product is offered, unrated, as before it was
     tried. A copy from the same item also replaces that item's older copy.
-  - **A rating saved while its item is merged follows it** (from the code review). The merge saves `mergeInto` and
-    reads the source's ratings in one write, and a rating resolves the key before it writes, so if the merge read
-    first, the rating sees the merge afterwards. It's then copied to the target as the merge would have (`copiedFrom`
-    the source), or for a rating taken back, the merge's copy of it is removed, and the answer is the target's
-    setting. A copy that would make the target's setting is counted against the limit; that refusal comes after the
-    rating is saved on the source, since the merge couldn't be known before.
+  - **A rating saved during a merge lands on the target** (from the code reviews). A rating or a tried mark resolves
+    the key, then writes only while that item isn't merged (`mergeInto` isn't a non-empty string). The merge saves
+    `mergeInto` and reads the source's ratings in one write, so either the merge reads the rating and copies it, or
+    the rating's write finds the item merged and starts again from the item it's merged into, limit check and all.
+    Nothing is written where no merge would copy it, a rating is never refused once written, and it replaces the
+    target's entry as the user's own, as if the merge came first. The first review's fix copied it from the source
+    after the fact instead, which could refuse a rating already saved, or lose it to the target's own entry.
+  - **A rating through a merged item is the target's own** (kept, from the second code review). Purchase history shows
+    a merged item's row with the target's ratings, so a thumb pressed there rates the combined item, and the rating
+    stays on the target if the merge is taken back. Saving it on the source too, as a copy, would make a rating taken
+    back there ambiguous between the two items.
   - **The settings limit:** a merge whose source has ratings counts the target's setting when it would make one, as a
     merge carrying a store already did. `markTried` isn't refused by the limit, even when it makes the setting: it's
     part of recording a purchase (Decisions, "Ledger effects"). It ignores a code that isn't 1–14 digits. CLAUDE.md's
@@ -1700,7 +1713,8 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     - A product with no description shows its brand; with neither, "Product code …".
     - The section is left out for an item with no products.
     - A press shows at once and is sent once while it's in flight. A failed save goes back and reports. A successful
-      one clears the error banner and reloads the settings, so other screens have it.
+      one clears the error banner and reloads the settings, so other screens have it. One product bought under two
+      codes (a receipt's and Kroger's) is two rows with one rating, so a press on either shows and locks both.
     - An item merged into another shows that item's ratings (`followMerges`, as its store does), since that's where
       they're saved. Purchase history can still list it on its own until its purchases move. An answer saved under an
       item the screen doesn't know it's merged into yet is shown all the same.
