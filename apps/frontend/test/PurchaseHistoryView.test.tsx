@@ -84,6 +84,7 @@ function setting(itemKey: string, fields: Partial<ItemSetting> = {}): ItemSettin
     displayName: null,
     productTypeKey: null,
     distinctFrom: [],
+    products: [],
     updatedAt: null,
     ...fields,
   };
@@ -508,6 +509,270 @@ describe("PurchaseHistoryView details", () => {
     expect(mocked.removePurchaseItem).toHaveBeenCalledWith("hot sauce");
     await expectAnnounced("Hot sauce removed");
     await waitFor(() => expect(row("Sriracha")).toHaveFocus());
+  });
+});
+
+describe("PurchaseHistoryView product ratings (Phase 7 T3)", () => {
+  // Invented products and codes.
+  const MILK_UPC = "0001234567890";
+  const OAT_UPC = "0001234567891";
+  const rated = (
+    upc: string,
+    status: "approved" | "tried" | "rejected",
+    fields: Partial<ItemSetting["products"][number]> = {},
+  ) => ({
+    upc,
+    brand: "Example",
+    description: `Example product ${upc}`,
+    status,
+    updatedAt: "2026-12-17T12:00:00.000Z",
+    ...fields,
+  });
+  const milkWithProducts = item("milk", "Milk", {
+    products: [
+      { upc: MILK_UPC, brand: "Example", description: "Example 2% Reduced Fat Milk", count: 5, lastAt: daysAgo(1) },
+      { upc: null, brand: "Brand From Receipt", description: null, count: 2, lastAt: daysAgo(30) },
+      { upc: "4011", brand: null, description: null, count: 1, lastAt: daysAgo(40) },
+    ],
+  });
+
+  async function openMilk(settings: ItemSetting[] = [], kroger = true) {
+    const view = await renderView({ items: [milkWithProducts], settings, kroger });
+    await view.user.click(row("Milk"));
+    return { ...view, products: () => within(screen.getByRole("region", { name: "Products" })) };
+  }
+
+  it("lists the products bought, then those rated but not bought, each with a code rateable", async () => {
+    const { products } = await openMilk([
+      setting("milk", {
+        products: [
+          rated(OAT_UPC, "tried", { description: "Example Oat Milk" }),
+          rated("0001234567892", "approved", { description: null }),
+          // The PLU bought, rated under Kroger's 13 digits.
+          rated("0000000004011", "rejected", { brand: null, description: null }),
+        ],
+        updatedAt: "2026-12-17T12:00:00.000Z",
+      }),
+    ]);
+
+    expect(
+      products().getByText("Products you approve are picked for your Kroger cart. Others are offered, never picked."),
+    ).toBeInTheDocument();
+    const rows = products().getAllByRole("listitem");
+    expect(rows.map((listItem) => listItem.textContent)).toEqual([
+      expect.stringContaining("Example 2% Reduced Fat Milk · 5×"),
+      "Brand From Receipt · 2×",
+      expect.stringContaining("Product code 4011 · 1×Never picked for your cart."),
+      expect.stringContaining("ExamplePicked for your cart."),
+      expect.stringContaining("Example Oat MilkTried. Rate it so your cart knows."),
+    ]);
+    // A brand from a receipt has no code: nothing to rate.
+    expect(within(rows[1]).queryByRole("button")).not.toBeInTheDocument();
+    // Short enough not to scroll, the list is no tab stop of its own.
+    expect(products().getByRole("list")).not.toHaveAttribute("tabindex");
+    expect(products().getByRole("button", { name: "Pick Example 2% Reduced Fat Milk for my cart" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(products().getByRole("button", { name: "Don't pick this product for my cart" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // Named by its brand when it has no description.
+    expect(products().getByRole("button", { name: "Pick Example for my cart" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(products().getByRole("button", { name: "Pick Example Oat Milk for my cart" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("approves a product, shows it pressed, and takes it back on a second press", async () => {
+    const { user, products, onItemSettingsChanged } = await openMilk();
+    const pick = products().getByRole("button", { name: "Pick Example 2% Reduced Fat Milk for my cart" });
+    mockedApi.updateItemSetting.mockResolvedValueOnce(
+      setting("milk", { products: [rated(MILK_UPC, "approved")], updatedAt: "2026-12-18T10:00:00.000Z" }),
+    );
+
+    await user.click(pick);
+
+    expect(mockedApi.updateItemSetting).toHaveBeenLastCalledWith({
+      itemKey: "milk",
+      productRating: { upc: MILK_UPC, brand: "Example", description: "Example 2% Reduced Fat Milk", rating: "up" },
+    });
+    expect(pick).toHaveAttribute("aria-pressed", "true");
+    expect(pick).toHaveFocus();
+    expect(onItemSettingsChanged).toHaveBeenCalled();
+
+    mockedApi.updateItemSetting.mockResolvedValueOnce(setting("milk", { updatedAt: "2026-12-18T10:01:00.000Z" }));
+    await user.click(pick);
+    expect(mockedApi.updateItemSetting).toHaveBeenLastCalledWith({
+      itemKey: "milk",
+      productRating: expect.objectContaining({ upc: MILK_UPC, rating: null }) as unknown,
+    });
+    await waitFor(() => expect(pick).toHaveAttribute("aria-pressed", "false"));
+  });
+
+  it("shows and locks both rows of a product bought under two codes while one's rating is in flight", async () => {
+    const twoCodes = item("milk", "Milk", {
+      products: [
+        // The same product: a receipt's UPC-A (its check digit, 5), and Kroger's 13 digits.
+        { upc: "012345678905", brand: "Example", description: "Example Whole Milk", count: 3, lastAt: daysAgo(1) },
+        { upc: MILK_UPC, brand: "Example", description: "Example 2% Reduced Fat Milk", count: 2, lastAt: daysAgo(2) },
+      ],
+    });
+    const view = await renderView({ items: [twoCodes] });
+    await view.user.click(row("Milk"));
+    const products = within(screen.getByRole("region", { name: "Products" }));
+    let answer: (saved: ItemSetting) => void = () => {};
+    mockedApi.updateItemSetting.mockReturnValueOnce(new Promise<ItemSetting>((resolve) => (answer = resolve)));
+
+    await view.user.click(products.getByRole("button", { name: "Pick Example Whole Milk for my cart" }));
+
+    const other = products.getByRole("button", { name: "Pick Example 2% Reduced Fat Milk for my cart" });
+    expect(other).toHaveAttribute("aria-pressed", "true");
+    await view.user.click(products.getByRole("button", { name: "Don't pick Example 2% Reduced Fat Milk for my cart" }));
+    expect(mockedApi.updateItemSetting).toHaveBeenCalledTimes(1);
+
+    answer(setting("milk", { products: [rated("012345678905", "approved")], updatedAt: "2026-12-18T10:00:00.000Z" }));
+    await waitFor(() => expect(view.onItemSettingsChanged).toHaveBeenCalled());
+    expect(other).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps a product rated but never bought in its place, with the focus, when its rating is taken back", async () => {
+    const whole = rated("0001234567892", "approved", { description: "Example Whole Milk" });
+    const { user, products } = await openMilk([
+      setting("milk", {
+        products: [
+          rated(OAT_UPC, "approved", { description: "Example Oat Milk", updatedAt: "2026-12-17T11:00:00.000Z" }),
+          whole,
+        ],
+        updatedAt: "2026-12-17T12:00:00.000Z",
+      }),
+    ]);
+    const pick = products().getByRole("button", { name: "Pick Example Oat Milk for my cart" });
+    mockedApi.updateItemSetting.mockResolvedValueOnce(
+      setting("milk", { products: [whole], updatedAt: "2026-12-18T10:00:00.000Z" }),
+    );
+
+    pick.focus();
+    await user.keyboard("{Enter}");
+
+    expect(mockedApi.updateItemSetting).toHaveBeenLastCalledWith({
+      itemKey: "milk",
+      productRating: expect.objectContaining({ upc: OAT_UPC, rating: null }) as unknown,
+    });
+    await waitFor(() => expect(pick).toHaveAttribute("aria-pressed", "false"));
+    expect(pick).toHaveFocus();
+    expect(
+      products()
+        .getAllByRole("listitem")
+        .map((listItem) => listItem.textContent),
+    ).toEqual([
+      expect.stringContaining("Example 2% Reduced Fat Milk"),
+      "Brand From Receipt · 2×",
+      expect.stringContaining("Product code 4011"),
+      expect.stringContaining("Example Whole MilkPicked for your cart."),
+      "Example Oat Milk👍👎",
+    ]);
+  });
+
+  it("shows and saves the ratings of the item it's merged into", async () => {
+    const view = await renderView({
+      items: [milkWithProducts],
+      settings: [
+        setting("milk", { mergeInto: "dairy milk", updatedAt: "2026-12-17T12:00:00.000Z" }),
+        setting("dairy milk", {
+          products: [rated(OAT_UPC, "rejected", { description: "Example Oat Milk" })],
+          updatedAt: "2026-12-17T12:00:00.000Z",
+        }),
+      ],
+    });
+    await view.user.click(row("Milk"));
+    const products = within(screen.getByRole("region", { name: "Products" }));
+    expect(products.getByRole("button", { name: "Don't pick Example Oat Milk for my cart" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    mockedApi.updateItemSetting.mockResolvedValueOnce(
+      setting("dairy milk", {
+        products: [rated(OAT_UPC, "rejected", { description: "Example Oat Milk" }), rated(MILK_UPC, "approved")],
+        updatedAt: "2026-12-18T10:00:00.000Z",
+      }),
+    );
+    const pick = products.getByRole("button", { name: "Pick Example 2% Reduced Fat Milk for my cart" });
+
+    await view.user.click(pick);
+
+    await waitFor(() => expect(view.onItemSettingsChanged).toHaveBeenCalled());
+    expect(pick).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps a rating saved under an item this screen doesn't know it's merged into yet", async () => {
+    const { user, products, onItemSettingsChanged } = await openMilk();
+    // Combined in another tab: the rating is saved under the item it's merged into.
+    mockedApi.updateItemSetting.mockResolvedValueOnce(
+      setting("dairy milk", { products: [rated(MILK_UPC, "approved")], updatedAt: "2026-12-18T10:00:00.000Z" }),
+    );
+    const pick = products().getByRole("button", { name: "Pick Example 2% Reduced Fat Milk for my cart" });
+
+    await user.click(pick);
+
+    await waitFor(() => expect(onItemSettingsChanged).toHaveBeenCalled());
+    expect(pick).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("lets a keyboard reach the list when it's too long for its box", async () => {
+    // jsdom lays nothing out: every box reads as taller than it shows.
+    const scrollHeight = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(600);
+    const clientHeight = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(260);
+    try {
+      await openMilk();
+      expect(screen.getByRole("list", { name: "Products" })).toHaveAttribute("tabindex", "0");
+    } finally {
+      scrollHeight.mockRestore();
+      clientHeight.mockRestore();
+    }
+  });
+
+  it("shows a press at once, sends it once however often it's pressed, and goes back if the save fails", async () => {
+    const { user, products, onError } = await openMilk();
+    let fail!: (error: Error) => void;
+    mockedApi.updateItemSetting.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    const reject = products().getByRole("button", { name: "Don't pick Example 2% Reduced Fat Milk for my cart" });
+
+    await user.click(reject);
+    await user.click(reject);
+    expect(reject).toHaveAttribute("aria-pressed", "true");
+    expect(mockedApi.updateItemSetting).toHaveBeenCalledTimes(1);
+
+    await act(() => {
+      fail(new Error("Server unavailable"));
+      return Promise.resolve();
+    });
+    expect(reject).toHaveAttribute("aria-pressed", "false");
+    expect(onError).toHaveBeenLastCalledWith("Server unavailable");
+  });
+
+  it("isn't shown while Kroger is off, or for an item with no products", async () => {
+    await openMilk([], false);
+    expect(screen.queryByRole("region", { name: "Products" })).not.toBeInTheDocument();
+    cleanup();
+
+    const { user } = await renderView();
+    await user.click(row("Chicken thighs"));
+    expect(screen.queryByRole("region", { name: "Products" })).not.toBeInTheDocument();
+  });
+
+  it("turns the thumbs off offline", async () => {
+    const { products } = await openMilk();
+    goOffline();
+    await waitFor(() =>
+      expect(products().getByRole("button", { name: "Pick Example 2% Reduced Fat Milk for my cart" })).toBeDisabled(),
+    );
+    goOnline();
   });
 });
 

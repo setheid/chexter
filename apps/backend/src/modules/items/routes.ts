@@ -40,7 +40,7 @@ export async function registerItemRoutes(app: FastifyInstance, options: ItemRout
       return reply;
     }
 
-    const result = await updateItemSetting(sessionUserId(request), body);
+    const result = await updateItemSetting(sessionUserId(request), body, request.log);
     if (result === "limit-reached") {
       return sendLimitReached(reply, "itemSettings");
     }

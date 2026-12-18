@@ -1,0 +1,68 @@
+/*
+ * An item's products in Purchase history (Phase 7 T3), with their thumbs.
+ * Imported by PurchaseProducts, so it loads with the lazy Purchase history
+ * chunk rather than in the entry stylesheet. A pressed thumb shows by its
+ * shadow and the status line under the product, not by its fill alone.
+ */
+.purchase-products h3 {
+  margin: 0 0 4px;
+}
+
+.purchase-products-note {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+}
+
+.purchase-products ul {
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.purchase-products li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  font-size: 0.85rem;
+}
+
+.purchase-products li + li {
+  border-top: 1px solid rgba(26, 20, 16, 0.1);
+}
+
+.purchase-product-what {
+  overflow-wrap: anywhere;
+}
+
+.purchase-product-status {
+  display: block;
+  font-size: 0.8rem;
+}
+
+.purchase-product-thumbs {
+  display: flex;
+  gap: 6px;
+}
+
+.purchase-thumb {
+  min-width: 44px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.purchase-thumb[aria-pressed="true"] {
+  background: var(--accent);
+  box-shadow: 2px 2px 0 var(--line);
+}

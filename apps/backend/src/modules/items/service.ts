@@ -1,7 +1,8 @@
 /**
  * What the user has said about each item (Phase 4 T7): where they buy it, a
- * name or product type of their own, and items that are the same as another.
- * Purchase history (T9) and a Groceries task's edit dialog (T13) save them.
+ * name or product type of their own, and items that are the same as another,
+ * and from Phase 7 T3 their ratings of its products (ratings.ts). Purchase
+ * history (T9) and a Groceries task's edit dialog (T13) save them.
  */
 import type { ObjectId, WithId } from "mongodb";
 
@@ -14,13 +15,17 @@ import {
 } from "@todo-app/shared/item-settings";
 import { ALL_PRODUCTS, normalizeProductTypeKey, PRODUCT_TYPE_KEY_MAX_LENGTH } from "@todo-app/shared/profile";
 
-import { itemSettingsCollection, type ItemSettingDocument } from "../../db/collections";
+import { itemSettingsCollection, type ItemSettingDocument, type StoredProductRating } from "../../db/collections";
 import { refuseField, type FieldRefusal } from "../../lib/http";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import { mapStored, type OnSkipped } from "../../lib/stored-documents";
 import { wouldExceedLimit } from "../../lib/user-limits";
 import { rebuildItem, resolveItemKey, unprojectEvents } from "../purchases/service";
 import { emptyItemSetting, mapItemSetting } from "./mapper";
+import { copyRatings, dropCopies, rateProduct, storedRatingEntries, uncopyRatings, type RatingLog } from "./ratings";
+
+/** For the cart (Phase 7): T4 reads the ratings, and T5 marks a product sent unapproved as tried. */
+export { markTried, ratingsFor } from "./ratings";
 
 /** Every setting the user has saved, by item key. One that fails the schema is left out. */
 export async function listItemSettings(userId: ObjectId, onSkipped: OnSkipped): Promise<ItemSetting[]> {
@@ -94,13 +99,20 @@ async function saveDistinctFrom(
  * Settles the other settings once `source` is merged into `target`. Merges
  * stay one hop: an item merged into `source` before is merged into `target`
  * now. `target` keeps its own store, Kroger included, or takes `source`'s if
- * it never had one.
+ * it never had one. It gets copies of `source`'s product ratings, where its
+ * own rating of a product wins (Phase 7 T3), and `source` keeps only its own.
+ * The merge is saved by now, so copies that lose every race to other writes
+ * are left out and logged, not refused: the request still finishes. Then
+ * `source` keeps the copies it holds from items merged into it, which are
+ * merged into `target` now, so saving this merge again copies them.
  */
 async function settleMerge(
   userId: ObjectId,
   source: string,
   target: string,
   sourceStore: string | null,
+  sourceRatings: readonly StoredProductRating[],
+  log?: RatingLog,
 ): Promise<void> {
   const now = new Date();
   await itemSettingsCollection().updateMany(
@@ -120,6 +132,11 @@ async function settleMerge(
       if (!isDuplicateKeyError(error)) throw error;
     }
   }
+  if (await copyRatings(userId, source, target, sourceRatings)) {
+    await dropCopies(userId, source);
+  } else {
+    log?.warn("An item's product ratings weren't copied to the item it was combined with");
+  }
 }
 
 /**
@@ -138,12 +155,24 @@ async function settleMerge(
  *
  * `distinctFrom` adds or removes one "Not the same" mark (Phase 6 T7), saved
  * last, once any merge has been.
+ *
+ * `productRating` rates one product (Phase 7 T3, ratings.ts) under the item
+ * `itemKey` is merged into, and returns that item's setting. It comes with no
+ * other field (the request schema refuses one). A merge copies the item's
+ * ratings onto the target, and taking it back or pointing it elsewhere
+ * removes those copies from the old target. `log` gets the rating's metric,
+ * and word of a merge whose copies weren't written. A merge change answers
+ * the setting as it is once the copies are settled.
  */
 export async function updateItemSetting(
   userId: ObjectId,
   update: ItemSettingUpdate,
+  log?: RatingLog,
 ): Promise<ItemSetting | ItemSettingRefusal | "limit-reached"> {
   const { itemKey } = update;
+  if (update.productRating) {
+    return rateProduct(userId, itemKey, update.productRating, log);
+  }
   const set: Partial<ItemSettingDocument> = {};
   if (update.store !== undefined) {
     set.store = update.store;
@@ -184,9 +213,10 @@ export async function updateItemSetting(
   }
   // The settings this save adds, counted before anything is written: this
   // item's own on its first save, and the merge target's when settleMerge
-  // will make one to carry this item's store.
+  // will make one to carry this item's store or its ratings.
   const store = set.store !== undefined ? set.store : (previous?.store ?? null);
-  const target = set.mergeInto && store ? set.mergeInto : null;
+  const hasRatings = storedRatingEntries(previous).length > 0;
+  const target = set.mergeInto && (store || hasRatings) ? set.mergeInto : null;
   const makesTarget =
     target !== null && (await itemSettingsCollection().countDocuments({ userId, itemKey: target }, { limit: 1 })) === 0;
   if (await wouldExceedLimit(userId, "itemSettings", (previous ? 0 : 1) + (makesTarget ? 1 : 0))) {
@@ -205,14 +235,30 @@ export async function updateItemSetting(
 
   // A mark alone writes only the mark; anything else is saved first.
   let saved = distinct && Object.keys(set).length === 0 ? null : await saveSetting(userId, itemKey, set);
-  if (saved && set.mergeInto) {
-    if ((await resolveItemKey(userId, set.mergeInto)) === itemKey) {
+  if (saved && set.mergeInto !== undefined) {
+    if (set.mergeInto && (await resolveItemKey(userId, set.mergeInto)) === itemKey) {
       // The target was merged into this item meanwhile.
       await saveSetting(userId, itemKey, { mergeInto: mergeTargetOf(previous) });
       await rebuildTouched();
       return refuseField("mergeInto", "That item was just combined with this one");
     }
-    await settleMerge(userId, itemKey, set.mergeInto, saved.store ?? null);
+    const before = mergeTargetOf(previous);
+    let ratings = storedRatingEntries(saved);
+    if (before && before !== set.mergeInto) {
+      if (!(await uncopyRatings(userId, itemKey, before))) {
+        log?.warn("Product ratings weren't copied back to an item when another item was taken out of it");
+      }
+      // Nothing can be merged into an item while it's merged, so any copies it
+      // holds are ones a failed copy left (settleMerge), from items merged into
+      // `before` now. They stay with `before`'s items, not with this one.
+      await dropCopies(userId, itemKey);
+      ratings = ratings.filter((entry) => entry.copiedFrom === undefined);
+    }
+    if (set.mergeInto) {
+      await settleMerge(userId, itemKey, set.mergeInto, saved.store ?? null, ratings, log);
+    }
+    // The copies it held may be gone now.
+    saved = (await itemSettingsCollection().findOne({ userId, itemKey })) ?? saved;
   }
   if (rebuild) {
     await rebuildTouched();

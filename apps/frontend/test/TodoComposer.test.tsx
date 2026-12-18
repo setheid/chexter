@@ -837,6 +837,7 @@ const settingAt = (itemKey: string, store: string | null) => ({
   displayName: null,
   productTypeKey: null,
   distinctFrom: [],
+  products: [],
   updatedAt: STAMP,
 });
 type SetItemStore = NonNullable<ComponentProps<typeof TodoComposer>["onSetItemStore"]>;

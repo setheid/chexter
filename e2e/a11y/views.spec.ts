@@ -760,6 +760,27 @@ test("member: purchase history, empty and with items, and its dialogs", async ({
   await sriracha.getByRole("textbox", { name: "Name" }).fill("Hot sauce");
   await expect(sriracha.getByRole("status")).toBeVisible();
   await checkState(page, "purchase details dialog, combine warning");
+  await sriracha.getByRole("button", { name: "Cancel" }).click();
+
+  // Products with codes (Phase 7 T3): the fake catalog's two milks, one approved and one not rated.
+  // Chicken thighs' product above has a brand and no code, so it showed with nothing to rate.
+  await api.addPurchaseOf("Milk", "0000000000052", { brand: "Kroger", rawText: "Kroger® 2% Reduced Fat Milk" });
+  await api.addPurchaseOf("Milk", "0000000000053", {
+    brand: "Simple Truth Organic",
+    rawText: "Simple Truth Organic® Whole Milk",
+  });
+  await page.reload();
+  await openMenu(page);
+  await page.getByRole("button", { name: "Purchase history" }).click();
+  await page.getByRole("button", { name: /^Milk/ }).click();
+  const milk = page.getByRole("dialog", { name: "Milk" });
+  const pick = milk.getByRole("button", { name: "Pick Kroger® 2% Reduced Fat Milk for my cart", exact: true });
+  await pick.click();
+  await expect(pick).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    milk.getByRole("button", { name: "Pick Simple Truth Organic® Whole Milk for my cart", exact: true }),
+  ).toHaveAttribute("aria-pressed", "false");
+  await checkState(page, "purchase details dialog, products rated and not");
 });
 
 test.describe(() => {

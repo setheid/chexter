@@ -61,6 +61,7 @@ function setting(itemKey: string, fields: Partial<ItemSetting> = {}): ItemSettin
     displayName: null,
     productTypeKey: null,
     distinctFrom: [],
+    products: [],
     updatedAt: STAMP,
     ...fields,
   };

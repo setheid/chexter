@@ -12,6 +12,7 @@ function setting(itemKey: string, fields: Partial<ItemSetting> = {}): ItemSettin
     displayName: null,
     productTypeKey: null,
     distinctFrom: [],
+    products: [],
     updatedAt: "2026-11-24T00:00:00.000Z",
     ...fields,
   };

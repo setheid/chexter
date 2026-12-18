@@ -19,8 +19,8 @@ import { sendError } from "./http";
  * Counted over everything the user has, done or not, because history is
  * what grows. Only requests that add records are refused; nothing is ever
  * deleted to make room, and the app's own writes (a repeating task's next
- * occurrence, a purchase recorded when a Groceries task is done) are never
- * refused.
+ * occurrence, a purchase recorded when a Groceries task is done, a product a
+ * cart send marks tried) are never refused.
  *
  * Checked in the service that writes, not the route, because only it knows
  * what a request will insert:
