@@ -128,6 +128,13 @@ export type MealIdeasBatch = {
   }>;
 };
 
+/** An item's settings, as far as the specs read them: where it's bought, and its product ratings (Phase 7 T3). */
+type ItemSettingSummary = {
+  itemKey: string;
+  store: string | null;
+  products: Array<{ upc: string; status: "approved" | "tried" | "rejected" }>;
+};
+
 /**
  * Arrange data through the real API instead of the UI. Wraps a request
  * context that carries a session (a browser context's `request`, or the admin
@@ -217,9 +224,16 @@ export class Api {
     return this.send("GET", "/api/recipe-deals");
   }
 
-  /** Records that the user bought this product as this item: the deals then mark it "Your usual". */
-  addPurchaseOf(name: string, upc: string): Promise<unknown> {
-    return this.send("POST", "/api/purchases/bulk", { requestId: crypto.randomUUID(), entries: [{ name, upc }] });
+  /**
+   * Records that the user bought this product as this item: the deals then
+   * mark it "Your usual". `rawText` is a receipt's words for it, saved as the
+   * product's description.
+   */
+  addPurchaseOf(name: string, upc: string, product: { brand?: string; rawText?: string } = {}): Promise<unknown> {
+    return this.send("POST", "/api/purchases/bulk", {
+      requestId: crypto.randomUUID(),
+      entries: [{ name, upc, ...product }],
+    });
   }
 
   /** Replaces the profile's product rules, e.g. `[{ productTypeKey: "produce", preferTags: ["organic"] }]`. */
@@ -261,9 +275,8 @@ export class Api {
   }
 
   /** What the user has said about each item (Phase 4 T7): where it is bought, among other things. */
-  async listItemSettings(): Promise<Array<{ itemKey: string; store: string | null }>> {
-    return (await this.send<{ settings: Array<{ itemKey: string; store: string | null }> }>("GET", "/api/items"))
-      .settings;
+  async listItemSettings(): Promise<ItemSettingSummary[]> {
+    return (await this.send<{ settings: ItemSettingSummary[] }>("GET", "/api/items")).settings;
   }
 
   /** A purchase added by hand (Phase 4 T7): `at` is an ISO datetime, now if left out. */

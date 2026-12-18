@@ -45,6 +45,7 @@ import { AddPurchaseForm } from "./AddPurchaseForm";
 import { CombineSuggestions } from "./CombineSuggestions";
 import { Dialog } from "./Dialog";
 import { PurchaseItemDetails, type ItemChanges } from "./PurchaseItemDetails";
+import type { ProductToRate, Thumbs } from "./PurchaseProducts";
 
 type Props = {
   onError: (message: string | null) => void;
@@ -335,6 +336,24 @@ export default function PurchaseHistoryView({
     return true;
   }
 
+  /**
+   * Rates one of `item`'s products for the Kroger cart (Phase 7 T3), then
+   * loads the settings again, so every screen has the rating. Answers the
+   * item's settings as saved, or null when it failed.
+   */
+  async function rateProduct(item: PurchaseItem, product: ProductToRate, rating: Thumbs): Promise<ItemSetting | null> {
+    let saved: ItemSetting;
+    try {
+      saved = await updateItemSetting({ itemKey: item.itemKey, productRating: { ...product, rating } });
+    } catch (error) {
+      onError(toErrorMessage(error, "Unable to save this rating"));
+      return null;
+    }
+    onError(null);
+    void onItemSettingsChanged();
+    return saved;
+  }
+
   async function removeEvent(item: PurchaseItem, purchase: PurchaseEvent): Promise<boolean> {
     const neighbor = neighborOf(item.itemKey);
     try {
@@ -573,6 +592,7 @@ export default function PurchaseHistoryView({
             onCancel={() => setOpened(null)}
             onRemoveEvent={(purchase) => removeEvent(openedItem, purchase)}
             onRemoveItem={() => removeItem(openedItem)}
+            onRate={(product, rating) => rateProduct(openedItem, product, rating)}
             onError={onError}
           />
         ) : null}

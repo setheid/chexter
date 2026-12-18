@@ -1,6 +1,7 @@
 import type { BucketSystemRole, CuisineSource, RecipeType, Recurrence, UserRole, UserStatus } from "@todo-app/shared";
 import type { SingleAmount } from "@todo-app/shared/shopping-list";
 import type { DraftCheckCode, IdeaDraft, NeverSuggestEntry, SaleContext } from "@todo-app/shared/meal-ideas";
+import type { ProductRatingStatus } from "@todo-app/shared/item-settings";
 import type { KrogerReturnTo } from "@todo-app/shared/kroger-connection";
 import type { TasteKind } from "@todo-app/shared/learned-tastes";
 import type { ProductTypeRule, QualityTier } from "@todo-app/shared/profile";
@@ -419,8 +420,31 @@ export type ItemSettingDocument = {
    * suggested as a combine.
    */
   distinctFrom?: string[];
+  /**
+   * The user's ratings of the item's products (Phase 7 T3), oldest first, at
+   * most ITEM_PRODUCT_RATINGS_MAX, one entry a product (codes compared by
+   * `upcKeys`). Kept under the item's key after merges.
+   */
+  products?: StoredProductRating[];
   createdAt: Date;
   updatedAt: Date;
+};
+
+/** One product's rating on an item's settings (`productRatingSchema` once read). */
+export type StoredProductRating = {
+  /** The code as it was given: Kroger's 13 digits, or a receipt's code. */
+  upc: string;
+  /** Null when there was none, or it was over its limit (`savedProductWords`). */
+  brand: string | null;
+  description: string | null;
+  status: ProductRatingStatus;
+  updatedAt: Date;
+  /**
+   * The item whose merge copied this entry here. Taking that merge back, or
+   * pointing it elsewhere, removes the entry. Rating the product here
+   * replaces it with an entry of this item's own.
+   */
+  copiedFrom?: string;
 };
 
 /**

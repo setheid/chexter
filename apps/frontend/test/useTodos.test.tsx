@@ -833,6 +833,7 @@ describe("useTodos where items are bought (Phase 4 T13)", () => {
     displayName: null,
     productTypeKey: null,
     distinctFrom: [],
+    products: [],
     updatedAt: STAMP,
     ...fields,
   });

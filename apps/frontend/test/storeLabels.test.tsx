@@ -55,6 +55,7 @@ const stores = itemStores([
     displayName: null,
     productTypeKey: null,
     distinctFrom: [],
+    products: [],
     updatedAt: STAMP,
   },
   {
@@ -64,6 +65,7 @@ const stores = itemStores([
     displayName: null,
     productTypeKey: null,
     distinctFrom: [],
+    products: [],
     updatedAt: STAMP,
   },
 ]);

@@ -817,6 +817,7 @@ describe("item settings", () => {
       displayName: null,
       productTypeKey: null,
       distinctFrom: [],
+      products: [],
       updatedAt: null,
     });
     expect(await itemSettingsCollection().countDocuments()).toBe(1);

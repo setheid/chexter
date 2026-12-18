@@ -115,6 +115,12 @@ export default tseslint.config(
           form: ["onKeyDown"],
         },
       ],
+      // tabIndex on <ul>: a list that scrolls in a box of its own takes focus
+      // while it overflows, so a keyboard can scroll it even when no row in
+      // it has a button (Purchase history's products, Phase 7 T3; axe's
+      // scrollable-region-focusable). Any other non-interactive element with
+      // a tabIndex is still an error.
+      "jsx-a11y/no-noninteractive-tabindex": ["error", { tags: ["ul"] }],
     },
   },
 

@@ -33,6 +33,7 @@ import {
 import {
   PURCHASE_EVENTS_LIST_MAX,
   purchaseQuantitySchema,
+  savedProductWords,
   type AddPurchase,
   type BulkPurchase,
   type PurchaseEvent,
@@ -168,7 +169,13 @@ export type RecordSignalInput = {
   quantity?: PurchaseQuantity | null;
 };
 
-/** `input` as the ledger takes it, under `baseItemKey` and, through the user's merges, `itemKey`. */
+/**
+ * `input` as the ledger takes it, under `baseItemKey` and, through the user's
+ * merges, `itemKey`. A brand or description over its limit is saved as null,
+ * never cut short (`savedProductWords`): a cart's are Kroger's words, which
+ * are never trusted to fit, and one over its limit would leave the item's
+ * whole history out when it's read.
+ */
 function signalFrom(input: RecordSignalInput, baseItemKey: string, itemKey: string): SignalInput {
   return {
     source: input.source,
@@ -179,8 +186,7 @@ function signalFrom(input: RecordSignalInput, baseItemKey: string, itemKey: stri
     baseItemKey,
     rawText: input.rawText,
     upc: input.upc ?? null,
-    brand: input.brand ?? null,
-    description: input.description ?? null,
+    ...savedProductWords(input),
     quantity: input.quantity ?? null,
   };
 }

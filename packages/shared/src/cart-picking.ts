@@ -26,6 +26,7 @@ import type {
   CartUnavailableReason,
 } from "./cart-runs";
 import { matchProductToItem, NO_STATED_END_DAYS, productBrand, type DealProduct } from "./deals";
+import type { ProductRating } from "./item-settings";
 import { KROGER_OWN_BRANDS } from "./items";
 import { KROGER_STOCK_LEVELS } from "./kroger-vocabulary";
 import {
@@ -68,13 +69,7 @@ const EPSILON = 1e-9;
 // What picking reads
 
 /** A rating on the item's settings (T3's `itemSettings.products`), as picking reads it. */
-export type RatingLike = {
-  upc: string;
-  brand: string | null;
-  description: string | null;
-  status: "approved" | "tried" | "rejected";
-  updatedAt: string;
-};
+export type RatingLike = ProductRating;
 
 /** A product in the item's purchase history (`purchaseItems.products`), as picking reads it. */
 export type HistoryLike = { upc: string | null; brand: string | null; count: number };

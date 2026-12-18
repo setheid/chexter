@@ -1,13 +1,15 @@
 /**
  * One item in Purchase history (Phase 4 T9), inside its details dialog: its
- * name, product type and where it is bought, saved together; its purchases,
- * each removable; and Remove item, confirmed in place.
+ * name, product type and where it is bought, saved together; its products,
+ * each rated for the Kroger cart (Phase 7 T3); its purchases, each
+ * removable; and Remove item, confirmed in place.
  */
 import { useEffect, useId, useRef, useState } from "react";
 
-import { savedStore } from "@todo-app/shared";
+import { followMerges, savedStore } from "@todo-app/shared";
 import { STORE_NAME_MAX_LENGTH, ITEM_DISPLAY_NAME_MAX_LENGTH } from "@todo-app/shared/item-settings";
 import { PRODUCT_TYPES } from "@todo-app/shared/product-types";
+import type { ItemSetting } from "@todo-app/shared/item-settings";
 import type { PurchaseEvent, PurchaseItem } from "@todo-app/shared/purchases";
 
 import { useCanWrite } from "../hooks/useConnectivity";
@@ -17,6 +19,7 @@ import { emptyStoreHint, type ItemStores } from "../lib/itemStores";
 import { combineTarget, formatPurchaseDay, productTypeName, SOURCE_LABELS } from "../lib/purchaseSummary";
 import { listPurchaseEvents } from "../lib/purchasesApi";
 import { FormField, SelectField } from "./FormField";
+import { PurchaseProducts, type ProductToRate, type Thumbs } from "./PurchaseProducts";
 
 /** What Save sends: the fields that changed, or a combine. */
 export type ItemChanges =
@@ -31,6 +34,8 @@ type Props = {
   onCancel: () => void;
   onRemoveEvent: (event: PurchaseEvent) => Promise<boolean>;
   onRemoveItem: () => Promise<boolean>;
+  /** Rates one of the item's products for the Kroger cart: the item's settings as saved, or null if it failed. */
+  onRate: (product: ProductToRate, rating: Thumbs) => Promise<ItemSetting | null>;
   onError: (message: string | null) => void;
 };
 
@@ -42,10 +47,13 @@ export function PurchaseItemDetails({
   onCancel,
   onRemoveEvent,
   onRemoveItem,
+  onRate,
   onError,
 }: Props) {
   const id = useId();
   const store = itemStores.storeOfKey(item.itemKey);
+  // Ratings are saved under the item this one is merged into, as its store is.
+  const ratingsKey = followMerges(item.itemKey, itemStores.settingOf);
   const [name, setName] = useState(item.displayName);
   const [type, setType] = useState(item.productTypeKey ?? "");
   const [storeText, setStoreText] = useState(store ?? "");
@@ -229,6 +237,16 @@ export function PurchaseItemDetails({
           </div>
         </div>
       </form>
+
+      {/* Ratings are for the Kroger cart: none while Kroger is off, on the server or for the user. */}
+      {itemStores.kroger ? (
+        <PurchaseProducts
+          item={item}
+          settingKey={ratingsKey}
+          setting={itemStores.settingOf(ratingsKey)}
+          onRate={onRate}
+        />
+      ) : null}
 
       <section className="purchase-events" aria-labelledby={`${id}-events`} ref={eventsRef} tabIndex={-1}>
         <h3 id={`${id}-events`} className="detail-section-label">

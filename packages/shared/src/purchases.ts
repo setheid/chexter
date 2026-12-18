@@ -10,15 +10,21 @@
  */
 import { z } from "zod";
 
-import { ITEM_DISPLAY_NAME_MAX_LENGTH, ITEM_KEY_MAX_LENGTH, itemKeySchema } from "./item-settings";
+import {
+  ITEM_DISPLAY_NAME_MAX_LENGTH,
+  ITEM_KEY_MAX_LENGTH,
+  itemKeySchema,
+  PRODUCT_BRAND_MAX_LENGTH,
+  PRODUCT_DESCRIPTION_MAX_LENGTH,
+} from "./item-settings";
 
 /** What says a purchase happened, strongest first: a cart sent to Kroger names the product bought. */
 export const PURCHASE_SOURCES = ["cartRunSent", "taskCompleted", "manualAdd"] as const;
 export const purchaseSourceSchema = z.enum(PURCHASE_SOURCES);
 export type PurchaseSource = z.infer<typeof purchaseSourceSchema>;
 
-export const PURCHASE_BRAND_MAX_LENGTH = 60;
-export const PURCHASE_DESCRIPTION_MAX_LENGTH = 240;
+export const PURCHASE_BRAND_MAX_LENGTH = PRODUCT_BRAND_MAX_LENGTH;
+export const PURCHASE_DESCRIPTION_MAX_LENGTH = PRODUCT_DESCRIPTION_MAX_LENGTH;
 export const PURCHASE_UNIT_MAX_LENGTH = 60;
 /** The most events `GET /api/purchases/events` returns, newest first. */
 export const PURCHASE_EVENTS_LIST_MAX = 200;
@@ -86,6 +92,68 @@ export function upcKeys(code: string): string[] {
 export function sameUpc(a: string, b: string): boolean {
   const keys = upcKeys(b);
   return upcKeys(a).some((key) => keys.includes(key));
+}
+
+/** The GS1 check digit of `body`'s digits. */
+function checkDigitOf(body: string): string {
+  return String(
+    (10 -
+      ([...body].reverse().reduce((sum, digit, index) => sum + Number(digit) * (index % 2 === 0 ? 3 : 1), 0) % 10)) %
+      10,
+  );
+}
+
+/** The longest code a purchase or a rating stores (`productUpcSchema`). */
+const STORED_UPC_MAX_LENGTH = 14;
+
+/**
+ * Every code of up to 14 digits that is the same product as `code`
+ * (`sameUpc`), `code` itself included (Phase 7 T3). For a database query,
+ * which can't run `upcKeys` on what it reads: an item's ratings store each
+ * code as it was given, and a rating is matched with `$in` on these. Empty
+ * for a code that isn't all digits.
+ */
+export function upcForms(code: string): string[] {
+  const trimmed = code.trim();
+  const [key] = upcKeys(trimmed);
+  if (key === undefined) return [];
+  const candidates = [trimmed];
+  const digits = key.replace(/^0+/, "");
+  for (let length = Math.max(digits.length, 1); length <= KROGER_UPC_LENGTH; length++) {
+    candidates.push(digits.padStart(length, "0"));
+  }
+  if (key.length === KROGER_UPC_LENGTH) {
+    // A UPC-A (11 digits and a check digit) and a GTIN-14 (13 and one), and Kroger's code with a zero in front.
+    if (key.startsWith("00")) candidates.push(key.slice(2) + checkDigitOf(key.slice(2)));
+    candidates.push(key + checkDigitOf(key), `0${key}`);
+  }
+  return [
+    ...new Set(
+      candidates.filter((form) => form.length <= Math.max(STORED_UPC_MAX_LENGTH, trimmed.length) && sameUpc(form, key)),
+    ),
+  ];
+}
+
+/**
+ * A product's brand and description as the ledger and the ratings save them
+ * (Phase 7 T3): text longer than its limit is null, never cut short, and so
+ * is empty text. Kroger's words are never trusted to fit, and one over its
+ * limit would fail the schema that reads it back, which leaves out the whole
+ * record (an item's history, or every setting of an item's: store, name and
+ * merge too). A cut description could also read as another product.
+ */
+export function savedProductWords(product: { brand?: string | null; description?: string | null }): {
+  brand: string | null;
+  description: string | null;
+} {
+  return {
+    brand: fits(product.brand, PRODUCT_BRAND_MAX_LENGTH),
+    description: fits(product.description, PRODUCT_DESCRIPTION_MAX_LENGTH),
+  };
+}
+
+function fits(text: string | null | undefined, max: number): string | null {
+  return text && text.length <= max ? text : null;
 }
 
 const upcSchema = z.string().min(1).max(32);

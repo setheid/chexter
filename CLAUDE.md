@@ -66,6 +66,10 @@ or breaks the app for real users. Each rule below is there because breaking it d
   - before anything is written, including records the app makes for itself, such as the Groceries bucket;
   - with only the records the request will insert counted: not an entry that a retry with the same request id already
     wrote, but also any record a write creates as a side effect, such as a merge target's item setting.
+
+  The app's own records of something that already happened are never refused: a repeating task's next occurrence, a
+  purchase recorded when a Groceries task is done, a product a cart send marks `tried`. Refusing one loses the record
+  without undoing what happened.
 - **A new bound on stored data must accept what is already stored.** The frontend checks each request against the
   shared schema before sending it, so a bound added to a request schema that a stored value breaks stops that record
   from being saved, even unchanged. Either migrate the stored data first, or check the bound in the service against

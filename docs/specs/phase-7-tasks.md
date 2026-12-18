@@ -764,20 +764,34 @@ outcome; links marked `needsRelink`; disconnects. Counts only; the log line for 
 
 ### T3 — Product ratings
 
+> **Built differently in places:** see [T3's findings](#from-the-product-ratings-work-t3-2026-12-18), which win where they
+> and this section disagree. Chiefly: `recordSignal` had no length rule, so `savedProductWords` is that rule and
+> `recordSignal` applies it too; the brand and description limits moved to `item-settings.ts`; queries match codes
+> with a new `upcForms`; `productRating` comes alone, with an optional `from`; taking a merge back, or pointing it
+> elsewhere, removes the ratings it copied, and each copy keeps the item it came from through chained merges; a merged
+> item's decision replaces a `tried` mark on the target; a rating saved during a merge follows it; `rateProduct` logs
+> its own metric, and only for a rating it saved; `markTried` isn't refused by the settings limit; a malformed entry is
+> left out on read rather than failing the setting; Purchase history shows the ratings saved under the item a merged
+> item is merged into; approved and rejected products show a status line too; and the axe scan has no `tried` state
+> until T5 can make one.
+
 The user's thumbs up and down on products, kept on the item's settings, and shown on Purchase history. T4 reads them
 and T5 marks tried ones.
 - **Contract** (`item-settings.ts`):
   - `productRatingSchema`: `{ upc: /^\d{1,14}$/, brand: string | null, description: string | null, status:
     "approved" | "tried" | "rejected", updatedAt }`, with the lengths of `purchases.ts` (brand 60, description 240).
     Both are nullable because a purchase can carry a UPC with no description (a bulk add with no receipt line, or a
-    cart signal whose description was too long).
+    cart signal whose description was too long). (*Built: the lengths are now `item-settings.ts`'s, which
+    `purchases.ts` aliases; see [findings](#from-the-product-ratings-work-t3-2026-12-18).*)
   - `itemSettingSchema.products`, defaulted to `[]` so a cached setting still parses.
   - `ITEM_PRODUCT_RATINGS_MAX` (30).
   - `updateItemSettingRequestSchema.productRating?: { upc, brand, description, rating: "up" | "down" | null }`, one
-    product at a time, like `distinctFrom`. Null takes the rating back.
+    product at a time, like `distinctFrom`. Null takes the rating back. (*Built: sent with no other field, and with an
+    optional `from`; see [findings](#from-the-product-ratings-work-t3-2026-12-18).*)
 - **Service** (`items/service.ts`):
   - Every write of a product's text (a rating, `markTried`, a merge) applies `recordSignal`'s rule first: a brand or
-    description longer than its limit is stored as null, never cut short. Kroger's text is never trusted to fit, and
+    description longer than its limit is stored as null, never cut short. (*Built: `recordSignal` had no such rule.
+    `savedProductWords` is the rule, and `recordSignal` applies it too; see [findings](#from-the-product-ratings-work-t3-2026-12-18).*) Kroger's text is never trusted to fit, and
     one entry over a limit would fail `itemSettingSchema`, which skips the whole setting on read: store, name and
     merge included.
   - A product's entry is found by T1's `upcKeys`, not by the plain string: a rating given from the cart carries
@@ -791,7 +805,8 @@ and T5 marks tried ones.
   - `ratingsFor(userId, itemKeys)`, for T4.
   - Ratings are saved under the item's key after merges (`resolveItemKey`). A merge copies the source's ratings onto
     the target, where the target's own rating for a UPC wins, then trims the result to the cap by the same rule
-    (oldest `tried` first).
+    (oldest `tried` first). (*Built: taking the merge back, or pointing it elsewhere, removes the copies the target
+    still holds; see [findings](#from-the-product-ratings-work-t3-2026-12-18).*)
   - A rating on an item with no setting makes one, so it's counted against `itemSettings` before writing.
 - **Purchase history** (`PurchaseItemDetails.tsx`, the lazy chunk): a **Products** section in an item's details.
   - It lists the products bought (`item.products`: brand, description, count) and any rated but never bought, with
@@ -814,7 +829,8 @@ and T5 marks tried ones.
     and the setting still parses on `GET /api/items`; a rating with a null description is accepted;
   - the route;
   - e2e: bulk-add a purchase with a UPC from the fake catalog, rate it on Purchase history, reload, still pressed;
-  - axe states (products with and without ratings); a keyboard-only spec.
+  - axe states (products with and without ratings); a keyboard-only spec. (*Built: no `tried` state, which nothing
+    but a send makes; a component test covers it; see [findings](#from-the-product-ratings-work-t3-2026-12-18).*)
 - **Bundle:** the contract change lands in the entry chunk. Record the entry's size before and after.
 
 **Done when:** the tests pass; a product can be approved, rejected and cleared on Purchase history.
@@ -1074,7 +1090,8 @@ The send, its records, and what follows it, in `modules/cart-runs/sender.ts`.
   - `recordSignal(userId, { source: "cartRunSent", ref: line.id, at: sentAt, occurrenceKey, rawText: title,
     itemKey: baseItemKey, upc, brand, description, quantity })`.
     - `brand` is Kroger's field, else `productBrand`.
-    - A description longer than `PURCHASE_DESCRIPTION_MAX_LENGTH` is stored as null, never cut short.
+    - A description longer than `PURCHASE_DESCRIPTION_MAX_LENGTH` is stored as null, never cut short. (*T3:
+      `recordSignal` now does this itself, for the brand too; see [T3's findings](#from-the-product-ratings-work-t3-2026-12-18).*)
     - `quantity` is the line's stored `purchaseQuantity` (`{ numeric, unit }` or null), the same value completing
       its task records. Never the line's `need`, which is in base units and isn't a `PurchaseQuantity`.
   - `cartOccurrenceKey: line.occurrenceKey` on the line's task (one `updateMany` per chunk, filtered on the user),
@@ -1614,3 +1631,102 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   - "Kroger disconnected" (`outcome`: `disconnected` or `notLinked`);
   - "Kroger refused the app's token request; check its configuration" (error level: `status`, `error`);
   - the day's `token` and `cart` calls, in `krogerUsage`.
+
+### From the product ratings work (T3, 2026-12-18)
+
+- **Built as planned:** `productRatingSchema`, `itemSettingSchema.products` (defaulted to `[]`),
+  `ITEM_PRODUCT_RATINGS_MAX` and `updateItemSettingRequestSchema.productRating` in `item-settings.ts`; the ratings
+  service (`items/ratings.ts`: `rateProduct`, `markTried`, `ratingsFor`, the merge's copies), re-exported from
+  `items/service.ts`; and the **Products** section in an item's details on Purchase history
+  (`PurchaseProducts.tsx`). A product can be approved, rejected and cleared there.
+- **Where it differs from this doc, or adds to it:**
+  - **The receipt's code form is settled** (T1's question), by the owner on 2026-12-18: a paper receipt prints no
+    codes, and an order receipt's "UPC:" lines always show 13 digits. A 12-digit code that is Kroger's with a leading
+    zero dropped doesn't come from a receipt, so `upcKeys` stays as it is.
+  - **The length rule is `savedProductWords`** (`purchases.ts`): a brand over 60 characters or a description over
+    240 is saved as null, never cut short, and so is empty text. `recordSignal` had no such rule, so the owner
+    decided (2026-12-18) that it applies `savedProductWords` too, to every signal. No input path exceeds the limits
+    today, so nothing changes now. **T5** needn't apply it in the sender, and the brand is covered as well.
+  - **The limits live in `item-settings.ts`** (`PRODUCT_BRAND_MAX_LENGTH`, `PRODUCT_DESCRIPTION_MAX_LENGTH`), and
+    `purchases.ts`'s names alias them. `purchases.ts` imports `item-settings.ts`, so the reverse would be a cycle, and
+    would pull the ledger's schemas into the entry chunk.
+  - **Codes are matched in queries with `upcForms(code)`** (beside `upcKeys`): every code of up to 14 digits that
+    shares the code's key, the code itself first. A pipeline update can't run `upcKeys`, so a rating removes or finds
+    the product's entry with `$in` on these. A seeded test checks it holds exactly the codes `sameUpc` matches.
+  - **`productRating` comes alone.** A request with it and any other field is a 400 ("Rate a product with no other
+    change"): the rating is saved under the key after merges, the other fields under the key itself. Its brand and
+    description are trimmed and held to the limits (a 400 over them): only Purchase history sends this request, with
+    words already stored. Kroger's words reach `rateProduct` through T4's line action, which saves them by the rule.
+  - **`from`** is `purchaseHistory` or `cart`, optional (left out, `purchaseHistory`). It's only for the log line.
+  - **Taking a merge back removes its copies** (decided with the owner, 2026-12-18). Each copied entry carries
+    `copiedFrom` (the merging item; never sent to the client). Taking the merge back (`mergeInto: null`), or pointing
+    it at another item, pulls those entries from the old target. A product rated on the target since has an entry of
+    its own and stays. The source keeps its own ratings throughout, so nothing needs restoring. Without this, Undo on
+    a suggested combine would leave the target approving the other item's products, and T4 would look them up and
+    pick them. The copy is a read and a compare-and-swap on the target's list, retried, not one pipeline; merges are
+    rare. If the process dies between saving the merge and copying, the target lacks the copies (no sweep); the source
+    still has them. The same if every try loses its race to other writes: the merge request still succeeds, finishes
+    its rebuild, and logs a warning.
+  - **Chained merges keep each copy's origin** (from the code review). Merges stay one hop, so merging B into C moves
+    an item A already merged into B over to C. A copy B holds from A keeps `copiedFrom: A` on C, and B's copies are
+    removed from B, which keeps only its own. Taking A's merge back then removes A's copies from C, and taking B's
+    back removes only B's.
+  - **A merged item's decision replaces a `tried` mark on the target** (from the code review). The target's own
+    rating still wins over a copy, except a `tried` mark, which a send made, not the user. If the merge is taken
+    back, the copy goes and the `tried` mark doesn't come back: the product is offered, unrated, as before it was
+    tried. A copy from the same item also replaces that item's older copy.
+  - **A rating saved while its item is merged follows it** (from the code review). The merge saves `mergeInto` and
+    reads the source's ratings in one write, and a rating resolves the key before it writes, so if the merge read
+    first, the rating sees the merge afterwards. It's then copied to the target as the merge would have (`copiedFrom`
+    the source), or for a rating taken back, the merge's copy of it is removed, and the answer is the target's
+    setting. A copy that would make the target's setting is counted against the limit; that refusal comes after the
+    rating is saved on the source, since the merge couldn't be known before.
+  - **The settings limit:** a merge whose source has ratings counts the target's setting when it would make one, as a
+    merge carrying a store already did. `markTried` isn't refused by the limit, even when it makes the setting: it's
+    part of recording a purchase (Decisions, "Ledger effects"). It ignores a code that isn't 1–14 digits. CLAUDE.md's
+    rule on record limits now says the app's own records of what already happened are never refused, as
+    `lib/user-limits.ts` did.
+  - **The metric is logged by `rateProduct`** (from the code review), given a log, and only for a rating it saved:
+    taking back a rating that isn't there writes nothing and logs nothing. `PATCH /api/items` passes `request.log`
+    through `updateItemSetting`.
+  - **A malformed stored entry is left out on read** (`storedProducts`), and a `products` that isn't a list reads as
+    empty, so a bad entry never hides the item's store, name or merge. A rewrite (a rating, a merge) drops it.
+  - **`markTried` writes nothing at all** when the product has an entry, or when every entry is a decision: not even
+    the setting's `updatedAt` moves.
+  - **`RatingLike`** in `cart-picking.ts` is now `ProductRating`.
+  - **Purchase history:**
+    - Approved and rejected products show a status line too ("Picked for your cart.", "Never picked for your
+      cart."), so a pressed thumb doesn't rest on its fill alone. A tried one reads as planned.
+    - A product with no description shows its brand; with neither, "Product code …".
+    - The section is left out for an item with no products.
+    - A press shows at once and is sent once while it's in flight. A failed save goes back and reports. A successful
+      one clears the error banner and reloads the settings, so other screens have it.
+    - An item merged into another shows that item's ratings (`followMerges`, as its store does), since that's where
+      they're saved. Purchase history can still list it on its own until its purchases move. An answer saved under an
+      item the screen doesn't know it's merged into yet is shown all the same.
+    - A product rated but never bought stays in its place, unrated, when its rating is taken back, until the dialog
+      closes, so the focused thumb isn't removed. Products rated but never bought are ordered by when they were rated.
+    - The list scrolls past 260px. While it overflows it takes focus itself (`tabIndex={0}`, named "Products"), since
+      a row with no code has no button to reach it by. `eslint.config.mjs` allows `tabIndex` on `<ul>` for this.
+    - Its styles are in `components/PurchaseProducts.css`, which loads with the lazy chunk, not `styles.css`. They use
+      only existing tokens.
+  - **No `tried` state in the axe scan:** only a send makes one, so e2e can't reach it until T5. A component test
+    covers its text. **T6** (or T5) adds it to the scan.
+  - **e2e fixtures:** `addPurchaseOf` takes the product's `brand` and `rawText` (its description), and
+    `listItemSettings` types `products`. The specs use the fake catalog's "Kroger® 2% Reduced Fat Milk"
+    (0000000000052).
+- **Bundle:** the entry's JS went from 128.37 kB to 128.56 kB of its 129 kB budget: the rating schemas in the
+  item-setting contract, which the entry loads. That leaves 0.44 kB for T6 and T7's entry changes. The section, its
+  styles, `upcForms` and `savedProductWords` load with the lazy Purchase history chunk (14.50 kB to 15.63 kB, and
+  15.75 kB after the code review's fixes, gzipped as `pnpm size` does). The entry's CSS is unchanged at 7.01 kB.
+- **For later tasks:**
+  - **T4:** `ratingsFor(userId, itemKeys)` takes keys already followed through merges. The `rate` action calls
+    `rateProduct(userId, itemKey, { upc, brand, description, rating, from: "cart" })`. It answers the setting or
+    `"limit-reached"`, follows merges itself, and applies the length rule. Pass the request's log as its fourth
+    argument, as `PATCH /api/items` does: it logs the metric itself, only for a rating it saved.
+  - **T5:** `markTried(userId, itemKey, { upc, brand, description })`. `recordSignal` already nulls an over-long brand
+    or description.
+  - **T6:** the thumbs' words ("Pick … for my cart", "Don't pick … for my cart") and status lines are in
+    `PurchaseProducts.tsx`; the review can reuse them. Add a `tried` product to the axe scan once a send can make one.
+- **Metrics** (for Phase 8): "Product rated", with `rating` (`up`, `down` or `cleared`) and `from` (`purchaseHistory`
+  or `cart`). No product, code or item.

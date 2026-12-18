@@ -601,6 +601,28 @@ describe("purchases", () => {
     expect((await as(alice).get("/api/purchases/events?itemKey=milk")).body).not.toContain("userId");
     expect(await purchaseEventsCollection().countDocuments({ userId: alice.userId })).toBe(1);
   });
+
+  it("keeps product ratings to the user who gave them, under their own merges (Phase 7 T3)", async () => {
+    const rate = (user: TestUserSession, itemKey: string, rating: "up" | "down" | null) =>
+      as(user).patch("/api/items", {
+        itemKey,
+        productRating: { upc: "0001234567890", brand: null, description: "Example Milk", rating },
+      });
+    expect((await as(bob).patch("/api/items", { itemKey: "2% milk", mergeInto: "milk" })).statusCode).toBe(200);
+    expect((await rate(alice, "2% milk", "up")).statusCode).toBe(200);
+
+    expect((await rate(bob, "2% milk", "down")).json<ItemSetting>()).toMatchObject({ itemKey: "milk" });
+    expect((await rate(bob, "milk", null)).statusCode).toBe(200);
+
+    const products = async (user: TestUserSession) =>
+      Object.fromEntries(
+        (await as(user).get("/api/items"))
+          .json<ListItemSettingsResponse>()
+          .settings.map((setting) => [setting.itemKey, setting.products.map((product) => product.status)]),
+      );
+    expect(await products(alice)).toEqual({ "2% milk": ["approved"] });
+    expect(await products(bob)).toEqual({ "2% milk": [], milk: [] });
+  });
 });
 
 describe("receipt photos", () => {

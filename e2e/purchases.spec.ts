@@ -248,6 +248,49 @@ test("where you buy it: the row says at Costco, until it's cleared", async ({ fr
   });
 });
 
+test("rate a product for the Kroger cart, and it stays rated after a reload", async ({
+  freshMember: { page, api },
+}) => {
+  // The fake catalog's 2% milk, bought from an order receipt with its code (Phase 7 T3).
+  await openWith(page, api, () =>
+    api.addPurchaseOf("Milk", "0000000000052", { brand: "Kroger", rawText: "Kroger® 2% Reduced Fat Milk" }),
+  );
+  const dialog = page.getByRole("dialog", { name: "Milk" });
+  const products = dialog.getByRole("region", { name: "Products" });
+  const pick = products.getByRole("button", { name: "Pick Kroger® 2% Reduced Fat Milk for my cart", exact: true });
+  const never = products.getByRole("button", {
+    name: "Don't pick Kroger® 2% Reduced Fat Milk for my cart",
+    exact: true,
+  });
+
+  await test.step("approve it", async () => {
+    await row(page, "Milk").click();
+    await expect(pick).toHaveAttribute("aria-pressed", "false");
+    await pick.click();
+    await expect(pick).toHaveAttribute("aria-pressed", "true");
+    await expect(products).toContainText("Picked for your cart.");
+    await expect
+      .poll(async () => (await api.listItemSettings()).find((setting) => setting.itemKey === "milk")?.products)
+      .toEqual([expect.objectContaining({ upc: "0000000000052", status: "approved" })]);
+  });
+
+  await test.step("reload: still approved; then never pick it, and take that back", async () => {
+    await page.reload();
+    await openHistory(page);
+    await row(page, "Milk").click();
+    await expect(pick).toHaveAttribute("aria-pressed", "true");
+
+    await never.click();
+    await expect(never).toHaveAttribute("aria-pressed", "true");
+    await expect(pick).toHaveAttribute("aria-pressed", "false");
+    await never.click();
+    await expect(never).toHaveAttribute("aria-pressed", "false");
+    await expect
+      .poll(async () => (await api.listItemSettings()).find((setting) => setting.itemKey === "milk")?.products)
+      .toEqual([]);
+  });
+});
+
 test("renaming an item to another item's name combines them", async ({ freshMember: { page, api } }) => {
   await openWith(page, api, async () => {
     await api.addPurchase("Hot sauce", { at: daysAgo(20) });

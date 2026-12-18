@@ -401,6 +401,55 @@ test("purchase history: add a purchase and set where it's bought, with the keybo
   );
 });
 
+test("purchase history: rate a product for the Kroger cart, with the keyboard only", async ({
+  freshMember: { page, api },
+}) => {
+  // The fake catalog's 2% milk, bought with its code (Phase 7 T3).
+  await api.addPurchaseOf("Milk", "0000000000052", { brand: "Kroger", rawText: "Kroger® 2% Reduced Fat Milk" });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+  await openMenu(page, { keyboard: true });
+  await pressEnterOn(
+    page,
+    page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Purchase history" }),
+  );
+  await expect(page.getByRole("heading", { level: 2, name: "Purchase history" })).toBeFocused();
+
+  const row = page.getByRole("button", { name: /^Milk/ });
+  const details = page.getByRole("dialog", { name: "Milk" });
+  const pick = details.getByRole("button", { name: "Pick Kroger® 2% Reduced Fat Milk for my cart", exact: true });
+  const never = details.getByRole("button", {
+    name: "Don't pick Kroger® 2% Reduced Fat Milk for my cart",
+    exact: true,
+  });
+
+  await test.step("approve it with Space; focus stays on the button", async () => {
+    await pressEnterOn(page, row);
+    await expect(details.getByRole("textbox", { name: "Name" })).toBeFocused();
+    await tabTo(page, pick);
+    await page.keyboard.press("Space");
+    await expect(pick).toHaveAttribute("aria-pressed", "true");
+    await expect(pick).toBeFocused();
+  });
+
+  await test.step("never pick it, with Enter", async () => {
+    await pressEnterOn(page, never);
+    await expect(never).toHaveAttribute("aria-pressed", "true");
+    await expect(pick).toHaveAttribute("aria-pressed", "false");
+    await expect(never).toBeFocused();
+  });
+
+  await test.step("Esc closes the dialog and returns to the row", async () => {
+    await page.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+    await expect(row).toBeFocused();
+  });
+
+  await expect
+    .poll(async () => (await api.listItemSettings()).find((setting) => setting.itemKey === "milk")?.products)
+    .toEqual([expect.objectContaining({ upc: "0000000000052", status: "rejected" })]);
+});
+
 test("purchase history: combine a suggested pair and keep another apart, with the keyboard only", async ({
   freshMember: { page, api },
 }) => {

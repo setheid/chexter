@@ -1,8 +1,9 @@
 /**
  * What the user has said about an item (Phase 4 T7): where they buy it, a
- * name or product type of their own, or another item it is the same as. One
- * setting per item, including items never bought. Purchase history (T9) and a
- * Groceries task's edit dialog (T13) write them through `PATCH /api/items`.
+ * name or product type of their own, or another item it is the same as, and
+ * from Phase 7 T3 their thumbs up or down on its products. One setting per
+ * item, including items never bought. Purchase history (T9) and a Groceries
+ * task's edit dialog (T13) write them through `PATCH /api/items`.
  *
  * Its own module, imported as `@todo-app/shared/item-settings`: its schemas
  * are built when the module loads, so in the package index they would sit in
@@ -28,8 +29,49 @@ export const PRODUCT_TYPE_TEXT_MAX_LENGTH = 240;
  * takes the place of the oldest.
  */
 export const ITEM_DISTINCT_FROM_MAX = 50;
+/**
+ * A product's brand and description, as Kroger or a receipt words them, in a
+ * purchase or a rating. Here rather than in purchases.ts, which imports this
+ * module: the ratings need them, and the entry chunk loads this one.
+ */
+export const PRODUCT_BRAND_MAX_LENGTH = 60;
+export const PRODUCT_DESCRIPTION_MAX_LENGTH = 240;
+/**
+ * Products one item holds a rating for (Phase 7 T3). Past it, the oldest
+ * `tried` mark goes, and only when there is none, the oldest rating.
+ */
+export const ITEM_PRODUCT_RATINGS_MAX = 30;
 
 export const itemKeySchema = z.string().trim().min(1).max(ITEM_KEY_MAX_LENGTH);
+
+/**
+ * What the user has said about a product as this item (Phase 7 T3):
+ * `approved` is picked for their Kroger cart, `rejected` never is. Only the
+ * user sets those two. `tried` is set only by a cart send, for a product they
+ * hadn't approved, so the next cart asks them to rate it.
+ */
+export const PRODUCT_RATING_STATUSES = ["approved", "tried", "rejected"] as const;
+export type ProductRatingStatus = (typeof PRODUCT_RATING_STATUSES)[number];
+
+/**
+ * A product code as a rating stores it: the form it was given (Kroger's 13
+ * digits from the cart, a receipt's code from Purchase history). Ratings are
+ * compared through `upcKeys`, never as plain strings.
+ */
+export const productUpcSchema = z.string().regex(/^\d{1,14}$/);
+
+/**
+ * One product's rating. Brand and description are the words it was rated
+ * under, and either may be null: a purchase can carry a code with neither,
+ * and text over its limit is saved as null rather than cut short.
+ */
+export const productRatingSchema = z.object({
+  upc: productUpcSchema,
+  brand: z.string().min(1).max(PRODUCT_BRAND_MAX_LENGTH).nullable(),
+  description: z.string().min(1).max(PRODUCT_DESCRIPTION_MAX_LENGTH).nullable(),
+  status: z.enum(PRODUCT_RATING_STATUSES),
+  updatedAt: z.iso.datetime(),
+});
 
 /**
  * Where an item is bought, as typed and trimmed ("Costco"). Kroger, under any
@@ -57,6 +99,11 @@ export const itemSettingSchema = z.object({
    * setting the service worker cached before the field still parses.
    */
   distinctFrom: z.array(z.string().min(1).max(ITEM_KEY_MAX_LENGTH)).default([]),
+  /**
+   * The user's ratings of the item's products, oldest first (Phase 7 T3), at
+   * most ITEM_PRODUCT_RATINGS_MAX. Defaulted, as `distinctFrom` is.
+   */
+  products: z.array(productRatingSchema).default([]),
   /** Null for an item with nothing saved. */
   updatedAt: z.iso.datetime().nullable(),
 });
@@ -76,20 +123,50 @@ export const distinctFromChangeSchema = z.union([
   z.strictObject({ remove: itemKeySchema }),
 ]);
 
+/** Where a rating was given, for the metric (Phase 7 T3): Purchase history, or the cart's review (T4, T6). */
+export const PRODUCT_RATING_SOURCES = ["purchaseHistory", "cart"] as const;
+export type ProductRatingSource = (typeof PRODUCT_RATING_SOURCES)[number];
+
+/**
+ * One product's thumbs (Phase 7 T3): `up` approves it, `down` rejects it, and
+ * null takes the rating back. One product at a time, as `distinctFrom` is
+ * one mark at a time, so two ratings saved at once both stay. The brand and
+ * description are the words to keep with it.
+ */
+export const productRatingChangeSchema = z.strictObject({
+  upc: z.string().trim().pipe(productUpcSchema),
+  brand: z.string().trim().min(1).max(PRODUCT_BRAND_MAX_LENGTH).nullable(),
+  description: z.string().trim().min(1).max(PRODUCT_DESCRIPTION_MAX_LENGTH).nullable(),
+  rating: z.enum(["up", "down"]).nullable(),
+  /** Left out: Purchase history. */
+  from: z.enum(PRODUCT_RATING_SOURCES).optional(),
+});
+
 /**
  * Saves the fields sent and keeps the rest. `productTypeKey` is typed text,
  * normalized as a product rule's is ("Pastas" is `pasta`). `mergeInto`
  * counts this item's purchases as the other item's from now on, and moves
  * the ones already made. `distinctFrom` adds or removes one mark.
+ * `productRating` rates one product, under the item the key is merged into,
+ * and is sent with no other change: the other fields are saved under the key
+ * itself.
  */
-export const updateItemSettingRequestSchema = z.strictObject({
-  itemKey: itemKeySchema,
-  store: storeNameSchema.optional(),
-  displayName: z.string().trim().min(1).max(ITEM_DISPLAY_NAME_MAX_LENGTH).nullable().optional(),
-  productTypeKey: z.string().trim().min(1).max(PRODUCT_TYPE_TEXT_MAX_LENGTH).nullable().optional(),
-  mergeInto: itemKeySchema.nullable().optional(),
-  distinctFrom: distinctFromChangeSchema.optional(),
-});
+export const updateItemSettingRequestSchema = z
+  .strictObject({
+    itemKey: itemKeySchema,
+    store: storeNameSchema.optional(),
+    displayName: z.string().trim().min(1).max(ITEM_DISPLAY_NAME_MAX_LENGTH).nullable().optional(),
+    productTypeKey: z.string().trim().min(1).max(PRODUCT_TYPE_TEXT_MAX_LENGTH).nullable().optional(),
+    mergeInto: itemKeySchema.nullable().optional(),
+    distinctFrom: distinctFromChangeSchema.optional(),
+    productRating: productRatingChangeSchema.optional(),
+  })
+  .refine(
+    (request) =>
+      request.productRating === undefined ||
+      Object.keys(request).every((key) => key === "itemKey" || key === "productRating"),
+    { path: ["productRating"], message: "Rate a product with no other change" },
+  );
 
 export type ItemSetting = z.infer<typeof itemSettingSchema>;
 export type ListItemSettingsResponse = z.infer<typeof listItemSettingsResponseSchema>;
@@ -97,3 +174,5 @@ export type UpdateItemSettingRequest = z.input<typeof updateItemSettingRequestSc
 /** A request as the schema leaves it: trimmed, with a Kroger store as null. */
 export type ItemSettingUpdate = z.output<typeof updateItemSettingRequestSchema>;
 export type DistinctFromChange = z.output<typeof distinctFromChangeSchema>;
+export type ProductRating = z.infer<typeof productRatingSchema>;
+export type ProductRatingChange = z.output<typeof productRatingChangeSchema>;
