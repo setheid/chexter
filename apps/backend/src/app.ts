@@ -37,13 +37,15 @@ import { registerAuthRoutes } from "./modules/auth/routes";
 import type { SignupHooks } from "./modules/auth/service";
 import { getSessionIdentity } from "./modules/auth/session";
 import { registerBucketRoutes } from "./modules/buckets/routes";
+import { registerCartRunRoutes } from "./modules/cart-runs/routes";
+import { createCartRuns, type CartRuns, type CartRunsOptions } from "./modules/cart-runs/service";
 import { registerInviteRoutes } from "./modules/invites/routes";
 import { registerItemRoutes } from "./modules/items/routes";
 import { createKrogerConnections, type KrogerConnections } from "./modules/kroger/connection";
 import { registerKrogerCallbackRoutes, registerKrogerConnectionRoutes } from "./modules/kroger/connection-routes";
 import { registerRecipeDealsRoutes, type RecipeDealsOptions } from "./modules/kroger/recipe-deals";
 import { registerKrogerRoutes } from "./modules/kroger/routes";
-import { createProductChecks } from "./modules/kroger/product-checks";
+import { createProductChecks, type ProductChecks } from "./modules/kroger/product-checks";
 import { createSaleChecks, type SaleChecks } from "./modules/kroger/sale-checks";
 import { registerMealIdeasRoutes } from "./modules/meal-ideas/routes";
 import { createMealIdeas, type MealIdeas } from "./modules/meal-ideas/service";
@@ -119,6 +121,8 @@ export type BuildAppOptions = {
   recipeDeals?: RecipeDealsOptions;
   /** Test seam for the API-wide rate limit. Defaults to API_RATE_LIMITS. */
   apiRateLimits?: ApiRateLimits;
+  /** Test seams for cart runs (Phase 7 T4): the clock, the build's search time limit, the heartbeat and stuck times. */
+  cartRuns?: Pick<CartRunsOptions, "now" | "searchTimeLimitMs" | "heartbeatMs" | "stuckMs">;
 };
 
 /** Requests a minute, per signed-in user (or per address before sign-in), on every /api route. */
@@ -156,6 +160,13 @@ declare module "fastify" {
     llm: LlmClient | null;
     /** Kroger searches shared by Meal planning's marks and the idea writer; answers `off` while Kroger is off. */
     saleChecks: SaleChecks;
+    /**
+     * Settles product matches code can't decide (Phase 6 T10), for the sale checks and cart builds: the model,
+     * while both it and LLM_PRODUCT_CHECK are on; else null.
+     */
+    productChecks: ProductChecks | null;
+    /** Builds and reviews Kroger cart runs (Phase 7 T4); null while Kroger is off. */
+    cartRuns: CartRuns | null;
     /** Tags saved recipes' cuisines (Phase 6 T3); null while the model is off. */
     cuisineTagger: CuisineTagger | null;
     /** Reads receipt photos (Phase 6 T5): the model, while both it and LLM_RECEIPT_PHOTOS are on; else null. */
@@ -384,17 +395,32 @@ export function buildApp(options: BuildAppOptions = {}) {
         ),
   );
   app.decorate(
+    "productChecks",
+    app.llm && (options.productCheck ?? env.LLM_PRODUCT_CHECK === "on")
+      ? createProductChecks({ llm: app.llm, timeLimitMs: options.productCheckTimeLimitMs })
+      : null,
+  );
+  app.decorate(
     "saleChecks",
     createSaleChecks({
       kroger: app.kroger,
       log: app.log,
-      productChecks:
-        app.llm && (options.productCheck ?? env.LLM_PRODUCT_CHECK === "on")
-          ? createProductChecks({ llm: app.llm, timeLimitMs: options.productCheckTimeLimitMs })
-          : null,
+      productChecks: app.productChecks,
       timeLimitMs: options.recipeDeals?.timeLimitMs,
       now: options.recipeDeals?.now,
     }),
+  );
+  app.decorate(
+    "cartRuns",
+    app.kroger
+      ? createCartRuns({
+          kroger: app.kroger,
+          saleChecks: app.saleChecks,
+          productChecks: app.productChecks,
+          log: app.log,
+          ...options.cartRuns,
+        })
+      : null,
   );
   app.decorate("cuisineTagger", app.llm ? createCuisineTagger({ llm: app.llm, log: app.log }) : null);
   app.decorate("receiptReader", (options.receiptPhotos ?? env.LLM_RECEIPT_PHOTOS === "on") ? app.llm : null);
@@ -416,6 +442,8 @@ export function buildApp(options: BuildAppOptions = {}) {
   app.addHook("preClose", (done) => {
     app.cuisineTagger?.close();
     app.mealIdeas?.close();
+    // Cart builds stop here, before the searches and the cache close, and save as interrupted.
+    app.cartRuns?.close();
     app.llm?.close();
     done();
   });
@@ -426,6 +454,8 @@ export function buildApp(options: BuildAppOptions = {}) {
     await app.cuisineTagger?.idle();
     // Batches of ideas are written after their request answered, so closing doesn't wait for them either.
     await app.mealIdeas?.idle();
+    // Nor cart builds (Phase 7 T4).
+    await app.cartRuns?.idle();
   });
 
   // Security headers on every response: the CSP above, no framing, nosniff,
@@ -516,6 +546,10 @@ export function buildApp(options: BuildAppOptions = {}) {
           kroger.close?.();
         });
         api.register(registerKrogerRoutes, { prefix: "/kroger", kroger: app.kroger });
+        // Cart runs (Phase 7 T4): the dry run, with app credentials only.
+        if (app.cartRuns) {
+          api.register(registerCartRunRoutes, { prefix: "/cart-runs", cartRuns: app.cartRuns, kroger: app.kroger });
+        }
         // The cart sign-in (Phase 7 T2): off, its routes don't exist (404), as for Kroger itself.
         if (app.krogerConnections) {
           api.register(registerKrogerConnectionRoutes, { prefix: "/kroger", connections: app.krogerConnections });

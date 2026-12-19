@@ -1,4 +1,5 @@
 import type { BucketSystemRole, CuisineSource, RecipeType, Recurrence, UserRole, UserStatus } from "@todo-app/shared";
+import type { CartFailure, CartLine, CartRunStatus } from "@todo-app/shared/cart-runs";
 import type { SingleAmount } from "@todo-app/shared/shopping-list";
 import type { DraftCheckCode, IdeaDraft, NeverSuggestEntry, SaleContext } from "@todo-app/shared/meal-ideas";
 import type { ProductRatingStatus } from "@todo-app/shared/item-settings";
@@ -166,6 +167,13 @@ export type TodoDocument = {
    * none are pending; the effects sweep runs any left older than a minute.
    */
   effectsPendingSince?: Date | null;
+  /**
+   * The occurrence key a cart send recorded the task's purchase under (Phase
+   * 7 T5 writes it), so completing the task, and the next cart build, use
+   * the same key even after a title edit has cleared `shopping`. Generating a
+   * new week's list onto the task unsets it. Missing until a send writes it.
+   */
+  cartOccurrenceKey?: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -593,6 +601,102 @@ export type MealIdeaBatchDocument = {
 /** How long a batch of meal ideas is kept. */
 export const MEAL_IDEA_BATCH_TTL_SECONDS = 365 * 24 * 60 * 60;
 
+/**
+ * One line of a cart run, as stored: the API's line (`CartLine`, T1) less
+ * what's worked out on read (`taskActive`), with what the send and the
+ * ledger need.
+ * - `todoId`: the task, as an id.
+ * - `baseItemKey`: the item before the user's merges, what `recordSignal`
+ *   takes; `itemKey` is after them.
+ * - `occurrenceKey`: the purchase the line stands for (Decisions, "Ledger
+ *   effects"); `purchaseQuantity`: what completing the task records.
+ * - `queuedAt`: when a send last marked it `queued` (T5), the window of
+ *   `sentBefore`.
+ * - `storeBefore`: on a line skipped as bought elsewhere, the store its item
+ *   had before Buy elsewhere saved one (null for Kroger), which unskipping
+ *   puts back. Missing on any other line.
+ */
+export type CartRunLineDocument = Omit<CartLine, "todoId" | "taskActive"> & {
+  todoId: ObjectId;
+  baseItemKey: string;
+  occurrenceKey: string;
+  purchaseQuantity: PurchaseQuantity | null;
+  queuedAt: Date | null;
+  storeBefore?: string | null;
+};
+
+/** What a run's lines were built with: the week shown, the store, and whether other stores' items were included. */
+export type CartRunBuiltWith = Pick<CartRunDocument, "weekIso" | "locationId" | "includeOtherStores">;
+
+/**
+ * A Kroger cart run (Phase 7 T4): a build of the user's Groceries list into
+ * products at their store, its review, and (T5) its send. At most one open
+ * run per user (`open: true` while `building` or `needsApproval`, unset once
+ * sent or failed), rebuilt in place. A build runs in the background of the
+ * request that asked for it, under `buildId`: a newer build gets a new one,
+ * and an older build's save then matches nothing. `heartbeatAt` is bumped
+ * while a build or send runs, so a stuck one is told apart from a slow one.
+ *
+ * `expiresAt` (TTL) is set by each state change: a build 180 days after
+ * `builtAt`, a send 180 days after `sentAt`, a first build that failed 7 days
+ * ahead; a rebuild that fails leaves it as it was. Candidates live only on an
+ * open run (T5 removes them at send). No record limit: one open run is
+ * rebuilt in place, failed runs go at the next build, and builds and sends
+ * are rate-limited.
+ *
+ * Product strings and prices are Kroger's, kept only with the run; nothing
+ * about the store but its id.
+ */
+export type CartRunDocument = {
+  _id: ObjectId;
+  userId: ObjectId;
+  open?: true;
+  status: CartRunStatus;
+  buildId: ObjectId;
+  heartbeatAt: Date;
+  /**
+   * The Monday of the week the screen showed, for display and metrics only.
+   * It, `locationId` and `includeOtherStores` are the latest build's, set
+   * when it starts.
+   */
+  weekIso: string;
+  locationId: string;
+  includeOtherStores: boolean;
+  /**
+   * While a rebuild runs: what the run's lines were built with, which a
+   * rebuild that fails or is interrupted puts back with them, so the kept
+   * lines never show under another store. Missing otherwise.
+   */
+  linesBuiltWith?: CartRunBuiltWith;
+  /** Tasks past CART_RUN_LINES_MAX, left out of the run. */
+  leftOut: number;
+  lines: CartRunLineDocument[];
+  /** A hash of the Groceries tasks the run was built from (staleness.ts); null before its first build. */
+  sourceHash: string | null;
+  builtAt: Date | null;
+  /** When the oldest search result the build used was read from Kroger. */
+  pricesAsOf: Date | null;
+  failure: CartFailure | null;
+  /** Set when each send starts (T5). */
+  sendStartedAt?: Date | null;
+  /** Set when a send settles (T5). */
+  sentAt?: Date | null;
+  sendRequestId?: string | null;
+  /** Written at send (T5). */
+  estimatedTotal?: number | null;
+  /** Until a send's signals and tried marks are written (T5). */
+  effectsPendingSince?: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  expiresAt: Date;
+};
+
+/** The partial index behind one open run per user covers only documents matching this filter. */
+export const openCartRunFilter = { open: true } as const;
+
+/** The partial index on a run's `effectsPendingSince` covers only documents matching this filter (T5's sweep). */
+export const pendingCartEffectsFilter = { effectsPendingSince: { $type: "date" } } as const;
+
 export function sessionsCollection(): Collection<SessionDocument> {
   return getDb().collection<SessionDocument>("sessions");
 }
@@ -655,6 +759,10 @@ export function krogerSignInsCollection(): Collection<KrogerSignInDocument> {
 
 export function llmUsageCollection(): Collection<LlmUsageDocument> {
   return getDb().collection<LlmUsageDocument>("llmUsage");
+}
+
+export function cartRunsCollection(): Collection<CartRunDocument> {
+  return getDb().collection<CartRunDocument>("cartRuns");
 }
 
 export function mealIdeaBatchesCollection(): Collection<MealIdeaBatchDocument> {
@@ -808,5 +916,14 @@ export async function ensureIndexes(): Promise<void> {
     // The newest batch, and the week's batches, for one user.
     mealIdeaBatchesCollection().createIndex({ userId: 1, createdAt: -1 }),
     mealIdeaBatchesCollection().createIndex({ createdAt: 1 }, { expireAfterSeconds: MEAL_IDEA_BATCH_TTL_SECONDS }),
+    // The user's newest run (GET /current), and their failed runs, which a new build deletes.
+    cartRunsCollection().createIndex({ userId: 1, createdAt: -1 }),
+    // At most one open run per user, rebuilt in place.
+    cartRunsCollection().createIndex({ userId: 1 }, { unique: true, partialFilterExpression: openCartRunFilter }),
+    // Runs sent recently, for `sentBefore`.
+    cartRunsCollection().createIndex({ userId: 1, sendStartedAt: -1 }),
+    // T5's effects sweep.
+    cartRunsCollection().createIndex({ effectsPendingSince: 1 }, { partialFilterExpression: pendingCartEffectsFilter }),
+    cartRunsCollection().createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
 }

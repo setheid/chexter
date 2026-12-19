@@ -87,6 +87,12 @@ export type PickContext = {
   ratings: readonly RatingLike[];
   history: readonly HistoryLike[];
   rule: EffectiveRule;
+  /**
+   * Picks only approved products and their sizes: for a line the user
+   * searched in their own words (T4), whose results the matcher didn't
+   * vouch for. `repickLine` sets it for any line with a `searchTerm`.
+   */
+  approvedOnly?: boolean;
 };
 
 export type PickLineInput = PickContext & {
@@ -99,6 +105,12 @@ export type PickLineInput = PickContext & {
   /** The store's IANA zone, for a promo's last day; null leaves it out. */
   timezone: string | null;
   showSavings?: boolean;
+  /**
+   * `waived`: every product counts as relevant, for a search in the user's
+   * own words (T4), who named what they want. Eligibility still applies.
+   * `matcher` by default.
+   */
+  relevance?: "matcher" | "waived";
 };
 
 /** A line as `pickLine` works it out. `defaultUpc` is the pick; null with none. */
@@ -245,10 +257,12 @@ function isRelevant(
     itemTypeKey,
     sameItem,
     indexes,
-  }: Pick<PickLineInput, "itemKey" | "itemTypeKey" | "sameItem"> & {
+    relevance,
+  }: Pick<PickLineInput, "itemKey" | "itemTypeKey" | "sameItem" | "relevance"> & {
     indexes: Indexes;
   },
 ): boolean {
+  if (relevance === "waived") return true;
   if (firstMatch(indexes.ratingByKey, product.upc) !== undefined) return true;
   if (indexes.approvedLines.has(productLineKey(product))) return true;
   if (firstMatch(indexes.boughtByKey, product.upc) !== undefined) return true;
@@ -528,14 +542,19 @@ function productToRate(ratings: readonly RatingLike[]): LinePick["rate"] {
 /**
  * Step 10, why nothing was picked: nothing relevant (`noMatch`); nothing in
  * stock with pickup and a price (`unavailable`); nothing with the rule's
- * required tags (`ruleUnmet`); else everything eligible is avoided, rejected
- * or tried (`onlyAvoided`).
+ * required tags (`ruleUnmet`); on a line that picks only approved products
+ * (`approvedOnly`), products the user may choose but hasn't approved
+ * (`chooseOne`); else everything eligible is avoided, rejected or tried
+ * (`onlyAvoided`).
  */
-function noPickReason(options: readonly Option[]): CartReviewReason {
+function noPickReason(options: readonly Option[], context: Pick<PickContext, "approvedOnly">): CartReviewReason {
   if (options.length === 0) return "noMatch";
   const unblocked = options.filter((option) => !STOCK_REASONS.includes(option.candidate.unavailableReason ?? ""));
   if (unblocked.length === 0) return "unavailable";
   if (!unblocked.some((option) => option.candidate.eligible)) return "ruleUnmet";
+  if (context.approvedOnly && unblocked.some((option) => option.candidate.eligible && isChoosable(option.candidate))) {
+    return "chooseOne";
+  }
   return "onlyAvoided";
 }
 
@@ -567,19 +586,26 @@ function choose(options: readonly Option[], context: PickContext): Choice {
   // Step 4: tried, rejected, unrated and avoided products are never auto-picked.
   const pickable = options.filter((option) => option.candidate.eligible && !option.candidate.avoided);
   const unrated = pickable.filter((option) => option.candidate.approval === null);
-  const steps: [CartPick, () => Option | null][] = [
-    ["approved", () => cheapestFit(pickable.filter(isApproved), perishable, context.need)],
-    [
-      "confirmBrand",
-      () =>
-        cheapestFit(
-          unrated.filter((option) => option.candidate.bought || option.historyBrand),
-          perishable,
-          context.need,
-        ),
-    ],
-    ["newForYou", () => bestNew(unrated, perishable, context.need)],
+  const approved: [CartPick, () => Option | null] = [
+    "approved",
+    () => cheapestFit(pickable.filter(isApproved), perishable, context.need),
   ];
+  // A line the user searched picks only what they approved: the rest are theirs to choose.
+  const steps: [CartPick, () => Option | null][] = context.approvedOnly
+    ? [approved]
+    : [
+        approved,
+        [
+          "confirmBrand",
+          () =>
+            cheapestFit(
+              unrated.filter((option) => option.candidate.bought || option.historyBrand),
+              perishable,
+              context.need,
+            ),
+        ],
+        ["newForYou", () => bestNew(unrated, perishable, context.need)],
+      ];
   let chosen: Option | null = null;
   let pick: CartPick | null = null;
   for (const [stepPick, step] of steps) {
@@ -668,7 +694,7 @@ export function pickLine(input: PickLineInput): LinePick {
     .map((product) => annotate(baseCandidate(product, base), input, indexes));
   const choice = choose(options, input);
   const { chosen } = choice;
-  const reviewReason = chosen === null ? noPickReason(options) : pickedReason(chosen, chosen.fit, input);
+  const reviewReason = chosen === null ? noPickReason(options, input) : pickedReason(chosen, chosen.fit, input);
   return {
     status: reviewReason === null ? "matched" : "needsReview",
     reviewReason,
@@ -730,8 +756,10 @@ export function lineFromPick(basis: LineBasis, pick: LinePick): CartLine {
  * - `confirm`: the review reason is fine; `keepUsual`: keep the default and
  *   answer the offer;
  * - `skip` and `unskip`;
- * - `search`: the user's own search, picked by `pickLine`, replaces the
- *   candidates.
+ * - `search`: a search, picked by `pickLine`, replaces the candidates. With
+ *   the user's own `term`, the line keeps it, and picks only approved
+ *   products from then on (`approvedOnly`); with null (the item's own term
+ *   searched again, T4), it keeps none.
  */
 export type LineChange =
   | { kind: "refresh" }
@@ -741,7 +769,7 @@ export type LineChange =
   | { kind: "keepUsual" }
   | { kind: "skip"; reason: CartSkipReason }
   | { kind: "unskip" }
-  | { kind: "search"; term: string; result: LinePick };
+  | { kind: "search"; term: string | null; result: LinePick };
 
 /** A line's candidate with this UPC (by `upcKeys`), or undefined: T4 refuses a choice that isn't one. */
 export function findCandidate(line: Pick<CartLine, "candidates">, upc: string): CartCandidate | undefined {
@@ -843,7 +871,8 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
   }
 
   const options = candidates.map((candidate) => annotate(candidate, context, indexes));
-  const choice = choose(options, context);
+  const pickContext: PickContext = { ...context, approvedOnly: context.approvedOnly || next.searchTerm !== null };
+  const choice = choose(options, pickContext);
   const chosenOption =
     next.chosenBy !== null && next.chosenBy !== "default" ? findOption(options, next.selectedUpc) : undefined;
   const userChoice = chosenOption !== undefined && isChoosable(chosenOption.candidate) ? chosenOption : undefined;
@@ -869,7 +898,7 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
     selected === undefined || fit === null
       ? keepNotSearched
         ? "notSearched"
-        : noPickReason(options)
+        : noPickReason(options, pickContext)
       : pickedReason(selected, fit, context);
   if (userMoved && reviewReason !== null && !(line.reviewed && selectedUpc === line.selectedUpc)) {
     next.reviewed = false;

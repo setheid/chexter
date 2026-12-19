@@ -150,10 +150,45 @@ describe("Kroger cache", () => {
     expect(fake.calls.map((c) => c.method)).toEqual(["findStores", "getStore"]);
   });
 
-  it("passes getProduct straight through", async () => {
-    const { fake, cache } = setup();
+  it("caches getProduct by store and id for the product lifetime, including unknown products (Phase 7 T4)", async () => {
+    const { fake, cache, advance } = setup();
+    const lookups = () => fake.calls.filter((c) => c.method === "getProduct").length;
+    const product = await cache.getProduct("0000000000001", STORE);
+    expect(product?.upc).toBe("0000000000001");
+    expect(await cache.getProduct("0000000000001", STORE)).toBe(product);
+    expect(lookups()).toBe(1);
+    // Another store, another entry; an unknown product is kept too.
+    await cache.getProduct("0000000000001", "00000003");
+    expect(await cache.getProduct("9999999999999", STORE)).toBeNull();
+    expect(await cache.getProduct("9999999999999", STORE)).toBeNull();
+    expect(lookups()).toBe(3);
+    advance(1001);
     await cache.getProduct("0000000000001", STORE);
-    await cache.getProduct("0000000000001", STORE);
-    expect(fake.calls.filter((c) => c.method === "getProduct")).toHaveLength(2);
+    expect(lookups()).toBe(4);
+  });
+
+  it("answers getProduct with when it was read from Kroger, a hit keeping the first read's time", async () => {
+    const { cache, advance } = setup();
+    advance(100);
+    const first = await cache.getProductWithTime("0000000000001", STORE);
+    expect(first).toMatchObject({ product: { upc: "0000000000001" }, readAt: 100 });
+    advance(300);
+    expect(await cache.getProductWithTime("0000000000001", STORE)).toEqual(first);
+    expect(await cache.getProductWithTime("9999999999999", STORE)).toEqual({ product: null, readAt: 400 });
+  });
+
+  it("shares one getProduct between concurrent misses, and doesn't keep a failure", async () => {
+    const { fake, cache } = setup({ delayMs: 5 });
+    const lookups = () => fake.calls.filter((c) => c.method === "getProduct").length;
+    const [first, second] = await Promise.all([
+      cache.getProduct("0000000000002", STORE),
+      cache.getProduct("0000000000002", STORE),
+    ]);
+    expect(first).toBe(second);
+    expect(lookups()).toBe(1);
+    fake.failNext({ kind: "unavailable" });
+    await expect(cache.getProduct("0000000000003", STORE)).rejects.toMatchObject({ kind: "unavailable" });
+    expect((await cache.getProduct("0000000000003", STORE))?.upc).toBe("0000000000003");
+    expect(lookups()).toBe(3);
   });
 });

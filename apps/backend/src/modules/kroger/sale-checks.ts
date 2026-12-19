@@ -85,8 +85,11 @@ export type SaleItemsOptions = {
   reserveMicros?: number;
 };
 
-/** What a run searches for, as its log lines say: an exploration or ideas run's failures aren't Meal planning's. */
-export type RunKind = "recipes" | "exploration" | "ideas";
+/**
+ * What a run searches for, as its log lines say: an exploration or ideas run's failures aren't Meal planning's,
+ * and a cart build's (Phase 7 T4) are neither.
+ */
+export type RunKind = "recipes" | "exploration" | "ideas" | "cart";
 
 export type SearchesOptions = {
   /** What the run is for, in its log lines; `recipes` by default. */

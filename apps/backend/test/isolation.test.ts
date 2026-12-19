@@ -13,6 +13,7 @@ import {
   type ListTodosResponse,
   type Todo,
 } from "@todo-app/shared";
+import type { CartLine, CartRun } from "@todo-app/shared/cart-runs";
 import type { CombineSuggestion, CombineSuggestionsResponse } from "@todo-app/shared/combine-suggestions";
 import type { ItemSetting, ListItemSettingsResponse } from "@todo-app/shared/item-settings";
 import type { SavedKrogerStoreResponse } from "@todo-app/shared/kroger";
@@ -24,6 +25,7 @@ import type { ListPurchaseEventsResponse, ListPurchaseItemsResponse, PurchaseEve
 
 import {
   bucketsCollection,
+  cartRunsCollection,
   itemSettingsCollection,
   krogerSignInsCollection,
   krogerTokensCollection,
@@ -472,6 +474,88 @@ describe("Recipe deals", () => {
     expect((await as(alice).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
     await recipeWith(bob, "Thighs", ["chicken thighs"]);
     expect((await as(bob).get("/api/recipe-deals")).statusCode).toBe(409);
+  });
+});
+
+describe("cart runs (Phase 7 T4)", () => {
+  async function groceriesOf(user: TestUserSession, ingredients: string[]) {
+    expect((await as(user).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
+    const recipe = created(
+      await as(user).post("/api/recipes", {
+        name: "Breakfast",
+        servings: 2,
+        instructions: [],
+        ingredients: ingredients.map((name) => ({ name, quantity: "1", storeQuantity: "1" })),
+      }),
+    );
+    await createEntry(user, recipe.id);
+    expect((await generate(user)).statusCode).toBe(200);
+  }
+
+  async function buildFor(user: TestUserSession): Promise<CartRun> {
+    const started = await as(user).post("/api/cart-runs", { weekOf: "2026-06-29" });
+    expect(started.statusCode, started.body).toBe(202);
+    await app.cartRuns!.idle();
+    const { id } = started.json<{ run: CartRun }>().run;
+    return (await as(user).get(`/api/cart-runs/${id}`)).json<{ run: CartRun }>().run;
+  }
+
+  it("builds only from the caller's Groceries list, and shows each user only their own run", async () => {
+    await groceriesOf(alice, ["milk", "butter"]);
+    expect((await as(bob).put("/api/kroger/store", { locationId: "00000001" })).statusCode).toBe(200);
+    // Bob's list is empty, whatever Alice's holds.
+    expect((await as(bob).post("/api/cart-runs", { weekOf: "2026-06-29" })).statusCode).toBe(409);
+
+    const run = await buildFor(alice);
+    expect(run.lines.map((line) => line.itemKey).sort()).toEqual(["butter", "milk"]);
+    expect((await as(bob).get("/api/cart-runs/current")).json()).toEqual({ run: null });
+    expect((await as(alice).get("/api/cart-runs/current")).json<{ run: CartRun }>().run.id).toBe(run.id);
+    expect(await cartRunsCollection().countDocuments({ userId: bob.userId })).toBe(0);
+  });
+
+  it("is a 404 when another user reads, changes, searches or deletes a run, and leaves it unchanged", async () => {
+    await groceriesOf(alice, ["milk"]);
+    const run = await buildFor(alice);
+    const line: CartLine = run.lines[0];
+    const before = await cartRunsCollection().findOne({ userId: alice.userId });
+
+    expect((await as(bob).get(`/api/cart-runs/${run.id}`)).statusCode).toBe(404);
+    expect((await as(bob).patch(`/api/cart-runs/${run.id}/lines/${line.id}`, { skip: "haveIt" })).statusCode).toBe(404);
+    expect(
+      (await as(bob).patch(`/api/cart-runs/${run.id}/lines/${line.id}`, { buyElsewhere: { store: "Costco" } }))
+        .statusCode,
+    ).toBe(404);
+    expect(
+      (await as(bob).post(`/api/cart-runs/${run.id}/lines/${line.id}/search`, { term: "olive oil" })).statusCode,
+    ).toBe(404);
+    expect((await as(bob).delete(`/api/cart-runs/${run.id}`)).statusCode).toBe(404);
+
+    expect(await cartRunsCollection().findOne({ userId: alice.userId })).toEqual(before);
+    expect(await itemSettingsCollection().countDocuments({ userId: bob.userId })).toBe(0);
+    expect(await itemSettingsCollection().countDocuments({ userId: alice.userId, store: "Costco" })).toBe(0);
+  });
+
+  it("rates and buys elsewhere on the caller's own item settings only", async () => {
+    await groceriesOf(alice, ["milk", "butter"]);
+    await groceriesOf(bob, ["milk", "butter"]);
+    const run = await buildFor(alice);
+    const milk = run.lines.find((each) => each.itemKey === "milk")!;
+    const butter = run.lines.find((each) => each.itemKey === "butter")!;
+    expect(
+      (await as(alice).patch(`/api/cart-runs/${run.id}/lines/${butter.id}`, { buyElsewhere: { store: "Costco" } }))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await as(alice).patch(`/api/cart-runs/${run.id}/lines/${milk.id}`, {
+          rate: { upc: milk.selectedUpc!, rating: "up" },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(await itemSettingsCollection().countDocuments({ userId: bob.userId })).toBe(0);
+    const bobs = await buildFor(bob);
+    expect(bobs.lines.map((line) => line.itemKey).sort()).toEqual(["butter", "milk"]);
+    expect(bobs.lines.find((line) => line.itemKey === "milk")!.pick).toBe("newForYou");
   });
 });
 

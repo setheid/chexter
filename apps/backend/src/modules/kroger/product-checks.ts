@@ -178,6 +178,13 @@ export type VerdictsOptions = {
    * check it runs first never spends what those need.
    */
   reserveMicros?: number;
+  /**
+   * How long this caller waits for verdicts: the service's time limit
+   * (AMBIGUOUS_CHECK_TIME_LIMIT_MS) by default. A cart build runs in the
+   * background (Phase 7 T4), so it waits the call's whole
+   * PRODUCT_CHECK_CALL_TIMEOUT_MS rather than a page load's few seconds.
+   */
+  timeLimitMs?: number;
 };
 
 export type ProductChecks = {
@@ -353,9 +360,9 @@ export function createProductChecks(options: ProductChecksOptions): ProductCheck
   }
 
   return {
-    async verdicts(userId, pairs, log, { reserveMicros = 0 } = {}) {
+    async verdicts(userId, pairs, log, { reserveMicros = 0, timeLimitMs: callerLimitMs } = {}) {
       const startedAt = performance.now();
-      const timeLimit = AbortSignal.timeout(timeLimitMs);
+      const timeLimit = AbortSignal.timeout(callerLimitMs ?? timeLimitMs);
       const settled = new Map<string, boolean>();
       const waiting: [string, Promise<boolean | undefined>][] = [];
       const toSend: ProductCheckPair[] = [];

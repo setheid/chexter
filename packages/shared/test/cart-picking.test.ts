@@ -508,6 +508,22 @@ describe("pickLine: no pick", () => {
 });
 
 describe("pickLine: relevance", () => {
+  it("counts every product when relevance is waived, for the user's own search, but not an ineligible one", () => {
+    const paper = product({ description: "Example Soft Bath Tissue Mega Roll", brand: "Example", size: "12 ct" });
+    const gone = product({ description: "Sample Bath Tissue", brand: "Sample", size: "12 ct", curbside: false });
+    const searched = input({ itemKey: "tp", itemTypeKey: null, need: null, products: [paper, gone] });
+    expect(pickLine(searched).reviewReason).toBe("noMatch");
+    const waived = pickLine({ ...searched, relevance: "waived" });
+    expect(upcs(waived.candidates)).toEqual([paper.upc, gone.upc]);
+    expect(waived.candidates.map((candidate) => candidate.eligible)).toEqual([true, false]);
+    expect(waived).toMatchObject({ defaultUpc: paper.upc, pick: "newForYou" });
+    expect(pickLine({ ...searched, relevance: "waived", approvedOnly: true })).toMatchObject({
+      defaultUpc: null,
+      status: "needsReview",
+      reviewReason: "chooseOne",
+    });
+  });
+
   const roast = () =>
     product({
       description: "Sample Valley Pork Shoulder Roast",
@@ -1081,7 +1097,7 @@ describe("repickLine", () => {
     expect(repickLine(confirmed, { kind: "keepUsual" }, noAmount).reviewed).toBe(true);
   });
 
-  it("takes a search's candidates, and a choice from them is by search", () => {
+  it("takes a search's candidates, picks none the user hasn't approved, and a choice from them is by search", () => {
     const { line, context } = setUp();
     const oat = product({
       description: "Sample Valley Oat Milk Original",
@@ -1089,11 +1105,44 @@ describe("repickLine", () => {
       regular: 4.49,
       size: "64 fl oz",
     });
-    const searchContext = { ...context, itemKey: "oat milk", products: [oat], sameItem: () => true };
+    const searchContext = { ...context, products: [oat], relevance: "waived" as const, approvedOnly: true };
     const searched = repickLine(line, { kind: "search", term: "oat milk", result: pickLine(searchContext) }, context);
-    expect(searched).toMatchObject({ searchTerm: "oat milk", selectedUpc: oat.upc, chosenBy: "default" });
+    expect(searched).toMatchObject({
+      searchTerm: "oat milk",
+      selectedUpc: null,
+      chosenBy: null,
+      status: "needsReview",
+      reviewReason: "chooseOne",
+    });
     expect(upcs(searched.candidates)).toEqual([oat.upc]);
-    expect(repickLine(searched, { kind: "choose", upc: oat.upc }, context).chosenBy).toBe("search");
+    const chosen = repickLine(searched, { kind: "choose", upc: oat.upc }, context);
+    expect(chosen).toMatchObject({ selectedUpc: oat.upc, chosenBy: "search", status: "matched" });
+    // Still only the user's choice after a refresh: the search line picks nothing new by itself.
+    expect(repickLine(chosen, { kind: "refresh" }, context)).toMatchObject({
+      selectedUpc: oat.upc,
+      chosenBy: "search",
+    });
+  });
+
+  it("picks an approved product from a search, and nothing else, even after a later change", () => {
+    const { line, usual, context } = setUp();
+    const cheaper = milk("Testwood", 2.5);
+    const result = pickLine({ ...context, products: [usual, cheaper], relevance: "waived", approvedOnly: true });
+    const searched = repickLine(line, { kind: "search", term: "two percent", result }, context);
+    expect(searched).toMatchObject({ selectedUpc: usual.upc, pick: "approved", searchTerm: "two percent" });
+    const unrated = { ...context, ratings: [] };
+    expect(repickLine(searched, { kind: "refresh" }, unrated)).toMatchObject({
+      selectedUpc: null,
+      reviewReason: "chooseOne",
+    });
+  });
+
+  it("searches the item's own term again as a build would: picks as usual and keeps no search term", () => {
+    const { line, offer, other, context } = setUp();
+    const unrated = { ...context, ratings: [] };
+    const result = pickLine({ ...unrated, products: [offer, other] });
+    const searched = repickLine(line, { kind: "search", term: null, result }, unrated);
+    expect(searched).toMatchObject({ searchTerm: null, selectedUpc: offer.upc, pick: "newForYou", status: "matched" });
   });
 
   it("stops asking about a tried product once it's rated", () => {

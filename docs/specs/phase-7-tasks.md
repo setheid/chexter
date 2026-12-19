@@ -843,6 +843,18 @@ review in T6, through the same request with a `from` field the request may carry
 
 ### T4 — Cart runs API: build and review
 
+> **Built differently in places:** see [T4's findings](#from-the-cart-runs-work-t4-2026-12-18), which win where they
+> and this section disagree. Chiefly: a failed build's codes are T1's (`unavailable`, `rateLimited`, `budget`); a line
+> the user searched in their own words is searched with their words again on a rebuild, and nothing from such a search
+> is picked unless approved, then or later (a new reason, `chooseOne`); a search with the item's own term runs as a
+> build does; both line routes answer `{ line, estimatedTotal }`; a search run reports each term's own products
+> (`foundByTerm`); approved lookups are for `approved` ratings only, and not for a line whose search didn't finish or
+> that the user searched in their own words; a stuck first build is repaired to `failed` and deleted, so the next build
+> is a new document; and line ids are task ids. From the code review: choices carry over only to a line for the same
+> item, and a count only while the need is the same; a rebuild that fails puts back the store it was built at; a build
+> already running is answered only at the same store; unskipping a line bought elsewhere puts its item's store back;
+> and `pricesAsOf` counts the approved lookups too.
+
 The dry run: building a run from the Groceries list, and every review action, with app credentials only. No sign-in.
 Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builder.ts`, `mapper.ts`, `staleness.ts`.
 - **Collection `cartRuns`** (the document; the API's shape is T1's):
@@ -881,10 +893,13 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
 - **Routes** (at `/api/cart-runs`, registered when `app.kroger` exists; `requireSession`; `registerNoStore`):
   - `POST /` `{ weekOf, includeOtherStores }` → 202 with the run `building`.
     - A build already running with the same `includeOtherStores` is answered as it stands (202), so a double press
-      starts one build.
+      starts one build. (*Built: and at the same store; a press after the store changed starts a build there. See
+      [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
     - A `building` run that is stuck (see the Decisions), or one building with a different `includeOtherStores`, is
       superseded: the same document gets a new `buildId` and a new build starts. The old build's save then matches
-      nothing. So **Try again** after a restart, and the include toggle pressed mid-build, both work.
+      nothing. So **Try again** after a restart, and the include toggle pressed mid-build, both work. (*Built: a stuck
+      build is repaired first, as on read: a first build to `failed`, which the new build deletes, so it starts a new
+      document; a rebuild to its lines, which are rebuilt in place. See [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
     - A new build deletes the user's `failed` runs, so retries don't pile up documents.
     - `onRequest` refusals, none of which needs the body, in this order: the session; the route's rate limit, so a
       request over it costs no Kroger call; `krogerOptOut` (409, `KROGER_TURNED_OFF_MESSAGE`); no store (409); and
@@ -902,7 +917,8 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
   - `GET /:id`: what the screen polls while a run is `building` or `sending`, with the id from the 202.
   - `PATCH /:id/lines/:lineId` → `{ line, estimatedTotal }`. A run that isn't `needsApproval` is a 409. Rate-limited
     only by the API-wide limit.
-  - `POST /:id/lines/:lineId/search` `{ term }` → `{ line }`. Rate limit 30 an hour per user.
+  - `POST /:id/lines/:lineId/search` `{ term }` → `{ line }`. Rate limit 30 an hour per user. (*Built: `{ line,
+    estimatedTotal }`, as the PATCH, since a search can change the product sent; see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
   - `DELETE /:id`: an unsent run, 204; a sent one, 409.
 - **The build** (`builder.ts`, in the background):
   1. **Read** the profile (store, rules, tier), item settings (stores, types, merges, ratings), purchase items (each
@@ -918,17 +934,21 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
      - at most `CART_RUN_LINES_MAX`, with the rest counted in `leftOut`;
      - a title that names no item is a `noMatch` line.
   3. **Search** each line's `searchTermFor(itemKey)` once: `saleChecks.searches(…, { kind: "cart" })` (add `cart`
-     to `RunKind`), answered at `CART_SEARCH_TIME_LIMIT_MS`.
+     to `RunKind`), answered at `CART_SEARCH_TIME_LIMIT_MS`. (*Built: a line the user searched in their own words is
+     searched with their words, in the same run, and each line takes only its own term's products (`foundByTerm`);
+     see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
      - A line with no usable term is `noMatch`, with a search box in review.
      - A term not finished is `notSearched`.
      - A run stopped by a spent budget or a rate limit leaves its unsearched lines `notSearched`.
      - The build fails only when at least one term was asked for and none finished, with the code from the run's
-       `everyTermFailedWith` (`krogerUnavailable` or `krogerBusy`). With no term to ask for (every line `noMatch`,
-       such as a list holding only "TP"), Kroger was never called: the run is saved as `needsApproval` with its
-       `noMatch` lines and their search boxes.
-  4. **Approved lookups:** rated UPCs none of whose `upcKeys` is among a line's results go through `getProduct`, with
-     each key tried in order until one is found. Each try counts toward the caps: at most 3 a line, 60 a build and 4
-     at a time; a failure is ignored. `withKrogerCache` starts caching `getProduct` by (store, id) for
+       `everyTermFailedWith` (`krogerUnavailable` or `krogerBusy`) (*built: T1's codes, `unavailable`, `rateLimited`
+       or `budget`; see [findings](#from-the-cart-runs-work-t4-2026-12-18)*). With no term to ask for (every line
+       `noMatch`, such as a list holding only "TP"), Kroger was never called: the run is saved as `needsApproval`
+       with its `noMatch` lines and their search boxes.
+  4. **Approved lookups:** (*built: `approved` ratings only, newest first, and not for a line whose search didn't
+     finish; see [findings](#from-the-cart-runs-work-t4-2026-12-18).*) Rated UPCs none of whose `upcKeys` is among a
+     line's results go through `getProduct`, with each key tried in order until one is found. Each try counts toward
+     the caps: at most 3 a line, 60 a build and 4 at a time; a failure is ignored. `withKrogerCache` starts caching `getProduct` by (store, id) for
      `PRODUCT_CACHE_TTL_MS`, with "not found" kept and concurrent misses shared, as `getStore`'s are.
   5. **The product check**, when `app.productChecks` exists:
      - the `ambiguous` pairs whose product would otherwise be eligible, at most `AMBIGUOUS_CHECK_MAX`, lines in
@@ -940,13 +960,18 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
      - a chosen product still among the candidates, with its `chosenBy`;
      - a count the user set;
      - `reviewed`, when the reason and the product are the same.
+
+     (*Built: only while the task names the same item, and a count only while the need is the same; a carried count
+     isn't a review. See [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
   7. **Save** when the document's `buildId` is still this build's (a newer build wins). Set `status:
-     "needsApproval"`, the lines, `builtAt`, `pricesAsOf` (the run's `oldestReadAt`), `sourceHash`, `expiresAt`, and
-     `failure: null`. A failure depends on what the run had:
+     "needsApproval"`, the lines, `builtAt`, `pricesAsOf` (the run's `oldestReadAt`) (*built: or an approved lookup's
+     read time, if older; see [findings](#from-the-cart-runs-work-t4-2026-12-18)*), `sourceHash`, `expiresAt`, and `failure: null`. A failure depends on what the
+     run had:
      - **A rebuild** (the run has lines from an earlier build): the previous lines are kept unchanged, with their
        skips, swaps, counts and offers taken, and the run goes back to `needsApproval` with `failure` set. The review
        shows it as a banner ("Couldn't rebuild: Kroger isn't answering. Try again"), and `open` stays set.
-       `expiresAt` isn't touched.
+       `expiresAt` isn't touched. (*Built: the week, store and include choice the lines were built with are put back
+       too; see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
      - **A first build** (nothing to show): `status: "failed"` with its code, `open` unset and `expiresAt` 7 days
        ahead, so the next build starts a new document. It has no lines, so no candidates or prices outlive it.
 - **Review actions** (PATCH), each through T1's `repickLine` and one `findOneAndUpdate` on the line (`arrayFilters`
@@ -956,12 +981,14 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
     (the spec's "chosen by hand"). One with no price, out of stock, or with no pickup is refused: the cart is pickup
     only.
   - `keepUsual`: back to the default.
-  - `skip: "haveIt"` and `unskip`.
+  - `skip: "haveIt"` and `unskip`. (*Built: unskipping a line bought elsewhere puts back the store its item had before;
+    see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
   - **The actions that write an item setting** (`buyElsewhere` and `rate`) first read the run and refuse, as the
     other actions would, a run that isn't `needsApproval` (409) or a line that isn't on it (404). Only then does the
     items service check the record limit and write (CLAUDE.md: the limit comes after every other check). A rebuild
     can still start between that read and the line's update. The 409 then says the choice was saved and the list is
-    being rebuilt: the setting is what the user asked for, and the next build reads it.
+    being rebuilt: the setting is what the user asked for, and the next build reads it. (*Built: a rebuild that has
+    already finished takes the action on its own line; see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
   - `buyElsewhere: { store }`: saves the item's store through `updateItemSetting`. `limit-reached` is a 409, and
     nothing changes on the line. Then the line is skipped as `elsewhere`. Kroger's own names are refused (400):
     that's not elsewhere.
@@ -971,7 +998,9 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
     applies: one over its limit is stored as null). Then the line is picked again with the new ratings. A thumbs
     down on the default moves the pick; a thumbs up on a `confirmBrand` pick makes it `approved`. The request carries
     `from: "cart"` for T3's metric.
-- **Search** (`/search`): searches the user's term at the store (through the cache) and replaces the line's
+- **Search** (`/search`) (*built: a term that is the item's own, case and spacing aside, searches as a build does;
+  from the user's own words, nothing unapproved is picked then or after, and such a line is `chooseOne`; see
+  [findings](#from-the-cart-runs-work-t4-2026-12-18)*): searches the user's term at the store (through the cache) and replaces the line's
   candidates. Relevance is waived, since the user named it, but eligibility isn't. Nothing is auto-picked unless an
   approved product is among them. `searchTerm` is the user's, and a product chosen from it has `chosenBy: "search"`.
 - **Worked out on read** (the mapper):
@@ -1744,3 +1773,123 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     `PurchaseProducts.tsx`; the review can reuse them. Add a `tried` product to the axe scan once a send can make one.
 - **Metrics** (for Phase 8): "Product rated", with `rating` (`up`, `down` or `cleared`) and `from` (`purchaseHistory`
   or `cart`). No product, code or item.
+
+### From the cart runs work (T4, 2026-12-18)
+
+- **Built as planned:** the `cartRuns` collection and its indexes; `app.cartRuns` (`modules/cart-runs/`: `routes.ts`,
+  `service.ts`, `builder.ts`, `mapper.ts`, `staleness.ts`), with `close()` in `preClose` and `idle()` in `onClose`;
+  `app.productChecks`, shared by the sale checks and the cart runs; `cart` in `RunKind`; the `getProduct` cache; a
+  per-call `timeLimitMs` on `verdicts`; the optional `todos.cartOccurrenceKey`, which the builder reads; and the fake
+  catalog's "Kroger® 2% Reduced Fat Milk" in "1/2 gal", on sale, appended last (UPC 0000000000062). On the fakes, a
+  build turns the Groceries list into a run whose lines follow the picking rules, and every review action works
+  through the API. Nothing on the frontend changed, so the bundle is unchanged.
+- **Where it differs from this doc, or adds to it:**
+  - **Searching in the user's own words** (decided with the owner, 2026-12-18):
+    - **A rebuild searches a line the user searched with their words again**, in the same shared run, so a product
+      they chose from that search carries over. Without this, the include toggle or **Rebuild** after searching
+      "TP" as "toilet paper" would lose the pick and put the line back to "Nothing matched".
+    - **A search whose term is the item's own** (`searchTermFor(itemKey)`, case and spacing aside) runs as a build
+      does: relevance applies, picking runs as usual, the line's approved products are looked up, the product check
+      settles what's ambiguous (at its page-load time limit), and the line keeps no `searchTerm`. That's how review
+      retries a `notSearched` line: with relevance waived, "milk" would list chocolate and almond milk and pick
+      nothing.
+    - **From the user's own words, nothing they haven't approved is picked, then or after.** `pickLine` takes
+      `relevance: "waived"`, and `PickContext.approvedOnly` limits picking to approved products and their sizes.
+      `repickLine` sets it for any line with a `searchTerm`, so a later rating or refresh can't auto-pick a "new for
+      you" product from the search's results either. The search change's `term` may be null (the item's own term).
+    - **A new review reason, `chooseOne`** ("Choose the one you want."): such a line has products the user may
+      choose and none approved. Without it, the line read "Only products you avoid or turned down." `CART_REVIEW_REASONS`
+      and `CART_REASON_LABELS` gain it; T1's search test now expects nothing picked.
+  - **Failure codes are T1's** (`unavailable`, `rateLimited`, `budget`, `interrupted`), not `krogerUnavailable` or
+    `krogerBusy`. Kroger refusing a search as malformed counts as `unavailable`; a build that throws (a bug, a
+    database error) saves as `interrupted`.
+  - **Both line routes answer `{ line, estimatedTotal }`** (`cartLineResponseSchema`, new in the contract): a search
+    can change the product sent, and so the total. T1's comment on `cartRunResponseSchema` no longer claims the line
+    actions.
+  - **A search run reports each term's own products** (`SearchRun.foundByTerm`, product ids by finished term). A line
+    takes only its own term's products (and its lookups), not the whole run's: the user's own words need exactly
+    their results, and running the matcher over every product for every line would cost a hundred lines a hundred
+    terms' worth. A term missing from it didn't finish, which is how a line is `notSearched`.
+  - **A spent budget or a rate limit answers at once** (Phase 5's runs already did): the lines whose searches were
+    still in flight are `notSearched` too, and with none finished the build fails with that code. The searches in
+    flight still fill the cache.
+  - **Approved lookups are for `approved` ratings only**, newest first: a tried or rejected product is never picked,
+    so fetching it would spend a lookup on nothing. A line whose search didn't finish has none: it's searched again
+    from review.
+  - **A stuck build is repaired before a new one starts**, by the same rule as a read: a first build to `failed`,
+    which the new build then deletes, so it starts a new document; a rebuild to `needsApproval` with its lines,
+    which are rebuilt in place. Superseding in place happens only for a build that isn't stuck, with the other
+    `includeOtherStores`; the older build, if it's in this process, is stopped.
+  - **Line ids are task ids** (hex), stable across rebuilds of the run. **T5:** if a `cartRunSent` signal's `ref` must
+    differ between runs, make it `${runId}:${lineId}`.
+  - **A new run's `expiresAt`** is 180 days ahead from its creation, before its first build saves, since the TTL
+    needs one; each build then sets it as planned.
+  - **Review actions are conditional on the run's `updatedAt`**, which every write to its lines moves (the heartbeat
+    doesn't). One that loses to another write reads the run again and works the line out again, up to 5 times, then
+    answers 409 ("Your cart changed meanwhile."). Two quick presses on one line both land, in order.
+  - **Refusals and their words:** `confirm` or `packageCount` on a line with no product is a 400; `choose` explains
+    why a product can't be chosen (out of stock, no pickup, no price, turned down, avoided); `rate` takes a candidate
+    or the line's product to rate, else a 400; buy elsewhere and a rating refuse an item key longer than an item
+    setting holds. A malformed run id is a 400 ("Invalid id"), as on every route.
+  - **The store:** `pickup: null` (Kroger lists no departments) isn't refused; only `false` is. A store lookup that
+    fails on a read shows the run with `store: null` rather than failing it.
+  - **The Groceries list** is the system bucket's active tasks whether or not the bucket is archived, as the ledger
+    finds it. `needText` is `shopping.quantityText`, else the task's notes, trimmed.
+  - **`stale`** hashes the tasks to build (before the cap), sorted by id: their ids, `updatedAt`, status and their
+    items' stores after merges. Reordering the list moves each task's `updatedAt`, so it reads as stale too, as the
+    plan's hash implies. **`sentBefore`** is worked out for open runs only; a sent run
+    answers null. **`sendSummary`** is counted for a run a send started (`pending` counts as unknown); T5 may refine
+    it.
+  - **The search from review** waits up to 15 seconds (`CART_LINE_SEARCH_TIME_LIMIT_MS`) and goes through the cache.
+    A Kroger failure is a 503 (`sendKrogerFailure`).
+  - **`expiresAt` set by a send** isn't tested here: T5 writes it.
+  - **From the code review** (2026-12-19):
+    - **Choices carry over only to a line for the same item**: the previous line's `baseItemKey` or `itemKey` is the
+      task's. A title edit clears `shopping`, so a task renamed from "TP" to "Paper towels" is a new item, and its
+      line gets none of the old one's search words, chosen product or skip. Without this, a rebuild searched the old
+      words and sent the old item's product.
+    - **A count carries over only while the need is the same**, and carrying one over isn't a review: the line is
+      `reviewed` only by the rule for the reason and the product. A count short of the need has no review reason
+      (T1: the user set it), so a count set for "Butter" with no amount, carried to "5 lb", would have sent two
+      pounds without asking.
+    - **A line searched in the user's own words gets no approved lookups on a rebuild**, as `searchOneLine` gives it
+      none: a looked-up approved product would be picked, and the line switch back to the usual product after the
+      user searched for another.
+    - **A rebuild that fails, or is interrupted and repaired, puts back the week, store and include choice its lines
+      were built with.** A rebuild writes its own when it starts, so a double press and the screen see them, and keeps
+      the old ones in `linesBuiltWith` until it saves. Otherwise the kept lines showed under the new store, and a
+      search from review went there.
+    - **A build already running is answered as it stands only at the same store** too: a press after the store
+      changed supersedes it, as the other `includeOtherStores` does.
+    - **Unskipping a line bought elsewhere puts back the store its item had before** (null for Kroger), kept on the
+      stored line as `storeBefore` while it's skipped that way, through a second Buy elsewhere and a rebuild that
+      keeps the skip. Left saved, the store made the run stale at once, and the next build left the item out. It's an
+      item setting write, like Buy elsewhere's, after the run's checks and skipped when the store is already right.
+    - **A saved setting's line action, when the run changed meanwhile:** a rebuild that has finished (the run is
+      `needsApproval` under a new `buildId`) takes the action on its own line, since it may have read the settings
+      before the write; a run deleted meanwhile is a 404 that says the choice was saved; any other refusal says so
+      too ("Your choice was saved. This cart was already sent to Kroger.").
+    - **`pricesAsOf` is the oldest product the build used, searched or looked up.** The cache keeps a `getProduct`
+      answer up to an hour, and `getProductWithTime` (the cache's, as `searchProductsWithTime`) says when it was read.
+      A build whose lookups found nothing and that searched nothing has no `pricesAsOf`.
+    - **A build stopped before it starts calls Kroger for nothing** (one started while the server closes, or
+      superseded while it read the user's data). A search wait or a product check that throws, rather than being
+      stopped, is logged as "A cart build failed" and saved as `interrupted`, not logged as a stop.
+- **For later tasks:**
+  - **T5:** `sentBefore(userId, excludeRunId, occurrenceKeys, now)`, `sentBeforeSummary` and `IN_CART_RESULTS` are in
+    `staleness.ts`, with `isStuck`. Register a send in the service's `working` map and beat its heartbeat as
+    `launch` does for a build, so a send isn't read as stuck. `remove` already refuses a run with a `sendStartedAt`.
+    The mapper's `SENT_STATUSES` decides when `sendSummary` and the stored `estimatedTotal` are used.
+  - **T6:** poll `GET /api/cart-runs/:id` while `building`. Both line routes answer `{ line, estimatedTotal }`. Show
+    `chooseOne` from `cartLabel`, and offer the search box on `notSearched` with the item's own term, which then picks
+    as a build does. `failure` on a `needsApproval` run is the rebuild banner.
+  - **T8:** the README's "Kroger cart" section lists the routes, the rate limits (10 builds and 30 searches an hour)
+    and the time limits.
+- **Metrics** (for Phase 8): each a log line with counts and codes only:
+  - "Cart run built": `outcome` (`needsApproval`, `failed`, `rebuildFailed`, `interrupted` or `superseded`),
+    `failure`, `rebuild`, `lines`, `picks` and `reasons` (counts by code), `termsAsked`, `termsChecked`,
+    `termsSkipped`, `notSearched`, `lookupsTried`, `lookupsFound`, `checkPairs`, `durationMs`;
+  - "Cart line changed": `action` (the action's kind) and `outcome`;
+  - "Cart line searched": `ownTerm`, `found`, `candidates`, `outcome`;
+  - "Repaired an interrupted cart build": `rebuild`;
+  - the product check's pairs, by T10's "Product matches checked".

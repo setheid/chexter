@@ -430,6 +430,26 @@ describe("createProductChecks", () => {
     expect(pairs.every((p) => second(p.itemKey, p.productId))).toBe(true);
   });
 
+  it("waits a caller's own time limit when it gives one, past the service's (Phase 7 T4's cart builds)", async () => {
+    const llm = fakeModel();
+    const checks = createProductChecks({ llm, timeLimitMs: 10 });
+    const userId = new ObjectId();
+    const first = llm.holdNext("productCheck");
+    // A page load's limit: the held call settles after it, so the pair is uncounted this time.
+    expect((await checks.verdicts(userId, [pair(1)], log))(pair(1).itemKey, pair(1).productId)).toBe(false);
+    first();
+    // Its late verdict serves the next load, once the call settles.
+    await vi.waitFor(async () =>
+      expect((await checks.verdicts(userId, [pair(1)], log))(pair(1).itemKey, pair(1).productId)).toBe(true),
+    );
+
+    const second = llm.holdNext("productCheck");
+    setTimeout(second, 50);
+    const waited = await checks.verdicts(userId, [pair(2)], log, { timeLimitMs: 5000 });
+    expect(waited(pair(2).itemKey, pair(2).productId)).toBe(true);
+    expect(checkCalls(llm)).toHaveLength(2);
+  });
+
   it("waits for a pair the user's earlier load is asking about, and sends the rest when that call settles", async () => {
     const llm = fakeModel();
     const checks = createProductChecks({ llm });
