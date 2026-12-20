@@ -615,6 +615,10 @@ export const MEAL_IDEA_BATCH_TTL_SECONDS = 365 * 24 * 60 * 60;
  * - `storeBefore`: on a line skipped as bought elsewhere, the store its item
  *   had before Buy elsewhere saved one (null for Kroger), which unskipping
  *   puts back. Missing on any other line.
+ * - `builtStore`: the item's store when the build read the settings (null for
+ *   Kroger), the store Buy elsewhere puts back when the saved setting already
+ *   names the store asked for (an earlier press saved it, and its line write
+ *   was refused). Missing on lines built before it was kept.
  */
 export type CartRunLineDocument = Omit<CartLine, "todoId" | "taskActive"> & {
   todoId: ObjectId;
@@ -623,6 +627,7 @@ export type CartRunLineDocument = Omit<CartLine, "todoId" | "taskActive"> & {
   purchaseQuantity: PurchaseQuantity | null;
   queuedAt: Date | null;
   storeBefore?: string | null;
+  builtStore?: string | null;
 };
 
 /** What a run's lines were built with: the week shown, the store, and whether other stores' items were included. */

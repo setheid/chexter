@@ -77,7 +77,7 @@ describe("carrying a count over", () => {
     const previous = repickLine(built(milk), { kind: "count", packageCount: 3 }, milk);
     expect(previous).toMatchObject({ reviewReason: "largeSurplus", reviewed: true, countSetByUser: true });
 
-    expect(carryOver(built(milk), previous, milk)).toMatchObject({
+    expect(carryOver(built(milk), previous, milk, true)).toMatchObject({
       packageCount: 3,
       countSetByUser: true,
       reviewReason: "largeSurplus",
@@ -92,7 +92,7 @@ describe("carrying a count over", () => {
     expect(previous).toMatchObject({ reviewReason: null, reviewed: true });
 
     const milk = context("milk", gallons(1));
-    expect(carryOver(built(milk), previous, milk)).toMatchObject({
+    expect(carryOver(built(milk), previous, milk, true)).toMatchObject({
       packageCount: 3,
       countSetByUser: true,
       status: "needsReview",
@@ -108,11 +108,25 @@ describe("carrying a count over", () => {
 
     // The task now says 5 gallons: two would be short, with no reason to ask.
     const after = context("rice", gallons(5));
-    expect(carryOver(built(after), previous, after)).toMatchObject({
+    expect(carryOver(built(after), previous, after, true)).toMatchObject({
       packageCount: 5,
       countSetByUser: false,
       reviewed: false,
     });
+  });
+});
+
+describe("carrying choices to another purchase", () => {
+  it("carries a count, but not a skip or a review, to a new week's purchase on the same task", () => {
+    const milk = context("milk", gallons(1));
+    const counted = repickLine(built(milk), { kind: "count", packageCount: 3 }, milk);
+    const skipped = repickLine(counted, { kind: "skip", reason: "haveIt" }, milk);
+    expect(skipped).toMatchObject({ skipReason: "haveIt", reviewed: true });
+
+    const next = carryOver(built(milk), skipped, milk, false);
+    expect(next).toMatchObject({ packageCount: 3, countSetByUser: true, skipReason: null, reviewed: false });
+    expect(next.status).not.toBe("skipped");
+    expect(carryOver(built(milk), skipped, milk, true)).toMatchObject({ skipReason: "haveIt", status: "skipped" });
   });
 });
 

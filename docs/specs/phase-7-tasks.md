@@ -905,7 +905,8 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
       request over it costs no Kroger call; `krogerOptOut` (409, `KROGER_TURNED_OFF_MESSAGE`); no store (409); and
       last the store through `getStore` (cached an hour), the only one that may call Kroger. A store unlisted or
       with no time zone is a 409, and so is one with `pickup: false` ("Your store doesn't offer pickup. Choose
-      another in Preferences."). A `KrogerError` from `getStore` goes through `sendKrogerFailure`.
+      another in Preferences."). A `KrogerError` from `getStore` goes through `sendKrogerFailure`. (*Built: a store
+      with no time zone has its own words, not "no longer lists"; see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
     - In the handler, since it depends on the body's `includeOtherStores`: no line to build is a 409 ("Nothing on
       your Groceries list is bought at Kroger").
     - Rate limit 10 an hour per user.
@@ -918,8 +919,10 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
   - `PATCH /:id/lines/:lineId` → `{ line, estimatedTotal }`. A run that isn't `needsApproval` is a 409. Rate-limited
     only by the API-wide limit.
   - `POST /:id/lines/:lineId/search` `{ term }` → `{ line }`. Rate limit 30 an hour per user. (*Built: `{ line,
-    estimatedTotal }`, as the PATCH, since a search can change the product sent; see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
-  - `DELETE /:id`: an unsent run, 204; a sent one, 409.
+    estimatedTotal }`, as the PATCH, since a search can change the product sent; see [findings](#from-the-cart-runs-work-t4-2026-12-18). It's
+    also refused, before the body is read, for a user who has turned Kroger off since building.*)
+  - `DELETE /:id`: an unsent run, 204; a sent one, 409. (*Built: it stops a build that started between its read and
+    its delete too; see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
 - **The build** (`builder.ts`, in the background):
   1. **Read** the profile (store, rules, tier), item settings (stores, types, merges, ratings), purchase items (each
      item's products), the active tasks in the Groceries bucket, and the open run's lines (for carrying over).
@@ -962,7 +965,8 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
      - `reviewed`, when the reason and the product are the same.
 
      (*Built: only while the task names the same item, and a count only while the need is the same; a carried count
-     isn't a review. See [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
+     isn't a review. A skip and `reviewed` carry over only to the same purchase (occurrence key), not to a new
+     week's list on the same task. See [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
   7. **Save** when the document's `buildId` is still this build's (a newer build wins). Set `status:
      "needsApproval"`, the lines, `builtAt`, `pricesAsOf` (the run's `oldestReadAt`) (*built: or an approved lookup's
      read time, if older; see [findings](#from-the-cart-runs-work-t4-2026-12-18)*), `sourceHash`, `expiresAt`, and `failure: null`. A failure depends on what the
@@ -991,7 +995,8 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
     already finished takes the action on its own line; see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
   - `buyElsewhere: { store }`: saves the item's store through `updateItemSetting`. `limit-reached` is a 409, and
     nothing changes on the line. Then the line is skipped as `elsewhere`. Kroger's own names are refused (400):
-    that's not elsewhere.
+    that's not elsewhere. (*Built: the store it had before is kept for unskipping, the line's built store when an
+    earlier press already saved this one; see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
   - `packageCount`: sets the count, `countSetByUser`, and counts as reviewed.
   - `confirm`: marks a `needsReview` line with a product as reviewed.
   - `rate`: saves through T3's service, with the candidate's brand and description (Kroger's text, so T3's rule
@@ -1875,6 +1880,25 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     - **A build stopped before it starts calls Kroger for nothing** (one started while the server closes, or
       superseded while it read the user's data). A search wait or a product check that throws, rather than being
       stopped, is logged as "A cart build failed" and saved as `interrupted`, not logged as a stop.
+  - **From the second code review** (2026-12-20):
+    - **A skip and a review carry over only to the same purchase**: the previous line's `occurrenceKey` is the
+      task's. Generating a new week's list rewrites the same Groceries task with a new occurrence key, so without
+      this an open run's "have it" from last week came back on this week's rebuild and kept the item out of the
+      cart. A chosen product, a count and the user's search words still carry over: they're about the item, not
+      the week.
+    - **A line keeps `builtStore`**, the item's store when the build read the settings. Buy elsewhere takes it as the
+      store before when the saved setting already names the store asked for and the line isn't skipped: an earlier
+      press saved the setting and its line write was refused (the run was rebuilding, and the rebuild read the
+      settings first). Read live, unskipping then "put back" the store just asked for, so the item stayed bought
+      elsewhere. Lines built before it was kept have none and read the setting as before.
+    - **The search from review is refused for a user who turned Kroger off** (409, `KROGER_TURNED_OFF_MESSAGE`), in
+      `onRequest` after its rate limit, as every other Kroger path is. Only the build checked before.
+    - **A delete is conditional on the `buildId` it read**, and reads again on a miss, so it stops the build it
+      deleted, even one a Rebuild started between its read and its delete. A second delete that loses to the first
+      still answers 204.
+    - **A store Kroger lists with no time zone** is refused with its own words ("Kroger doesn't list your store's
+      time zone, which the cart needs for sale dates. Choose another in Preferences."), not "no longer lists your
+      store".
 - **For later tasks:**
   - **T5:** `sentBefore(userId, excludeRunId, occurrenceKeys, now)`, `sentBeforeSummary` and `IN_CART_RESULTS` are in
     `staleness.ts`, with `isStuck`. Register a send in the service's `working` map and beat its heartbeat as

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
-import { ObjectId } from "mongodb";
+import { Collection, ObjectId } from "mongodb";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GROCERIES_BUCKET, groceryItemKey, groceryOccurrenceKey, taskOccurrenceKey } from "@todo-app/shared";
@@ -484,6 +484,43 @@ describe("building a run", () => {
     expect(lineFor(rebuilt, "Eggs")).toMatchObject({ reviewed: true });
   });
 
+  it("carries a skip and a review only to the same purchase, not to a new week's on the same task", async () => {
+    const oilTask = await addTask(alice, "Olive oil", { amount: { numeric: 16, unit: "fl oz" } });
+    const butterTask = await addTask(alice, "Butter", { amount: { numeric: 1, unit: "lb" } });
+    const eggsTask = await addTask(alice, "Eggs", { amount: { numeric: 12, unit: "" } });
+    const first = await build(alice);
+    const oil = lineFor(first, "Olive oil");
+    const other = oil.candidates.find((candidate) => candidate.upc !== oil.selectedUpc)!;
+    expect((await patchLine(alice, first, oil, { choose: { upc: other.upc } })).statusCode).toBe(200);
+    expect((await patchLine(alice, first, lineFor(first, "Butter"), { skip: "haveIt" })).statusCode).toBe(200);
+    expect((await patchLine(alice, first, lineFor(first, "Eggs"), { keepUsual: true })).statusCode).toBe(200);
+
+    // Generating next week's list rewrites the same tasks with that week's purchase.
+    const nextWeek = "2026-12-21";
+    for (const [task, itemKey] of [
+      [oilTask, "olive oil"],
+      [butterTask, "butter"],
+      [eggsTask, "eggs"],
+    ] as const) {
+      await todosCollection().updateOne(
+        { _id: task },
+        {
+          $set: {
+            "shopping.weekIso": nextWeek,
+            "shopping.occurrenceKey": groceryOccurrenceKey(nextWeek, itemKey),
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+    const rebuilt = await build(alice);
+    // The product they chose is still their choice; last week's "have it" and look aren't this week's.
+    expect(lineFor(rebuilt, "Olive oil")).toMatchObject({ selectedUpc: other.upc, chosenBy: "swap" });
+    expect(lineFor(rebuilt, "Butter")).toMatchObject({ skipReason: null });
+    expect(lineFor(rebuilt, "Butter").status).not.toBe("skipped");
+    expect(lineFor(rebuilt, "Eggs")).toMatchObject({ reviewed: false });
+  });
+
   it("searches a line the user searched again with their own words when it rebuilds", async () => {
     await addTask(alice, "TP");
     const first = await build(alice);
@@ -583,7 +620,7 @@ describe("refusals", () => {
   it.each([
     ["a store with no pickup", NO_PICKUP_STORE, /doesn't offer pickup/],
     ["a store Kroger no longer lists", "00000099", /no longer lists your store/],
-    ["a store with no time zone", NO_TIMEZONE_STORE, /no longer lists your store/],
+    ["a store with no time zone", NO_TIMEZONE_STORE, /doesn't list your store's time zone/],
   ])("is a 409 for %s, before reading the body", async (_name, store, message) => {
     await setKrogerLocationId(alice.userId, store);
     const refused = await as(alice).post(URL, UNREADABLE_BODY);
@@ -1355,6 +1392,18 @@ describe("review actions", () => {
     expect(lineFor(await build(alice), "Butter").skipReason).toBeNull();
   });
 
+  it("puts back the store the line was built with when an earlier Buy elsewhere saved the store but not the line", async () => {
+    const run = await milkRun();
+    const butter = lineFor(run, "Butter");
+    // What a press leaves when its line write is refused (a rebuild that read the settings first): saved, not skipped.
+    expect((await as(alice).patch("/api/items", { itemKey: "butter", store: "Costco" })).statusCode).toBe(200);
+    expect((await patchLine(alice, run, butter, { buyElsewhere: { store: "Costco" } })).statusCode).toBe(200);
+    expect((await patchLine(alice, run, butter, { unskip: true })).statusCode).toBe(200);
+    expect(await itemSettingsCollection().findOne({ userId: alice.userId, itemKey: "butter" })).toMatchObject({
+      store: null,
+    });
+  });
+
   it("puts back a store the item had before the run, through a rebuild that includes other stores", async () => {
     await addTask(alice, "Milk", { amount: { numeric: 1, unit: "gal" } });
     expect((await as(alice).patch("/api/items", { itemKey: "milk", store: "Costco" })).statusCode).toBe(200);
@@ -1546,6 +1595,18 @@ describe("searching a line", () => {
     });
   });
 
+  it("is a 409 for a user who turned Kroger off after building, before reading the body, with no search sent", async () => {
+    await addTask(alice, "TP");
+    const run = await build(alice);
+    const tp = lineFor(run, "TP");
+    await profilesCollection().updateOne({ userId: alice.userId }, { $set: { krogerOptOut: true } });
+    kroger.reset();
+    const refused = await as(alice).post(`${URL}/${run.id}/lines/${tp.id}/search`, UNREADABLE_BODY);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json<{ message: string }>().message).toBe(KROGER_TURNED_OFF_MESSAGE);
+    expect(kroger.calls).toEqual([]);
+  });
+
   it("is a 503 when Kroger fails, and refuses a term too short", async () => {
     await addTask(alice, "TP");
     const run = await build(alice);
@@ -1585,6 +1646,39 @@ describe("deleting a run", () => {
     const sent = await insertRun(alice, { open: false, status: "sentToCart", sendStartedAt: clock, sentAt: clock });
     expect((await as(alice).delete(`${URL}/${sent._id.toHexString()}`)).statusCode).toBe(409);
     expect(await cartRunsCollection().countDocuments()).toBe(1);
+  });
+
+  it("stops a build started between reading the run and deleting it", async () => {
+    await addTask(alice, "Milk");
+    const raceKroger = new FakeKrogerClient({ now: () => clock });
+    const racer = buildApp({ kroger: raceKroger, llm: null, cartRuns: { now: () => clock } });
+    await racer.ready();
+    const deleteOne = vi.spyOn(Collection.prototype, "deleteOne");
+    try {
+      const run = await build(alice, { weekOf: WEEK_OF }, racer);
+      const store = (await raceKroger.getStore(STORE))!;
+      // The rebuild's search, for an item the first build didn't search, waits long enough to see whether it's stopped.
+      await addTask(alice, "Butter");
+      raceKroger.delayMs = 5000;
+      deleteOne.mockImplementationOnce(async function (this: Collection, ...args: Parameters<Collection["deleteOne"]>) {
+        const profile = await getProfile(alice.userId, () => {});
+        await racer.cartRuns!.start(
+          alice.userId,
+          { weekOf: WEEK_OF, includeOtherStores: false, profile, store },
+          racer.log,
+        );
+        deleteOne.mockRestore();
+        return this.deleteOne(...args);
+      } as Collection["deleteOne"]);
+      expect(await racer.cartRuns!.remove(alice.userId, new ObjectId(run.id))).toBe("deleted");
+      const startedAt = performance.now();
+      await racer.cartRuns!.idle();
+      expect(performance.now() - startedAt).toBeLessThan(2000);
+      expect(await cartRunsCollection().countDocuments({ userId: alice.userId })).toBe(0);
+    } finally {
+      deleteOne.mockRestore();
+      await racer.close();
+    }
   });
 });
 

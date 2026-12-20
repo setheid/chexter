@@ -658,6 +658,7 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
         purchaseQuantity: stored.purchaseQuantity,
         queuedAt: stored.queuedAt,
         storeBefore: storeBefore ? storeBefore(stored) : stored.storeBefore,
+        builtStore: stored.builtStore,
       });
       // updatedAt is the run's version: every write to its lines moves it (the heartbeat doesn't).
       const at = new Date(Math.max(now().getTime(), run.updatedAt.getTime() + 1));
@@ -720,8 +721,16 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
       if (setting === "limit-reached") return "limit-reached";
       if ("error" in setting) return setting;
       saved = true;
-      // A line already bought elsewhere keeps the store its item had before the first time.
-      storeBefore = (current) => (current.skipReason === "elsewhere" ? (current.storeBefore ?? null) : before);
+      const asked = action.buyElsewhere.store;
+      storeBefore = (current) => {
+        // A line already bought elsewhere keeps the store its item had before the first time.
+        if (current.skipReason === "elsewhere") return current.storeBefore ?? null;
+        // The setting already names this store, yet the line isn't skipped: most likely an earlier press saved it
+        // and its line write was refused (the run was rebuilding). The store before it is the one the line was built
+        // with; read live, unskipping would "put back" the store just asked for.
+        if (before === asked && current.builtStore !== undefined) return current.builtStore;
+        return before;
+      };
     } else if ("unskip" in action && line.skipReason === "elsewhere") {
       // Undoing Buy elsewhere puts the item's store back: left saved, the next build would leave the item out.
       const restore = stored.storeBefore ?? null;
@@ -832,24 +841,35 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
     return result;
   }
 
+  /**
+   * Deletes a run no send has started, and stops the build it was deleted
+   * under: the delete is conditional on the `buildId` read, so a build
+   * started between the read and the delete is read again and stopped, not
+   * left calling Kroger for a run that's gone.
+   */
   async function remove(userId: ObjectId, runId: ObjectId) {
-    const run = await cartRunsCollection().findOne({ _id: runId, userId });
-    if (!run) return "not-found" as const;
-    if (SENT_STATUSES.includes(run.status) || run.sendStartedAt instanceof Date) return "sent" as const;
-    const deleted = await cartRunsCollection().deleteOne({
-      _id: runId,
-      userId,
-      status: { $in: ["building", "needsApproval", "failed"] },
-      sendStartedAt: { $not: { $type: "date" } },
-    });
-    if (deleted.deletedCount === 0) {
-      // A send started meanwhile, or another request deleted it.
-      return (await cartRunsCollection().countDocuments({ _id: runId, userId }, { limit: 1 })) > 0
-        ? ("sent" as const)
-        : ("deleted" as const);
+    let missed = false;
+    for (let attempt = 0; attempt < LINE_WRITE_ATTEMPTS; attempt++) {
+      const run = await cartRunsCollection().findOne({ _id: runId, userId });
+      // Gone after a miss: another delete landed first, which is what this one asked for.
+      if (!run) return missed ? ("deleted" as const) : ("not-found" as const);
+      if (SENT_STATUSES.includes(run.status) || run.sendStartedAt instanceof Date) return "sent" as const;
+      const deleted = await cartRunsCollection().deleteOne({
+        _id: runId,
+        userId,
+        buildId: run.buildId,
+        status: { $in: ["building", "needsApproval", "failed"] },
+        sendStartedAt: { $not: { $type: "date" } },
+      });
+      if (deleted.deletedCount === 0) {
+        // A new build, a send, or another delete landed meanwhile.
+        missed = true;
+        continue;
+      }
+      stopBuild(run.buildId);
+      return "deleted" as const;
     }
-    stopBuild(run.buildId);
-    return "deleted" as const;
+    throw new Error("A cart delete lost every race to another request");
   }
 
   return {

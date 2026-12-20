@@ -48,6 +48,8 @@ export type LineSource = {
   needText: string | null;
   occurrenceKey: string;
   purchaseQuantity: PurchaseQuantity | null;
+  /** The item's store as the build read it, after merges: null is Kroger. */
+  store: string | null;
 };
 
 export type GroceriesSource = {
@@ -97,6 +99,7 @@ function lineSource(
   const baseItemKey = shopping?.itemKey ?? groceryItemKey(task.title);
   const itemKey = followMerges(baseItemKey, settingOf);
   const notes = typeof task.notes === "string" && task.notes.trim() ? task.notes.trim() : null;
+  const store = settingOf(itemKey)?.store ?? null;
   const occurrenceKey =
     (typeof task.cartOccurrenceKey === "string" && task.cartOccurrenceKey) ||
     shopping?.occurrenceKey ||
@@ -111,8 +114,9 @@ function lineSource(
       needText: shopping?.text ?? notes,
       occurrenceKey,
       purchaseQuantity: shopping?.quantity ?? null,
+      store,
     },
-    store: settingOf(itemKey)?.store ?? null,
+    store,
   };
 }
 

@@ -15,6 +15,8 @@
  * - `GET /:id`: what the screen polls while a run builds.
  * - `PATCH /:id/lines/:lineId` → `{ line, estimatedTotal }`: one review action.
  * - `POST /:id/lines/:lineId/search` `{ term }` → `{ line, estimatedTotal }`.
+ *   Refused in `onRequest`, after the session and its rate limit, for a user
+ *   who turned Kroger off.
  * - `DELETE /:id`: a run no send has started.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -50,6 +52,8 @@ export const CART_SEARCHES_HOURLY_LIMIT = 30;
 
 export const NO_STORE_MESSAGE = "Choose your Kroger store in Preferences first.";
 export const STORE_NOT_LISTED_MESSAGE = "Kroger no longer lists your store. Choose another in Preferences.";
+export const NO_TIMEZONE_MESSAGE =
+  "Kroger doesn't list your store's time zone, which the cart needs for sale dates. Choose another in Preferences.";
 export const NO_PICKUP_MESSAGE = "Your store doesn't offer pickup. Choose another in Preferences.";
 export const NOTHING_TO_BUILD_MESSAGE = "Nothing on your Groceries list is bought at Kroger";
 const BUSY_MESSAGE = "Kroger is busy. Try again in a few minutes.";
@@ -114,9 +118,16 @@ export async function registerCartRunRoutes(app: FastifyInstance, { cartRuns, kr
         busyMessage: BUSY_MESSAGE,
       });
     }
-    if (!store || store.timezone === null) return sendError(reply, 409, STORE_NOT_LISTED_MESSAGE);
+    if (!store) return sendError(reply, 409, STORE_NOT_LISTED_MESSAGE);
+    if (store.timezone === null) return sendError(reply, 409, NO_TIMEZONE_MESSAGE);
     if (store.pickup === false) return sendError(reply, 409, NO_PICKUP_MESSAGE);
     checked.set(request, { profile, store });
+  }
+
+  /** A search from review calls Kroger, so it's refused, before the body is read, for a user who turned Kroger off. */
+  async function checkKrogerOn(request: FastifyRequest, reply: FastifyReply) {
+    const profile = await getProfile(sessionUserId(request), logSkipped(request));
+    if (profile.krogerOptOut) return sendError(reply, 409, KROGER_TURNED_OFF_MESSAGE);
   }
 
   function sendLineResult(reply: FastifyReply, result: LineResult) {
@@ -169,24 +180,28 @@ export async function registerCartRunRoutes(app: FastifyInstance, { cartRuns, kr
     return sendLineResult(reply, await cartRuns.updateLine(sessionUserId(request), id, lineId, action, request.log));
   });
 
-  app.post<{ Params: LineParams }>("/:id/lines/:lineId/search", { onRequest: searchLimit }, async (request, reply) => {
-    const id = parseObjectId(reply, request.params.id);
-    if (!id) return reply;
-    const lineId = lineIdOf(request.params.lineId);
-    if (!lineId) return sendNotFound(reply, LINE_NOT_FOUND_MESSAGE);
-    const body = parseInput(reply, searchCartLineRequestSchema, request.body);
-    if (!body) return reply;
-    let result: LineResult;
-    try {
-      result = await cartRuns.searchLine(sessionUserId(request), id, lineId, body.term, request.log);
-    } catch (error) {
-      return sendKrogerFailure(request, reply, error, {
-        logMessage: "Kroger search failed for a cart line",
-        busyMessage: BUSY_MESSAGE,
-      });
-    }
-    return sendLineResult(reply, result);
-  });
+  app.post<{ Params: LineParams }>(
+    "/:id/lines/:lineId/search",
+    { onRequest: [searchLimit, checkKrogerOn] },
+    async (request, reply) => {
+      const id = parseObjectId(reply, request.params.id);
+      if (!id) return reply;
+      const lineId = lineIdOf(request.params.lineId);
+      if (!lineId) return sendNotFound(reply, LINE_NOT_FOUND_MESSAGE);
+      const body = parseInput(reply, searchCartLineRequestSchema, request.body);
+      if (!body) return reply;
+      let result: LineResult;
+      try {
+        result = await cartRuns.searchLine(sessionUserId(request), id, lineId, body.term, request.log);
+      } catch (error) {
+        return sendKrogerFailure(request, reply, error, {
+          logMessage: "Kroger search failed for a cart line",
+          busyMessage: BUSY_MESSAGE,
+        });
+      }
+      return sendLineResult(reply, result);
+    },
+  );
 
   app.delete<{ Params: RunParams }>("/:id", async (request, reply) => {
     const id = parseObjectId(reply, request.params.id);

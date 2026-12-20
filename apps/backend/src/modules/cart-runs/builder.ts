@@ -283,10 +283,14 @@ function sameNeed(a: CartLine["need"], b: CartLine["need"]): boolean {
  * A rebuilt line with the user's choices on the run's previous line for the
  * same task and item (`sameLineItem`): a product they chose (a swap, the
  * offer, a search result) while it's still a candidate, with how they chose
- * it; a count they set, while the product and the need are the same; a skip;
- * and their review, when the reason and the product are the same.
+ * it; a count they set, while the product and the need are the same; and,
+ * only while the line is still for the same purchase (`samePurchase`: the
+ * same occurrence key), a skip and their review, when the reason and the
+ * product are the same. Generating a new week's list rewrites the same task
+ * with a new occurrence key: last week's "have it" isn't this week's, and
+ * nobody has looked at this week's line yet.
  */
-export function carryOver(line: CartLine, previous: CartLine, context: PickContext): CartLine {
+export function carryOver(line: CartLine, previous: CartLine, context: PickContext, samePurchase: boolean): CartLine {
   let next = line;
   const chosen = previous.chosenBy !== null && previous.chosenBy !== "default" ? previous.selectedUpc : null;
   if (chosen !== null && findCandidate(next, chosen)) {
@@ -306,6 +310,7 @@ export function carryOver(line: CartLine, previous: CartLine, context: PickConte
     // Setting a count in review is a look at the line; carrying it over isn't. The review carries by the rule below.
     next = { ...counted, reviewed: next.reviewed && counted.reviewReason === next.reviewReason };
   }
+  if (!samePurchase) return next;
   if (previous.skipReason !== null) {
     next = repickLine(next, { kind: "skip", reason: previous.skipReason as "haveIt" | "elsewhere" }, context);
   }
@@ -327,6 +332,7 @@ export function toCartLine(line: CartRunLineDocument, taskActive: boolean): Cart
     purchaseQuantity: _quantity,
     queuedAt: _queued,
     storeBefore: _store,
+    builtStore: _built,
     ...rest
   } = line;
   return { ...rest, todoId: todoId.toHexString(), taskActive };
@@ -335,20 +341,22 @@ export function toCartLine(line: CartRunLineDocument, taskActive: boolean): Cart
 /** What a stored line keeps besides the API's line. */
 export type LineExtra = Pick<
   CartRunLineDocument,
-  "todoId" | "baseItemKey" | "occurrenceKey" | "purchaseQuantity" | "queuedAt" | "storeBefore"
+  "todoId" | "baseItemKey" | "occurrenceKey" | "purchaseQuantity" | "queuedAt" | "storeBefore" | "builtStore"
 >;
 
 /**
  * A line as stored, from the API's line and what the send and the ledger
- * need. `storeBefore` is kept only on a line skipped as bought elsewhere.
+ * need. `storeBefore` is kept only on a line skipped as bought elsewhere,
+ * and `builtStore` only when the line has one.
  */
 export function toLineDocument(line: CartLine, extra: LineExtra): CartRunLineDocument {
   const { todoId: _todoId, taskActive: _active, ...rest } = line;
-  const { storeBefore, ...kept } = extra;
+  const { storeBefore, builtStore, ...kept } = extra;
   return {
     ...rest,
     ...kept,
     ...(line.skipReason === "elsewhere" && storeBefore !== undefined ? { storeBefore } : {}),
+    ...(builtStore !== undefined ? { builtStore } : {}),
   };
 }
 
@@ -532,7 +540,8 @@ export async function buildLines(input: BuildInput): Promise<BuildResult | "abor
         }),
       );
     }
-    if (previous) line = carryOver(line, toCartLine(previous, true), context);
+    const samePurchase = previous?.occurrenceKey === source.occurrenceKey;
+    if (previous) line = carryOver(line, toCartLine(previous, true), context, samePurchase);
     return toLineDocument(line, {
       todoId: source.todoId,
       baseItemKey: source.baseItemKey,
@@ -540,7 +549,8 @@ export async function buildLines(input: BuildInput): Promise<BuildResult | "abor
       purchaseQuantity: source.purchaseQuantity,
       queuedAt: null,
       // Kept with a carried "bought elsewhere" skip, so unskipping it still puts the item's store back.
-      storeBefore: previous?.storeBefore ?? null,
+      storeBefore: samePurchase ? (previous?.storeBefore ?? null) : null,
+      builtStore: source.store,
     });
   });
   // The oldest product the build used, searched or looked up (either may come from the cache, up to an hour old).
