@@ -39,6 +39,12 @@ export type SearchRun = {
   products: KrogerProduct[];
   /** When each of `products` was read from Kroger (epoch ms), by product id: for merging two runs' answers. */
   readAt: ReadonlyMap<string, number>;
+  /**
+   * Each finished term's products, as ids into `products`, in Kroger's order
+   * (Phase 7 T4: a cart line takes only its own term's). A term that hasn't
+   * finished, or failed, isn't here.
+   */
+  foundByTerm: ReadonlyMap<string, readonly string[]>;
   /** When the oldest result used was read from Kroger (epoch ms); null when none finished. */
   oldestReadAt: number | null;
   termsChecked: number;
@@ -138,10 +144,12 @@ export function runSearches({
     const newest = new Map<string, { product: KrogerProduct; readAt: number }>();
     let oldestReadAt: number | null = null;
     let termsChecked = 0;
+    const foundByTerm = new Map<string, string[]>();
     for (let index = 0; index < terms.length; index++) {
       const found = results[index];
       if (!found) continue;
       termsChecked++;
+      foundByTerm.set(terms[index], [...new Set(found.map((product) => product.productId))]);
       for (const product of found) {
         const kept = newest.get(product.productId);
         if (!kept || readAt[index] >= kept.readAt) newest.set(product.productId, { product, readAt: readAt[index] });
@@ -151,6 +159,7 @@ export function runSearches({
     return {
       products: [...newest.values()].map(({ product }) => product),
       readAt: new Map([...newest].map(([productId, kept]) => [productId, kept.readAt])),
+      foundByTerm,
       oldestReadAt,
       termsChecked,
       termsSkipped: terms.length - termsChecked,

@@ -71,6 +71,23 @@ describe("runSearches", () => {
     expect(answer.products).toEqual([newer]);
     expect(answer.readAt).toEqual(new Map([[onion.productId, 200]]));
     expect(answer).toMatchObject({ termsChecked: 2, oldestReadAt: 100 });
+    // Each term's own finds, by id, for a cart line that takes only its own (Phase 7 T4).
+    expect(answer.foundByTerm).toEqual(
+      new Map([
+        ["onion", [onion.productId]],
+        ["red onion", [onion.productId]],
+      ]),
+    );
+  });
+
+  it("leaves a term that failed, or hasn't finished, out of foundByTerm", async () => {
+    const kroger = stub(async ({ term }) => {
+      if (term === "garlic") throw new KrogerError("unavailable");
+      if (term === "lemon") await new Promise(() => {});
+      return { products: [], readAt: 0 };
+    });
+    const answer = await start(kroger, ["onion", "garlic", "lemon"]).answer(20);
+    expect([...answer.foundByTerm.keys()]).toEqual(["onion"]);
   });
 
   it("reports unavailable when every term failed and any of them met it, whichever failed last", async () => {

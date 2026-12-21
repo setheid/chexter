@@ -38,8 +38,9 @@ async function signedIn(options: { lifetime?: number } = {}) {
 }
 
 describe("fake Kroger user client", () => {
-  it("adds its two cart products last, so no earlier UPC moves", () => {
-    expect(FAKE_PRODUCTS.slice(-2).map((product) => product.upc)).toEqual([FAKE_UNCONFIRMED_UPC, FAKE_REFUSED_UPC]);
+  it("adds its two cart products after the earlier ones, so no earlier UPC moves", () => {
+    // Phase 7 T4 appended one product after them.
+    expect(FAKE_PRODUCTS.slice(59, 61).map((product) => product.upc)).toEqual([FAKE_UNCONFIRMED_UPC, FAKE_REFUSED_UPC]);
     expect(FAKE_UNCONFIRMED_UPC).toBe("0000000000060");
     expect(FAKE_REFUSED_UPC).toBe("0000000000061");
   });

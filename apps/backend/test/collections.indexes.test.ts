@@ -6,6 +6,8 @@ import {
   type InviteDocument,
   type PendingUserDocument,
   bucketsCollection,
+  type CartRunDocument,
+  cartRunsCollection,
   ensureIndexes,
   invitesCollection,
   itemSettingsCollection,
@@ -193,6 +195,7 @@ describe("ensureIndexes", () => {
       purchaseItemsCollection(),
       itemSettingsCollection(),
       taskCompletionsCollection(),
+      cartRunsCollection(),
     ];
     for (const collection of domainCollections) {
       const indexes = await collection.indexes();
@@ -455,6 +458,49 @@ describe("ensureIndexes", () => {
       expireAfterSeconds: MEAL_IDEA_BATCH_TTL_SECONDS,
     });
     expect(MEAL_IDEA_BATCH_TTL_SECONDS).toBe(365 * 24 * 60 * 60);
+  });
+
+  it("keeps one open cart run per user, finds recent sends and pending effects, and lets runs go at expiresAt", async () => {
+    expect(await findIndex(cartRunsCollection(), { userId: 1, createdAt: -1 })).toBeDefined();
+    expect(await findIndex(cartRunsCollection(), { userId: 1, sendStartedAt: -1 })).toBeDefined();
+    expect(await findIndex(cartRunsCollection(), { userId: 1 })).toMatchObject({
+      unique: true,
+      partialFilterExpression: { open: true },
+    });
+    expect(await findIndex(cartRunsCollection(), { effectsPendingSince: 1 })).toMatchObject({
+      partialFilterExpression: { effectsPendingSince: { $type: "date" } },
+    });
+    expect(await findIndex(cartRunsCollection(), { expiresAt: 1 })).toMatchObject({ expireAfterSeconds: 0 });
+
+    const userId = new ObjectId();
+    const now = new Date();
+    const run = (open: boolean): CartRunDocument => ({
+      _id: new ObjectId(),
+      userId,
+      ...(open ? { open: true as const } : {}),
+      status: open ? "needsApproval" : "sentToCart",
+      buildId: new ObjectId(),
+      heartbeatAt: now,
+      weekIso: "2026-12-14",
+      locationId: "00000001",
+      includeOtherStores: false,
+      leftOut: 0,
+      lines: [],
+      sourceHash: null,
+      builtAt: now,
+      pricesAsOf: now,
+      failure: null,
+      createdAt: now,
+      updatedAt: now,
+      // A day ahead: the TTL monitor, every 60 seconds, would take an expired run mid-test.
+      expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+    });
+    await cartRunsCollection().insertOne(run(true));
+    await expect(cartRunsCollection().insertOne(run(true))).rejects.toMatchObject({ code: 11000 });
+    // Sent runs aren't open, so a user keeps any number of them beside the open one.
+    await cartRunsCollection().insertMany([run(false), run(false)]);
+    await cartRunsCollection().insertOne({ ...run(true), userId: new ObjectId() });
+    expect(await cartRunsCollection().countDocuments({ userId })).toBe(3);
   });
 
   it("puts no TTL on invites, so expired rows stay for the admin list", async () => {

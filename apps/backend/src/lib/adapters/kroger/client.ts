@@ -48,6 +48,12 @@ export interface KrogerClient {
     query: SearchProductsQuery,
     signal?: AbortSignal,
   ): Promise<{ products: KrogerProduct[]; readAt: number }>;
+  /** `getProduct`, with when its answer was read from Kroger (epoch ms), as `searchProductsWithTime` has it. */
+  getProductWithTime?(
+    idOrUpc: string,
+    locationId: string,
+    signal?: AbortSignal,
+  ): Promise<{ product: KrogerProduct | null; readAt: number }>;
   /**
    * Stops the work the client does on no one caller's behalf (the cache's
    * shared requests), so none of it retries or counts against the budget

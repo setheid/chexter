@@ -52,7 +52,8 @@ export type CartLineStatus = (typeof CART_LINE_STATUSES)[number];
 /**
  * Why a line needs review. Without a product: `noMatch`, `unavailable`,
  * `ruleUnmet`, `onlyAvoided`, `notSearched` (Kroger didn't answer the
- * search in time, T4). With one: `byWeight` (only while
+ * search in time, T4), `chooseOne` (the user searched in their own words,
+ * and approved none of what came back, T4). With one: `byWeight` (only while
  * `BY_WEIGHT_QUANTITY_IS_POUNDS` is false; never sent, even once confirmed),
  * `noAmount`, `ambiguousUnits`, `capped` (the need takes more than
  * `CART_PACKAGE_COUNT_MAX` packages, so the line buys less), `largeSurplus`.
@@ -63,6 +64,7 @@ export const CART_REVIEW_REASONS = [
   "ruleUnmet",
   "onlyAvoided",
   "notSearched",
+  "chooseOne",
   "byWeight",
   "noAmount",
   "ambiguousUnits",
@@ -129,6 +131,7 @@ export const CART_REASON_LABELS = {
     ruleUnmet: "Nothing here has the labels your preferences require.",
     onlyAvoided: "Only products you avoid or turned down.",
     notSearched: "Kroger didn't answer in time. Search again.",
+    chooseOne: "Choose the one you want.",
     byWeight: "Sold by weight, which Chexter can't add yet. Add it in the Kroger app.",
     noAmount: "How many? The amount wasn't clear.",
     ambiguousUnits: "Check the amount: it doesn't compare with this size.",
@@ -326,9 +329,16 @@ export const cartRunSchema = z.object({
 });
 export type CartRun = z.infer<typeof cartRunSchema>;
 
-/** `POST /api/cart-runs` (202), `GET /api/cart-runs/:id`, and each line action's answer. */
+/** `POST /api/cart-runs` (202) and `GET /api/cart-runs/:id`. */
 export const cartRunResponseSchema = z.object({ run: cartRunSchema });
 export type CartRunResponse = z.infer<typeof cartRunResponseSchema>;
+
+/**
+ * `PATCH /api/cart-runs/:id/lines/:lineId` and its `/search`: the line as it
+ * now is, and the run's estimated total with it (T4).
+ */
+export const cartLineResponseSchema = z.object({ line: cartLineSchema, estimatedTotal: z.number().min(0) });
+export type CartLineResponse = z.infer<typeof cartLineResponseSchema>;
 
 /** `GET /api/cart-runs/current`: the open run, else the latest sent one; null when there's none. */
 export const currentCartRunResponseSchema = z.object({ run: cartRunSchema.nullable() });

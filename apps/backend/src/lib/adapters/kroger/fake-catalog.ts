@@ -17,7 +17,9 @@
  * - a second store whose promos differ, and which offers no pickup;
  * - a store with no time zone;
  * - two products the fake cart answers its own way: one it doesn't confirm
- *   and one it refuses (Phase 7 T2).
+ *   and one it refuses (Phase 7 T2);
+ * - one product in two sizes, the smaller on sale and cheaper per unit
+ *   (Phase 7 T4).
  */
 
 export type FakeStoreSpec = {
@@ -693,6 +695,18 @@ export const FAKE_PRODUCTS: readonly FakeProductSpec[] = [
     size: "2 l",
     soldBy: "UNIT",
     regular: 1.83,
+  }),
+  // Added last, so no UPC above moves (Phase 7 T4): the gallon's half-gallon size, on sale, so two of these beat the
+  // gallon per unit. Approving either size approves both (`productLineKey`).
+  p({
+    brand: "Kroger",
+    description: "Kroger® 2% Reduced Fat Milk",
+    categories: DAIRY,
+    size: "1/2 gal",
+    soldBy: "UNIT",
+    regular: 2.29,
+    promo: sale(1.39),
+    allergens: MILK,
   }),
 ];
 

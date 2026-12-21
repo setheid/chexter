@@ -4,6 +4,9 @@
  * Mongo or disk; a restart empties it.
  *
  * - `searchProducts` by (store, term, limit), for PRODUCT_CACHE_TTL_MS.
+ * - `getProduct` by (store, id or UPC), for PRODUCT_CACHE_TTL_MS, including
+ *   "no such product" (Phase 7 T4: a cart build looks up the user's approved
+ *   products that a search missed).
  * - `getStore` by store id, for STORE_CACHE_TTL_MS, including "no such
  *   store". `findStores` isn't cached, but the stores it returns fill
  *   `getStore`'s entries, so choosing one from the list costs no call.
@@ -16,6 +19,7 @@
  * - `searchProductsWithTime` answers with when the result was read from
  *   Kroger, for the recipe deals' `checkedAt`: the time comes with the
  *   result, so it can't be looked up after the entry has gone.
+ *   `getProductWithTime` does the same for a cart build's `pricesAsOf`.
  *
  * Both lifetimes assume Kroger accepts an hour (Phase 5 open question 4).
  */
@@ -41,7 +45,9 @@ type Entry = Kept & { expiresAt: number };
 export function withKrogerCache(
   client: KrogerClient,
   options: KrogerCacheOptions = {},
-): KrogerClient & { readonly size: number } & Required<Pick<KrogerClient, "searchProductsWithTime" | "close">> {
+): KrogerClient & { readonly size: number } & Required<
+    Pick<KrogerClient, "searchProductsWithTime" | "getProductWithTime" | "close">
+  > {
   const productTtlMs = options.productTtlMs ?? PRODUCT_CACHE_TTL_MS;
   const storeTtlMs = options.storeTtlMs ?? STORE_CACHE_TTL_MS;
   const maxEntries = options.maxEntries ?? CACHE_MAX_ENTRIES;
@@ -113,6 +119,16 @@ export function withKrogerCache(
     return { products: value, readAt: storedAt };
   }
 
+  async function getProductWithTime(idOrUpc: string, locationId: string, signal?: AbortSignal) {
+    const { value, storedAt } = await cached<KrogerProduct | null>(
+      JSON.stringify(["product", locationId, idOrUpc]),
+      productTtlMs,
+      (shared) => client.getProduct(idOrUpc, locationId, shared),
+      signal,
+    );
+    return { product: value, readAt: storedAt };
+  }
+
   return {
     get size() {
       return entries.size;
@@ -141,8 +157,10 @@ export function withKrogerCache(
     searchProductsWithTime,
 
     getProduct(idOrUpc, locationId, signal) {
-      return client.getProduct(idOrUpc, locationId, signal);
+      return getProductWithTime(idOrUpc, locationId, signal).then(({ product }) => product);
     },
+
+    getProductWithTime,
 
     close() {
       lifetime.abort(new Error("The Kroger cache is closed"));
