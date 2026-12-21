@@ -189,7 +189,9 @@ cart is waiting in the Kroger app. Built and tested on the fakes; C3 is the owne
   - Generating a week's list does clear it. Generation reuses an item's still-active generated task and writes the
     new week's `shopping` onto it ([meal-plans/service.ts](../../apps/backend/src/modules/meal-plans/service.ts)), so
     the task now stands for a new week's purchase. Left in place, the old week's key would make the next build warn
-    "sent before" and record the new week's purchase on the old week's event, counting two purchases as one.
+    "sent before" and record the new week's purchase on the old week's event, counting two purchases as one. (*T5
+    built: only another week's key is cleared. Making the same week's list again keeps it, since the task still
+    stands for the purchase sent; see [T5's findings](#from-the-cart-send-work-t5-2026-12-21).*)
   - The run carries `effectsPendingSince` until its signals and tried marks are written. A `startSweep` loop repeats
     the writes for any run still pending after a minute, as the completion effects do.
   - These are the app's record of a purchase, like a completed task's, so the record limits don't refuse them
@@ -355,7 +357,7 @@ Known overlaps:
 Record the date under Findings, with no values.
 
 ### C2 — Live cart probe (local, after T5; doesn't block)
-`pnpm kroger:auth-probe -- --cart-probe` (T5 adds the flag) signs in, then:
+`pnpm kroger:auth-probe -- --cart-probe --location <your store's id>` (T5 adds the flags) signs in, then:
 1. adds three ordinary products in one call;
 2. adds one by-weight product at quantity 2;
 3. adds one of the first three again;
@@ -1068,18 +1070,37 @@ line, so a sent run's choices can be counted after the fact).
 
 ### T5 — Sending to the Kroger cart
 
+> **Built differently in places:** see [T5's findings](#from-the-cart-send-work-t5-2026-12-21), which win where they and this section
+> disagree. Chiefly: the failure codes are T1's (`uncertain` for `unconfirmed`, `rateLimited` for `krogerBusy`, plus
+> `unavailable` and `interrupted`); a refused send's body carries a `code` and `count`, with a new `sendAgain`; a send
+> is also refused for a user who turned Kroger off, for a run not there, building or failed (all before the body is
+> read), and while the server is closing (503); a line sent again stays `unknown` until its chunk's call; a first send
+> names no lines; a line whose task a newer week's list has reused is left out, as done; a follow-up that confirms
+> every `unknown` line, with others still left, settles `interrupted`, not `uncertain`; a second 401 stops as
+> `needsRelink` without marking the link; the task's key is a filtered `bulkWrite` that can't put an old week's key
+> back, and list generation keeps a key for the same week; a signal's `at` is when its chunk was added; `mark-done`
+> takes `{ today }`, is refused before the body is read while sending or before any send, and completes only the
+> tasks still standing for the purchase sent; and `--cart-probe` needs `--location <id>`.
+
 The send, its records, and what follows it, in `modules/cart-runs/sender.ts`.
 - **`POST /api/cart-runs/:id/send`** `{ requestId, lineIds?, again? }` → 202 with the run `sending`.
   - `onRequest` refusals: no Kroger link (409, code `notLinked`), and `needsRelink` (409, code `needsRelink`).
+    (*Built: also Kroger turned off, after the rate limit; then the run: not there (404), the server closing (503),
+    or building or failed (409); the body is `{ message, code?, count? }`; see
+    [findings](#from-the-cart-send-work-t5-2026-12-21).*)
   - Rate limit 10 an hour per user.
   - **First send:** `needsApproval` → `sending`, in one `findOneAndUpdate` on the status, so two tabs or a double
     press can't both send. `sendRequestId` and `sendStartedAt` are saved in that same update. A follow-up send sets
     `sendStartedAt` again when it starts. A retry with the same `requestId` answers the run as it stands.
-    A different one while sending is a 409.
+    A different one while sending is a 409. (*Built: a first send sends every line Send would send, and `lineIds`
+    on it is a 400; see [findings](#from-the-cart-send-work-t5-2026-12-21).*)
   - **Follow-up send** (a run `sendStopped`): `lineIds` names lines whose result is null or `unknown`. An `unknown`
-    line needs `again: true`.
+    line needs `again: true`. (*Built: without it, a 409 with code `sendAgain` and the count; see
+    [findings](#from-the-cart-send-work-t5-2026-12-21).*)
   - **Lines sent:** a selected product; `matched`, or `needsReview` and reviewed; not skipped; the task still active
-    (checked now); and no result yet, or named in a follow-up.
+    (checked now); and no result yet, or named in a follow-up. (*Built: the task must also still stand for the line's
+    purchase: one a newer week's list has reused is left out, as done; see
+    [findings](#from-the-cart-send-work-t5-2026-12-21).*)
   - A line whose occurrence was sent in another run within `SENT_BEFORE_DAYS` needs `again: true`. Without it the
     answer is 409, code `sentBefore`, with the count. "Sent" means T4's helper: a line there whose `sendResult` is
     `added`, `unknown`, `pending` or `queued`, whose `queuedAt` is in the window.
@@ -1087,7 +1108,8 @@ The send, its records, and what follows it, in `modules/cart-runs/sender.ts`.
   `description`, `size`, current price), and every line's candidates are removed. `open` is unset, so the next build
   starts a new run.
 - **At the start of every send**, in the same write that sets `sendStartedAt`: every line the send will send is
-  marked `queued`, with `queuedAt` set to that time. From then on another run's `sentBefore` counts them, even though
+  marked `queued`, with `queuedAt` set to that time. (*Built: a line sent again stays `unknown` until its chunk's
+  call, with the new `queuedAt`; see [findings](#from-the-cart-send-work-t5-2026-12-21).*) From then on another run's `sentBefore` counts them, even though
   no call has been made for them yet. A line goes from `queued` to `pending` when its chunk's call is about to be
   made. Lines a follow-up doesn't send keep their `queuedAt`, so the first send's lines stay in the window they had.
 - **Chunks** of `CART_CHUNK_SIZE`, one at a time, each sent through `withAccessToken`. Before each call, its lines are
@@ -1109,41 +1131,53 @@ The send, its records, and what follows it, in `modules/cart-runs/sender.ts`.
     - **false** (the default until C2 confirms it): Kroger may have added the chunk's good items, so resending them
       could add them again. The chunk's lines are `unknown` (with Kroger's code kept as `rejectCode`), and the send
       goes on with the next chunk, since a 4xx isn't an outage. The run settles as `sendStopped` (`unconfirmed`), and
-      the user checks those items in the Kroger cart.
+      the user checks those items in the Kroger cart. (*Built: the code is T1's `uncertain`; see [findings](#from-the-cart-send-work-t5-2026-12-21).*)
     - **true:** split the chunk in halves and send each, recursively, down to single lines. A send makes at most twice
       as many calls as it has lines.
   - `rateLimited`, or a spent budget: the lines go back to not sent and the run stops (`krogerBusy`).
   - `unknown`: the chunk's lines are `unknown` and the run stops (`unconfirmed`). Never retried.
+  - (*Built: the codes are T1's, `rateLimited` and `uncertain`; a refresh Kroger didn't answer stops as `unavailable`,
+    and a second `unauthorized` leaves the link `linked`; see [findings](#from-the-cart-send-work-t5-2026-12-21).*)
 - **Settling:** `sentToCart` when every line sent is `added` or `rejected` and none is left; else `sendStopped`, with
-  its `failure` code. `sentAt` is set, `expiresAt` is 180 days after it, and `estimatedTotal` is the added lines'.
+  its `failure` code. (*Built: a follow-up that leaves an earlier stop's lines keeps that stop's code, unless it was
+  `uncertain` and no line is `unknown` now, which settles `interrupted`; see
+  [findings](#from-the-cart-send-work-t5-2026-12-21).*) `sentAt` is set, `expiresAt` is 180 days after it, and `estimatedTotal` is the added lines'.
   - A stuck `sending` run (not in this process's in-flight set, and no heartbeat for `CART_STUCK_MS`: the server
     restarted) is repaired on read and by the sweep: `pending` lines become `unknown`, `queued` lines go back to not
     sent, and the run `sendStopped` (`interrupted`). It keeps its `sendStartedAt` and its lines' `queuedAt`, so its
     `unknown` lines still count for `sentBefore` and `GET /current` still finds it. It never settles, so the repair
     sets `expiresAt` itself: 180 days after `sendStartedAt`.
-- **Effects** (`effectsPendingSince` set before the first chunk; cleared once every added line's effects are written):
+- **Effects** (`effectsPendingSince` set before the first chunk; cleared once every added line's effects are written)
+  (*built: a follow-up keeps an earlier send's mark, which only the sweep clears; see [findings](#from-the-cart-send-work-t5-2026-12-21)*):
   - `recordSignal(userId, { source: "cartRunSent", ref: line.id, at: sentAt, occurrenceKey, rawText: title,
-    itemKey: baseItemKey, upc, brand, description, quantity })`.
+    itemKey: baseItemKey, upc, brand, description, quantity })`. (*Built: `at` is when the chunk was added; see
+    [findings](#from-the-cart-send-work-t5-2026-12-21).*)
     - `brand` is Kroger's field, else `productBrand`.
     - A description longer than `PURCHASE_DESCRIPTION_MAX_LENGTH` is stored as null, never cut short. (*T3:
       `recordSignal` now does this itself, for the brand too; see [T3's findings](#from-the-product-ratings-work-t3-2026-12-18).*)
     - `quantity` is the line's stored `purchaseQuantity` (`{ numeric, unit }` or null), the same value completing
       its task records. Never the line's `need`, which is in base units and isn't a `PurchaseQuantity`.
   - `cartOccurrenceKey: line.occurrenceKey` on the line's task (one `updateMany` per chunk, filtered on the user),
-    written before its signal. `recordTaskPurchase` uses `todo.cartOccurrenceKey ?? shopping?.occurrenceKey ??
+    written before its signal. (*Built: one `bulkWrite` per chunk, each write filtered on the task still standing for
+    that purchase; see [findings](#from-the-cart-send-work-t5-2026-12-21).*) `recordTaskPurchase` uses `todo.cartOccurrenceKey ?? shopping?.occurrenceKey ??
     taskOccurrenceKey(id)`, so a rename between the send and the completion can't split one purchase into two.
   - List generation (`meal-plans/service.ts`) adds `$unset: { cartOccurrenceKey: "" }` to the update that writes a
     new `shopping` onto an existing generated task (see the Decisions). A renamed task (`shopping: null`) is never
-    reused by generation, so the rename case keeps its key.
+    reused by generation, so the rename case keeps its key. (*Built: only a key for another week is unset, in its own
+    write filtered on the key; making the same week's list again keeps it; see
+    [findings](#from-the-cart-send-work-t5-2026-12-21).*)
   - `markTried(userId, itemKey, selected)` when the product wasn't approved or size-approved when sent.
   - A sweep (`startSweep`, every minute) runs the effects for any run still pending after a minute. It skips a run
     still `sending`: the sender writes those effects itself, and clearing `effectsPendingSince` before its later
     chunks are added would lose their effects if the process then died. A stuck send is repaired first, and then
     swept. Both writes are idempotent.
 - **`POST /api/cart-runs/:id/mark-done`** → `{ completed }`: completes the still-active tasks of the added lines
-  through the todos service, so each completion's own effects run. Its signal lands on the same event, and the
+  through the todos service, so each completion's own effects run. (*Built: `{ today }` in the body; refused, before
+  the body is read, while sending or before any send; only tasks still standing for the purchase sent are completed,
+  and only those this call completed are counted; see [findings](#from-the-cart-send-work-t5-2026-12-21).*) Its signal lands on the same event, and the
   purchase counts once.
-- **`kroger:auth-probe -- --cart-probe`** (for C2): after signing in, it searches the owner's store at run time:
+- **`kroger:auth-probe -- --cart-probe`** (for C2): after signing in, it searches the owner's store at run time
+  (*built: named with `--location <id>`; see [findings](#from-the-cart-send-work-t5-2026-12-21)*):
   1. three ordinary products in one call;
   2. a by-weight product at quantity 2;
   3. one of the three again;
@@ -1288,13 +1322,15 @@ Build what T6's approved prototype shows for these states.
   - **Open Kroger** (`CART_SITE_URL`, `https://www.kroger.com/cart`, checked in C2) and **Mark these done**, which
     marks the added tasks complete and announces how many;
   - the sent lines, read-only.
-- **Stopped** (`sendStopped`):
+- **Stopped** (`sendStopped`) (*T5 built these with T1's codes: `uncertain` for `unconfirmed`, `rateLimited` for
+  `krogerBusy`, and `unavailable` besides; see [T5's findings](#from-the-cart-send-work-t5-2026-12-21)*):
   - `unconfirmed`: "Kroger didn't confirm these 8 items. Check your Kroger cart before sending them again.", with the
     list, **Send these again** (a dialog: they may already be in the cart, and this adds them again) and **Send the
     rest** for lines never sent.
   - `krogerBusy`: "Kroger is busy. Send the rest later."
   - `needsRelink`: **Reconnect Kroger**, then **Send the rest**.
-  - `interrupted`: as `unconfirmed`.
+  - `interrupted`: as `unconfirmed`. (*T5: an `interrupted` run with no `unknown` lines has only lines left to send,
+    so show it as a stop with **Send the rest**; see [T5's findings](#from-the-cart-send-work-t5-2026-12-21).*)
 - **Tests:**
   - e2e:
     - connect on the fake page with **Allow**, then **Deny**;
@@ -1917,3 +1953,129 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   - "Cart line searched": `ownTerm`, `found`, `candidates`, `outcome`;
   - "Repaired an interrupted cart build": `rebuild`;
   - the product check's pairs, by T10's "Product matches checked".
+
+### From the cart send work (T5, 2026-12-21)
+
+- **Built as planned:** `modules/cart-runs/sender.ts` (choosing the lines, the chunked send, settling, and the ledger
+  effects); `send`, `markDone` and `sweepEffects` on `app.cartRuns`, with a stuck send repaired on read and by the
+  sweep; `POST /api/cart-runs/:id/send` (rate limit 10 an hour per user, in `onRequest`) and `POST /:id/mark-done`;
+  `startCartEffectsSweep`, started in `index.ts` while Kroger is on; `recordTaskPurchase` preferring
+  `todos.cartOccurrenceKey`; list generation unsetting it on a reused task; and `--cart-probe` on
+  `kroger:auth-probe`. On the fakes, a built run is sent, each line is recorded as added, rejected or unknown, and the
+  ledger shows each purchase once. Nothing on the frontend changed, so the bundle is unchanged.
+- **Where it differs from this doc, or adds to it:**
+  - **Failure codes are T1's,** as T4's are: `uncertain` where this doc says `unconfirmed`, and `rateLimited` where it
+    says `krogerBusy`. A 429 and a spent cart budget both stop as `rateLimited`: the user client answers both as
+    `rateLimited`, and a 429 without `Retry-After` has no wait either (`retryAfterMs: null`), so the two can't be told
+    apart. A send also stops as `unavailable` (a refresh Kroger didn't answer: nothing was sent) and as `interrupted`
+    (the server closing, or a cart call that threw before it was sent). `CART_FAILURES` already held all five, so the
+    contract's failures are unchanged.
+  - **A refused send's body carries a code** (`cartSendRefusalSchema`: `{ message, code?, count? }`, read as plain
+    strings), with `CART_SEND_REFUSAL_CODES`: `notLinked` and `needsRelink` (from `onRequest`), `sentBefore` (with
+    the count), and a new one, `sendAgain`: named `unknown` lines without `again`, with their count. Other refusals
+    are `{ message }` as everywhere else: 409 for a run that's building, failed, sending or already sent, or has
+    nothing to send; 400 for `lineIds` on a first send, and for a named line that isn't on the run, was sent, was
+    rejected by Kroger (in its own words: "Kroger didn't accept that item…"), or can't be sent (no product,
+    unreviewed, skipped, `byWeight`); and 503 while the server is closing. A named line whose task is done is left
+    out, as Send leaves it out.
+  - **The run's refusals that need no body are in `onRequest`** (CLAUDE.md, "Refuse before reading the body"), through
+    `refusalBeforeBody`: for a send, after the link check, a run not there (404, as is an id that names no run), the
+    server closing (503), and a run building or failed (409); for `mark-done`, a run not there, still sending, or
+    never sent. A send to a run `sending` or already sent is refused in the handler: whether it's a retry, which
+    answers the run, depends on the body's `requestId`. Each is checked again as the request runs.
+  - **A send is refused for a user who turned Kroger off** (409, `KROGER_TURNED_OFF_MESSAGE`), in `onRequest` after
+    the rate limit and before the link check, as T4's search is.
+  - **Only the send route needs the cart sign-in.** `mark-done` calls no Kroger endpoint, so it's registered with the
+    cart runs and answers 404 for a run that isn't there.
+  - **A line sent again keeps `unknown` until its chunk's call,** rather than turning `queued`. It may already be in
+    the cart, so a stop or a restart before its call leaves it `unknown` (still counted by `sentBefore`), not "not
+    sent". Its `queuedAt` still moves to the new send's start, so the window follows the latest send.
+  - **A first send names no lines** (400, `FIRST_SEND_NAMES_LINES_MESSAGE`): it sends every line Send would send, and
+    an item is left out by skipping it in review. Otherwise a line left by choice couldn't be told from one a stop
+    left: "Send the rest" would send it, and a first send that finished would count it as not sent while any
+    follow-up was refused as already sent. T7's first send names none.
+  - **Settling:** a follow-up that leaves an earlier stop's lines unsent (Send these again, with the rest still
+    waiting) settles `sendStopped` with that earlier send's failure. When that was `uncertain` and no line is
+    `unknown` now, it settles `interrupted` instead: `uncertain` described lines the follow-up has confirmed.
+  - **A line whose task a newer week's list has reused is done on this run.** List generation writes the new week's
+    `shopping` onto a still-active generated task, so the task stands for that week's purchase. Sending the old line
+    would add the old week's purchase while completing the task records the new week's: two purchases for one. So the
+    run reads each line's task through `standingTodoIds` (`standsFor`, the code twin of the effects' filter, now
+    `standsForFilter`): the line is `taskActive: false`, isn't sent or counted as left, and isn't in
+    `sendSummary.notSent`. The new week's build sends it as that week's purchase.
+  - **List generation keeps a key for the same week.** It unsets `cartOccurrenceKey` only when the key differs from
+    the new `shopping.occurrenceKey`, in its own write filtered on the key, after the one that writes `shopping`.
+    Making a week's list again after a send leaves the task standing for the purchase sent: dropping its key would
+    split one purchase in two once the task was renamed and completed. A send writing this week's key meanwhile keeps
+    it; once `shopping` is the new week's, a late write of the old week's key matches nothing.
+  - **A second 401 after a forced refresh stops as `needsRelink`** with the chunk not sent, but leaves the link
+    `linked`. Only a refused refresh, or tokens that no longer open, mark the link: Kroger refusing a token it has
+    just issued is its own fault, which signing in again may or may not fix.
+  - **The task's occurrence key is one `bulkWrite` per chunk,** not an `updateMany` (each line has its own key).
+    Each write is filtered on the task still standing for that purchase: a key it already has, the generated line's
+    key while the task is that line or was renamed since (`shopping: null`), or the task's own key while it has no
+    generated line. Without the filter, the sweep's late write could put the old week's key back on a task a new
+    week's list had reused. It doesn't move the task's `updatedAt`, so an open run doesn't read as stale.
+  - **A signal's `at` is when its chunk was added,** not `sentAt`, which is set only when the send settles. The sweep
+    uses `sentAt`, else `sendStartedAt`. The signal's `ref` stays the line id (the task's id): the ledger dedupes per
+    occurrence, so a later run sending the same occurrence again adds no second signal, and another week's
+    occurrence makes an event of its own.
+  - **Effects:** a follow-up keeps an earlier send's `effectsPendingSince` when it's still set. The sender clears the
+    mark only when every effect it wrote succeeded and none was inherited; the sweep writes every added line's again
+    and clears it only while no send has started since.
+  - **`mark-done` takes `{ today }`** (`markCartRunDoneRequestSchema`), the client's day, as completing a task does.
+    It's refused while the run is `sending` and for a run no send has started (409), before the body is read. It
+    writes the send's effects first when they're still pending, so each completion lands on the send's event. It
+    completes only the tasks still active and still standing for the purchase sent (`standsForFilter`, also in the
+    write that completes each), so a task a newer week's list has reused is left to that week. It completes each
+    through the todos service's `completeActiveTodo`: the same write and effects as completing a task, without the
+    repeat offer nobody sees, and true only when this call completed it. So it answers how many tasks it completed,
+    and two presses together count each task once.
+  - **A send whose database write fails stops at once,** as a restart would leave it (`pending` lines `unknown`,
+    `queued` ones not sent, `interrupted`), rather than waiting for its heartbeat to go stale. That repair checks the
+    run's version but not its heartbeat: the sender has stopped saving, and a beat still in flight could otherwise make
+    the repair miss, leaving the run `sending` until it read as stuck.
+  - **Closing stops a send before its next call.** A call already out runs to its answer (at most 15 seconds), so its
+    result is known; aborting it would only turn it `unknown`. A send asked for once closing has begun is refused
+    (503, `CLOSING_MESSAGE`), in `onRequest` and again just before the write that starts it, so its run stays under
+    review rather than leaving it for a send that would stop before its first call.
+  - **`sendSummary.notSent`** counts the lines Send can still send (`queued`, or not sent and sendable, with the task
+    still standing for the line), not every line with a product: a line left needing a look can't be sent from a sent
+    run.
+  - **`GET /current` repairs a stuck send** too, as `GET /:id` does.
+  - **The run keeps two counters for Phase 8:** `sendCount` (sends started; follow-ups are the rest) and `sendCalls`
+    (cart calls by outcome: `added`, `rejected`, `refused` for a chunk refused whole and marked unknown, `split`,
+    `unknown`, `stopped`, and `unauthorized` for a call made again after a refresh).
+  - **Test seams:** `buildApp({ cartRuns: { chunkSize, rejectAddsNothing, effectsGraceMs } })`.
+  - **`--cart-probe` needs `--location <id>`**, the store to search. It finds the products with the app's own token,
+    and uses `0000000000001` as the invented UPC. It prints the step, the status and Kroger's code in a code's shape
+    (`cartErrorCode`), never a product, a UPC or a body, and never retries a call.
+- **For later tasks:**
+  - **T6:** a `tried` product can now be made by a send, so the axe scan's `tried` state (T3's note) can come from a
+    real send on the fake, or from a seeded rating.
+  - **T7:**
+    - Send with `POST /api/cart-runs/:id/send` `{ requestId, lineIds?, again? }` and poll `GET /:id` while `sending`.
+      A 409's `code` says what to show: `notLinked` → Connect Kroger to send; `needsRelink` → Reconnect Kroger;
+      `sentBefore` → the "sent before" dialog, with `count`; `sendAgain` → the Send these again dialog. Both dialogs
+      send again with `again: true`.
+    - The first send names no `lineIds` (a 400 otherwise). **Send the rest** sends none either (every line never
+      tried). **Send these again** names the `unknown` lines with `again: true`. A 503 means the server is
+      restarting: try again in a moment.
+    - The stopped screen's codes are T1's: `uncertain` (shown as this doc's `unconfirmed`), `rateLimited` (its
+      `krogerBusy`), `needsRelink`, `interrupted` (as `uncertain` while lines are `unknown`; with none, a stop with
+      lines left: **Send the rest**), and `unavailable` (Kroger didn't answer the sign-in's refresh: as `rateLimited`,
+      send the rest later). A `sendStopped` run can hold `unknown` lines whatever its code, so show them whenever
+      `sendSummary.unknown` is above 0.
+    - A line with `taskActive: false` on a sent run is done or now belongs to a newer week's list: show it as done,
+      not as left to send.
+    - **Mark these done** sends `{ today: localDay() }` and gets `{ completed }`.
+  - **T8:** the README's "Kroger cart" section: the send and mark-done routes, the send limit (10 an hour), the
+    effects sweep, `--cart-probe --location <id>`, and what each `sendResult` and failure means.
+- **Metrics** (for Phase 8): each a log line with counts and codes only:
+  - "Cart run sent": `outcome` (`sentToCart`, `sendStopped` or `superseded`), `failure`, `followUp`, `lines`,
+    `results` (this send's lines by `sendResult`), `calls` (by outcome), `rejectCodes` (Kroger's codes, by code),
+    `effectsFailed`, `durationMs`, and `sinceBuildMs` (build to first send);
+  - "Repaired an interrupted cart send": `pending`, `queued`;
+  - "Cart run marked done": `added`, `completed` (the tasks this call completed);
+  - "Ran pending cart send effects": `ran`, `failed`;
+  - on the run: `sendCount`, `sendCalls`, each line's `sendResult` and `rejectCode`, `sendStartedAt` and `builtAt`.

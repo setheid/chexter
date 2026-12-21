@@ -7,7 +7,7 @@
  * each read: a run stores its id and nothing else about it.
  */
 import { dayInZone } from "@todo-app/shared";
-import { estimatedTotal } from "@todo-app/shared/cart-picking";
+import { estimatedTotal, selectedCandidate, wouldSend } from "@todo-app/shared/cart-picking";
 import { cartRunSchema, type CartLine, type CartRun } from "@todo-app/shared/cart-runs";
 import type { KrogerStore } from "@todo-app/shared/kroger";
 
@@ -21,8 +21,11 @@ export const CART_PRICES_FRESH_MS = 60 * 60 * 1000;
 export const SENT_STATUSES: readonly string[] = ["sending", "sentToCart", "sendStopped"];
 
 export type RunReadContext = {
-  /** Every active task in the Groceries bucket, by id. */
-  activeTodoIds: ReadonlySet<string>;
+  /**
+   * The run's tasks, by id, that are active and still stand for their line
+   * (`standingTodoIds`): any other line reads as done (`taskActive: false`).
+   */
+  standingTodoIds: ReadonlySet<string>;
   /** The Groceries list's hash now (`readGroceries`), for an open run's `stale`; null leaves it false. */
   sourceHash: string | null;
   /** The store as Kroger lists it now; null when it doesn't, or couldn't be asked. */
@@ -50,19 +53,25 @@ export function arePricesStale(
   );
 }
 
+/**
+ * A sent run's lines by result. `pending` counts as unknown: its call is out,
+ * or a restart left it so. `notSent` is the lines a send hasn't reached yet
+ * (`queued`), or that one stopped before, that Send can still send: those
+ * left needing a look, skipped or done aren't counted.
+ */
 function sendSummary(lines: readonly CartLine[]): CartRun["sendSummary"] {
   const summary = { added: 0, rejected: 0, unknown: 0, notSent: 0 };
   for (const line of lines) {
     if (line.sendResult === "added") summary.added++;
     else if (line.sendResult === "rejected") summary.rejected++;
     else if (line.sendResult === "unknown" || line.sendResult === "pending") summary.unknown++;
-    else if (line.taskActive && line.skipReason === null && line.selectedUpc !== null) summary.notSent++;
+    else if (wouldSend({ ...line, sendResult: null }) && selectedCandidate(line) !== null) summary.notSent++;
   }
   return summary;
 }
 
 export function mapCartRun(run: CartRunDocument, context: RunReadContext): CartRun {
-  const lines = run.lines.map((line) => toCartLine(line, context.activeTodoIds.has(line.todoId.toHexString())));
+  const lines = run.lines.map((line) => toCartLine(line, context.standingTodoIds.has(line.todoId.toHexString())));
   const open = run.status === "building" || run.status === "needsApproval";
   const sent = SENT_STATUSES.includes(run.status);
   return cartRunSchema.parse({

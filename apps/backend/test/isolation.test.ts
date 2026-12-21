@@ -535,6 +535,48 @@ describe("cart runs (Phase 7 T4)", () => {
     expect(await itemSettingsCollection().countDocuments({ userId: alice.userId, store: "Costco" })).toBe(0);
   });
 
+  /** Links the user's Kroger account through the fake sign-in page. */
+  async function linkKroger(user: TestUserSession) {
+    const { authorizeUrl } = (
+      await as(user).post("/api/kroger/connect", { returnTo: "cart" })
+    ).json<ConnectKrogerResponse>();
+    const page = await app.inject({
+      method: "GET",
+      url: new URL(authorizeUrl).pathname + new URL(authorizeUrl).search,
+    });
+    const allow = new URL(/<a href="([^"]+)">Allow<\/a>/.exec(page.body)![1].replaceAll("&amp;", "&"));
+    const landed = await as(user).get(`${allow.pathname}${allow.search}`);
+    expect(new URL(landed.headers.location as string).searchParams.get("kroger")).toBe("linked");
+  }
+
+  it("is a 404 when another user sends a run or marks it done, and leaves it unchanged (T5)", async () => {
+    await groceriesOf(alice, ["butter"]);
+    await linkKroger(alice);
+    await linkKroger(bob);
+    const run = await buildFor(alice);
+    const before = await cartRunsCollection().findOne({ userId: alice.userId });
+
+    const send = { requestId: "00000000-0000-4000-8000-000000000001" };
+    expect((await as(bob).post(`/api/cart-runs/${run.id}/send`, send)).statusCode).toBe(404);
+    expect((await as(bob).post(`/api/cart-runs/${run.id}/mark-done`, { today: "2026-06-29" })).statusCode).toBe(404);
+    await app.cartRuns!.idle();
+    expect(await cartRunsCollection().findOne({ userId: alice.userId })).toEqual(before);
+
+    // Alice's own send, then Bob marking it done: still a 404, and her tasks stay active. Her line needs a look
+    // first (an amount of "1" against a weighed size).
+    const line: CartLine = run.lines[0];
+    expect((await as(alice).patch(`/api/cart-runs/${run.id}/lines/${line.id}`, { confirm: true })).statusCode).toBe(
+      200,
+    );
+    const sent = await as(alice).post(`/api/cart-runs/${run.id}/send`, send);
+    expect(sent.statusCode, sent.body).toBe(202);
+    await app.cartRuns!.idle();
+    expect((await as(bob).post(`/api/cart-runs/${run.id}/mark-done`, { today: "2026-06-29" })).statusCode).toBe(404);
+    expect((await as(bob).post(`/api/cart-runs/${run.id}/send`, send)).statusCode).toBe(404);
+    expect(await todosCollection().countDocuments({ userId: alice.userId, status: "completed" })).toBe(0);
+    expect(await purchaseEventsCollection().countDocuments({ userId: bob.userId })).toBe(0);
+  });
+
   it("rates and buys elsewhere on the caller's own item settings only", async () => {
     await groceriesOf(alice, ["milk", "butter"]);
     await groceriesOf(bob, ["milk", "butter"]);

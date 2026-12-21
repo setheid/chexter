@@ -691,6 +691,11 @@ function storedShopping(
  * week, whichever of the week's tasks for it is completed; any other task
  * counts once. Keyed by the line's item, else the title's
  * (`groceryItemKey`), then the user's merges.
+ *
+ * Its occurrence is the one a cart send recorded on the task
+ * (`cartOccurrenceKey`, Phase 7 T5), else the generated line's, else the
+ * task's own: sending and completing count one purchase, in either order,
+ * even when a title edit has cleared `shopping` in between.
  */
 export async function recordTaskPurchase(todo: WithId<TodoDocument>): Promise<void> {
   if (!todo.bucketId) {
@@ -705,11 +710,12 @@ export async function recordTaskPurchase(todo: WithId<TodoDocument>): Promise<vo
   }
   const id = todo._id.toHexString();
   const shopping = storedShopping(todo.shopping);
+  const cartKey = typeof todo.cartOccurrenceKey === "string" && todo.cartOccurrenceKey ? todo.cartOccurrenceKey : null;
   await recordSignal(todo.userId, {
     source: "taskCompleted",
     ref: id,
     at: todo.completedAt ?? new Date(),
-    occurrenceKey: shopping?.occurrenceKey ?? taskOccurrenceKey(id),
+    occurrenceKey: cartKey ?? shopping?.occurrenceKey ?? taskOccurrenceKey(id),
     itemKey: shopping?.itemKey ?? groceryItemKey(todo.title),
     rawText: todo.title,
     quantity: shopping?.quantity ?? null,

@@ -19,7 +19,7 @@
  *   tasks), which repeat suggestions read;
  * - active: the log has no row for it.
  */
-import { ObjectId, type WithId } from "mongodb";
+import { ObjectId, type Filter, type WithId } from "mongodb";
 
 import {
   dayToIso,
@@ -250,12 +250,7 @@ export async function completeTodo(
   onSuggestionFailed: OnEffectsFailed = onEffectsFailed,
 ): Promise<CompleteTodoResponse | null> {
   const now = new Date();
-  const todo =
-    (await todosCollection().findOneAndUpdate(
-      { _id: id, userId, status: "active" },
-      { $set: { status: "completed", completedAt: now, updatedAt: now, effectsPendingSince: now } },
-      { returnDocument: "after" },
-    )) ?? (await todosCollection().findOne({ _id: id, userId }));
+  const todo = (await writeCompletion(userId, id, now)) ?? (await todosCollection().findOne({ _id: id, userId }));
   if (!todo) {
     return null;
   }
@@ -277,6 +272,48 @@ export async function completeTodo(
   const next =
     todo.status === "completed" ? await todosCollection().findOne({ _id: nextOccurrenceId(todo._id), userId }) : null;
   return { todo: mapTodo(todo), nextOccurrence: next ? mapTodo(next) : null, recurrenceSuggestion: null };
+}
+
+/**
+ * Completes the task if it's active (and matches `also`), marking its effects
+ * owed; null when it isn't (done already, gone, or another user's).
+ */
+function writeCompletion(
+  userId: ObjectId,
+  id: ObjectId,
+  now: Date,
+  also: Filter<TodoDocument> = {},
+): Promise<StoredTodo | null> {
+  return todosCollection().findOneAndUpdate(
+    { ...also, _id: id, userId, status: "active" },
+    { $set: { status: "completed", completedAt: now, updatedAt: now, effectsPendingSince: now } },
+    { returnDocument: "after" },
+  );
+}
+
+/**
+ * Completes an active task and runs its effects, as `completeTodo` does, for
+ * a caller completing tasks on the user's behalf (Phase 7 T5's Mark these
+ * done): no repeat offer is worked out, since nobody is shown one, and a
+ * task that isn't active is left alone, as is one that no longer matches
+ * `also`, checked in the same write. True only when this call completed it,
+ * so a task completed meanwhile by another request isn't counted twice. A
+ * failure of the effects is reported and left for the sweep.
+ */
+export async function completeActiveTodo(
+  userId: ObjectId,
+  id: ObjectId,
+  clientToday: Day,
+  onEffectsFailed: OnEffectsFailed,
+  also: Filter<TodoDocument> = {},
+): Promise<boolean> {
+  const now = new Date();
+  const todo = await writeCompletion(userId, id, now, also);
+  if (!todo) {
+    return false;
+  }
+  await settleEffects(todo, effectiveToday(clientToday, now), onEffectsFailed);
+  return true;
 }
 
 /** The repeat offer for a task whose completion was just logged, or null (also when working it out failed). */

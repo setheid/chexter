@@ -390,8 +390,9 @@ export type SearchCartLineRequest = z.input<typeof searchCartLineRequestSchema>;
 
 /**
  * `POST /api/cart-runs/:id/send`. `requestId` makes a retry safe; `lineIds`
- * picks lines (else every line Send would send); `again` confirms sending
- * lines that may already be in the Kroger cart (T5).
+ * picks a follow-up's lines (else every line Send would send; a first send
+ * names none); `again` confirms sending lines that may already be in the
+ * Kroger cart (T5).
  */
 export const sendCartRunRequestSchema = z.strictObject({
   requestId: z.uuid(),
@@ -399,3 +400,36 @@ export const sendCartRunRequestSchema = z.strictObject({
   again: z.boolean().optional(),
 });
 export type SendCartRunRequest = z.input<typeof sendCartRunRequestSchema>;
+
+/**
+ * Why a send was refused, when the screen acts on it (T5), as a 409's
+ * `code`:
+ * - `notLinked`: Kroger isn't connected; `needsRelink`: it needs signing in
+ *   again. The screen offers Connect or Reconnect.
+ * - `sentBefore`: `count` of the lines were sent by another run in the last
+ *   14 days; `sendAgain`: `count` of the lines named are `unknown`, so may
+ *   already be in the Kroger cart. Either is sent with `again: true` once the
+ *   user confirms.
+ */
+export const CART_SEND_REFUSAL_CODES = ["notLinked", "needsRelink", "sentBefore", "sendAgain"] as const;
+export type CartSendRefusalCode = (typeof CART_SEND_REFUSAL_CODES)[number];
+
+/** A refused send's body: the message, and for the refusals above, the code and how many lines it's about. */
+export const cartSendRefusalSchema = z.object({
+  message: z.string(),
+  code: codeSchema.optional(),
+  count: z.number().int().min(1).optional(),
+});
+export type CartSendRefusal = z.infer<typeof cartSendRefusalSchema>;
+
+/**
+ * `POST /api/cart-runs/:id/mark-done` (T5): completes the tasks of the lines
+ * Kroger added. `today` is the client's calendar date, as completing a task
+ * takes it (a repeating task's next occurrence comes after it).
+ */
+export const markCartRunDoneRequestSchema = z.strictObject({ today: daySchema });
+export type MarkCartRunDoneRequest = z.input<typeof markCartRunDoneRequestSchema>;
+
+/** How many tasks it completed: those still active. */
+export const markCartRunDoneResponseSchema = z.object({ completed: z.number().int().min(0) });
+export type MarkCartRunDoneResponse = z.infer<typeof markCartRunDoneResponseSchema>;

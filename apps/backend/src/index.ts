@@ -7,6 +7,7 @@ import { describeMongoTarget } from "./config/mongo-env";
 import { ensureIndexes } from "./db/collections";
 import { closeMongo, connectMongo } from "./db/mongo";
 import { warmPasswordHasher } from "./lib/passwords";
+import { startCartEffectsSweep } from "./modules/cart-runs/service";
 import { startReconcileSweep } from "./modules/invites/service";
 import { startPurchaseProjectionSweep } from "./modules/purchases/service";
 import { startCuisineSweep } from "./modules/recipes/cuisine";
@@ -27,6 +28,7 @@ let stopTodoPurge: (() => Promise<void>) | undefined;
 let stopTodoEffects: (() => Promise<void>) | undefined;
 let stopPurchaseProjection: (() => Promise<void>) | undefined;
 let stopCuisineSweep: (() => Promise<void>) | undefined;
+let stopCartEffects: (() => Promise<void>) | undefined;
 let shuttingDown = false;
 
 // Stop the sweeps (the reconcile stops after its current row), close the
@@ -38,6 +40,7 @@ async function cleanup(): Promise<void> {
     stopTodoEffects?.(),
     stopPurchaseProjection?.(),
     stopCuisineSweep?.(),
+    stopCartEffects?.(),
   ]);
   await app?.close();
   await closeMongo();
@@ -93,6 +96,12 @@ async function main() {
   // Tags the cuisine of recipes saved before Phase 6 T3, and of any whose tag failed. Only with a model.
   if (app.llm && app.cuisineTagger) {
     stopCuisineSweep = startCuisineSweep(app.log, { tagger: app.cuisineTagger, llm: app.llm });
+  }
+
+  // Writes the ledger effects of cart sends whose process died before it could, after repairing a send a restart
+  // left stuck. Only with Kroger.
+  if (app.cartRuns) {
+    stopCartEffects = startCartEffectsSweep(app.cartRuns, app.log);
   }
 
   await app.listen({ port: env.PORT, host: "0.0.0.0" });
