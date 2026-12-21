@@ -22,6 +22,7 @@ import {
   type CartRunDocument,
   type TodoShopping,
 } from "../src/db/collections";
+import type { CartAddOutcome } from "../src/lib/adapters/kroger";
 import { FakeKrogerClient } from "../src/lib/adapters/kroger/fake";
 import { FAKE_PRODUCTS, FAKE_REFUSED_CODE } from "../src/lib/adapters/kroger/fake-catalog";
 import { FakeKrogerUserClient, type FakeKrogerUserCall } from "../src/lib/adapters/kroger/user-fake";
@@ -53,14 +54,21 @@ import {
  * follow, stuck and slow sends, Mark these done, and the send's refusals.
  */
 
-/** Makes the next `recordSignal` calls throw: how a test fails a send's effects. */
-const hooks = vi.hoisted(() => ({ failSignals: 0 }));
+/**
+ * `failSignals` makes the next `recordSignal` calls throw: how a test fails a
+ * send's effects. `onSignal` runs once, at the next `recordSignal`, before it
+ * writes: how a test lands a request in the middle of the effects.
+ */
+const hooks = vi.hoisted(() => ({ failSignals: 0, onSignal: null as (() => Promise<void>) | null }));
 
 vi.mock("../src/modules/purchases/service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/modules/purchases/service")>();
   return {
     ...actual,
     recordSignal: async (...args: Parameters<typeof actual.recordSignal>) => {
+      const onSignal = hooks.onSignal;
+      hooks.onSignal = null;
+      await onSignal?.();
       if (hooks.failSignals > 0) {
         hooks.failSignals--;
         throw new Error("A signal failed");
@@ -134,8 +142,8 @@ beforeEach(async () => {
   await resetDb();
   clock = WEDNESDAY;
   hooks.failSignals = 0;
-  user.beforeReply = null;
-  user.calls.length = 0;
+  hooks.onSignal = null;
+  user.reset();
   alice = await createUserSession(app);
   bob = await createUserSession(app);
   await setKrogerLocationId(alice.userId, STORE);
@@ -302,7 +310,7 @@ async function read(session: TestUserSession, id: string, instance = app): Promi
 function postSend(
   session: TestUserSession,
   run: Pick<CartRun, "id">,
-  body: { requestId?: string; lineIds?: string[]; again?: boolean } = {},
+  body: { requestId?: string; lineIds?: string[]; again?: boolean; sentBefore?: boolean } = {},
   instance = app,
 ) {
   return as(session, instance).post(`${URL}/${run.id}/send`, { requestId: randomUUID(), ...body });
@@ -312,7 +320,7 @@ function postSend(
 async function send(
   session: TestUserSession,
   run: Pick<CartRun, "id">,
-  body: { requestId?: string; lineIds?: string[]; again?: boolean } = {},
+  body: { requestId?: string; lineIds?: string[]; again?: boolean; sentBefore?: boolean } = {},
   instance = app,
 ): Promise<CartRun> {
   const started = await postSend(session, run, body, instance);
@@ -377,6 +385,23 @@ async function butterPlanner(session: TestUserSession) {
 
 const butterTask = async (session: TestUserSession) =>
   (await todosCollection().findOne({ userId: session.userId, title: "butter" }))!;
+
+/** Lets the next cart call through, and answers the one after it as `outcome`. */
+function failSecondCall(outcome: CartAddOutcome, client = user) {
+  let seen = false;
+  client.beforeReply = (call) => {
+    if (call.call !== "addToCart" || seen) return;
+    seen = true;
+    client.failNext({ call: "addToCart", as: outcome });
+  };
+}
+
+/** A cart call Kroger refuses whole, with `status` and, when its body names one, a code. */
+const refusal = (status: number, code: string | null = null): CartAddOutcome => ({
+  outcome: "rejected",
+  status,
+  code,
+});
 
 /** Holds the next cart call open, after its effect and before its answer, until `release`. */
 function holdNextCall(client = user) {
@@ -596,7 +621,7 @@ describe("sending a run", () => {
 });
 
 describe("sending again", () => {
-  it("refuses lines another run sent lately without again, and sends them with it", async () => {
+  it("refuses lines another run sent lately until the user confirms, and sends them then", async () => {
     await fourLines(alice, { approveAll: true });
     await connect(alice);
     await send(alice, await build(alice));
@@ -608,7 +633,11 @@ describe("sending again", () => {
     expect(refused.json<CartSendRefusal>()).toMatchObject({ code: "sentBefore", count: 4 });
     expect((await stored(second)).status).toBe("needsApproval");
 
-    const sent = await send(alice, second, { again: true });
+    // Confirming the other refusal doesn't confirm this one.
+    const unknownOnly = await postSend(alice, second, { again: true });
+    expect(unknownOnly.json<CartSendRefusal>()).toMatchObject({ code: "sentBefore", count: 4 });
+
+    const sent = await send(alice, second, { sentBefore: true });
     expect(sent.status).toBe("sentToCart");
     expect(addCalls()).toHaveLength(4);
     // The same purchases: still one event each.
@@ -795,6 +824,85 @@ describe("sending again", () => {
       groceryOccurrenceKey(NEXT_WEEK_ISO, "butter"),
     ]);
   });
+
+  it("sends a task under one key: once a run sends it, another run's line for it under another key reads as done", async () => {
+    await addTask(alice, "Rice", { amount: { numeric: 2, unit: "lb" } });
+    await addTask(alice, "Olive oil", { amount: { numeric: 16, unit: "fl oz" } });
+    const butter = await addTask(alice, "Butter", { amount: { numeric: 1, unit: "lb" } });
+    await approve(alice, "rice", RICE);
+    await approve(alice, "olive oil", KROGER_OIL);
+    await approve(alice, "butter", BUTTER);
+    await connect(alice);
+    const weekKey = groceryOccurrenceKey(WEEK_ISO, "butter");
+    // The first run stops before the butter's chunk.
+    failSecondCall(rateLimited(null));
+    const first = await send(alice, await build(alice));
+    expect(results(first)).toEqual({ Rice: "added", "Olive oil": "added", Butter: null });
+
+    // Renamed (shopping: null), so a new run keys its line by the task's own id.
+    const renamed = await as(alice).patch(`/api/todos/${butter.toHexString()}`, { title: "butter" });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    const second = await build(alice);
+    // Ready to send: its product, looked at (a renamed task has no amount).
+    const looked = await as(alice).patch(`${URL}/${second.id}/lines/${lineFor(second, "butter").id}`, {
+      confirm: true,
+    });
+    expect(looked.statusCode, looked.body).toBe(200);
+    const ready = lineFor(await read(alice, second.id), "butter");
+    expect(ready).toMatchObject({ selectedUpc: BUTTER.upc, reviewed: true, taskActive: true });
+
+    // "Send the rest" on the first run sends it under the week's key...
+    expect(results(await send(alice, first))).toMatchObject({ Butter: "added" });
+    expect((await todosCollection().findOne({ _id: butter }))!.cartOccurrenceKey).toBe(weekKey);
+    // ...so the second run's line is done: it isn't sent again, and the week's key isn't written over.
+    expect(lineFor(await read(alice, second.id), "butter").taskActive).toBe(false);
+    const callsBefore = addCalls().length;
+    const sent = await send(alice, second, { sentBefore: true });
+    expect(lineFor(sent, "butter").sendResult).toBeNull();
+    const upcs = addCalls()
+      .slice(callsBefore)
+      .flatMap((call) => call.items.map((item) => item.upc));
+    expect(upcs).toEqual([RICE.upc, KROGER_OIL.upc]);
+    expect((await todosCollection().findOne({ _id: butter }))!.cartOccurrenceKey).toBe(weekKey);
+
+    // Completed, it's the one purchase sent.
+    const completed = await as(alice).post(`/api/todos/${butter.toHexString()}/complete`, { today: WEEK_OF });
+    expect(completed.statusCode, completed.body).toBe(200);
+    const butterEvents = (await eventsOf(alice)).filter((event) => event.itemKey === "butter");
+    expect(butterEvents.map((event) => [event.occurrenceKey, event.signals.map((signal) => signal.source)])).toEqual([
+      [weekKey, ["cartRunSent", "taskCompleted"]],
+    ]);
+  });
+
+  it("confirms each refusal on its own: again for unknown lines doesn't send a line another run sent lately", async () => {
+    await magicTask(alice, "Crackers");
+    await addTask(alice, "Rice", { amount: { numeric: 2, unit: "lb" } });
+    await addTask(alice, "Butter", { amount: { numeric: 1, unit: "lb" } });
+    await connect(alice);
+    const first = await send(alice, await build(alice));
+    expect(results(first)).toEqual({ Crackers: "unknown", Rice: "unknown", Butter: null });
+
+    // Another run sends the butter alone.
+    const other = await build(alice);
+    for (const title of ["Crackers", "Rice"]) {
+      const skipped = await as(alice).patch(`${URL}/${other.id}/lines/${lineFor(other, title).id}`, { skip: "haveIt" });
+      expect(skipped.statusCode, skipped.body).toBe(200);
+    }
+    expect(results(await send(alice, other))).toMatchObject({ Butter: "added" });
+
+    // The crackers again, and the butter the first run never sent: each refusal is confirmed on its own.
+    const lineIds = [lineFor(first, "Crackers").id, lineFor(first, "Butter").id];
+    const unconfirmed = await postSend(alice, first, { lineIds });
+    expect(unconfirmed.statusCode).toBe(409);
+    expect(unconfirmed.json<CartSendRefusal>()).toMatchObject({ code: "sendAgain", count: 1 });
+    const sentElsewhere = await postSend(alice, first, { lineIds, again: true });
+    expect(sentElsewhere.statusCode).toBe(409);
+    expect(sentElsewhere.json<CartSendRefusal>()).toMatchObject({ code: "sentBefore", count: 1 });
+    expect((await stored(first)).status).toBe("sendStopped");
+    const both = await postSend(alice, first, { lineIds, again: true, sentBefore: true });
+    expect(both.statusCode, both.body).toBe(202);
+    await app.cartRuns!.idle();
+  });
 });
 
 function rateLimited(retryAfterMs: number | null) {
@@ -876,6 +984,29 @@ describe("each cart call's outcome", () => {
     expect(await send(alice, built)).toMatchObject({ status: "sentToCart", failure: null });
   });
 
+  it("leaves nothing to confirm once an unknown line's task is done, so the rest settles as sent", async () => {
+    const crackers = await magicTask(alice, "Crackers");
+    const butter = await addTask(alice, "Butter", { amount: { numeric: 1, unit: "lb" } });
+    await addTask(alice, "Rice", { amount: { numeric: 2, unit: "lb" } });
+    await connect(alice);
+    const built = await build(alice);
+    const stopped = await send(alice, built);
+    expect(stopped).toMatchObject({ failure: "uncertain", sendSummary: { unknown: 2, notSent: 1 } });
+
+    // The user finds both in their Kroger cart, and checks them off.
+    for (const id of [crackers, butter]) {
+      const completed = await as(alice).post(`/api/todos/${id.toHexString()}/complete`, { today: WEEK_OF });
+      expect(completed.statusCode, completed.body).toBe(200);
+    }
+    expect((await read(alice, built.id)).sendSummary).toMatchObject({ unknown: 0, notSent: 1 });
+    // "Send the rest".
+    expect(await send(alice, built)).toMatchObject({
+      status: "sentToCart",
+      failure: null,
+      sendSummary: { added: 1, unknown: 0, notSent: 0 },
+    });
+  });
+
   it("rejects a line Kroger refuses alone, with Kroger's code, and settles as sent", async () => {
     await addTask(alice, "Butter", { amount: { numeric: 1, unit: "lb" } });
     await addTask(alice, "Rice", { amount: { numeric: 2, unit: "lb" } });
@@ -889,7 +1020,7 @@ describe("each cart call's outcome", () => {
     expect((await eventsOf(alice)).map((event) => event.itemKey).sort()).toEqual(["butter", "rice"]);
   });
 
-  it("marks a refused chunk of several lines unknown, with one call for it, and goes on to the next", async () => {
+  it("marks a refused chunk of several lines unknown, goes on to the next, and sends each alone when sent again", async () => {
     await addTask(alice, "Butter", { amount: { numeric: 1, unit: "lb" } });
     await magicTask(alice, "Soda");
     await addTask(alice, "Rice", { amount: { numeric: 2, unit: "lb" } });
@@ -901,6 +1032,100 @@ describe("each cart call's outcome", () => {
     expect(addCalls().map((call) => call.items.length)).toEqual([2, 1]);
     expect(user.cartOf(token).map((item) => item.upc)).toEqual([RICE.upc]);
     expect((await stored(run)).sendCalls).toEqual({ refused: 1, added: 1 });
+
+    // Sent again in one call, Kroger would refuse them again: alone, it takes the butter and refuses the soda.
+    const lineIds = [lineFor(run, "Butter").id, lineFor(run, "Soda").id];
+    const again = await send(alice, run, { lineIds, again: true });
+    expect(results(again)).toEqual({ Butter: "added", Soda: "rejected", Rice: "added" });
+    expect(lineFor(again, "Soda").rejectCode).toBe(FAKE_REFUSED_CODE);
+    expect(again).toMatchObject({ status: "sentToCart", failure: null });
+    expect(addCalls().map((call) => call.items.length)).toEqual([2, 1, 1, 1]);
+  });
+
+  it("stops with the chunk not sent when Kroger refuses the account or the request, not the lines", async () => {
+    await fourLines(alice);
+    await connect(alice);
+    const built = await build(alice);
+    // A 403: the account, or the sign-in's scope. Every chunk would meet it, so the send stops after one call.
+    user.failNext({ call: "addToCart", as: refusal(403, FAKE_REFUSED_CODE) });
+    const forbidden = await send(alice, built);
+    expect(forbidden).toMatchObject({ status: "sendStopped", failure: "needsRelink", sendSummary: { notSent: 4 } });
+    expect(forbidden.lines.every((line) => line.sendResult === null)).toBe(true);
+    // A refusal with no cart code before Kroger has taken anything is the request's, as far as can be told.
+    user.failNext({ call: "addToCart", as: refusal(400) });
+    const refused = await send(alice, built);
+    expect(refused).toMatchObject({ status: "sendStopped", failure: "unavailable", sendSummary: { notSent: 4 } });
+    expect(addCalls()).toHaveLength(2);
+    expect((await stored(built)).sendCalls).toEqual({ requestRefused: 2 });
+
+    // "Send the rest": the chunk refused without a code goes a line at a time, after the rest.
+    expect((await send(alice, built)).status).toBe("sentToCart");
+    expect(addCalls().map((call) => call.items.map((item) => item.upc))).toEqual([
+      [BUTTER.upc, RICE.upc],
+      [BUTTER.upc, RICE.upc],
+      [KROGER_OIL.upc, EGGS.upc],
+      [BUTTER.upc],
+      [RICE.upc],
+    ]);
+  });
+
+  it("rejects a line refused alone once its chunk was refused without a code, though Kroger has taken nothing yet", async () => {
+    await addTask(alice, "Butter", { amount: { numeric: 1, unit: "lb" } });
+    await addTask(alice, "Rice", { amount: { numeric: 2, unit: "lb" } });
+    await connect(alice);
+    const built = await build(alice);
+    user.failNext({ call: "addToCart", as: refusal(400) });
+    expect(await send(alice, built)).toMatchObject({ status: "sendStopped", failure: "unavailable" });
+    user.failNext({ call: "addToCart", as: refusal(400) });
+    const rest = await send(alice, built);
+    expect(results(rest)).toEqual({ Butter: "rejected", Rice: "added" });
+    expect(rest).toMatchObject({ status: "sentToCart", failure: null });
+    expect(addCalls().map((call) => call.items.length)).toEqual([2, 1, 1]);
+  });
+
+  it("takes a refusal without a code as the lines' once Kroger has added a chunk of the send", async () => {
+    await fourLines(alice);
+    await connect(alice);
+    failSecondCall(refusal(400));
+    const run = await send(alice, await build(alice));
+    expect(results(run)).toEqual({ Butter: "added", Rice: "added", "Olive oil": "unknown", Eggs: "unknown" });
+    expect(run).toMatchObject({ status: "sendStopped", failure: "uncertain" });
+    expect((await stored(run)).sendCalls).toEqual({ added: 1, refused: 1 });
+  });
+
+  it("rejects a line whose product no cart call can carry, with no call for it, and sends the rest", async () => {
+    await fourLines(alice);
+    await connect(alice);
+    const built = await build(alice);
+    // A UPC of 15 digits, as a product Kroger lists oddly could carry: addToCart would refuse its whole call.
+    const bad = "123456789012345";
+    const doc = await stored(built);
+    await cartRunsCollection().updateOne(
+      { _id: doc._id },
+      {
+        $set: {
+          lines: doc.lines.map((line) =>
+            line.title !== "Rice"
+              ? line
+              : {
+                  ...line,
+                  selectedUpc: bad,
+                  candidates: line.candidates.map((candidate) =>
+                    candidate.upc === line.selectedUpc ? { ...candidate, upc: bad } : candidate,
+                  ),
+                },
+          ),
+        },
+      },
+    );
+    const run = await send(alice, built);
+    expect(results(run)).toEqual({ Butter: "added", Rice: "rejected", "Olive oil": "added", Eggs: "added" });
+    expect(lineFor(run, "Rice").rejectCode).toBeNull();
+    expect(run).toMatchObject({ status: "sentToCart", failure: null });
+    expect(addCalls().map((call) => call.items.map((item) => item.upc))).toEqual([
+      [BUTTER.upc, KROGER_OIL.upc],
+      [EGGS.upc],
+    ]);
   });
 
   it("splits a refused chunk down to its bad line once a refused call is known to add nothing", async () => {
@@ -1135,6 +1360,31 @@ describe("stuck and slow sends", () => {
     expect(await app.cartRuns!.sweepEffects()).toEqual({ ran: 1, failed: 0 });
     expect(await eventsOf(alice)).toHaveLength(4);
     expect((await stored(run)).effectsPendingSince).toBeNull();
+  });
+
+  it("keeps the effects mark when a follow-up settles while the sweep writes, so its lines' effects come next", async () => {
+    await fourLines(alice);
+    await connect(alice);
+    hooks.failSignals = 1;
+    failSecondCall(rateLimited(null));
+    const stopped = await send(alice, await build(alice));
+    expect(results(stopped)).toEqual({ Butter: "added", Rice: "added", "Olive oil": null, Eggs: null });
+    expect((await stored(stopped)).effectsPendingSince).toEqual(WEDNESDAY);
+    expect(await eventsOf(alice)).toHaveLength(0);
+
+    // While the sweep writes the first send's effects, "Send the rest" starts and settles, and its own effects fail.
+    clock = new Date(WEDNESDAY.getTime() + 2 * 60_000);
+    hooks.onSignal = async () => {
+      hooks.failSignals = 1;
+      expect((await send(alice, stopped)).status).toBe("sentToCart");
+    };
+    expect(await app.cartRuns!.sweepEffects()).toEqual({ ran: 1, failed: 0 });
+    expect((await eventsOf(alice)).map((event) => event.itemKey).sort()).toEqual(["butter", "rice"]);
+    // The follow-up's lines are still owed, so the mark stays for the next sweep.
+    expect((await stored(stopped)).effectsPendingSince).toEqual(WEDNESDAY);
+    expect(await app.cartRuns!.sweepEffects()).toEqual({ ran: 1, failed: 0 });
+    expect(await eventsOf(alice)).toHaveLength(4);
+    expect((await stored(stopped)).effectsPendingSince).toBeNull();
   });
 
   it("doesn't put an old week's key back on a task a new week's list reused before the sweep ran", async () => {
@@ -1468,6 +1718,14 @@ describe("whether a task still stands for a line's purchase", () => {
       { task: {}, key: own, stands: true },
       { task: { shopping: null }, key: own, stands: true },
       { task: { shopping: shopping(week) }, key: own, stands: false },
+      // A task with a cart key stands for that key alone.
+      { task: { cartOccurrenceKey: week }, key: own, stands: false },
+      { task: { shopping: null, cartOccurrenceKey: nextWeek }, key: () => week, stands: false },
+      { task: { shopping: shopping(week), cartOccurrenceKey: nextWeek }, key: () => week, stands: false },
+      // An empty key is none, and so is a shopping storedShopping refuses, as a build reads them.
+      { task: { shopping: shopping(week), cartOccurrenceKey: "" }, key: () => week, stands: true },
+      { task: { shopping: { ...shopping(week), itemKey: "" } }, key: own, stands: true },
+      { task: { shopping: { ...shopping(week), itemKey: "" } }, key: () => week, stands: false },
     ];
     for (const [at, { task, key, stands }] of cases.entries()) {
       const now = new Date();

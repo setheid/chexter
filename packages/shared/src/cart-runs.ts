@@ -391,13 +391,16 @@ export type SearchCartLineRequest = z.input<typeof searchCartLineRequestSchema>;
 /**
  * `POST /api/cart-runs/:id/send`. `requestId` makes a retry safe; `lineIds`
  * picks a follow-up's lines (else every line Send would send; a first send
- * names none); `again` confirms sending lines that may already be in the
- * Kroger cart (T5).
+ * names none). Each refusal below that may add an item twice has its own
+ * confirmation, so confirming one never skips the other (T5): `again` sends
+ * `unknown` lines again (`sendAgain`), and `sentBefore` sends lines another
+ * run sent lately (`sentBefore`).
  */
 export const sendCartRunRequestSchema = z.strictObject({
   requestId: z.uuid(),
   lineIds: z.array(z.string().min(1).max(CART_LINE_ID_MAX_LENGTH)).min(1).max(CART_RUN_LINES_MAX).optional(),
   again: z.boolean().optional(),
+  sentBefore: z.boolean().optional(),
 });
 export type SendCartRunRequest = z.input<typeof sendCartRunRequestSchema>;
 
@@ -407,9 +410,11 @@ export type SendCartRunRequest = z.input<typeof sendCartRunRequestSchema>;
  * - `notLinked`: Kroger isn't connected; `needsRelink`: it needs signing in
  *   again. The screen offers Connect or Reconnect.
  * - `sentBefore`: `count` of the lines were sent by another run in the last
- *   14 days; `sendAgain`: `count` of the lines named are `unknown`, so may
- *   already be in the Kroger cart. Either is sent with `again: true` once the
- *   user confirms.
+ *   14 days, sent with `sentBefore: true` once the user confirms.
+ * - `sendAgain`: `count` of the lines named are `unknown`, so may already be
+ *   in the Kroger cart, sent with `again: true` once the user confirms.
+ * A request that meets both is refused for `sendAgain` first, then, with
+ * `again`, for `sentBefore`.
  */
 export const CART_SEND_REFUSAL_CODES = ["notLinked", "needsRelink", "sentBefore", "sendAgain"] as const;
 export type CartSendRefusalCode = (typeof CART_SEND_REFUSAL_CODES)[number];

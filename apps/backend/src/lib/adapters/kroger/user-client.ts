@@ -104,9 +104,16 @@ export type KrogerUserLog = KrogerLog & {
 export function checkCartItems(items: readonly CartItem[]): void {
   if (items.length === 0) throw new RangeError("A cart add needs at least one item");
   for (const item of items) {
-    if (!KROGER_PRODUCT_ID_PATTERN.test(item.upc)) throw new RangeError("A cart item's UPC must be digits");
-    if (!Number.isInteger(item.quantity) || item.quantity < 1) {
-      throw new RangeError("A cart item's quantity must be a whole number of 1 or more");
-    }
+    const problem = cartItemProblem(item);
+    if (problem) throw new RangeError(problem);
   }
+}
+
+/** What's wrong with one cart item, as `checkCartItems` would refuse it, or null when nothing is. */
+export function cartItemProblem(item: CartItem): string | null {
+  if (!KROGER_PRODUCT_ID_PATTERN.test(item.upc)) return "A cart item's UPC must be digits";
+  if (!Number.isInteger(item.quantity) || item.quantity < 1) {
+    return "A cart item's quantity must be a whole number of 1 or more";
+  }
+  return null;
 }

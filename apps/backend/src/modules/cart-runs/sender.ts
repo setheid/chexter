@@ -13,7 +13,13 @@
  *   with Kroger's code. A refusal of several marks them `unknown` and goes on
  *   (Kroger may have added the good ones), unless `rejectAddsNothing`
  *   (CART_REJECT_ADDS_NOTHING, which C2 confirms) lets it split the chunk in
- *   halves to find the bad line.
+ *   halves to find the bad line. A line refused with others goes alone in
+ *   every later send, so the one Kroger refuses is told from the rest.
+ * - A refusal of the request or the account, not the lines (a 403, a 404, or
+ *   one with no cart code before Kroger has understood an add of this send:
+ *   `refusalOf`), stops the send with the chunk not sent.
+ * - A line whose item no call can carry (a UPC that isn't 1 to 14 digits)
+ *   is `rejected` before the first call, so it can't stop every send.
  * - A 401 refreshes the token and sends the chunk once more.
  * - A 429 or a spent budget, a link that needs signing in again, or a refresh
  *   Kroger didn't answer stops the send with the chunk not sent: nothing was
@@ -51,7 +57,7 @@ import {
   type CartRunLineDocument,
   type TodoDocument,
 } from "../../db/collections";
-import type { CartAddOutcome, KrogerUserClient } from "../../lib/adapters/kroger";
+import { cartItemProblem, type CartAddOutcome, type KrogerUserClient } from "../../lib/adapters/kroger";
 import { markTried } from "../items/ratings";
 import { isKrogerLinkError, type KrogerConnections } from "../kroger/connection";
 import { recordSignal } from "../purchases/service";
@@ -64,7 +70,7 @@ export const CART_CHUNK_SIZE = 25;
  * Whether a cart call Kroger refuses with a 4xx adds none of its items. Off
  * until C2 confirms it: while it's off, a refused chunk of several lines is
  * `unknown`, since splitting it and sending the halves again could add its
- * good items twice.
+ * good items twice. Sent again (`again`), each of those lines goes alone.
  */
 export const CART_REJECT_ADDS_NOTHING = false;
 
@@ -183,21 +189,33 @@ function chunksOf<T>(items: readonly T[], size: number): T[][] {
 // ---------------------------------------------------------------------------
 // Effects
 
+/** A key as `standsFor` reads one: a string that isn't empty. */
+const A_KEY = { $type: "string", $ne: "" } as const;
+
+/** A task with a cart key. */
+const HAS_CART_KEY: Filter<TodoDocument> = { cartOccurrenceKey: A_KEY };
+
+/** A `shopping` that `storedShopping` takes: an item key and an occurrence key. */
+const STORED_SHOPPING: Filter<TodoDocument> = { "shopping.itemKey": A_KEY, "shopping.occurrenceKey": A_KEY };
+
 /**
  * `standsFor` (staleness.ts) as a query on a task: whether it still stands
  * for the line's purchase. The two must agree. A filter, so a write can check
  * it in the same step: a late write of the line's key (the sweep, after a
  * failed one) can't put back the old week's on a task a new week's list has
- * reused, and Mark these done can't complete that task.
+ * reused, nor replace the key another run's send wrote; and Mark these done
+ * can't complete that task.
  */
 export function standsForFilter(line: Pick<CartRunLineDocument, "todoId" | "occurrenceKey">): Filter<TodoDocument> {
   const key = line.occurrenceKey;
-  return {
-    $or:
-      key === taskOccurrenceKey(line.todoId.toHexString())
-        ? [{ cartOccurrenceKey: key }, { "shopping.occurrenceKey": { $exists: false } }]
-        : [{ cartOccurrenceKey: key }, { "shopping.occurrenceKey": key }, { shopping: { $type: "null" } }],
-  };
+  const withoutCartKey: Filter<TodoDocument> =
+    key === taskOccurrenceKey(line.todoId.toHexString())
+      ? { $nor: [HAS_CART_KEY, STORED_SHOPPING] }
+      : {
+          $nor: [HAS_CART_KEY],
+          $or: [{ "shopping.itemKey": A_KEY, "shopping.occurrenceKey": key }, { shopping: { $type: "null" } }],
+        };
+  return { $or: [{ cartOccurrenceKey: key }, withoutCartKey] };
 }
 
 /** Which task a line's occurrence key may be written onto: the user's, while it still stands for that purchase. */
@@ -269,6 +287,12 @@ export type SendJob = {
   run: CartRunDocument;
   /** The lines to send, in the run's order. */
   sendIds: readonly string[];
+  /**
+   * The run's tasks that still stood for their lines when the send started
+   * (`standingTodoIds`): an `unknown` line of any other is done, so it leaves
+   * nothing to confirm.
+   */
+  standingTodoIds: ReadonlySet<string>;
   /** Lines an earlier send left not sent and this one doesn't send: the run can't settle as sent while any is left. */
   leftBefore: number;
   /**
@@ -306,6 +330,9 @@ class SendSuperseded extends Error {
 
 type CallOutcome = Exclude<CartAddOutcome, { outcome: "unauthorized" }> | { outcome: "stop"; failure: SendStop };
 
+/** Whether a refusal names a cart code (`CART-…`): Kroger read the add, and refused something in it. */
+const isCartCode = (code: string | null) => code !== null && code.startsWith("CART-");
+
 /** Sends the job's lines, chunk by chunk, and settles the run. */
 export async function runSend(deps: SendDeps, job: SendJob): Promise<SendReport> {
   const { run, log } = job;
@@ -314,8 +341,11 @@ export async function runSend(deps: SendDeps, job: SendJob): Promise<SendReport>
   const calls: Record<string, number> = {};
   let effectsFailed = false;
   let version = run.updatedAt;
+  // Kroger has answered a call of this send as an add it understood: it added one, or refused one with a cart code.
+  let understood = false;
 
   const lineOf = (id: string) => lines[index.get(id)!];
+  const itemOf = (id: string) => ({ upc: lineOf(id).selected!.upc, quantity: lineOf(id).packageCount });
   const set = (ids: readonly string[], change: Partial<CartRunLineDocument>) => {
     for (const id of ids) lines[index.get(id)!] = { ...lineOf(id), ...change };
   };
@@ -357,7 +387,7 @@ export async function runSend(deps: SendDeps, job: SendJob): Promise<SendReport>
 
   /** One cart call for `ids`, with the token refreshed and the call made once more after a 401. */
   async function call(ids: readonly string[]): Promise<CallOutcome> {
-    const items = ids.map((id) => ({ upc: lineOf(id).selected!.upc, quantity: lineOf(id).packageCount }));
+    const items = ids.map(itemOf);
     const add = (token: string) => deps.user.addToCart(token, items);
     try {
       let outcome = await deps.connections.withAccessToken(run.userId, add, { log });
@@ -373,10 +403,28 @@ export async function runSend(deps: SendDeps, job: SendJob): Promise<SendReport>
         // No link, one that needs signing in again, or a refresh Kroger didn't answer: no call was made.
         return { outcome: "stop", failure: error.kind === "unavailable" ? "unavailable" : "needsRelink" };
       }
-      // addToCart throws only when nothing was sent: a usage counter that failed, or items it refused.
+      // addToCart throws only when nothing was sent: a usage counter that failed. (Items it would refuse are rejected
+      // before the send's first call.)
       log.error({ errName: errorName(error) }, "A cart call failed before it was sent");
       return { outcome: "stop", failure: "interrupted" };
     }
+  }
+
+  /**
+   * Whether a 4xx refuses the call's lines, or the request or the account,
+   * which every call would meet: then the send stops, as the stop answered.
+   * A 403 (the account, or the sign-in's scope) or a 404 never refuses a line.
+   * Any other refusal does once it names a cart code, or once Kroger has
+   * understood an add of this send. Before that, one without a code is taken
+   * as the request's, unless its call carries one line already refused once:
+   * alone, the refusal is that line's.
+   */
+  function refusalOf(outcome: { status: number; code: string | null }, ids: readonly string[]): "lines" | SendStop {
+    if (outcome.status === 403) return "needsRelink";
+    if (outcome.status === 404) return "unavailable";
+    if (isCartCode(outcome.code) || understood) return "lines";
+    if (ids.length === 1 && lineOf(ids[0]).sendAlone) return "lines";
+    return "unavailable";
   }
 
   /** Sends `ids`, already `pending` and saved: null to go on, or why the send stops. */
@@ -385,11 +433,23 @@ export async function runSend(deps: SendDeps, job: SendJob): Promise<SendReport>
     switch (outcome.outcome) {
       case "added":
         count("added");
+        understood = true;
         set(ids, { sendResult: "added", rejectCode: null });
         await save();
         await effects(ids);
         return null;
-      case "rejected":
+      case "rejected": {
+        const refusal = refusalOf(outcome, ids);
+        if (refusal !== "lines") {
+          // Nothing was added, and every call would meet the same answer. Codes only: never a body.
+          count("requestRefused");
+          log.warn({ status: outcome.status, rejectCode: outcome.code }, "Kroger refused a cart call as a whole");
+          putBack(ids);
+          // A refusal without a code may have been a line's after all: each goes alone next time, where it's told.
+          if (outcome.status !== 403 && outcome.status !== 404) set(ids, { sendAlone: true });
+          return refusal;
+        }
+        if (isCartCode(outcome.code)) understood = true;
         if (ids.length === 1) {
           count("rejected");
           set(ids, { sendResult: "rejected", rejectCode: outcome.code });
@@ -414,11 +474,13 @@ export async function runSend(deps: SendDeps, job: SendJob): Promise<SendReport>
           }
           return null;
         }
-        // Kroger may have added the good ones, so they can't be sent again unasked. A 4xx isn't an outage: go on.
+        // Kroger may have added the good ones, so they can't be sent again unasked. A 4xx isn't an outage: go on. Sent
+        // again, each goes alone, so the line Kroger refuses is told from the rest rather than refused with them again.
         count("refused");
-        set(ids, { sendResult: "unknown", rejectCode: outcome.code });
+        set(ids, { sendResult: "unknown", rejectCode: outcome.code, sendAlone: true });
         await save();
         return null;
+      }
       case "rateLimited":
         count("stopped");
         putBack(ids);
@@ -449,7 +511,12 @@ export async function runSend(deps: SendDeps, job: SendJob): Promise<SendReport>
   async function settle(stop: SendStop | null): Promise<SendReport> {
     // Lines still queued had no call: back to not sent.
     putBack(job.sendIds.filter((id) => lineOf(id).sendResult === "queued"));
-    const unconfirmed = lines.some((line) => line.sendResult === "unknown" || line.sendResult === "pending");
+    // An unknown line whose task is done (the user found it in their cart) or reused leaves nothing to confirm.
+    const unconfirmed = lines.some(
+      (line) =>
+        (line.sendResult === "unknown" || line.sendResult === "pending") &&
+        job.standingTodoIds.has(line.todoId.toHexString()),
+    );
     const left = job.leftBefore > 0 || job.sendIds.some((id) => lineOf(id).sendResult === null);
     // Lines left with none unknown: an earlier stop's code still says why they were left, except `uncertain`, which
     // was about lines this send has since confirmed.
@@ -480,8 +547,24 @@ export async function runSend(deps: SendDeps, job: SendJob): Promise<SendReport>
   }
 
   try {
+    // A line whose item no cart call can carry (a UPC that isn't 1 to 14 digits) would make `addToCart` refuse its
+    // whole call, in this send and every one after. Kroger can't take it, so it's rejected, with no call made.
+    const invalid = new Set(job.sendIds.filter((id) => cartItemProblem(itemOf(id)) !== null));
+    if (invalid.size > 0) {
+      set([...invalid], { sendResult: "rejected", rejectCode: null });
+      log.warn({ lines: invalid.size }, "Cart lines no cart call can carry were rejected without a call");
+    }
+    // Chunks, then each line a refusal has set apart in a call of its own.
+    const toSend = job.sendIds.filter((id) => !invalid.has(id));
+    const parts = [
+      ...chunksOf(
+        toSend.filter((id) => !lineOf(id).sendAlone),
+        deps.chunkSize,
+      ),
+      ...toSend.filter((id) => lineOf(id).sendAlone).map((id) => [id]),
+    ];
     let stop: SendStop | null = null;
-    for (const ids of chunksOf(job.sendIds, deps.chunkSize)) {
+    for (const ids of parts) {
       if (job.signal.aborted) {
         stop = "interrupted";
         break;

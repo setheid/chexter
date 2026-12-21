@@ -63,7 +63,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await resetDb();
   fake.accessTokenLifetimeSeconds = 1800;
-  fake.beforeReply = null;
+  fake.reset();
   // New users each test: the connect limit is per user, and the app lives for the whole file.
   alice = await createUserSession(app);
   bob = await createUserSession(app);

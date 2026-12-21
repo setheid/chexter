@@ -1197,7 +1197,8 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
         at,
       );
       const sentCount = toSend.filter((line) => elsewhere.has(line.occurrenceKey)).length;
-      if (sentCount > 0 && !again) {
+      // Its own confirmation: `again` confirms only the `unknown` lines it was asked about.
+      if (sentCount > 0 && !request.sentBefore) {
         return { status: 409, code: "sentBefore", count: sentCount, message: sentBeforeMessage(sentCount) };
       }
 
@@ -1238,6 +1239,7 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
         started,
         {
           sendIds: selection.lineIds,
+          standingTodoIds: standing,
           leftBefore,
           previousFailure: run.failure,
           inheritedEffects,
@@ -1326,9 +1328,10 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
         const pendingSince = run.effectsPendingSince;
         if (run.status === "sending" || !(pendingSince instanceof Date)) continue;
         await writeSendEffects(run.userId, run.lines, run.sentAt ?? run.sendStartedAt ?? now());
-        // Cleared only while no send has started since: a follow-up sets its own mark.
+        // Cleared only while the run is as read: a follow-up that started since keeps the mark it inherited, and one
+        // that has settled since may have added lines whose effects these didn't write. The next sweep writes them.
         await cartRunsCollection().updateOne(
-          { _id, effectsPendingSince: pendingSince, status: { $ne: "sending" } },
+          { _id, effectsPendingSince: pendingSince, updatedAt: run.updatedAt, status: { $ne: "sending" } },
           { $set: { effectsPendingSince: null } },
         );
         summary.ran++;

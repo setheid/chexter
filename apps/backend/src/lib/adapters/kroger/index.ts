@@ -81,6 +81,7 @@ export function createKrogerUserClient(settings: KrogerSettings, log: KrogerUser
 
 export { KrogerError, isKrogerError, type KrogerClient, type KrogerErrorKind } from "./client";
 export {
+  cartItemProblem,
   isKrogerAuthError,
   KrogerAuthError,
   type CartAddOutcome,

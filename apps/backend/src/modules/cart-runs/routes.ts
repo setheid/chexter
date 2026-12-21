@@ -18,12 +18,13 @@
  *   Refused in `onRequest`, after the session and its rate limit, for a user
  *   who turned Kroger off.
  * - `DELETE /:id`: a run no send has started.
- * - `POST /:id/send` `{ requestId, lineIds?, again? }` → 202 with the run
- *   `sending` (T5), sent in the background; the screen polls `GET /:id`.
- *   Only while the cart sign-in is on. Its refusals that need no body are in
- *   `onRequest`, after the session: its rate limit, Kroger turned off, no
- *   Kroger link or one that needs signing in again (409 with a `code`), and
- *   the run: not there, the server closing (503), or building or failed.
+ * - `POST /:id/send` `{ requestId, lineIds?, again?, sentBefore? }` → 202
+ *   with the run `sending` (T5), sent in the background; the screen polls
+ *   `GET /:id`. Only while the cart sign-in is on. Its refusals that need no
+ *   body are in `onRequest`, after the session: its rate limit, Kroger turned
+ *   off, no Kroger link or one that needs signing in again (409 with a
+ *   `code`), and the run: not there, the server closing (503), or building or
+ *   failed.
  *   Whether a run sending or sent is a retry depends on the body's
  *   `requestId`, so those are refused in the handler.
  * - `POST /:id/mark-done` `{ today }` → `{ completed }`: completes the tasks

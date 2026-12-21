@@ -191,21 +191,25 @@ export async function readGroceries(
  * that a new week's list has reused carries that week's `shopping` and no
  * cart key: it stands for that week's purchase, not the one an older run's
  * line names.
- * - A key the task already has (`cartOccurrenceKey`, from a send).
- * - A generated line's key while the task is that line, or has been renamed
- *   since (`shopping: null`), which list generation never reuses.
- * - A task's own key while it has no generated line.
+ * - A task with a cart key (`cartOccurrenceKey`, from a send) stands for that
+ *   key alone: a send under another key would add the purchase again, and
+ *   its key write would split the task's one purchase across two events.
+ * - Without one: a generated line's key while the task is that line, or has
+ *   been renamed since (`shopping: null`), which list generation never
+ *   reuses; and the task's own key while it has no generated line.
  *
- * The send effects' `keyOwnerFilter` (sender.ts) is the same test as a query,
- * so that a late write can't put an old week's key back: the two must agree.
+ * Each key and `shopping` are read as `lineSource` and `recordTaskPurchase`
+ * read them (an empty key, or a `shopping` that `storedShopping` refuses, is
+ * none). The send effects' `standsForFilter` (sender.ts) is the same test as a
+ * query, so that a late write can't put an old week's key back: the two must
+ * agree.
  */
 export function standsFor(task: TaskPurchase, occurrenceKey: string): boolean {
-  if (task.cartOccurrenceKey === occurrenceKey) return true;
-  const shopping: unknown = task.shopping;
-  const shoppingKey =
-    shopping && typeof shopping === "object" ? (shopping as Record<string, unknown>).occurrenceKey : undefined;
-  if (occurrenceKey === taskOccurrenceKey(task._id.toHexString())) return shoppingKey === undefined;
-  return shoppingKey === occurrenceKey || shopping === null;
+  const cartKey = typeof task.cartOccurrenceKey === "string" && task.cartOccurrenceKey ? task.cartOccurrenceKey : null;
+  if (cartKey !== null) return cartKey === occurrenceKey;
+  const shoppingKey = storedShopping(task.shopping)?.occurrenceKey ?? null;
+  if (occurrenceKey === taskOccurrenceKey(task._id.toHexString())) return shoppingKey === null;
+  return shoppingKey === occurrenceKey || task.shopping === null;
 }
 
 /**

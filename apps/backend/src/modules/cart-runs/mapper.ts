@@ -54,18 +54,21 @@ export function arePricesStale(
 }
 
 /**
- * A sent run's lines by result. `pending` counts as unknown: its call is out,
- * or a restart left it so. `notSent` is the lines a send hasn't reached yet
- * (`queued`), or that one stopped before, that Send can still send: those
- * left needing a look, skipped or done aren't counted.
+ * A sent run's lines by result. `unknown` is the lines left to confirm:
+ * `pending` counts (its call is out, or a restart left it so), but not a line
+ * whose task is done or reused (`taskActive: false`), which Send can't send
+ * again. `notSent` is the lines a send hasn't reached yet (`queued`), or that
+ * one stopped before, that Send can still send: those left needing a look,
+ * skipped or done aren't counted.
  */
 function sendSummary(lines: readonly CartLine[]): CartRun["sendSummary"] {
   const summary = { added: 0, rejected: 0, unknown: 0, notSent: 0 };
   for (const line of lines) {
     if (line.sendResult === "added") summary.added++;
     else if (line.sendResult === "rejected") summary.rejected++;
-    else if (line.sendResult === "unknown" || line.sendResult === "pending") summary.unknown++;
-    else if (wouldSend({ ...line, sendResult: null }) && selectedCandidate(line) !== null) summary.notSent++;
+    else if (line.sendResult === "unknown" || line.sendResult === "pending") {
+      if (line.taskActive) summary.unknown++;
+    } else if (wouldSend({ ...line, sendResult: null }) && selectedCandidate(line) !== null) summary.notSent++;
   }
   return summary;
 }

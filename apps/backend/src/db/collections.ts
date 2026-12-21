@@ -619,6 +619,9 @@ export const MEAL_IDEA_BATCH_TTL_SECONDS = 365 * 24 * 60 * 60;
  *   Kroger), the store Buy elsewhere puts back when the saved setting already
  *   names the store asked for (an earlier press saved it, and its line write
  *   was refused). Missing on lines built before it was kept.
+ * - `sendAlone`: Kroger refused a cart call that carried the line (T5), so
+ *   every later send sends it in a call of its own, where a refusal is its
+ *   own. Missing on any other line.
  */
 export type CartRunLineDocument = Omit<CartLine, "todoId" | "taskActive"> & {
   todoId: ObjectId;
@@ -628,6 +631,7 @@ export type CartRunLineDocument = Omit<CartLine, "todoId" | "taskActive"> & {
   queuedAt: Date | null;
   storeBefore?: string | null;
   builtStore?: string | null;
+  sendAlone?: true;
 };
 
 /** What a run's lines were built with: the week shown, the store, and whether other stores' items were included. */
@@ -697,8 +701,9 @@ export type CartRunDocument = {
   /**
    * The run's cart calls by outcome, across its sends (T5): `added`; `rejected` (one line refused); `refused` (a
    * chunk of several refused whole, its lines `unknown`); `split` (one refused whole and sent again in halves);
-   * `unknown`; `stopped` (a stop with the chunk not sent); and `unauthorized` (a 401, the chunk sent again after a
-   * refresh).
+   * `requestRefused` (a refusal of the request or the account, not the lines: the send stops with the chunk not
+   * sent); `unknown`; `stopped` (a stop with the chunk not sent); and `unauthorized` (a 401, the chunk sent again
+   * after a refresh).
    */
   sendCalls?: Partial<Record<string, number>>;
   createdAt: Date;

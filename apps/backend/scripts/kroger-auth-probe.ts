@@ -17,6 +17,8 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
+import { KROGER_LOCATION_ID_PATTERN } from "@todo-app/shared/kroger";
+
 import { CART_TIMEOUT_MS, cartErrorCode } from "../src/lib/adapters/kroger/user-real";
 import type { KrogerList, KrogerProduct, KrogerTokenResponse } from "./kroger-types";
 
@@ -43,8 +45,9 @@ const addToCart = !process.argv.includes("--no-add");
 const cartProbe = process.argv.includes("--cart-probe");
 const locationIndex = process.argv.indexOf("--location");
 const locationId = locationIndex >= 0 ? process.argv[locationIndex + 1] : undefined;
-if (cartProbe && !locationId) {
-  console.error("--cart-probe needs --location <your store's id>, to search its products");
+// Checked before signing in: a missing id, or the next flag taken as one, would only fail once the searches ran.
+if ((cartProbe || locationIndex >= 0) && !(locationId && KROGER_LOCATION_ID_PATTERN.test(locationId))) {
+  console.error("--cart-probe needs --location <your store's id>, its 8 digits, to search its products");
   process.exit(1);
 }
 
