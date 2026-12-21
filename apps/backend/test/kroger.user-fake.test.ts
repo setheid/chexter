@@ -167,6 +167,19 @@ describe("fake Kroger user client", () => {
       "refresh",
     ]);
   });
+
+  it("forgets its calls, queued faults and beforeReply on reset, keeping its sign-ins", async () => {
+    const { fake, tokens } = await signedIn();
+    fake.failNext({ call: "addToCart", as: { outcome: "rateLimited", retryAfterMs: null } });
+    fake.failNext({ call: "refresh", as: "invalidGrant" });
+    const replied: string[] = [];
+    fake.beforeReply = (call) => void replied.push(call.call);
+    fake.reset();
+    expect(fake.calls).toEqual([]);
+    expect(await fake.addToCart(tokens.accessToken, [{ upc: MILK, quantity: 1 }])).toEqual({ outcome: "added" });
+    expect(await authKind(fake.refresh(tokens.refreshToken))).toBe("resolved");
+    expect(replied).toEqual([]);
+  });
 });
 
 describe("the fake's memory, on a long-running server", () => {

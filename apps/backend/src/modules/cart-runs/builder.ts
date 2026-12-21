@@ -333,6 +333,7 @@ export function toCartLine(line: CartRunLineDocument, taskActive: boolean): Cart
     queuedAt: _queued,
     storeBefore: _store,
     builtStore: _built,
+    sendAlone: _alone,
     ...rest
   } = line;
   return { ...rest, todoId: todoId.toHexString(), taskActive };

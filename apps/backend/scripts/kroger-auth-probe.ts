@@ -3,6 +3,7 @@
  *
  *   pnpm kroger:auth-probe              # sign in, add ONE test item to the cart, probe cart endpoints
  *   pnpm kroger:auth-probe -- --no-add  # sign in and test token lifetime/refresh only; touches no cart
+ *   pnpm kroger:auth-probe -- --cart-probe --location <id>   # Phase 7 C2: the cart's assumptions, see cartProbe
  *
  * Stop the backend dev server first: this script listens on KROGER_REDIRECT_URI's port and path, the app's own
  * callback (http://localhost:3001/api/kroger/callback since Phase 7 T2; register it in Kroger's portal, C1).
@@ -13,9 +14,13 @@ import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
-import type { KrogerTokenResponse } from "./kroger-types";
+import { KROGER_LOCATION_ID_PATTERN } from "@todo-app/shared/kroger";
+
+import { CART_TIMEOUT_MS, cartErrorCode } from "../src/lib/adapters/kroger/user-real";
+import type { KrogerList, KrogerProduct, KrogerTokenResponse } from "./kroger-types";
 
 const backendRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 try {
@@ -37,6 +42,14 @@ const SCOPE = "cart.basic:write";
 const TEST_UPC = "0001111041700"; // Kroger 2% milk, from the saved fixtures; harmless to delete from the cart
 const basic = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
 const addToCart = !process.argv.includes("--no-add");
+const cartProbe = process.argv.includes("--cart-probe");
+const locationIndex = process.argv.indexOf("--location");
+const locationId = locationIndex >= 0 ? process.argv[locationIndex + 1] : undefined;
+// Checked before signing in: a missing id, or the next flag taken as one, would only fail once the searches ran.
+if ((cartProbe || locationIndex >= 0) && !(locationId && KROGER_LOCATION_ID_PATTERN.test(locationId))) {
+  console.error("--cart-probe needs --location <your store's id>, its 8 digits, to search its products");
+  process.exit(1);
+}
 
 const b64url = (b: Buffer) => b.toString("base64url");
 const verifier = b64url(randomBytes(32));
@@ -106,6 +119,130 @@ function waitForCode(): Promise<string> {
   });
 }
 
+// ---------------------------------------------------------------------------
+// --cart-probe (Phase 7 C2)
+
+/** Terms for ordinary products, sold by the unit. */
+const ORDINARY_TERMS = ["milk", "bread", "eggs", "butter", "rice", "cereal", "pasta", "peanut butter", "coffee"];
+/** Terms likely to find a product sold by weight. */
+const BY_WEIGHT_TERMS = ["bananas", "ground beef", "apples", "chicken breast", "deli turkey", "potatoes"];
+/** A UPC invented for the probe, in Kroger's 13-digit form, meant to match no product. */
+const INVENTED_UPC = "0000000000001";
+
+type ProbeProduct = { upc: string; byWeight: boolean };
+
+/** The app's own token (client credentials), to search products as the app does. */
+async function appToken(): Promise<string> {
+  const t = await tokenRequest({ grant_type: "client_credentials", scope: "product.compact" });
+  if (t.status !== 200 || !t.json.access_token) throw new Error(`app token request failed: HTTP ${t.status}`);
+  return t.json.access_token;
+}
+
+/** The products a term finds at the store, as UPCs and whether each is sold by weight. Never printed. */
+async function searchStore(token: string, term: string): Promise<ProbeProduct[]> {
+  const query = new URLSearchParams({ "filter.term": term, "filter.locationId": locationId!, "filter.limit": "10" });
+  const res = await fetch(`${BASE}/products?${query}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) return [];
+  const body = (await res.json().catch(() => ({}))) as KrogerList<KrogerProduct>;
+  return (body.data ?? []).flatMap((product) =>
+    typeof product.upc === "string" && /^\d{13}$/.test(product.upc)
+      ? [{ upc: product.upc, byWeight: product.items?.[0]?.soldBy === "WEIGHT" }]
+      : [],
+  );
+}
+
+/**
+ * One `PUT /cart/add`, never retried (a retry could add the items twice). Prints the step, the status and Kroger's
+ * error code when the body names one in a code's shape: never the items or the body.
+ */
+async function probeAdd(step: string, accessToken: string, items: { upc: string; quantity: number }[]) {
+  let line: string;
+  try {
+    const res = await fetch(`${BASE}/cart/add`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ items }),
+      signal: AbortSignal.timeout(CART_TIMEOUT_MS),
+    });
+    const text = await res.text().catch(() => "");
+    let code: string | null = null;
+    try {
+      code = text ? cartErrorCode(JSON.parse(text)) : null;
+    } catch {
+      code = null;
+    }
+    line = `HTTP ${res.status}${code ? ` | code ${code}` : ""}`;
+  } catch (error) {
+    // No answer: the items may or may not be in the cart.
+    line = `no answer (${error instanceof Error ? error.name : "error"}): check the cart`;
+  }
+  console.log(`▸ ${step} (${items.length} item${items.length === 1 ? "" : "s"}) → ${line}`);
+}
+
+/**
+ * C2's checks, each one call, printing statuses and counts only:
+ * 1. three ordinary products in one call;
+ * 2. one sold by weight, at quantity 2;
+ * 3. one of the three again;
+ * 4. once the owner has emptied step 1's items from the cart and pressed Enter, two other ordinary products and an
+ *    invented UPC in one call.
+ * The owner then reads the answers off the Kroger app (phase-7-tasks.md, C2).
+ */
+async function runCartProbe(accessToken: string) {
+  const token = await appToken();
+  const ordinary: string[] = [];
+  let searched = 0;
+  for (const term of ORDINARY_TERMS) {
+    if (ordinary.length >= 5) break;
+    searched++;
+    const found = (await searchStore(token, term)).find((p) => !p.byWeight && !ordinary.includes(p.upc));
+    if (found) ordinary.push(found.upc);
+  }
+  let byWeight: string | null = null;
+  for (const term of BY_WEIGHT_TERMS) {
+    byWeight = (await searchStore(token, term)).find((p) => p.byWeight)?.upc ?? null;
+    if (byWeight) break;
+  }
+  console.log(
+    `\nFound ${ordinary.length} ordinary products (of 5 wanted, from ${searched} searches) and ` +
+      `${byWeight ? "a" : "no"} product sold by weight at the store.`,
+  );
+  if (ordinary.length < 5) throw new Error("not enough ordinary products to run every step");
+
+  await probeAdd(
+    "Step 1: three ordinary products in one call",
+    accessToken,
+    ordinary.slice(0, 3).map((upc) => ({ upc, quantity: 1 })),
+  );
+  if (byWeight)
+    await probeAdd("Step 2: a by-weight product at quantity 2", accessToken, [{ upc: byWeight, quantity: 2 }]);
+  else console.log("▸ Step 2 skipped: no product sold by weight found");
+  await probeAdd("Step 3: step 1's first product again", accessToken, [{ upc: ordinary[0], quantity: 1 }]);
+
+  console.log(
+    "\nCheck the Kroger app now and note steps 1–3. Then remove step 1's three products (and step 3's) from the cart.",
+  );
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  await prompt.question("Press Enter once the cart has none of them… ");
+  prompt.close();
+  await probeAdd("Step 4: two other ordinary products and an invented UPC in one call", accessToken, [
+    { upc: ordinary[3], quantity: 1 },
+    { upc: ordinary[4], quantity: 1 },
+    { upc: INVENTED_UPC, quantity: 1 },
+  ]);
+  console.log(
+    "\nDone. In the Kroger app, check whether either of step 4's two products appeared, answer C2's questions, " +
+      "then remove the probe's items from the cart.",
+  );
+}
+
 async function main() {
   const code = await waitForCode();
   console.log("✔ callback received");
@@ -152,6 +289,11 @@ async function main() {
     Accept: "application/json",
     "Content-Type": "application/json",
   };
+
+  if (cartProbe) {
+    await runCartProbe(accessToken);
+    return;
+  }
 
   if (addToCart) {
     // Try the documented-by-mirrors shape first, then variants if rejected.

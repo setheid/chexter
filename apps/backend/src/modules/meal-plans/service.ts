@@ -426,39 +426,64 @@ export async function generateShoppingListForWeek(
   const now = new Date();
   // One round trip for the whole list: update each line's existing task in
   // place, insert the rest with ids chosen here so listIds is known up front.
-  const writes: AnyBulkWriteOperation<TodoDocument>[] = lines.map((line) => {
+  //
+  // A reused task now stands for this week's purchase, so an occurrence key a
+  // cart send recorded on it for another week goes (Phase 7 T5): left in
+  // place, the next cart build would warn "sent before", and the week's
+  // purchase would land on the old week's event. This week's key stays (the
+  // list made again after a send): the task still stands for the purchase
+  // sent, and dropping the key would split it in two once the task is renamed
+  // and completed. The unset is its own write, filtered on the key, after the
+  // new `shopping` (the bulk write is ordered): a send writing this week's key
+  // meanwhile keeps it, and once `shopping` is this week's a late write of the
+  // old week's key matches nothing (the cart's `keyOwnerFilter`).
+  const writes: AnyBulkWriteOperation<TodoDocument>[] = lines.flatMap((line): AnyBulkWriteOperation<TodoDocument>[] => {
     const existing = existingByKey.get(line.shopping.itemKey);
     if (existing) {
       listIds.push(existing._id);
-      return {
-        updateOne: {
-          filter: { _id: existing._id, userId },
-          update: { $set: { notes: line.notes, shopping: line.shopping, updatedAt: now, source: "mealPlan" } },
+      return [
+        {
+          updateOne: {
+            filter: { _id: existing._id, userId },
+            update: { $set: { notes: line.notes, shopping: line.shopping, updatedAt: now, source: "mealPlan" } },
+          },
         },
-      };
+        {
+          updateOne: {
+            filter: {
+              _id: existing._id,
+              userId,
+              cartOccurrenceKey: { $exists: true, $ne: line.shopping.occurrenceKey },
+            },
+            update: { $unset: { cartOccurrenceKey: "" } },
+          },
+        },
+      ];
     }
     const _id = new ObjectId();
     listIds.push(_id);
-    return {
-      insertOne: {
-        document: {
-          _id,
-          userId,
-          title: line.name,
-          notes: line.notes,
-          bucketId,
-          status: "active",
-          isFlagged: false,
-          source: "mealPlan",
-          dueDate: null,
-          priorityOrder: nextPriority++,
-          completedAt: null,
-          shopping: line.shopping,
-          createdAt: now,
-          updatedAt: now,
+    return [
+      {
+        insertOne: {
+          document: {
+            _id,
+            userId,
+            title: line.name,
+            notes: line.notes,
+            bucketId,
+            status: "active",
+            isFlagged: false,
+            source: "mealPlan",
+            dueDate: null,
+            priorityOrder: nextPriority++,
+            completedAt: null,
+            shopping: line.shopping,
+            createdAt: now,
+            updatedAt: now,
+          },
         },
       },
-    };
+    ];
   });
   if (writes.length) {
     await todosCollection().bulkWrite(writes);

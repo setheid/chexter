@@ -52,9 +52,16 @@ export type LineSource = {
   store: string | null;
 };
 
+/** What a task stands for: the fields `standsFor` reads. */
+export type TaskPurchase = Pick<TodoDocument, "shopping" | "cartOccurrenceKey"> & { _id: ObjectId };
+
 export type GroceriesSource = {
-  /** Every active task in the Groceries bucket, whatever its store: a line whose task isn't here is done. */
-  activeTodoIds: Set<string>;
+  /**
+   * Every active task in the Groceries bucket, whatever its store, by id. A
+   * line whose task isn't here is done, and so is one whose task stands for
+   * another purchase now (`standingTodoIds`).
+   */
+  activeTasks: Map<string, TaskPurchase>;
   /** The tasks to build, by the list's order, at most CART_RUN_LINES_MAX. */
   lines: LineSource[];
   /** Tasks to build past CART_RUN_LINES_MAX. */
@@ -171,11 +178,58 @@ export async function readGroceries(
     hash.update("\n");
   }
   return {
-    activeTodoIds: new Set(tasks.map((task) => task._id.toHexString())),
+    activeTasks: new Map(tasks.map((task) => [task._id.toHexString(), task])),
     lines: eligible.slice(0, CART_RUN_LINES_MAX).map(({ source }) => source),
     leftOut: Math.max(0, eligible.length - CART_RUN_LINES_MAX),
     sourceHash: hash.digest("base64url"),
   };
+}
+
+/**
+ * Whether a task still stands for the purchase `occurrenceKey` names, so a
+ * run's line for that purchase is still the task's line. A generated task
+ * that a new week's list has reused carries that week's `shopping` and no
+ * cart key: it stands for that week's purchase, not the one an older run's
+ * line names.
+ * - A task with a cart key (`cartOccurrenceKey`, from a send) stands for that
+ *   key alone: a send under another key would add the purchase again, and
+ *   its key write would split the task's one purchase across two events.
+ * - Without one: a generated line's key while the task is that line, or has
+ *   been renamed since (`shopping: null`), which list generation never
+ *   reuses; and the task's own key while it has no generated line.
+ *
+ * Each key and `shopping` are read as `lineSource` and `recordTaskPurchase`
+ * read them (an empty key, or a `shopping` that `storedShopping` refuses, is
+ * none). The send effects' `standsForFilter` (sender.ts) is the same test as a
+ * query, so that a late write can't put an old week's key back: the two must
+ * agree.
+ */
+export function standsFor(task: TaskPurchase, occurrenceKey: string): boolean {
+  const cartKey = typeof task.cartOccurrenceKey === "string" && task.cartOccurrenceKey ? task.cartOccurrenceKey : null;
+  if (cartKey !== null) return cartKey === occurrenceKey;
+  const shoppingKey = storedShopping(task.shopping)?.occurrenceKey ?? null;
+  if (occurrenceKey === taskOccurrenceKey(task._id.toHexString())) return shoppingKey === null;
+  return shoppingKey === occurrenceKey || task.shopping === null;
+}
+
+/**
+ * The tasks of `lines`, by id, that are still active and still stand for
+ * their line's purchase (`standsFor`): the lines Send and the screen count as
+ * the task's. A line whose task a new week's list has reused reads as done,
+ * so it isn't sent again under the old week, counted as left to send, or
+ * shown as waiting.
+ */
+export function standingTodoIds(
+  lines: readonly { todoId: ObjectId; occurrenceKey: string }[],
+  source: Pick<GroceriesSource, "activeTasks">,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const line of lines) {
+    const id = line.todoId.toHexString();
+    const task = source.activeTasks.get(id);
+    if (task && standsFor(task, line.occurrenceKey)) ids.add(id);
+  }
+  return ids;
 }
 
 /**

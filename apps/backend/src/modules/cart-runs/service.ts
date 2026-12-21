@@ -1,16 +1,18 @@
 /**
- * Cart runs (Phase 7 T4), decorated as `app.cartRuns`: building the user's
- * Groceries list into a run of products at their Kroger store, reading it,
- * and every review action. The dry run: app credentials only, no sign-in.
+ * Cart runs (Phase 7 T4 and T5), decorated as `app.cartRuns`: building the
+ * user's Groceries list into a run of products at their Kroger store,
+ * reading it, every review action, and sending it to their Kroger cart
+ * (sender.ts) with the ledger effects that follow.
  *
  * - **One open run per user, rebuilt in place** (a partial unique index on
  *   `open: true`). A build runs in the background of the request that asked
  *   for it (202, then the screen polls `get`), under a `buildId`: a newer
  *   build takes a new one, so an older build's save matches nothing.
  * - **Stuck work is told apart from slow work by a heartbeat**: while a
- *   build runs, it bumps `heartbeatAt` every CART_HEARTBEAT_MS, and this
- *   process keeps the ids of the runs it's building. A `building` run neither
- *   here nor beating for CART_STUCK_MS is repaired on read.
+ *   build or send runs, it bumps `heartbeatAt` every CART_HEARTBEAT_MS, and
+ *   this process keeps the ids of the runs it's working on. A `building` or
+ *   `sending` run neither here nor beating for CART_STUCK_MS is repaired on
+ *   read (and a send by the effects sweep too).
  * - **A rebuild that fails keeps the review**: the previous lines stay, with
  *   the week, store and include choice they were built with
  *   (`linesBuiltWith`), the run goes back to `needsApproval`, and `failure`
@@ -22,6 +24,11 @@
  *   elsewhere write an item setting first, after every check of the run and
  *   the line (CLAUDE.md: the record limit comes last), through the items
  *   service.
+ * - **A send starts in one conditional write** (on the status, and for the
+ *   first send the version its lines were read at), so two tabs or a double
+ *   press can't both send. It marks the lines to send `queued`, and the first
+ *   send copies each product to `selected`, drops the candidates and unsets
+ *   `open`. The send itself runs in the background, as a build does.
  *
  * Only counts and codes are logged: never a term, item, product, UPC or price.
  */
@@ -46,6 +53,7 @@ import {
   type CartLineAction,
   type CartLineResponse,
   type CartRun,
+  type SendCartRunRequest,
 } from "@todo-app/shared/cart-runs";
 import { searchTermFor } from "@todo-app/shared/deals";
 import type { ItemSetting } from "@todo-app/shared/item-settings";
@@ -55,20 +63,24 @@ import { sameUpc } from "@todo-app/shared/purchases";
 
 import {
   cartRunsCollection,
+  todosCollection,
   type CartRunBuiltWith,
   type CartRunDocument,
   type CartRunLineDocument,
 } from "../../db/collections";
-import { isKrogerError, KrogerError, type KrogerClient } from "../../lib/adapters/kroger";
+import { isKrogerError, KrogerError, type KrogerClient, type KrogerUserClient } from "../../lib/adapters/kroger";
 import { untilAborted } from "../../lib/adapters/kroger/util";
 import type { FieldRefusal } from "../../lib/http";
 import { isDuplicateKeyError } from "../../lib/mongo-errors";
 import type { OnSkipped } from "../../lib/stored-documents";
+import { startSweep, type SweepLogger } from "../../lib/sweep";
 import { listItemSettings, updateItemSetting } from "../items/service";
 import { rateProduct } from "../items/ratings";
+import type { KrogerConnections } from "../kroger/connection";
 import type { ProductChecks } from "../kroger/product-checks";
 import type { SaleChecks } from "../kroger/sale-checks";
 import { getProfile } from "../profile/service";
+import { completeActiveTodo } from "../todos/effects";
 import {
   buildLines,
   CART_SEARCH_TIME_LIMIT_MS,
@@ -83,11 +95,28 @@ import {
 } from "./builder";
 import { mapCartRun, SENT_STATUSES } from "./mapper";
 import {
+  canSend,
+  CART_CHUNK_SIZE,
+  CART_REJECT_ADDS_NOTHING,
+  linesAtSendStart,
+  runSend,
+  selectSendLines,
+  standsForFilter,
+  totalOf,
+  writeSendEffects,
+  type SendDeps,
+  type SendJob,
+  type SendRefusal,
+  type SendReport,
+} from "./sender";
+import {
   CART_STUCK_MS,
   isStuck,
   readGroceries,
+  SENT_BEFORE_DAYS,
   sentBefore,
   sentBeforeSummary,
+  standingTodoIds,
   type GroceriesSource,
 } from "./staleness";
 
@@ -104,6 +133,11 @@ export const RECENT_SEND_DAYS = 7;
 export const CART_LINE_SEARCH_TIME_LIMIT_MS = 15_000;
 /** How many times a line action reads the run again after another write landed first. */
 const LINE_WRITE_ATTEMPTS = 5;
+/** How long a send's effects may take before the sweep writes them again (T5). */
+export const CART_EFFECTS_GRACE_MS = 60 * 1000;
+export const CART_EFFECTS_SWEEP_INTERVAL_MS = 60 * 1000;
+/** Runs one sweep pass takes; the next pass takes the rest. */
+const CART_EFFECTS_SWEEP_BATCH = 100;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -120,12 +154,24 @@ export const NOT_RATEABLE_MESSAGE = "Rate one of this item's products.";
 export const NOTHING_TO_CONFIRM_MESSAGE = "There's no product to confirm on this item.";
 export const NO_PRODUCT_MESSAGE = "Choose a product first.";
 export const UNSAVABLE_ITEM_MESSAGE = "This item can't be saved with a store.";
+export const SENDING_MESSAGE = "This cart is being sent to Kroger.";
+export const NOT_SENT_MESSAGE = "This cart hasn't been sent to Kroger.";
+export const STILL_SENDING_MESSAGE = "This cart is still being sent to Kroger. Try again once it's done.";
+export const CLOSING_MESSAGE = "Chexter is restarting. Try sending your cart again in a moment.";
+export const FIRST_SEND_NAMES_LINES_MESSAGE =
+  "A cart's first send sends every item that's ready. Skip the items to leave out instead.";
 
 /** A refusal of a line action, as the route answers it. */
 export type LineRefusal = { status: 400 | 404 | 409; message: string };
 
 export type LineResult =
   CartLineResponse | "not-found" | "line-not-found" | "limit-reached" | LineRefusal | FieldRefusal;
+
+export type SendResult = { run: CartRun } | "not-found" | SendRefusal;
+
+export type MarkDoneResult = { completed: number } | "not-found" | LineRefusal;
+
+export type EffectsSweepSummary = { ran: number; failed: number };
 
 export type StartBuild = {
   weekOf: Day;
@@ -166,11 +212,48 @@ export type CartRuns = {
   ): Promise<LineResult>;
   /** Deletes a run no send has started; "sent" for one a send has. */
   remove(userId: ObjectId, runId: ObjectId): Promise<"deleted" | "not-found" | "sent">;
-  /** Whether this process is building (or, from T5, sending) the run. */
+  /**
+   * Starts sending the run to the user's Kroger cart (T5), or answers the
+   * send a retry with the same `requestId` started, as it stands. A run under
+   * review gets its first send, of every line Send would send (naming lines
+   * is refused); a stopped one a follow-up. Refused while the cart sign-in is
+   * off (no such route), while the server is closing (503), for a run in any
+   * other state, and for lines that may already be in the Kroger cart unless
+   * `again`.
+   */
+  send(userId: ObjectId, runId: ObjectId, request: SendCartRunRequest, log: FastifyBaseLogger): Promise<SendResult>;
+  /**
+   * Completes the tasks of the lines Kroger added that are still active and
+   * still stand for the purchase sent, through the todos service.
+   */
+  markDone(userId: ObjectId, runId: ObjectId, today: Day, log: FastifyBaseLogger): Promise<MarkDoneResult>;
+  /**
+   * A send's or Mark these done's refusals that need no body, for the
+   * route's `onRequest` (CLAUDE.md, "Refuse before reading the body"): the
+   * run not there, the server closing (a send), or a run in a state the
+   * request can't act on whatever its body says. A run `sending` or sent
+   * isn't refused for a send here: a retry with its request id, which is in
+   * the body, answers it. Stuck work is repaired first, as on read. `send`
+   * and `markDone` check again as they run.
+   */
+  refusalBeforeBody(
+    userId: ObjectId,
+    runId: ObjectId,
+    request: "send" | "markDone",
+    log: FastifyBaseLogger,
+  ): Promise<"not-found" | SendRefusal | null>;
+  /**
+   * One pass of the effects sweep (T5): for each run whose send effects are
+   * still pending after CART_EFFECTS_GRACE_MS, a stuck send repaired first,
+   * writes them again, unless the run is still sending (its sender writes
+   * its own). Across all users.
+   */
+  sweepEffects(signal?: AbortSignal): Promise<EffectsSweepSummary>;
+  /** Whether this process is building or sending the run. */
   isWorking(runId: string): boolean;
-  /** Stops the builds running here, which save as `interrupted`, and any started after. */
+  /** Stops the builds running here, which save as `interrupted`, the sends before their next call, and any started after. */
   close(): void;
-  /** Settles once every build running here has saved. */
+  /** Settles once every build and send running here has saved. */
   idle(): Promise<void>;
 };
 
@@ -178,12 +261,21 @@ export type CartRunsOptions = {
   kroger: KrogerClient;
   saleChecks: SaleChecks;
   productChecks: ProductChecks | null;
+  /** The cart sign-in (T2), which sends need; null while it's off, and no run can be sent. */
+  connections?: KrogerConnections | null;
+  krogerUser?: KrogerUserClient | null;
   log: FastifyBaseLogger;
   /** Test seams. */
   now?: () => Date;
   searchTimeLimitMs?: number;
   heartbeatMs?: number;
   stuckMs?: number;
+  /** CART_CHUNK_SIZE by default. */
+  chunkSize?: number;
+  /** CART_REJECT_ADDS_NOTHING by default. */
+  rejectAddsNothing?: boolean;
+  /** CART_EFFECTS_GRACE_MS by default. */
+  effectsGraceMs?: number;
 };
 
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * DAY_MS);
@@ -211,6 +303,41 @@ function reviewRefusal(run: Pick<CartRunDocument, "status">): LineRefusal | null
     default:
       return { status: 409, message: ALREADY_SENT_MESSAGE };
   }
+}
+
+/** Why a run can't start a send now, or null when it can (a run under review, or a stopped one). */
+function sendStateRefusal(run: Pick<CartRunDocument, "status">): SendRefusal | null {
+  switch (run.status) {
+    case "needsApproval":
+    case "sendStopped":
+      return null;
+    case "building":
+      return { status: 409, message: REBUILDING_MESSAGE };
+    case "failed":
+      return { status: 409, message: FAILED_RUN_MESSAGE };
+    case "sending":
+      return { status: 409, message: SENDING_MESSAGE };
+    default:
+      return { status: 409, message: ALREADY_SENT_MESSAGE };
+  }
+}
+
+/** Why Mark these done can't act on a run now, or null when it can (a run a send has settled). */
+function markDoneRefusal(run: Pick<CartRunDocument, "status">): { status: 409; message: string } | null {
+  if (run.status === "sending") return { status: 409, message: STILL_SENDING_MESSAGE };
+  if (run.status !== "sentToCart" && run.status !== "sendStopped") return { status: 409, message: NOT_SENT_MESSAGE };
+  return null;
+}
+
+/** The words of a `sentBefore` refusal. */
+function sentBeforeMessage(count: number): string {
+  const which = count === 1 ? "1 of these items was" : `${count} of these items were`;
+  return `${which} sent to your Kroger cart in the last ${SENT_BEFORE_DAYS} days. Your Kroger cart doesn't sync with Chexter, so sending adds them again.`;
+}
+
+/** A run's next `updatedAt`: every write to its lines moves it, even within one millisecond. */
+function nextVersion(run: Pick<CartRunDocument, "updatedAt">, at: Date): Date {
+  return new Date(Math.max(at.getTime(), run.updatedAt.getTime() + 1));
 }
 
 /**
@@ -281,27 +408,112 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
   const searchTimeLimitMs = options.searchTimeLimitMs ?? CART_SEARCH_TIME_LIMIT_MS;
   const heartbeatMs = options.heartbeatMs ?? CART_HEARTBEAT_MS;
   const stuckMs = options.stuckMs ?? CART_STUCK_MS;
+  const effectsGraceMs = options.effectsGraceMs ?? CART_EFFECTS_GRACE_MS;
+  const sendDeps: SendDeps | null =
+    options.connections && options.krogerUser
+      ? {
+          connections: options.connections,
+          user: options.krogerUser,
+          chunkSize: options.chunkSize ?? CART_CHUNK_SIZE,
+          rejectAddsNothing: options.rejectAddsNothing ?? CART_REJECT_ADDS_NOTHING,
+          now,
+          expiresAt: (at) => addDays(at, CART_RUN_KEEP_DAYS),
+        }
+      : null;
 
-  // Runs this process is building, by id, with how many builds of each (a superseded one may still be stopping).
+  // Runs this process is building or sending, by id, with how many jobs of each (a superseded build may still be
+  // stopping).
   const working = new Map<string, number>();
   // Each running build's stop, by build id.
   const stops = new Map<string, AbortController>();
+  // Each running send's stop: it stops before its next call.
+  const sendStops = new Set<AbortController>();
   const jobs = new Set<Promise<void>>();
   let closed = false;
 
   const isWorking = (runId: string) => (working.get(runId) ?? 0) > 0;
+
+  /** Counts a job on the run as this process's, until the returned release. */
+  function hold(runId: ObjectId): () => void {
+    const key = runId.toHexString();
+    working.set(key, (working.get(key) ?? 0) + 1);
+    return () => {
+      const left = (working.get(key) ?? 1) - 1;
+      if (left > 0) working.set(key, left);
+      else working.delete(key);
+    };
+  }
+
+  function track(job: Promise<void>) {
+    jobs.add(job);
+    void job.finally(() => jobs.delete(job));
+  }
 
   function stopBuild(buildId: ObjectId) {
     stops.get(buildId.toHexString())?.abort();
   }
 
   /**
-   * A `building` run that's stuck, repaired: to `failed: "interrupted"`, or,
-   * with lines from an earlier build, back to `needsApproval` with them, what
-   * they were built with, and that failure, so its review works again.
-   * Written only while the run is still under the same build.
+   * A `sending` run whose sender is gone, repaired from what it saved: its
+   * `pending` lines (a call was out) become `unknown`, its `queued` ones (no
+   * call yet) go back to not sent, and it `sendStopped` as `interrupted`. It
+   * keeps its `sendStartedAt` and its lines' `queuedAt`, so its `unknown`
+   * lines still count for `sentBefore`, and it never settles, so it expires
+   * CART_RUN_KEEP_DAYS after the send started. Written only over the version
+   * read and the heartbeat read, so a beat or a save landing meanwhile wins.
+   * Stuck, unless `force`: its own sender failed and saves nothing more, so
+   * only the version is checked, and a beat still in flight can't make the
+   * repair miss.
+   */
+  async function repairedSend(run: CartRunDocument, log: FastifyBaseLogger, force = false): Promise<CartRunDocument> {
+    if (run.status !== "sending" || (!force && !isStuck(run, isWorking, now(), stuckMs))) return run;
+    const at = now();
+    let pending = 0;
+    let queued = 0;
+    const lines = run.lines.map((line) => {
+      if (line.sendResult === "pending") {
+        pending++;
+        return { ...line, sendResult: "unknown" };
+      }
+      if (line.sendResult === "queued") {
+        queued++;
+        return { ...line, sendResult: null };
+      }
+      return line;
+    });
+    const startedAt = run.sendStartedAt instanceof Date ? run.sendStartedAt : at;
+    const fixed = await cartRunsCollection().findOneAndUpdate(
+      {
+        _id: run._id,
+        status: "sending",
+        sendRequestId: run.sendRequestId ?? null,
+        updatedAt: run.updatedAt,
+        ...(force ? {} : { heartbeatAt: run.heartbeatAt }),
+      },
+      {
+        $set: {
+          lines,
+          status: "sendStopped",
+          failure: "interrupted",
+          updatedAt: nextVersion(run, at),
+          expiresAt: addDays(startedAt, CART_RUN_KEEP_DAYS),
+        },
+      },
+      { returnDocument: "after" },
+    );
+    if (fixed) log.warn({ pending, queued }, "Repaired an interrupted cart send");
+    return fixed ?? (await cartRunsCollection().findOne({ _id: run._id })) ?? run;
+  }
+
+  /**
+   * A stuck run repaired: a send by `repairedSend`; a `building` one to
+   * `failed: "interrupted"`, or, with lines from an earlier build, back to
+   * `needsApproval` with them, what they were built with, and that failure,
+   * so its review works again. A build is written only while the run is
+   * still under the same build.
    */
   async function repaired(run: CartRunDocument, log: FastifyBaseLogger): Promise<CartRunDocument> {
+    if (run.status === "sending") return repairedSend(run, log);
     if (run.status !== "building" || !isStuck(run, isWorking, now(), stuckMs)) return run;
     const at = now();
     const fixed = await cartRunsCollection().findOneAndUpdate(
@@ -357,7 +569,7 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
         )
       : new Map<string, Date>();
     return mapCartRun(run, {
-      activeTodoIds: source.activeTodoIds,
+      standingTodoIds: standingTodoIds(run.lines, source),
       sourceHash: source.sourceHash,
       store,
       sentBefore: sentBeforeSummary(run.lines, found),
@@ -428,12 +640,11 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
     { profile, store, settings }: { profile: Profile; store: KrogerStore; settings: readonly ItemSetting[] },
     log: FastifyBaseLogger,
   ) {
-    const runKey = run._id.toHexString();
     const buildKey = run.buildId.toHexString();
     const stop = new AbortController();
     if (closed) stop.abort();
     stops.set(buildKey, stop);
-    working.set(runKey, (working.get(runKey) ?? 0) + 1);
+    const release = hold(run._id);
     const heartbeat = setInterval(() => {
       cartRunsCollection()
         .updateOne({ _id: run._id, buildId: run.buildId }, { $set: { heartbeatAt: now() } })
@@ -505,13 +716,10 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
       } finally {
         clearInterval(heartbeat);
         stops.delete(buildKey);
-        const left = (working.get(runKey) ?? 1) - 1;
-        if (left > 0) working.set(runKey, left);
-        else working.delete(runKey);
+        release();
       }
     })();
-    jobs.add(job);
-    void job.finally(() => jobs.delete(job));
+    track(job);
   }
 
   async function start(userId: ObjectId, build: StartBuild, log: FastifyBaseLogger) {
@@ -605,8 +813,9 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
   async function current(userId: ObjectId, log: FastifyBaseLogger) {
     const open = await cartRunsCollection().findOne({ userId, open: true });
     if (open) return present(await repaired(open, log), log);
-    const newest = await cartRunsCollection().find({ userId }).sort({ createdAt: -1 }).limit(1).next();
-    if (!newest) return null;
+    const found = await cartRunsCollection().find({ userId }).sort({ createdAt: -1 }).limit(1).next();
+    if (!found) return null;
+    const newest = await repaired(found, log);
     const recentSend =
       newest.sendStartedAt instanceof Date &&
       now().getTime() - newest.sendStartedAt.getTime() <= RECENT_SEND_DAYS * DAY_MS;
@@ -669,7 +878,8 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
       );
       if (!written) continue;
       const source = await readGroceries(userId, await listItemSettings(userId, () => {}), written.includeOtherStores);
-      const lines = written.lines.map((each) => toCartLine(each, source.activeTodoIds.has(each.todoId.toHexString())));
+      const standing = standingTodoIds(written.lines, source);
+      const lines = written.lines.map((each) => toCartLine(each, standing.has(each.todoId.toHexString())));
       return { line: lines.find((each) => each.id === lineId)!, estimatedTotal: estimatedTotal(lines) };
     }
     return { status: 409, message: CHANGED_MESSAGE };
@@ -872,6 +1082,267 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
     throw new Error("A cart delete lost every race to another request");
   }
 
+  function logSent(
+    log: FastifyBaseLogger,
+    run: CartRunDocument,
+    job: Pick<SendJob, "sendIds">,
+    report: SendReport,
+    startedAt: number,
+  ) {
+    const first = (run.sendCount ?? 1) <= 1;
+    // Counts and codes only: never a product, an item, a title or a price.
+    log.info(
+      {
+        outcome: report.outcome,
+        failure: report.failure,
+        followUp: !first,
+        lines: job.sendIds.length,
+        results: report.results,
+        calls: report.calls,
+        rejectCodes: report.rejectCodes,
+        effectsFailed: report.effectsFailed,
+        durationMs: Math.round(performance.now() - startedAt),
+        sinceBuildMs:
+          first && run.builtAt && run.sendStartedAt ? run.sendStartedAt.getTime() - run.builtAt.getTime() : null,
+      },
+      "Cart run sent",
+    );
+  }
+
+  /** Runs a send of `run` (as its start saved it) in the background, beating its heartbeat until it settles. */
+  function launchSend(
+    deps: SendDeps,
+    run: CartRunDocument,
+    job: Omit<SendJob, "run" | "signal" | "log">,
+    log: FastifyBaseLogger,
+  ) {
+    const stop = new AbortController();
+    if (closed) stop.abort();
+    sendStops.add(stop);
+    const release = hold(run._id);
+    const beat = () =>
+      cartRunsCollection()
+        .updateOne(
+          { _id: run._id, status: "sending", sendRequestId: run.sendRequestId },
+          { $set: { heartbeatAt: now() } },
+        )
+        .catch((error: unknown) => log.warn({ errName: errorName(error) }, "A cart send's heartbeat failed"));
+    const heartbeat = setInterval(() => void beat(), heartbeatMs);
+    heartbeat.unref();
+    const startedAt = performance.now();
+
+    const task = (async () => {
+      try {
+        const report = await runSend(deps, { ...job, run, signal: stop.signal, log });
+        logSent(log, run, job, report, startedAt);
+      } catch (error) {
+        // A database write failed. What was saved is exact (each chunk is saved before its call), so the run stops
+        // as a restart would leave it, now rather than once its heartbeat is old.
+        log.error({ errName: errorName(error) }, "A cart send failed");
+        clearInterval(heartbeat);
+        try {
+          const saved = await cartRunsCollection().findOne({ _id: run._id });
+          if (saved && saved.sendRequestId === run.sendRequestId) await repairedSend(saved, log, true);
+        } catch (repairError) {
+          log.error({ errName: errorName(repairError) }, "A failed cart send couldn't be stopped; left for a read");
+        }
+      } finally {
+        clearInterval(heartbeat);
+        sendStops.delete(stop);
+        release();
+      }
+    })();
+    track(task);
+  }
+
+  async function send(
+    userId: ObjectId,
+    runId: ObjectId,
+    request: SendCartRunRequest,
+    log: FastifyBaseLogger,
+  ): Promise<SendResult> {
+    if (!sendDeps) return "not-found";
+    for (let attempt = 0; attempt < LINE_WRITE_ATTEMPTS; attempt++) {
+      const found = await cartRunsCollection().findOne({ _id: runId, userId });
+      if (!found) return "not-found";
+      const run = await repaired(found, log);
+      // A retry (a double press, a lost answer): the send it started, as it stands.
+      if (run.sendRequestId === request.requestId && SENT_STATUSES.includes(run.status)) {
+        return { run: await present(run, log) };
+      }
+      const refusal = sendStateRefusal(run);
+      if (refusal) return refusal;
+      const first = run.status === "needsApproval";
+      // A first send sends every line Send would send, so no line is left by a choice the run doesn't record: an item
+      // is left out by skipping it in review. `lineIds` is a follow-up's.
+      if (first && request.lineIds) return { status: 400, message: FIRST_SEND_NAMES_LINES_MESSAGE };
+      const again = request.again ?? false;
+
+      const settings = await listItemSettings(userId, skippedTo(log));
+      const source = await readGroceries(userId, settings, run.includeOtherStores);
+      // A line whose task a newer week's list has reused is done here: sending it would add the old week's purchase,
+      // and completing the task would then record the new week's.
+      const standing = standingTodoIds(run.lines, source);
+      const selection = selectSendLines(run.lines, standing, { lineIds: request.lineIds, again });
+      if ("status" in selection) return selection;
+      const sendIds = new Set(selection.lineIds);
+      const toSend = run.lines.filter((line) => sendIds.has(line.id));
+
+      const at = now();
+      // Another run's lines that are, or may soon be, in the Kroger cart: queued, pending, added or unknown.
+      const elsewhere = await sentBefore(
+        userId,
+        run._id,
+        toSend.map((line) => line.occurrenceKey),
+        at,
+      );
+      const sentCount = toSend.filter((line) => elsewhere.has(line.occurrenceKey)).length;
+      // Its own confirmation: `again` confirms only the `unknown` lines it was asked about.
+      if (sentCount > 0 && !request.sentBefore) {
+        return { status: 409, code: "sentBefore", count: sentCount, message: sentBeforeMessage(sentCount) };
+      }
+
+      const lines = linesAtSendStart(run.lines, sendIds, at, first);
+      const isActive = (line: CartRunLineDocument) => standing.has(line.todoId.toHexString());
+      // Lines an earlier send stopped before and this follow-up doesn't send: the run isn't sent while any is left.
+      // A first send sends them all, so it leaves none.
+      const leftBefore = lines.filter(
+        (line) => !sendIds.has(line.id) && line.sendResult === null && canSend(line, isActive(line)),
+      ).length;
+      const inheritedEffects = run.effectsPendingSince instanceof Date;
+      // Not once the server is closing: the send would stop before its first call, its run already out of review.
+      if (closed) return { status: 503, message: CLOSING_MESSAGE };
+      const started = await cartRunsCollection().findOneAndUpdate(
+        // The version read: a review action or another send landing meanwhile is read again.
+        { _id: run._id, userId, status: run.status, buildId: run.buildId, updatedAt: run.updatedAt },
+        {
+          $set: {
+            status: "sending",
+            sendRequestId: request.requestId,
+            sendStartedAt: at,
+            heartbeatAt: at,
+            updatedAt: nextVersion(run, at),
+            failure: null,
+            lines,
+            estimatedTotal: totalOf(lines, (line) => line.sendResult === "added" || sendIds.has(line.id)),
+            effectsPendingSince: inheritedEffects ? run.effectsPendingSince : at,
+          },
+          $inc: { sendCount: 1 },
+          // The next build starts a new run.
+          ...(first ? { $unset: { open: "", linesBuiltWith: "" } } : {}),
+        },
+        { returnDocument: "after" },
+      );
+      if (!started) continue;
+      launchSend(
+        sendDeps,
+        started,
+        {
+          sendIds: selection.lineIds,
+          standingTodoIds: standing,
+          leftBefore,
+          previousFailure: run.failure,
+          inheritedEffects,
+        },
+        log,
+      );
+      return { run: await present(started, log, { source }) };
+    }
+    return { status: 409, message: CHANGED_MESSAGE };
+  }
+
+  async function markDone(userId: ObjectId, runId: ObjectId, today: Day, log: FastifyBaseLogger) {
+    const found = await cartRunsCollection().findOne({ _id: runId, userId });
+    if (!found) return "not-found" as const;
+    const run = await repaired(found, log);
+    const refusal = markDoneRefusal(run);
+    if (refusal) return refusal;
+    const added = run.lines.filter((line) => line.sendResult === "added");
+    // Each task's key first, if the send's effects are still owed, so its completion lands on the send's event.
+    if (run.effectsPendingSince instanceof Date) {
+      await writeSendEffects(userId, added, run.sentAt ?? run.sendStartedAt ?? now());
+    }
+    // Only a task still standing for its line's purchase: one a newer week's list has reused is that week's to
+    // complete, so it's left out here, and again in the write that completes it.
+    const lineOf = new Map(added.map((line) => [line.todoId.toHexString(), line]));
+    const active =
+      added.length === 0
+        ? []
+        : await todosCollection()
+            .find(
+              { userId, status: "active", $or: added.map((line) => ({ _id: line.todoId, ...standsForFilter(line) })) },
+              { projection: { _id: 1 } },
+            )
+            .toArray();
+    let completed = 0;
+    for (const { _id } of active) {
+      const line = lineOf.get(_id.toHexString())!;
+      const done = await completeActiveTodo(
+        userId,
+        _id,
+        today,
+        (error) => log.error({ errName: errorName(error) }, "Todo effects failed; left for the sweep"),
+        standsForFilter(line),
+      );
+      if (done) completed++;
+    }
+    log.info({ added: added.length, completed }, "Cart run marked done");
+    return { completed };
+  }
+
+  async function refusalBeforeBody(
+    userId: ObjectId,
+    runId: ObjectId,
+    request: "send" | "markDone",
+    log: FastifyBaseLogger,
+  ): Promise<"not-found" | SendRefusal | null> {
+    if (request === "send") {
+      if (!sendDeps) return "not-found";
+      if (closed) return { status: 503, message: CLOSING_MESSAGE };
+    }
+    const found = await cartRunsCollection().findOne({ _id: runId, userId });
+    if (!found) return "not-found";
+    const run = await repaired(found, log);
+    if (request === "markDone") return markDoneRefusal(run);
+    // Neither was ever sent, so no retry answers it.
+    return run.status === "building" || run.status === "failed" ? sendStateRefusal(run) : null;
+  }
+
+  async function sweepEffects(signal?: AbortSignal): Promise<EffectsSweepSummary> {
+    const cutoff = new Date(now().getTime() - effectsGraceMs);
+    const overdue = { effectsPendingSince: { $type: "date" as const, $lt: cutoff } };
+    const due = await cartRunsCollection()
+      .find(overdue, { projection: { _id: 1 } })
+      .limit(CART_EFFECTS_SWEEP_BATCH)
+      .toArray();
+    const summary = { ran: 0, failed: 0 };
+    for (const { _id } of due) {
+      if (signal?.aborted) break;
+      try {
+        // Read again: the batch is read ahead, and a sender may have finished them since.
+        const found = await cartRunsCollection().findOne({ _id, ...overdue });
+        if (!found) continue;
+        // A stuck send is repaired first. One still sending writes its own effects: clearing the mark now would
+        // lose its later chunks' if its process then died.
+        const run = await repaired(found, options.log);
+        const pendingSince = run.effectsPendingSince;
+        if (run.status === "sending" || !(pendingSince instanceof Date)) continue;
+        await writeSendEffects(run.userId, run.lines, run.sentAt ?? run.sendStartedAt ?? now());
+        // Cleared only while the run is as read: a follow-up that started since keeps the mark it inherited, and one
+        // that has settled since may have added lines whose effects these didn't write. The next sweep writes them.
+        await cartRunsCollection().updateOne(
+          { _id, effectsPendingSince: pendingSince, updatedAt: run.updatedAt, status: { $ne: "sending" } },
+          { $set: { effectsPendingSince: null } },
+        );
+        summary.ran++;
+      } catch (error) {
+        summary.failed++;
+        options.log.error({ errName: errorName(error) }, "Cart send effects failed");
+      }
+    }
+    return summary;
+  }
+
   return {
     start,
     get,
@@ -879,13 +1350,34 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
     updateLine,
     searchLine,
     remove,
+    send,
+    markDone,
+    refusalBeforeBody,
+    sweepEffects,
     isWorking,
     close() {
       closed = true;
       for (const stop of stops.values()) stop.abort();
+      for (const stop of sendStops) stop.abort();
     },
     async idle() {
       while (jobs.size > 0) await Promise.allSettled([...jobs]);
     },
   };
+}
+
+/** Writes pending send effects at startup and then every minute (see startSweep). */
+export function startCartEffectsSweep(
+  cartRuns: Pick<CartRuns, "sweepEffects">,
+  log: SweepLogger,
+  intervalMs = CART_EFFECTS_SWEEP_INTERVAL_MS,
+): () => Promise<void> {
+  return startSweep(log, {
+    name: "Cart effects sweep",
+    intervalMs,
+    run: async (signal) => {
+      const summary = await cartRuns.sweepEffects(signal);
+      if (summary.ran + summary.failed > 0) log.info({ summary }, "Ran pending cart send effects");
+    },
+  });
 }

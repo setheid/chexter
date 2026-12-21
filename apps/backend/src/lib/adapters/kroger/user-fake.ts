@@ -118,6 +118,17 @@ export class FakeKrogerUserClient implements KrogerUserClient {
     this.faults.push(fault);
   }
 
+  /**
+   * For a test's setup, on a fake shared across tests: forgets the calls, the
+   * faults still queued and `beforeReply`, so nothing one test left carries
+   * into the next. Sign-ins and their carts are kept.
+   */
+  reset(): void {
+    this.calls.length = 0;
+    this.faults.length = 0;
+    this.beforeReply = null;
+  }
+
   authorizeUrl(input: { state: string; codeChallenge: string; redirectUri: string }): string {
     this.record({ call: "authorizeUrl", ...input });
     this.forgetExpired();

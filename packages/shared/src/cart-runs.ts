@@ -390,12 +390,51 @@ export type SearchCartLineRequest = z.input<typeof searchCartLineRequestSchema>;
 
 /**
  * `POST /api/cart-runs/:id/send`. `requestId` makes a retry safe; `lineIds`
- * picks lines (else every line Send would send); `again` confirms sending
- * lines that may already be in the Kroger cart (T5).
+ * picks a follow-up's lines (else every line Send would send; a first send
+ * names none). Each refusal below that may add an item twice has its own
+ * confirmation, so confirming one never skips the other (T5): `again` sends
+ * `unknown` lines again (`sendAgain`), and `sentBefore` sends lines another
+ * run sent lately (`sentBefore`).
  */
 export const sendCartRunRequestSchema = z.strictObject({
   requestId: z.uuid(),
   lineIds: z.array(z.string().min(1).max(CART_LINE_ID_MAX_LENGTH)).min(1).max(CART_RUN_LINES_MAX).optional(),
   again: z.boolean().optional(),
+  sentBefore: z.boolean().optional(),
 });
 export type SendCartRunRequest = z.input<typeof sendCartRunRequestSchema>;
+
+/**
+ * Why a send was refused, when the screen acts on it (T5), as a 409's
+ * `code`:
+ * - `notLinked`: Kroger isn't connected; `needsRelink`: it needs signing in
+ *   again. The screen offers Connect or Reconnect.
+ * - `sentBefore`: `count` of the lines were sent by another run in the last
+ *   14 days, sent with `sentBefore: true` once the user confirms.
+ * - `sendAgain`: `count` of the lines named are `unknown`, so may already be
+ *   in the Kroger cart, sent with `again: true` once the user confirms.
+ * A request that meets both is refused for `sendAgain` first, then, with
+ * `again`, for `sentBefore`.
+ */
+export const CART_SEND_REFUSAL_CODES = ["notLinked", "needsRelink", "sentBefore", "sendAgain"] as const;
+export type CartSendRefusalCode = (typeof CART_SEND_REFUSAL_CODES)[number];
+
+/** A refused send's body: the message, and for the refusals above, the code and how many lines it's about. */
+export const cartSendRefusalSchema = z.object({
+  message: z.string(),
+  code: codeSchema.optional(),
+  count: z.number().int().min(1).optional(),
+});
+export type CartSendRefusal = z.infer<typeof cartSendRefusalSchema>;
+
+/**
+ * `POST /api/cart-runs/:id/mark-done` (T5): completes the tasks of the lines
+ * Kroger added. `today` is the client's calendar date, as completing a task
+ * takes it (a repeating task's next occurrence comes after it).
+ */
+export const markCartRunDoneRequestSchema = z.strictObject({ today: daySchema });
+export type MarkCartRunDoneRequest = z.input<typeof markCartRunDoneRequestSchema>;
+
+/** How many tasks it completed: those still active. */
+export const markCartRunDoneResponseSchema = z.object({ completed: z.number().int().min(0) });
+export type MarkCartRunDoneResponse = z.infer<typeof markCartRunDoneResponseSchema>;
