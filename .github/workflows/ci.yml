@@ -111,7 +111,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     container:
-      image: mcr.microsoft.com/playwright:v1.66.0-resolute
+      image: mcr.microsoft.com/playwright:v1.66.1-resolute
       # The runner's user, so checkout and the caches own their files as they do outside a container.
       options: --user 1001
     strategy:
