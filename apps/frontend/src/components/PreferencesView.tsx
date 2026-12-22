@@ -165,7 +165,9 @@ type Props = {
    * app's copy, so a fresher answer here (the app's load failed, or another
    * tab changed it) wins there too and the two agree.
    */
-  observeKrogerOptOut?: () => (optOut: boolean) => void;
+  observeKrogerOptOut?: () => (profile: Profile) => void;
+  /** The Kroger store was saved or removed, for Build Kroger cart's words. */
+  onKrogerStoreChange?: () => void;
 };
 
 export default function PreferencesView({
@@ -175,6 +177,7 @@ export default function PreferencesView({
   krogerOptOut,
   onKrogerOptOutChange,
   observeKrogerOptOut,
+  onKrogerStoreChange,
 }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -198,7 +201,7 @@ export default function PreferencesView({
     getProfile().then(
       (loaded) => {
         // Applied even if the screen has closed: it's still the newest answer.
-        observed?.(loaded.krogerOptOut);
+        observed?.(loaded);
         if (!current) return;
         latest.current = loaded;
         setProfile(loaded);
@@ -295,6 +298,7 @@ export default function PreferencesView({
           const changed = { ...(latest.current ?? profile), krogerLocationId };
           latest.current = changed;
           setProfile(changed);
+          onKrogerStoreChange?.();
         }}
         onError={onError}
       />

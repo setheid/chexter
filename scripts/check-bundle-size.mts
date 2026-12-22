@@ -53,6 +53,15 @@
 // (useReorderAnimation) and keeping focus in place as cards move add 1.46 kB
 // (126.74 -> 128.20). All of it is the list view, shown on first load and
 // offline, so none of it can be a lazy chunk.
+//
+// Raised 2026-12-22 (Phase 7 T6): JS 129,000 -> 130,000. The Kroger cart is a
+// lazy chunk (13.9 kB with its contract, API and styles), but its way in is
+// on first load: the nav item with its icon, Build Kroger cart on the
+// Groceries list, the view's loader, and whether the user chose a store (one
+// more profile field). And the cart's Like, Dislike and check icons share
+// Solar's icon base with the nav, so the build splits that base into a chunk
+// of its own, which the first load fetches as a separate file. Together
+// 128.57 -> 129.65 kB. See docs/specs/phase-7-tasks.md, T6's findings.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,7 +69,7 @@ import { gzipSync } from "node:zlib";
 
 import { firstLoadFiles, type Kind, type ViteManifest } from "./bundle-size.mts";
 
-const BUDGET_BYTES: Record<Kind, number> = { js: 129_000, css: 7_885 };
+const BUDGET_BYTES: Record<Kind, number> = { js: 130_000, css: 7_885 };
 
 const dist = join(dirname(fileURLToPath(import.meta.url)), "..", "apps", "frontend", "dist");
 

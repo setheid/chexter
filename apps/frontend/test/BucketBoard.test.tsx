@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -41,11 +41,16 @@ function task(id: string, title: string, completedAt: string | null = null): Tod
   };
 }
 
-function renderBoard(todos: Todo[], onClearCompleted = vi.fn()) {
+function renderBoard(
+  todos: Todo[],
+  onClearCompleted = vi.fn(),
+  krogerCart?: React.ComponentProps<typeof BucketBoard>["krogerCart"],
+) {
   render(
     <BucketBoard
       bucket={errands}
       todos={todos}
+      krogerCart={krogerCart}
       onToggleComplete={vi.fn()}
       onToggleFlag={vi.fn()}
       onDeleteTodo={vi.fn()}
@@ -232,5 +237,26 @@ describe("checking off a task", () => {
 
     expect(order()).toEqual(["Return books", "--", "Stamps"]);
     expect(elsewhere).toHaveFocus();
+  });
+});
+
+describe("Build Kroger cart (Phase 7 T6)", () => {
+  it("builds with a store chosen, and asks for one without", async () => {
+    const user = userEvent.setup();
+    const onPress = vi.fn();
+    renderBoard([], vi.fn(), { storeChosen: true, onPress });
+    await user.click(screen.getByRole("button", { name: "Build Kroger cart" }));
+    expect(onPress).toHaveBeenCalledOnce();
+    cleanup();
+
+    renderBoard([], vi.fn(), { storeChosen: false, onPress });
+    expect(screen.queryByRole("button", { name: "Build Kroger cart" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Choose your Kroger store" }));
+    expect(onPress).toHaveBeenCalledTimes(2);
+  });
+
+  it("isn't there unless the app offers it", () => {
+    renderBoard([]);
+    expect(screen.queryByRole("button", { name: /Kroger/ })).toBeNull();
   });
 });

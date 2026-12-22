@@ -14,6 +14,7 @@ import { aggregateShoppingList, type ShoppingSource } from "@todo-app/shared/sho
 
 import { useCanWrite } from "../hooks/useConnectivity";
 import { dayShort, slotLabel } from "../lib/mealPlanLabels";
+import type { CartEntry } from "../lib/views";
 import { StoreLabel } from "./TodoCardParts";
 
 type ShoppingListPanelProps = {
@@ -26,6 +27,8 @@ type ShoppingListPanelProps = {
   onNavigateToGroceries: (bucket: Bucket) => void;
   /** Where a line's item (by its `itemKey`) is bought, for its store label (Phase 4 T13), or null for Kroger. */
   storeOfKey?: (itemKey: string) => string | null;
+  /** Build Kroger cart (Phase 7 T6): passed while Kroger is on and the Groceries list has something to buy. */
+  krogerCart?: CartEntry;
 };
 
 export function ShoppingListPanel({
@@ -37,6 +40,7 @@ export function ShoppingListPanel({
   onGenerate,
   onNavigateToGroceries,
   storeOfKey,
+  krogerCart,
 }: ShoppingListPanelProps) {
   const recipeById = useMemo(() => new Map(recipes.map((recipe) => [recipe.id, recipe])), [recipes]);
   const entriesForWeek = useMemo(
@@ -200,6 +204,16 @@ export function ShoppingListPanel({
               onClick={() => onNavigateToGroceries(groceriesBucket)}
             >
               Go to Groceries List →
+            </button>
+          ) : null}
+          {krogerCart ? (
+            <button
+              type="button"
+              className="generate-button"
+              disabled={krogerCart.storeChosen && !canWrite}
+              onClick={krogerCart.onPress}
+            >
+              {krogerCart.storeChosen ? "Build Kroger cart →" : "Choose your Kroger store →"}
             </button>
           ) : null}
         </div>

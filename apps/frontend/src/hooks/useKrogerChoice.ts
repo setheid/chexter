@@ -2,11 +2,13 @@
  * Whether the user turned Kroger off (the profile's `krogerOptOut`), for the
  * whole app: Meal planning's sales and its "choose your store" note, the
  * store section in Preferences, and what an item with no store is called.
+ * And whether they chose a store (`krogerLocationId`), for Build Kroger cart.
  *
  * - Loaded at sign-in, while the server has Kroger on (`userId` is null
  *   otherwise), and again on `refresh` (App calls it back online, and Meal
- *   planning when the server says Kroger is off). Preferences loads the whole
- *   profile, and hands its copy in through `observe`.
+ *   planning when the server says Kroger is off, and Preferences when the
+ *   store changes). Preferences loads the whole profile, and hands its copy
+ *   in through `observe`.
  * - Null until the first answer. A load that fails, with nothing known for
  *   this user, reads as false, Kroger on, as it was before the setting existed.
  * - Of the loads' answers, the newest sent wins; one that arrives after a
@@ -18,7 +20,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getKrogerOptOut, setKrogerOptOut } from "../lib/api";
+import { getKrogerChoice, setKrogerOptOut, type KrogerChoiceFields } from "../lib/api";
 import { toErrorMessage } from "../lib/errors";
 
 type ErrorReporter = (message: string | null) => void;
@@ -26,21 +28,23 @@ type ErrorReporter = (message: string | null) => void;
 export type KrogerChoice = {
   /** Null while loading, or while Kroger is off on the server. */
   optOut: boolean | null;
+  /** Whether the user chose a Kroger store; null as `optOut` is. */
+  storeChosen: boolean | null;
   /** Saves the choice; resolves to whether it saved. A failure is reported. */
   setOptOut: (optOut: boolean) => Promise<boolean>;
   /** Loads the choice again. */
   refresh: () => void;
   /**
    * For a `GET /api/profile` sent elsewhere: call it as the request goes out,
-   * and what it returns with the answer's `krogerOptOut`. That answer counts
-   * as one of this hook's loads.
+   * and what it returns with the answer. That answer counts as one of this
+   * hook's loads.
    */
-  observe: () => (optOut: boolean) => void;
+  observe: () => (profile: KrogerChoiceFields) => void;
 };
 
 export function useKrogerChoice(userId: string | null, onError: ErrorReporter): KrogerChoice {
   // Kept with the user it is for, so another user's answer never shows.
-  const [state, setState] = useState<{ userId: string; optOut: boolean } | null>(null);
+  const [state, setState] = useState<{ userId: string; optOut: boolean; storeChosen: boolean } | null>(null);
   const currentUser = useRef(userId);
   // Each load's number, in the order sent, and the newest whose answer applied.
   const loads = useRef(0);
@@ -57,22 +61,25 @@ export function useKrogerChoice(userId: string | null, onError: ErrorReporter): 
     const thisLoad = ++loads.current;
     const changesAtStart = saveChanges.current;
     const clean = savesOut.current === 0;
-    return (optOut: boolean) => {
+    return ({ krogerOptOut, krogerLocationId }: KrogerChoiceFields) => {
       if (currentUser.current !== forUser || !clean || saveChanges.current !== changesAtStart) return;
       if (thisLoad < appliedLoad.current) return;
       appliedLoad.current = thisLoad;
-      setState({ userId: forUser, optOut });
+      setState({ userId: forUser, optOut: krogerOptOut, storeChosen: krogerLocationId !== null });
     };
   }, []);
 
   const load = useCallback(
     (forUser: string) => {
       const apply = begin(forUser);
-      getKrogerOptOut().then(apply, () => {
+      getKrogerChoice().then(apply, () => {
         if (currentUser.current !== forUser) return;
         // Kroger on, as before the setting existed, unless this user's choice is
-        // already known. Back online loads it again.
-        setState((current) => (current?.userId === forUser ? current : { userId: forUser, optOut: false }));
+        // already known; a store as good as chosen, so Build Kroger cart says so
+        // and the build gives the server's reason. Back online loads it again.
+        setState((current) =>
+          current?.userId === forUser ? current : { userId: forUser, optOut: false, storeChosen: true },
+        );
       });
     },
     [begin],
@@ -116,13 +123,14 @@ export function useKrogerChoice(userId: string | null, onError: ErrorReporter): 
         if (newest) load(forUser);
         return false;
       }
-      if (newest) setState({ userId: forUser, optOut: result.saved });
+      if (newest)
+        setState((current) => ({ userId: forUser, optOut: result.saved, storeChosen: current?.storeChosen ?? true }));
       onError(null);
       return true;
     },
     [onError, load],
   );
 
-  const optOut = userId !== null && state?.userId === userId ? state.optOut : null;
-  return { optOut, setOptOut, refresh, observe };
+  const known = userId !== null && state?.userId === userId ? state : null;
+  return { optOut: known?.optOut ?? null, storeChosen: known?.storeChosen ?? null, setOptOut, refresh, observe };
 }

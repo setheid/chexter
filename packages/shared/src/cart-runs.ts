@@ -73,8 +73,11 @@ export const CART_REVIEW_REASONS = [
 ] as const;
 export type CartReviewReason = (typeof CART_REVIEW_REASONS)[number];
 
-/** Why a line is skipped: the user has it, or buys the item at another store. */
-export const CART_SKIP_REASONS = ["haveIt", "elsewhere"] as const;
+/**
+ * Why a line is skipped: the user has it, buys the item at another store, or
+ * gave no reason (review's plain **Skip**, T6).
+ */
+export const CART_SKIP_REASONS = ["haveIt", "elsewhere", "noReason"] as const;
 export type CartSkipReason = (typeof CART_SKIP_REASONS)[number];
 
 /**
@@ -147,6 +150,8 @@ export const CART_REASON_LABELS = {
   skip: {
     haveIt: "You have it",
     elsewhere: "Buying it elsewhere",
+    // A plain Skip gives no reason, so the skipped line says nothing beside its title.
+    noReason: "",
   } satisfies Record<CartSkipReason, string>,
   failure: {
     unavailable: "Kroger isn't answering right now. Try again in a few minutes.",
@@ -360,15 +365,16 @@ const upcSchema = z.string().regex(KROGER_PRODUCT_ID_PATTERN);
  * `PATCH /api/cart-runs/:id/lines/:lineId`: one action.
  * - `choose`: send this candidate (a swap, the offer, or a search result);
  *   `keepUsual`: keep the default and answer the offer.
- * - `skip`, `unskip`; `buyElsewhere`: save the item's store and skip the
- *   line. Kroger, under any of its names, is refused: that's no other store.
+ * - `skip` (`haveIt`: the user has it; `noReason`: a plain Skip), `unskip`;
+ *   `buyElsewhere`: save the item's store and skip the line. Kroger, under
+ *   any of its names, is refused: that's no other store.
  * - `packageCount`; `confirm`: the line's review reason is fine as it is.
  * - `rate`: a thumbs up or down on a candidate or the product to rate.
  */
 export const updateCartLineRequestSchema = z.union([
   z.strictObject({ choose: z.strictObject({ upc: upcSchema }) }),
   z.strictObject({ keepUsual: z.literal(true) }),
-  z.strictObject({ skip: z.literal("haveIt") }),
+  z.strictObject({ skip: z.enum(["haveIt", "noReason"]) }),
   z.strictObject({ unskip: z.literal(true) }),
   z.strictObject({
     buyElsewhere: z.strictObject({

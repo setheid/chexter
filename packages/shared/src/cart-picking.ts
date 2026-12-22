@@ -763,6 +763,7 @@ export function lineFromPick(basis: LineBasis, pick: LinePick): CartLine {
  */
 export type LineChange =
   | { kind: "refresh" }
+  | { kind: "rate"; upc: string; rating: "up" | "down" }
   | { kind: "choose"; upc: string }
   | { kind: "count"; packageCount: number }
   | { kind: "confirm" }
@@ -779,17 +780,23 @@ export function findCandidate(line: Pick<CartLine, "candidates">, upc: string): 
 
 /**
  * Whether the user may choose a candidate: it can be sent (in stock, with
- * pickup and a price), and it isn't rejected or avoided. T4 refuses any
- * other choice, as `repickLine` ignores it. A product missing a tag the rule
- * requires can be chosen: that's how a user buys the item when nothing has
- * the label. To choose a rejected product, the user rates it up first.
+ * pickup and a price). T4 refuses any other choice, as `repickLine` ignores
+ * it. A product missing a tag the rule requires can be chosen: that's how a
+ * user buys the item when nothing has the label. So can one the user turned
+ * down or a rule avoids, for this cart only (review's **Pick this time**,
+ * T6): the rating and the rule stay, so no later build picks it.
+ */
+export function isSendable(candidate: Pick<CartCandidate, "unavailableReason">): boolean {
+  return !STOCK_REASONS.includes(candidate.unavailableReason ?? "");
+}
+
+/**
+ * Whether a candidate is one picked as usual: it can be sent, and it isn't
+ * rejected or avoided. The picker picks only these, and review's Swap lists
+ * them first; the user may still choose any sendable one (`isSendable`).
  */
 export function isChoosable(candidate: Pick<CartCandidate, "unavailableReason" | "approval" | "avoided">): boolean {
-  return (
-    !STOCK_REASONS.includes(candidate.unavailableReason ?? "") &&
-    candidate.approval !== "rejected" &&
-    !candidate.avoided
-  );
+  return isSendable(candidate) && candidate.approval !== "rejected" && !candidate.avoided;
 }
 
 /** Whether two candidates hold the same amount (`parseProductSize`), so a count set for one fits the other. */
@@ -808,11 +815,15 @@ function sameSize(a: CartCandidate | undefined, b: CartCandidate | undefined): b
 /**
  * A line worked out again after a change (`LineChange`), from its stored
  * candidates and the item's data now.
- * - A product the user chose stays chosen while it's a candidate the user
- *   may choose (`isChoosable`): a thumbs down or an avoid rule drops it, and
- *   `keepUsual` drops it on purpose. Otherwise the default is chosen, and a
- *   line whose product moved that way, not by the user, is no longer
- *   reviewed.
+ * - A product the user chose stays chosen while it can be sent
+ *   (`isSendable`), even one rejected or avoided (Pick this time, T6): the
+ *   user's own choice stands until the user changes it. A thumbs down on it
+ *   (`rate`) drops it, and `keepUsual` drops it on purpose. Otherwise the
+ *   default is chosen, and a line whose product moved that way, not by the
+ *   user, is no longer reviewed.
+ * - `rate` is a `refresh` after a rating, with the new ratings in the
+ *   context: the line is worked out again, dropping the user's choice only
+ *   when the thumbs down was on it.
  * - A choice the user may not make, judged by the item's data now, not the
  *   stored candidate, returns the line itself (the same object, unchanged).
  * - A count the user set stays while the product's size does; a product of
@@ -821,7 +832,10 @@ function sameSize(a: CartCandidate | undefined, b: CartCandidate | undefined): b
  *   (`largeSurplus` and the like) isn't reviewed until the user confirms it,
  *   unless the line already had that product and had been reviewed.
  * - The offer is a question about the default: once the user's own choice
- *   stands, the line has none.
+ *   stands, the line has none. `keepUsual` on a line that still needs a look
+ *   answers it too: the line isn't reviewed, so the offer goes, and isn't
+ *   asked again while the line keeps that product (a search or a rebuild
+ *   works it out anew).
  * - `notSearched` stays until a search: no other change brings candidates.
  */
 export function repickLine(line: CartLine, change: LineChange, context: PickContext): CartLine {
@@ -854,7 +868,7 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
     case "choose": {
       const found = findCandidate(line, change.upc);
       // The stored candidate may predate a rating or rule that now refuses it.
-      if (found === undefined || !isChoosable(annotate(found, context, indexes).candidate)) return line;
+      if (found === undefined || !isSendable(annotate(found, context, indexes).candidate)) return line;
       const offerKeys = line.offer ? upcKeys(line.offer.upc) : [];
       const chosenBy: CartChosenBy = upcKeys(found.upc).some((key) => offerKeys.includes(key))
         ? "offer"
@@ -866,6 +880,18 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
       next.reviewed = true;
       break;
     }
+    case "rate":
+      // A thumbs down on the product the user chose takes their choice back: the default is picked again.
+      if (
+        change.rating === "down" &&
+        line.chosenBy !== null &&
+        line.chosenBy !== "default" &&
+        line.selectedUpc !== null &&
+        upcKeys(line.selectedUpc).some((key) => upcKeys(change.upc).includes(key))
+      ) {
+        next.chosenBy = "default";
+      }
+      break;
     case "refresh":
       break;
   }
@@ -875,7 +901,7 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
   const choice = choose(options, pickContext);
   const chosenOption =
     next.chosenBy !== null && next.chosenBy !== "default" ? findOption(options, next.selectedUpc) : undefined;
-  const userChoice = chosenOption !== undefined && isChoosable(chosenOption.candidate) ? chosenOption : undefined;
+  const userChoice = chosenOption !== undefined && isSendable(chosenOption.candidate) ? chosenOption : undefined;
   const selected = userChoice ?? choice.chosen ?? undefined;
   if (userChoice === undefined) next.chosenBy = selected === undefined ? null : "default";
   const selectedUpc = selected?.candidate.upc ?? null;
@@ -907,7 +933,14 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
   next.status = next.skipReason !== null ? "skipped" : reviewReason === null ? "matched" : "needsReview";
   next.surplusNote = fit === null ? null : describeSurplus(context.need, fit);
   next.pick = choice.pick;
-  next.offer = userChoice === undefined ? choice.offer : null;
+  const offerAnswered =
+    change.kind === "keepUsual"
+      ? !next.reviewed
+      : change.kind !== "search" &&
+        line.chosenBy === "default" &&
+        line.offer === null &&
+        selectedUpc === line.selectedUpc;
+  next.offer = userChoice === undefined && !offerAnswered ? choice.offer : null;
   next.rate = choice.rate;
   next.candidates = orderCandidates(
     options,
@@ -935,6 +968,16 @@ export const UNSENDABLE_REVIEW_REASONS: readonly CartReviewReason[] = ["byWeight
 const isUnsendable = (reason: string | null) => reason !== null && UNSENDABLE_REVIEW_REASONS.some((r) => r === reason);
 
 /**
+ * Whether a line asks if its product is the user's usual brand: the picker
+ * chose it for its brand (`confirmBrand`), and the user hasn't answered.
+ * `pick` is how the default was picked, so a product the user chose instead
+ * isn't asked about.
+ */
+export function asksUsualBrand(line: Pick<CartLine, "pick" | "chosenBy" | "reviewed">): boolean {
+  return line.pick === "confirmBrand" && line.chosenBy === "default" && !line.reviewed;
+}
+
+/**
  * Where review lists a line:
  * - `done`: its task is no longer active;
  * - `skipped`;
@@ -947,7 +990,7 @@ const isUnsendable = (reason: string | null) => reason !== null && UNSENDABLE_RE
 export function reviewGroup(
   line: Pick<
     CartLine,
-    "taskActive" | "status" | "reviewReason" | "reviewed" | "selectedUpc" | "rate" | "offer" | "pick"
+    "taskActive" | "status" | "reviewReason" | "reviewed" | "selectedUpc" | "rate" | "offer" | "pick" | "chosenBy"
   >,
 ): ReviewGroup {
   if (!line.taskActive) return "done";
@@ -959,7 +1002,7 @@ export function reviewGroup(
     return "needsReview";
   }
   if (line.rate !== null) return "question";
-  if (!line.reviewed && (line.offer !== null || line.pick === "confirmBrand")) return "question";
+  if ((!line.reviewed && line.offer !== null) || asksUsualBrand(line)) return "question";
   return "ready";
 }
 

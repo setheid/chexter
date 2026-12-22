@@ -32,9 +32,9 @@ type DialogProps = {
  * `<body>`. The browser traps focus inside it, makes the page behind inert,
  * closes it on Esc, and returns focus to whatever had it before it opened.
  * None of that is hand-rolled here. The one gap: when the dialog's action
- * removed that control (a card that moved to another column), the browser
- * leaves focus on `<body>`, a dead end for Tab in WebKit. Then focus goes
- * to `returnFocus()`.
+ * removed that control (a card that moved to another column), or left it
+ * inert (a Kroger cart line folding away), the browser leaves focus on
+ * `<body>`, a dead end for Tab in WebKit. Then focus goes to `returnFocus()`.
  *
  * It is fully controlled: `open` alone opens and closes it. Esc, the Close
  * button and a backdrop click only call `onClose`, and the parent closes it by
@@ -93,7 +93,7 @@ export function Dialog({
       dialog.close();
       const opener = openerRef.current;
       openerRef.current = null;
-      if (opener && !opener.isConnected) {
+      if (opener && (!opener.isConnected || opener.closest("[inert]"))) {
         returnFocusRef.current?.()?.focus();
       }
     }

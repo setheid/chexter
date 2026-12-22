@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -22,7 +22,7 @@ const created: Bucket = {
   updatedAt: STAMP,
 };
 
-function renderSidebar() {
+function renderSidebar({ krogerCart = false } = {}) {
   const onCreateBucket = vi.fn().mockResolvedValue(created);
   const onSelectBucket = vi.fn();
   render(
@@ -37,6 +37,7 @@ function renderSidebar() {
         onLogout={vi.fn().mockResolvedValue(undefined)}
         userName="Ada"
         isAdmin={false}
+        krogerCart={krogerCart}
         isMenuOpen={false}
         onCloseMenu={vi.fn()}
       />
@@ -44,6 +45,27 @@ function renderSidebar() {
   );
   return { user: userEvent.setup(), onCreateBucket, onSelectBucket };
 }
+
+describe("Sidebar views", () => {
+  it("shows Kroger cart after Meal planning only while Kroger is on for the user (Phase 7 T6)", () => {
+    renderSidebar();
+    const views = () =>
+      within(screen.getByRole("navigation", { name: "Views" }))
+        .getAllByRole("button")
+        .map((button) => button.textContent);
+    expect(views()).not.toContain("Kroger cart");
+    cleanup();
+    renderSidebar({ krogerCart: true });
+    expect(views()).toEqual([
+      "Priorities",
+      "Due date",
+      "Meal planning",
+      "Kroger cart",
+      "Purchase history",
+      "Preferences",
+    ]);
+  });
+});
 
 describe("Sidebar new-bucket form", () => {
   it("moves focus into the name field when it opens", async () => {

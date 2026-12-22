@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -283,5 +283,21 @@ describe("ShoppingListPanel Groceries List link", () => {
     await user.click(link);
 
     expect(onNavigateToGroceries).toHaveBeenCalledWith(bucket);
+  });
+});
+
+describe("ShoppingListPanel's Build Kroger cart (Phase 7 T6)", () => {
+  it("shows when the app offers it, and reads Choose your Kroger store with no store", async () => {
+    const user = userEvent.setup();
+    const onPress = vi.fn();
+    renderPanel({ krogerCart: { storeChosen: true, onPress } });
+    await user.click(screen.getByRole("button", { name: "Build Kroger cart →" }));
+    expect(onPress).toHaveBeenCalledOnce();
+    cleanup();
+    renderPanel({ krogerCart: { storeChosen: false, onPress } });
+    expect(screen.getByRole("button", { name: "Choose your Kroger store →" })).toBeEnabled();
+    cleanup();
+    renderPanel();
+    expect(screen.queryByRole("button", { name: /Kroger/ })).toBeNull();
   });
 });

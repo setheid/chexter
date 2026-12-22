@@ -294,15 +294,20 @@ export async function dismissRecurrence(titleKey: string): Promise<void> {
 }
 
 /**
- * The one profile field the whole app reads: whether the user turned Kroger
- * off. Read with this small schema, not the profile module's, which stays in
- * the lazy Preferences chunk; missing is false, as the profile schema says.
+ * The profile fields the whole app reads: whether the user turned Kroger off,
+ * and the store they chose (for Build Kroger cart). Read with this small
+ * schema, not the profile module's, which stays in the lazy Preferences
+ * chunk; missing is false and null, as the profile schema says.
  */
-const krogerChoiceSchema = z.object({ krogerOptOut: z.boolean().default(false) });
+const krogerChoiceSchema = z.object({
+  krogerOptOut: z.boolean().default(false),
+  krogerLocationId: z.string().nullable().default(null),
+});
+export type KrogerChoiceFields = z.infer<typeof krogerChoiceSchema>;
 
-/** Whether the user turned Kroger off (`GET /api/profile`). */
-export async function getKrogerOptOut(): Promise<boolean> {
-  return (await request("/profile", { method: "GET" }, krogerChoiceSchema)).krogerOptOut;
+/** Whether the user turned Kroger off, and their store (`GET /api/profile`). */
+export async function getKrogerChoice(): Promise<KrogerChoiceFields> {
+  return request("/profile", { method: "GET" }, krogerChoiceSchema);
 }
 
 /**

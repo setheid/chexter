@@ -1,4 +1,5 @@
-import { expect, openMenu, pressEnterOn, SEEDED_INGREDIENT, SEEDED_RECIPE, tabTo, test } from "../fixtures";
+import { cartGroupOf, cartRow, expectReview, generateCartWeek, planCartWeek } from "../cart";
+import { expect, openMenu, pressEnterOn, SEEDED_INGREDIENT, SEEDED_RECIPE, tabKey, tabTo, test } from "../fixtures";
 
 /**
  * The flows that aren't a form: flagging a task from its bucket, adding a
@@ -287,5 +288,106 @@ test("meal ideas in Preferences: forget a taste, allow a never again, and undo, 
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("announcer")).toContainText("Undone.");
     await expect(never.getByRole("button", { name: `Allow ${ingredient.name.toLowerCase()} again` })).toBeFocused();
+  });
+});
+
+test("review a Kroger cart with the keyboard only", async ({ freshMember: { page, api } }) => {
+  await planCartWeek(api);
+  await generateCartWeek(api);
+  const announcer = page.getByTestId("announcer");
+  /** The line the focused control is in, by its title; null outside the lines. */
+  const focusedLine = () =>
+    page.evaluate(() => document.activeElement?.closest("[data-line-id]")?.querySelector("h4")?.textContent ?? null);
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+  await test.step("Build Kroger cart from the Groceries list", async () => {
+    await openMenu(page, { keyboard: true });
+    await pressEnterOn(
+      page,
+      page.getByRole("navigation", { name: "Lists", exact: true }).getByRole("button", { name: /^Groceries/ }),
+    );
+    await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeFocused();
+    await pressEnterOn(page, page.getByRole("button", { name: "Build Kroger cart" }));
+    await expect(page.getByRole("heading", { level: 2, name: "Kroger cart" })).toBeFocused();
+    await expectReview(page);
+  });
+
+  await test.step("switch to the cheaper option: focus goes on to the next line", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Switch this time: Spaghetti" }));
+    await expect(announcer).toContainText("Switched Spaghetti this time.");
+    await expect.poll(() => cartGroupOf(page, "Spaghetti")).toBe("In your cart");
+    await expect.poll(focusedLine).not.toBeNull();
+    expect(await focusedLine()).not.toBe("Spaghetti");
+  });
+
+  await test.step("confirm the brand with Yes", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: /^Yes, pick Meadowbrook/ }), { shift: true });
+    await expect(announcer).toContainText("will be picked for your cart.");
+    await expect.poll(() => cartGroupOf(page, "Chicken thighs")).toBe("In your cart");
+  });
+
+  const milk = cartRow(page, "Milk");
+
+  await test.step("open Milk, and the stepper keeps focus as it counts", async () => {
+    await pressEnterOn(page, milk.getByRole("button", { name: "Change Milk" }), { shift: true });
+    // Open, it reads Close.
+    await expect(milk.getByRole("button", { name: "Close Milk" })).toHaveAttribute("aria-expanded", "true");
+    const more = milk.getByRole("button", { name: "More packages of Milk" });
+    await pressEnterOn(page, more);
+    await expect(announcer).toContainText(/^Milk: \d+\./);
+    await expect(more).toBeFocused();
+  });
+
+  await test.step("Swap opens a dialog, Esc closes it, and focus returns to Swap", async () => {
+    const swapButton = milk.getByRole("button", { name: "Swap Milk" });
+    await pressEnterOn(page, swapButton);
+    const dialog = page.getByRole("dialog", { name: "Swap Milk" });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(swapButton).toBeFocused();
+  });
+
+  await test.step("buy it elsewhere: the dialog closes, and focus goes on from the line as it folds away", async () => {
+    await pressEnterOn(page, milk.getByRole("button", { name: "Buy elsewhere: Milk" }));
+    const dialog = page.getByRole("dialog", { name: "Buy Milk elsewhere" });
+    const store = dialog.getByRole("combobox", { name: "Store" });
+    await expect(store).toBeFocused();
+    await page.keyboard.type("Corner Market");
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(announcer).toContainText("Buying Milk at Corner Market.");
+    await expect.poll(() => cartGroupOf(page, "Milk")).toBe("Skipped");
+    await expect.poll(focusedLine).not.toBeNull();
+    expect(await focusedLine()).not.toBe("Milk");
+  });
+
+  await test.step("skip the butter from its Change", async () => {
+    const butter = cartRow(page, "Butter");
+    await pressEnterOn(page, butter.getByRole("button", { name: "Change Butter" }), { shift: true });
+    await pressEnterOn(page, butter.getByRole("button", { name: "Skip Butter", exact: true }));
+    await expect(announcer).toContainText("Skipped Butter.");
+    await expect.poll(() => cartGroupOf(page, "Butter")).toBe("Skipped");
+    // Focus never drops to the page: it's on a control, whatever took the line's place.
+    await page.keyboard.press(tabKey(page));
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+  });
+
+  const title = page.getByRole("heading", { level: 2, name: "Kroger cart" });
+
+  await test.step("discard the cart: its button goes with it, and focus goes to the page title", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Discard cart" }));
+    const dialog = page.getByRole("dialog", { name: "Discard this cart?" });
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Discard cart" }));
+    await expect(page.getByText("Nothing to review. Build a cart from your Groceries list.")).toBeVisible();
+    await expect(title).toBeFocused();
+  });
+
+  await test.step("build again from the empty cart: focus goes to the page title", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Build Kroger cart" }));
+    await expectReview(page);
+    await expect(title).toBeFocused();
   });
 });

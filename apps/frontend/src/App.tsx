@@ -31,7 +31,7 @@ import { useTodos } from "./hooks/useTodos";
 import { isOfflineMessage } from "./lib/api";
 import { onReconnect } from "./lib/connectivity";
 import { isSignupPath, locationHasInvite, takeInviteTokenFromLocation } from "./lib/inviteToken";
-import { VIEW_LABELS, type View } from "./lib/views";
+import { VIEW_LABELS, type CartEntry, type View } from "./lib/views";
 
 type AppProps = {
   /** Captured from the URL fragment before the first render (see main.tsx). */
@@ -43,6 +43,7 @@ type AppProps = {
 const mealPlanningScreen = lazyScreen(() => import("./components/MealPlanningView"));
 const preferencesScreen = lazyScreen(() => import("./components/PreferencesView"));
 const purchasesScreen = lazyScreen(() => import("./components/PurchaseHistoryView"));
+const cartScreen = lazyScreen(() => import("./components/KrogerCartView"));
 // Only admins open it. Split out to keep it out of the first load; the worker
 // still precaches its chunk on every device, as it does every screen's.
 const invitesScreen = lazyScreen(() => import("./components/InvitesPanel"));
@@ -83,6 +84,9 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   // cleared now: the confirmation stays open, saying so, until it's done.
   const [clearingBucket, setClearingBucket] = useState<Bucket | null>(null);
   const [clearRunning, setClearRunning] = useState<Bucket | null>(null);
+  // Build Kroger cart was pressed: the cart view builds when it opens (its chunk has the cart's API). Leaving the view
+  // before it has taken the build drops it, so opening the cart later only shows it.
+  const [cartBuildPending, setCartBuildPending] = useState(false);
   // What the clear says waits until its confirmation has closed, where it can be read.
   const reportAfterClear = useHeldReports(clearingBucket !== null);
   function openEditor(todo: Todo) {
@@ -155,8 +159,8 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     };
   }, []);
 
-  // A view left over from an admin session never shows to anyone else.
-  const activeView: View = view === "invites" && !isAdmin ? "priorities" : view;
+  // A view left over from an admin session never shows to anyone else, nor the cart once Kroger is off.
+  const activeView: View = (view === "invites" && !isAdmin) || (view === "cart" && !krogerOn) ? "priorities" : view;
 
   const selectedBucketEntry = selectedBucketId
     ? (todoStore.groupedByBucket.find((entry) => entry.bucket.id === selectedBucketId) ?? null)
@@ -179,6 +183,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     setDeletingBucket(null);
     setClearingBucket(null);
     setClearRunning(null);
+    setCartBuildPending(false);
   }
 
   // Before useFocusOnChange: closing the drawer can put focus on the Menu
@@ -244,12 +249,27 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   // page takes it to its title (useFocusOnChange, on the same key).
   function handleViewChange(nextView: View) {
     closeNav(pageKey(nextView, selectedBucketId) === currentPageKey);
+    if (nextView !== "cart") setCartBuildPending(false);
     setView(nextView);
   }
+
+  // Build Kroger cart (Phase 7 T6), while Kroger is known to be on for the user: with no store chosen, Preferences.
+  const krogerCart: CartEntry | undefined =
+    serverKroger && krogerChoice.optOut === false
+      ? {
+          storeChosen: krogerChoice.storeChosen !== false,
+          onPress: () => {
+            if (krogerChoice.storeChosen === false) return handleViewChange("preferences");
+            setCartBuildPending(true);
+            handleViewChange("cart");
+          },
+        }
+      : undefined;
 
   function handleSelectBucket(bucket: Bucket) {
     closeNav(pageKey("bucket", bucket.id) === currentPageKey);
     setSelectedBucketId(bucket.id);
+    setCartBuildPending(false);
     setView("bucket");
   }
 
@@ -386,6 +406,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
         onLogout={handleSignOut}
         userName={session.user.displayName}
         isAdmin={isAdmin}
+        krogerCart={krogerCart !== undefined}
         isMenuOpen={isNavOpen}
         onCloseMenu={() => closeNav(true)}
       />
@@ -505,6 +526,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
             onDeleteBucket={setDeletingBucket}
             onClearCompleted={setClearingBucket}
             storeOfTodo={todoStore.storeOfTodo}
+            krogerCart={isGroceriesBucket(selectedBucketEntry.bucket) ? krogerCart : undefined}
           />
         ) : null}
 
@@ -545,10 +567,43 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
                 onNavigateToGroceries={handleSelectBucket}
                 storeOfKey={todoStore.itemStores.storeOfKey}
                 krogerEnabled={serverKroger && krogerChoice.optOut === false}
+                krogerCart={
+                  todoStore.groupedByBucket.some(
+                    (entry) =>
+                      isGroceriesBucket(entry.bucket) && entry.todos.some((todo) => todo.status !== "completed"),
+                  )
+                    ? krogerCart
+                    : undefined
+                }
                 onOpenPreferences={() => handleViewChange("preferences")}
                 onTurnOffKroger={serverKroger ? () => krogerChoice.setOptOut(true) : undefined}
                 onKrogerTurnedOff={krogerChoice.refresh}
                 ideasEnabled={session.features.llm}
+              />
+            )}
+          </ScreenLoader>
+        ) : null}
+
+        {activeView === "cart" ? (
+          <ScreenLoader
+            screen={cartScreen}
+            loadingText="Loading your Kroger cart…"
+            onFailed={(failure) => {
+              console.error("The Kroger cart screen's code failed to load", failure);
+              reportError("The Kroger cart screen couldn't load. Check your connection, then try again.");
+            }}
+          >
+            {(KrogerCartView) => (
+              <KrogerCartView
+                weekOf={mealPlanning.weekOf}
+                buildOnOpen={cartBuildPending}
+                onBuildTaken={() => setCartBuildPending(false)}
+                storeOf={todoStore.itemStores.storeOfKey}
+                stores={todoStore.itemStores.stores}
+                onItemStoresChanged={() => void todoStore.reloadItemSettings()}
+                onError={reportError}
+                onOpenPreferences={() => handleViewChange("preferences")}
+                pageTitle={() => pageTitleRef.current}
               />
             )}
           </ScreenLoader>
@@ -592,6 +647,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
                 krogerOptOut={krogerChoice.optOut}
                 onKrogerOptOutChange={krogerChoice.setOptOut}
                 observeKrogerOptOut={krogerChoice.observe}
+                onKrogerStoreChange={krogerChoice.refresh}
               />
             )}
           </ScreenLoader>
