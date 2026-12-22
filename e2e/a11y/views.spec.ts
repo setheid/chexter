@@ -14,6 +14,7 @@ import {
   tapOrClick,
   test,
 } from "../fixtures";
+import { cartRow, expectReview, generateCartWeek, planCartWeek } from "../cart";
 import { pretendIosSafari } from "../pwa/install";
 import { expectControlled, openWithUpdateWaiting } from "../pwa/update";
 import { expectNoA11yViolations, expectTargetSizes } from "./scan";
@@ -126,7 +127,8 @@ test.describe(() => {
     await openMenu(page);
     await page.getByRole("button", { name: "Meal planning" }).click();
     try {
-      await expect(page.getByText("Loading meal planning…")).toBeVisible();
+      // In the page, not the announcer, which says it too once its delay is up.
+      await expect(page.locator("#main").getByText("Loading meal planning…")).toBeVisible();
       await checkState(page, "meal planning: loading");
     } finally {
       // Let the held chunk through even when the scan fails, so the route
@@ -903,5 +905,149 @@ test.describe(() => {
     await pairs.getByRole("button", { name: /^Not the same: Example/ }).click();
     await expect(status).toHaveText("That's every suggestion.");
     await checkState(page, "items to combine, all handled");
+  });
+});
+
+test.describe(() => {
+  // The states read from a rewritten answer, and building and searching held, use page.route, which doesn't see
+  // requests a service worker handles.
+  test.use({ serviceWorkers: "block" });
+
+  test("member: the Kroger cart, in each state", async ({ freshMember: { page, api } }) => {
+    const openCart = async () => {
+      await openMenu(page);
+      await page.getByRole("button", { name: "Kroger cart" }).click();
+      await expect(page.getByRole("heading", { level: 2, name: "Kroger cart" })).toBeVisible();
+    };
+    /** Shows the cart again with the current run's answer rewritten by `change`. */
+    const showRewritten = async (change: (run: Record<string, unknown>) => Record<string, unknown>) => {
+      await openMenu(page);
+      await page.getByRole("button", { name: "Priorities" }).click();
+      await page.route("**/api/cart-runs/current", async (route) => {
+        const answer = (await (await route.fetch()).json()) as { run: Record<string, unknown> };
+        await route.fulfill({ json: { run: change(answer.run) } });
+      });
+      await openCart();
+    };
+
+    await planCartWeek(api);
+    await generateCartWeek(api);
+    const groceries = (await api.listBuckets()).find((bucket) => bucket.name === "Groceries")!;
+    // Nothing in the fake catalog matches it: a line that needs a look, with a search.
+    await api.createTodo({ title: "Paper towels", bucketId: groceries.id });
+
+    await page.goto("/");
+    await openCart();
+    await expect(page.getByText("Nothing to review. Build a cart from your Groceries list.")).toBeVisible();
+    await checkState(page, "Kroger cart: nothing to review");
+
+    // Building: the polls are held, so the run stays as the build's answer left it.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/api\/cart-runs\/[0-9a-f]{24}$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    try {
+      await page.getByRole("button", { name: "Build Kroger cart" }).click();
+      await expect(page.getByText("Searching Example Market Exampleton for your Groceries list.")).toBeVisible();
+      await checkState(page, "Kroger cart: building");
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await expectReview(page);
+
+    // Every group: needs a look (Paper towels), a question, in the cart, skipped and done; and the list changed.
+    const butter = cartRow(page, "Butter");
+    await butter.getByRole("button", { name: "Change Butter" }).click();
+    await butter.getByRole("button", { name: "Skip Butter", exact: true }).click();
+    await expect(page.getByTestId("announcer")).toContainText("Skipped Butter.");
+    const milk = (await api.listTodos()).find((todo) => todo.title === "Milk")!;
+    await api.completeTodo(milk.id);
+    await openMenu(page);
+    await page.getByRole("button", { name: "Priorities" }).click();
+    await openCart();
+    await expect(page.getByRole("heading", { level: 3, name: /^Done on your list/ })).toBeVisible();
+    await expect(page.getByText("Your Groceries list changed.")).toBeVisible();
+    await checkState(page, "Kroger cart: review with every group, and the list changed");
+
+    // A search out, then nothing matched.
+    const towels = cartRow(page, "Paper towels");
+    let releaseSearch!: () => void;
+    const searching = new Promise<void>((resolve) => (releaseSearch = resolve));
+    await page.route("**/api/cart-runs/*/lines/*/search", async (route) => {
+      await searching;
+      await route.continue();
+    });
+    try {
+      await towels.getByRole("textbox", { name: "Search Kroger for Paper towels" }).fill("kitchen roll");
+      await towels.getByRole("button", { name: "Search", exact: true }).click();
+      await expect(towels.getByRole("button", { name: "Searching…" })).toHaveAttribute("aria-disabled", "true");
+      await checkState(page, "Kroger cart: searching");
+    } finally {
+      releaseSearch();
+      await page.unrouteAll({ behavior: "wait" });
+    }
+    await expect(towels).toContainText("Nothing matched “kitchen roll”. Try other words.");
+    await checkState(page, "Kroger cart: nothing matched");
+
+    // Swap: the products picked as usual, then one turned down, with Pick this time.
+    const thighs = cartRow(page, "Chicken thighs");
+    await thighs.getByRole("button", { name: "Change Chicken thighs" }).click();
+    await thighs.getByRole("button", { name: "Swap Chicken thighs" }).click();
+    const swap = page.getByRole("dialog", { name: "Swap Chicken thighs" });
+    await expect(swap.getByText("You turned this down.")).toBeVisible();
+    await expect(swap.getByRole("button", { name: /^Pick this time: Valuemax/ })).toBeVisible();
+    await checkState(page, "Kroger cart: swap");
+    await swap.getByRole("button", { name: "Close" }).click();
+
+    // Buy elsewhere, refusing Kroger.
+    const spaghetti = cartRow(page, "Spaghetti");
+    await spaghetti.getByRole("button", { name: "Change Spaghetti" }).click();
+    await spaghetti.getByRole("button", { name: "Buy elsewhere: Spaghetti" }).click();
+    const elsewhere = page.getByRole("dialog", { name: "Buy Spaghetti elsewhere" });
+    await elsewhere.getByRole("combobox", { name: "Store" }).fill("Kroger");
+    await elsewhere.getByRole("button", { name: "Buy elsewhere" }).click();
+    await expect(elsewhere.getByText("Name a store other than Kroger")).toBeVisible();
+    await checkState(page, "Kroger cart: buy elsewhere, with an error");
+    await elsewhere.getByRole("button", { name: "Cancel" }).click();
+
+    type Line = Record<string, unknown> & { title: string; candidates: Array<Record<string, unknown>> };
+    const lines = (run: Record<string, unknown>) => run.lines as Line[];
+
+    // A product tried and not rated: its question, and its note in Swap.
+    await showRewritten((run) => ({
+      ...run,
+      lines: lines(run).map((line) => {
+        if (line.title !== "Chicken thighs") return line;
+        const tried = line.candidates.find((candidate) => candidate.brand === "Kroger")!;
+        return {
+          ...line,
+          rate: { upc: tried.upc, brand: tried.brand, description: tried.description },
+          candidates: line.candidates.map((candidate) =>
+            candidate === tried ? { ...candidate, approval: "tried" } : candidate,
+          ),
+        };
+      }),
+    }));
+    await expect(page.getByText(/^You tried Kroger® Boneless Skinless Chicken Thighs last time/)).toBeVisible();
+    await checkState(page, "Kroger cart: a product tried and not rated");
+    await page.unrouteAll({ behavior: "wait" });
+
+    await showRewritten((run) => ({ ...run, stale: false, pricesStale: true }));
+    await expect(page.getByText("Prices may have changed.")).toBeVisible();
+    await checkState(page, "Kroger cart: prices old");
+    await page.unrouteAll({ behavior: "wait" });
+
+    await showRewritten((run) => ({ ...run, stale: false, failure: "unavailable" }));
+    await expect(page.getByText(/^Couldn't rebuild: Kroger isn't answering/)).toBeVisible();
+    await checkState(page, "Kroger cart: a failed rebuild");
+    await page.unrouteAll({ behavior: "wait" });
+
+    await showRewritten((run) => ({ ...run, status: "failed", lines: [], failure: "rateLimited" }));
+    await expect(page.getByRole("heading", { level: 3, name: "Your cart couldn't be built" })).toBeVisible();
+    await checkState(page, "Kroger cart: failed");
+    await page.unrouteAll({ behavior: "wait" });
   });
 });

@@ -229,12 +229,32 @@ describe("offline, every write control is disabled", () => {
         onEditTodo={vi.fn()}
         onDeleteBucket={vi.fn()}
         onClearCompleted={vi.fn()}
+        krogerCart={{ storeChosen: true, onPress: vi.fn() }}
       />,
     );
     expect(screen.getByRole("button", { name: "Unprioritize" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Clear 1 completed task" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Build Kroger cart" })).toBeEnabled();
     goOffline();
     expectOnlyEnabled([EDIT]);
+  });
+
+  it("Groceries with no Kroger store: Choose your Kroger store only opens Preferences, so it stays enabled", () => {
+    render(
+      <BucketBoard
+        bucket={bucket}
+        todos={[stamps]}
+        onToggleComplete={vi.fn().mockResolvedValue(undefined)}
+        onToggleFlag={vi.fn().mockResolvedValue(undefined)}
+        onDeleteTodo={vi.fn().mockResolvedValue(undefined)}
+        onEditTodo={vi.fn()}
+        onDeleteBucket={vi.fn()}
+        onClearCompleted={vi.fn()}
+        krogerCart={{ storeChosen: false, onPress: vi.fn() }}
+      />,
+    );
+    goOffline();
+    expectOnlyEnabled([EDIT, ["button", "Choose your Kroger store"]]);
   });
 
   it("Due date: the complete boxes; Edit still opens", () => {

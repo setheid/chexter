@@ -15,6 +15,7 @@ import { useAnnouncer } from "../hooks/useAnnouncer";
 import { useMealIdeas } from "../hooks/useMealIdeas";
 import { useRecipeDeals } from "../hooks/useRecipeDeals";
 import { dealsAnnouncement, marksByIdea, marksByRecipe, type RecipeMarks } from "../lib/recipeMarks";
+import type { CartEntry } from "../lib/views";
 import { MealPlanBoard } from "./MealPlanBoard";
 import { readyBatch } from "./MealIdeas";
 import { RecipeLibrary, type RecipeLibraryDeals, type RecipeLibraryIdeas } from "./RecipeLibrary";
@@ -48,6 +49,8 @@ type MealPlanningViewProps = {
    * the screen marks recipes with ingredients on sale (Phase 5 T7).
    */
   krogerEnabled: boolean;
+  /** Build Kroger cart on the Shopping List tab (Phase 7 T6), when App offers it. */
+  krogerCart?: CartEntry;
   /** Opens Preferences, where the Kroger store is chosen. */
   onOpenPreferences: () => void;
   /** Turns Kroger off for the user; resolves to whether it saved. Absent: not offered. */
@@ -87,6 +90,7 @@ export default function MealPlanningView({
   onNavigateToGroceries,
   storeOfKey,
   krogerEnabled,
+  krogerCart,
   onOpenPreferences,
   onTurnOffKroger,
   onKrogerTurnedOff,
@@ -264,6 +268,7 @@ export default function MealPlanningView({
             onGenerate={onGenerate}
             onNavigateToGroceries={onNavigateToGroceries}
             storeOfKey={storeOfKey}
+            krogerCart={krogerCart}
           />
         ) : null}
       </section>

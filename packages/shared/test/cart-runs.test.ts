@@ -67,6 +67,7 @@ describe("cart run requests", () => {
       { choose: { upc: "0001111111111" } },
       { keepUsual: true },
       { skip: "haveIt" },
+      { skip: "noReason" },
       { unskip: true },
       { buyElsewhere: { store: "Costco" } },
       { packageCount: 1 },
@@ -163,6 +164,11 @@ describe("cart labels", () => {
     for (const code of CART_UNAVAILABLE_REASONS) expect(cartLabel("unavailable", code)).not.toBe(CART_UNKNOWN_LABEL);
     for (const code of CART_SKIP_REASONS) expect(cartLabel("skip", code)).not.toBe(CART_UNKNOWN_LABEL);
     for (const code of CART_FAILURES) expect(cartLabel("failure", code)).not.toBe(CART_UNKNOWN_LABEL);
+  });
+
+  it("says nothing for a plain skip, and why for the others", () => {
+    expect(cartLabel("skip", "noReason")).toBe("");
+    expect(cartLabel("skip", "haveIt")).toBe("You have it");
   });
 
   it("falls back for a code this build doesn't know, and never reads the object's own keys", () => {

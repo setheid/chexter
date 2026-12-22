@@ -7,6 +7,7 @@ import { useReorderAnimation } from "../hooks/useReorderAnimation";
 import { bucketPillStyle } from "../lib/bucketColor";
 import { formatDueLabel } from "../lib/format";
 import { splitForList } from "../lib/listOrder";
+import type { CartEntry } from "../lib/views";
 import { TaskCount } from "./TaskCount";
 import { EditButton, RepeatBadge, StoreLabel } from "./TodoCardParts";
 
@@ -23,6 +24,8 @@ type BucketBoardProps = {
   onClearCompleted: (bucket: Bucket) => void;
   /** Where a Groceries task's item is bought, for its store label (Phase 4 T13), or null for none. */
   storeOfTodo?: (todo: Todo) => string | null;
+  /** Build Kroger cart, on the Groceries list while Kroger is on for the user. */
+  krogerCart?: CartEntry;
 };
 
 /** The box last pressed, where its card was among the cards, and its status then. */
@@ -44,6 +47,7 @@ export function BucketBoard({
   onDeleteBucket,
   onClearCompleted,
   storeOfTodo,
+  krogerCart,
 }: BucketBoardProps) {
   const canWrite = useCanWrite();
   const stackRef = useRef<HTMLDivElement>(null);
@@ -147,6 +151,16 @@ export function BucketBoard({
           </strong>
         </div>
         <div className="bucket-action-row">
+          {krogerCart ? (
+            <button
+              type="button"
+              className="primary-button bucket-action-button"
+              disabled={krogerCart.storeChosen && !canWrite}
+              onClick={krogerCart.onPress}
+            >
+              {krogerCart.storeChosen ? "Build Kroger cart" : "Choose your Kroger store"}
+            </button>
+          ) : null}
           <button
             type="button"
             className="ghost-button bucket-action-button"

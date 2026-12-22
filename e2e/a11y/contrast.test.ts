@@ -107,6 +107,7 @@ const SURFACES: Record<string, Rgba> = {
   "form error (#fff1f2)": parseColor("#fff1f2"),
   "used invite (#d9f99d)": parseColor("#d9f99d"),
   "offline banner (--offline)": token("--offline"),
+  "Kroger cart's found strip (--success-tint)": token("--success-tint"),
 };
 
 // Dark surfaces only white text sits on.
@@ -150,6 +151,11 @@ const TEXT_PAIRS: Pair[] = [
   ...Object.entries(WHITE_TEXT_SURFACES).map(([surface, bg]) => ({ text: "white", fg: WHITE, surface, bg })),
   // .recipe-card-ingredients
   { text: "#6b6258", fg: parseColor("#6b6258"), surface: "white", bg: WHITE },
+  // The Kroger cart's green check (.cart-found-mark), on its strip, and the white rows it sits in.
+  ...[
+    ["--success-tint", token("--success-tint")],
+    ["white", WHITE],
+  ].map(([surface, bg]) => ({ text: "--success", fg: token("--success"), surface: surface as string, bg: bg as Rgba })),
 ];
 
 describe("text contrast (SC 1.4.3, 4.5:1)", () => {
@@ -192,6 +198,13 @@ const DIMMED: Record<string, string> = {
   ".add-slot-button": "--line",
 };
 
+/**
+ * Rules that fade content out on its way off the screen. It's inert while it
+ * goes, so, like a disabled control, it isn't text anyone reads: a Kroger cart
+ * line folding away into its new group (Phase 7 T6).
+ */
+const LEAVING: readonly string[] = [".cart-row.leaving"];
+
 /** Each innermost `selector { declarations }` block in the stylesheet. */
 function cssRules(): Array<{ selector: string; body: string }> {
   return [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+){([^{}]*)}/g)].map((m) => ({
@@ -213,7 +226,7 @@ describe("dimmed text (SC 1.4.3, 4.5:1)", () => {
 
   it("lists every enabled rule with opacity in DIMMED", () => {
     const unlisted = dimmed
-      .filter(({ selector }) => !selector.includes(":disabled") && !(selector in DIMMED))
+      .filter(({ selector }) => !selector.includes(":disabled") && !LEAVING.includes(selector) && !(selector in DIMMED))
       .map(({ selector }) => selector);
     expect(unlisted, "Add each of these to DIMMED, or drop the opacity").toEqual([]);
   });
@@ -255,7 +268,12 @@ describe("focus ring (SC 1.4.11, 3:1)", () => {
 describe("coverage", () => {
   it("reads every stylesheet, the lazy chunks' included", () => {
     expect(STYLESHEETS).toEqual(
-      expect.arrayContaining(["styles.css", "components/AddFromListForm.css", "components/MealPlanning.css"]),
+      expect.arrayContaining([
+        "styles.css",
+        "components/AddFromListForm.css",
+        "components/MealPlanning.css",
+        "components/KrogerCart.css",
+      ]),
     );
   });
 

@@ -1239,17 +1239,26 @@ send. All are on the run, except the time.
 
 ### T6 — Build and review screens (frontend; the dry run)
 
+> **Built differently in places:** see [T6's findings](#from-the-build-and-review-screens-work-t6-2026-12-22), which win where they and this section disagree.
+> Chiefly: the owner chose the prototype's receipt layout, with ready lines under **In your cart**; a needs-a-look line
+> carries **Skip** in its strip, and a plain Skip gives no reason (a new skip reason, `noReason`), with **Have it** for
+> "already have it"; Swap offers **Pick this time** for a product turned down or avoided (a server change: T1 and T4
+> refused them); a search shows its progress, and a line that leaves its group folds away, held first with a green
+> check after a search, a Swap choice or the stepper; the tag notes don't say the rule requires them; the Shopping List
+> tab's button shows once the Groceries list has something to buy; and the entry's JS budget went up by 1 kB.
+
 > **Start with the `ui-feature` skill:** a clickable prototype in `prototype/` with mock data typed from T1's
 > contract. It covers the whole flow, including T7's states (connect, sending, success, stopped, the send dialogs), so
 > the owner approves it once. It can start in batch 2. Record what the owner chose under Findings; then build T6's part.
 
 - **Entry:**
   - The **Shopping List** tab shows **Build Kroger cart** once the week's list is generated. It's in the Meal planning
-    chunk.
+    chunk. (*Built: once the Groceries list has something left to buy; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22).*)
   - The **Groceries** list's header shows **Build Kroger cart**. It's in the entry chunk, so keep it to a button.
   - With no store chosen, each reads **Choose your Kroger store** and opens Preferences. Each is hidden when Kroger is
     off on the server or for the user.
-  - A press builds (`POST /api/cart-runs`, with the screen's `weekOf`) and opens the cart view.
+  - A press builds (`POST /api/cart-runs`, with the screen's `weekOf`) and opens the cart view. (*Built: the press opens
+    the view, which builds with Meal planning's week once the current run is known; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22).*)
 - **The view** (`cart`, "Kroger cart" in `views.ts`, with a nav item while Kroger is on for the user):
   - It's a lazy screen, `KrogerCartView.tsx`, with `useCartRun.ts` and `lib/cartRunsApi.ts` in its chunk.
   - The view opens on `GET /current`. While the run is `building` or `sending`, the hook polls `GET /:id` every
@@ -1272,21 +1281,26 @@ send. All are on the run, except the time.
   - the product verbatim (brand · description · size), with its price and promo as Kroger returns them, "/lb" for by
     weight, and its sale end;
   - the package count stepper (1–24; `aria-disabled` at each end, no opacity);
-  - the surplus note, "New for you", and the tag notes ("Labeled gluten-free, as your rule requires");
+  - the surplus note, "New for you", and the tag notes ("Labeled gluten-free, as your rule requires"); (*built: "Labeled
+    gluten-free" alone; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22)*)
   - **actions:** **Swap** (a dialog of the candidates, eligible first; one that isn't eligible says why, and avoided
     and rejected ones can still be chosen), **Skip — already have it**, and **Buy elsewhere** (a dialog with the store
-    field and the user's stores as suggestions);
+    field and the user's stores as suggestions); (*built: **Pick this time** for an avoided or rejected product, and
+    **Skip** and **Have it**; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22)*)
   - **rows:**
     - the offer: "Simple Truth Organic® Whole Milk is $0.80 cheaper this week (on sale)", with **Keep usual** and
       **Switch this time**;
-    - to rate: "You tried … last time. Keep it?", with 👍 and 👎;
+    - to rate: "You tried … last time. Keep it?", with 👍 and 👎 (*built: Solar's Like and Dislike icons, with Yes and
+      No; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22)*);
     - a brand to confirm: "Is this your usual Meadowbrook?", with 👍 and 👎;
     - needs review: the reason's words, and **Looks right** when a product is selected;
     - no product: a **Search Kroger** field.
 - **Focus and announcements:**
   - An action that moves a line to another group keeps focus at the same place in the list, as `BucketBoard` does.
+    (*Built: the line folds away where it is, and focus moves on as the fold starts; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22).*)
   - Each action is announced with the new total ("Skipped milk. Estimated total $54.20.").
-  - Dialogs return focus to the button that opened them.
+  - Dialogs return focus to the button that opened them. (*Built: or on to the next line, when the dialog's action
+    folded the opener's line away; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22).*)
 - **Discard cart** deletes the open run, after a confirmation.
 - **Offline:** every write is disabled, and the run shown is the last one fetched (no-store, so only while the page is
   open).
@@ -2140,3 +2154,93 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   - "Cart run marked done": `added`, `completed` (the tasks this call completed);
   - "Ran pending cart send effects": `ran`, `failed`;
   - on the run: `sendCount`, `sendCalls`, each line's `sendResult` and `rejectCode`, `sendStartedAt` and `builtAt`.
+
+### From the build and review screens work (T6, 2026-12-22)
+
+- **Built as planned:** the `cart` view ("Kroger cart", a lazy screen: `KrogerCartView.tsx`, `CartRow.tsx`,
+  `CartLineParts.tsx`, `CartFrame.tsx`, `CartDialogs.tsx`, `KrogerCart.css`, with `hooks/useCartRun.ts`,
+  `lib/cartRunsApi.ts` and `lib/cartFormat.ts` in its chunk); its nav item after Meal planning, while Kroger is on for
+  the user; **Build Kroger cart** on the Groceries list's header (entry chunk) and on the Shopping List tab (Meal
+  planning chunk), each reading **Choose your Kroger store** with no store chosen and opening Preferences. The hook
+  opens on `GET /current`, polls `GET /:id` every 1.5 s while `building` or `sending`, keeps the newest `GET`, and
+  offline asks once. Every review action works by keyboard; nothing is sent. The footer reads "Sending to Kroger comes
+  next." in the summary.
+- **What the owner chose, from the prototype** (decided 2026-12-22, the prototype's spec kept with this phase's work):
+  - **The receipt layout:** each line one row (the item and need, the product as Kroger lists it, the count and the
+    line's cost, the prices lined up); what a line asks always shows in a strip under its row, and **Change** opens
+    the stepper and the line's actions, open from the start when the answer is a count. From a 1400px window the
+    summary sits in a sticky column, its top level with the first card on the left; below that it goes on top. The
+    sticky column needs `.app-shell` to clip without scrolling (`overflow: clip` while the cart shows); Safari 15.5
+    has no `clip`, and there the summary scrolls with the page.
+  - **Groups:** **Needs a look** (with "These aren't sent until you look at them."), **Quick questions**, **In your
+    cart** (not "Ready"), **Skipped** and **Done on your list**.
+  - **Skip:** every needs-a-look line has **Skip** in its strip; other lines have it under Change, beside **Have it**.
+    A plain Skip shows nothing beside the line in Skipped; Have it shows "You have it"; Buy elsewhere shows "Buying it
+    at …".
+  - **Pick this time:** Swap lists the products picked as usual first, then those turned down or avoided, each saying
+    why, with **Pick this time** (this cart only: the rating and the rule stay), then those Kroger can't sell for
+    pickup, with no choice. A line with such a product notes "You turned this down. Picked this time".
+  - **Search shows its progress:** **Searching…** with a spinner (aria-disabled, so focus stays; the field
+    read-only); then a product that leaves Needs a look holds with a green check ("Found it. … is in your cart.") for
+    3 s and folds away; one that still needs a look stays, "Found …" above its new reason; products for the user's
+    words say "Found 3 products for “…”." with focus on **Choose from 3**; nothing says "Nothing matched “…”. Try other
+    words." with focus on the field.
+  - **Every move folds away:** any action that takes a line out of its group folds it where it is (450 ms, inert),
+    then it joins its group; focus moves to the next line as the fold starts, and reduced motion moves it at once. A
+    Swap choice and the stepper on a line that needs a look hold the line first with the green check, as a search
+    does; each stepper press restarts the 3 s.
+  - **Thumbs** are Solar's Like and Dislike (Linear), with the words beside them; the check is Solar's bold
+    check-circle in a new `--success` (#1e7b3c) on `--success-tint` (#e7f5ec), in `styles.css`'s `:root` and the
+    contrast test.
+- **Where it differs from this doc, or adds to it:**
+  - **Two server changes, in this task at the owner's word:**
+    - **A plain skip:** `CART_SKIP_REASONS` gains `noReason` (its label is empty), and the line action's `skip` takes
+      `"haveIt" | "noReason"`. A rebuild carries it over like the others.
+    - **Pick this time:** `isSendable` (in stock, with pickup and a price) is what the user may choose; `isChoosable`
+      keeps its meaning, what the picker picks and Swap lists first. `choose` takes any sendable candidate, and
+      `repickLine` keeps the user's choice while it can be sent, even rejected or avoided, until the user changes it:
+      keep usual, another choice, or a thumbs down on it (a rating is now a `rate` change, not a `refresh`, so it
+      knows which product). A rule that starts avoiding the user's choice no longer drops it. A rebuild of the open
+      run carries the choice over. T4 refuses only a product that can't be sent ("That product can't be added: …").
+  - **The Shopping List tab's button** shows once the Groceries list has something left to buy, which is always so
+    after Generate: no record says which week a list was generated for.
+  - **A press opens the view, which builds** once the current run is known, with Meal planning's week and the open
+    run's "Include items you buy elsewhere". The entry chunk holds no cart contract.
+  - **Tag notes** say "Labeled organic" without "as your rule requires": a candidate carries its tags, not the rule.
+  - **`Dialog` returns focus through `returnFocus`** when the opener is inert, as well as when it's gone: Buy
+    elsewhere's line folds away under the dialog, and focus goes on to the next line.
+  - **A sent run** (from `/current`) shows "Your last cart was sent to Kroger. Build a new one…", until T7's screens.
+  - **The profile fields the entry reads** now include `krogerLocationId` (`getKrogerChoice`), so the entry buttons
+    know whether a store is chosen; Preferences reloads them when the store changes.
+  - **The contrast test** reads `KrogerCart.css`, tests `--success` on its tint and on white, and exempts
+    `.cart-row.leaving`'s fade: the row is inert and on its way off the screen, like a disabled control.
+- **Bundle:** the entry's JS went from 128.57 kB to 129.65 kB: the nav item and its icon, the Groceries button, the
+  view's loader, the store field, and Solar's icon base, which the cart's icons now share, split into a chunk of its
+  own (0.73 kB) that the first load fetches. **The JS budget went from 129 kB to 130 kB** (`check-bundle-size.mts`):
+  none of it can be lazy, since it's how the cart is reached. That leaves 0.35 kB for T7's entry changes. The entry's
+  CSS went from 7.01 kB to 7.03 kB (the two tokens). The cart chunk is 13.92 kB of JS and 2.41 kB of CSS, gzipped;
+  Preferences went from 9.22 kB to 7.79 kB and Meal planning from 16.11 kB to 15.23 kB, as the code they share with
+  the cart moved into shared chunks.
+- **Tests:** `useCartRun.test.tsx` (opening, polling, newest wins, offline, line answers, discard),
+  `CartRow.test.tsx` (each line variant, the stepper's bounds, search states, the check and the fold, offline),
+  `KrogerCartView.test.tsx` (the groups, a fold with focus and the total announced, a plain skip, a search held then
+  folded, a search still flagged, nothing matched, the stepper's presses in order, Buy elsewhere, Swap's order,
+  notices, a failed build, building on open), and the Build buttons in `BucketBoard`, `ShoppingListPanel`, `Sidebar`
+  and `offlineControls`; `e2e/kroger-cart.spec.ts`, the keyboard flow in `e2e/a11y/flows.spec.ts`, and eleven cart
+  states in `e2e/a11y/views.spec.ts` (nothing to review, building, every group with the list changed, searching,
+  nothing matched, Swap, Buy elsewhere with an error, a product tried and not rated, prices old, a failed rebuild,
+  failed). Shared and backend tests cover `noReason` and Pick this time.
+- **For later tasks:**
+  - **T7:**
+    - Send goes where "Sending to Kroger comes next." is, in `CartSummary`. Below 1400px the approved design puts Send
+      in a bar stuck to the foot of the page, with the total; it shares the summary's `overflow: clip` (Safari 15.5:
+      at the end of the page).
+    - The sent screens, the two send dialogs and Preferences' Kroger account section are in the approved prototype
+      (its states `sending`, `success`, `stopped-*`, `send-confirm`, `send-again`, `account-*`); the placeholder for
+      a sent run in `EmptyRun` goes.
+    - `useCartRun` already polls while `sending`. The entry has 0.35 kB left.
+  - **T8:** the README's Testing, End-to-end tests and Accessibility scan sections: T6's unit tests, spec, keyboard
+    flow and scan states (listed above), and `components/KrogerCart.css` among the stylesheets the contrast check
+    reads.
+- **Metrics** (for Phase 8): none new as events. On the lines: a plain skip is `skipReason: "noReason"`, and a product
+  picked this time is a user's choice (`chosenBy`) whose candidate is `rejected` or `avoided`.

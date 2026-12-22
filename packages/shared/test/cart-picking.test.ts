@@ -4,6 +4,7 @@ import {
   CART_CANDIDATES_MAX,
   estimatedTotal,
   isChoosable,
+  isSendable,
   lineFromPick,
   pickLine,
   productLineKey,
@@ -858,13 +859,18 @@ describe("repickLine", () => {
     expect(swapped).toMatchObject({ selectedUpc: other.upc, offer: null });
   });
 
-  it("ignores a choice a rating or rule refuses since the candidate was stored", () => {
+  it("chooses a product rated down or avoided since the candidate was stored, for this cart (Pick this time)", () => {
     const { other, line, context } = setUp();
     const avoiding = { ...context, rule: ruleFor("milk", { avoidBrands: ["Testwood"] }) };
     expect(line.candidates.find((candidate) => candidate.upc === other.upc)?.avoided).toBe(false);
-    expect(repickLine(line, { kind: "choose", upc: other.upc }, avoiding)).toBe(line);
     const rejecting = { ...context, ratings: [...context.ratings, rated(other, "rejected")] };
-    expect(repickLine(line, { kind: "choose", upc: other.upc }, rejecting)).toBe(line);
+    for (const ruledOut of [avoiding, rejecting]) {
+      const chosen = repickLine(line, { kind: "choose", upc: other.upc }, ruledOut);
+      expect(chosen).toMatchObject({ selectedUpc: other.upc, chosenBy: "swap", reviewed: true });
+      expect(repickLine(chosen, { kind: "refresh" }, ruledOut)).toMatchObject({ selectedUpc: other.upc });
+      // The rating and the rule stand: a new pick doesn't take it.
+      expect(pickLine(ruledOut).defaultUpc).not.toBe(other.upc);
+    }
   });
 
   it("stays capped after any later change, so a short buy is never sent unlooked at", () => {
@@ -936,26 +942,43 @@ describe("repickLine", () => {
   it("drops a swap the user then rates down, back to the default", () => {
     const { usual, other, line, context } = setUp();
     const swapped = repickLine(line, { kind: "choose", upc: other.upc }, context);
-    const next = repickLine(
-      swapped,
-      { kind: "refresh" },
-      { ...context, ratings: [...context.ratings, rated(other, "rejected")] },
-    );
-    expect(next).toMatchObject({ selectedUpc: usual.upc, chosenBy: "default" });
+    const rejecting = { ...context, ratings: [...context.ratings, rated(other, "rejected")] };
+    const next = repickLine(swapped, { kind: "rate", upc: other.upc, rating: "down" }, rejecting);
+    expect(next).toMatchObject({ selectedUpc: usual.upc, chosenBy: "default", reviewed: false });
   });
 
-  it("drops a swap a rule then avoids", () => {
-    const { usual, other, line, context } = setUp();
+  it("keeps a swap through a rating of another product", () => {
+    const { offer, other, line, context } = setUp();
+    const swapped = repickLine(line, { kind: "choose", upc: other.upc }, context);
+    const rejecting = { ...context, ratings: [...context.ratings, rated(offer, "rejected")] };
+    expect(repickLine(swapped, { kind: "rate", upc: offer.upc, rating: "down" }, rejecting)).toMatchObject({
+      selectedUpc: other.upc,
+      chosenBy: "swap",
+    });
+  });
+
+  it("keeps a swap a rule then avoids: the user's own choice stands for this cart", () => {
+    const { other, line, context } = setUp();
     const swapped = repickLine(line, { kind: "choose", upc: other.upc }, context);
     const next = repickLine(
       swapped,
       { kind: "refresh" },
       { ...context, rule: ruleFor("milk", { avoidBrands: ["Testwood"] }) },
     );
-    expect(next).toMatchObject({ selectedUpc: usual.upc, chosenBy: "default" });
+    expect(next).toMatchObject({ selectedUpc: other.upc, chosenBy: "swap" });
   });
 
-  it("ignores a choice the user may not make: out of stock, no pickup, unpriced, rejected or avoided", () => {
+  it("drops a product picked this time on keep usual", () => {
+    const { usual, other, line, context } = setUp();
+    const rejecting = { ...context, ratings: [...context.ratings, rated(other, "rejected")] };
+    const chosen = repickLine(line, { kind: "choose", upc: other.upc }, rejecting);
+    expect(repickLine(chosen, { kind: "keepUsual" }, rejecting)).toMatchObject({
+      selectedUpc: usual.upc,
+      chosenBy: "default",
+    });
+  });
+
+  it("ignores a choice that can't be sent (out of stock, no pickup, unpriced); takes a rejected or avoided one", () => {
     const usual = milk("Example Farms", 4.0);
     const gone = milk("Sample Valley", 3.0, { stockLevel: KROGER_STOCK_LEVELS.out });
     const noPickup = milk("Sample Dairy", 3.0, { curbside: false });
@@ -968,11 +991,19 @@ describe("repickLine", () => {
       rule: ruleFor("milk", { avoidBrands: ["Placeholder"] }),
     });
     const line = lineFromPick(basis, pickLine(context));
-    for (const refused of [gone, noPickup, unpriced, rejected, avoided]) {
-      expect(isChoosable(line.candidates.find((candidate) => candidate.upc === refused.upc)!), refused.brand!).toBe(
-        false,
-      );
+    const stored = (upc: string) => line.candidates.find((candidate) => candidate.upc === upc)!;
+    for (const refused of [gone, noPickup, unpriced]) {
+      expect(isSendable(stored(refused.upc)), refused.brand!).toBe(false);
+      expect(isChoosable(stored(refused.upc)), refused.brand!).toBe(false);
       expect(repickLine(line, { kind: "choose", upc: refused.upc }, context), refused.brand!).toBe(line);
+    }
+    for (const ruledOut of [rejected, avoided]) {
+      expect(isSendable(stored(ruledOut.upc)), ruledOut.brand!).toBe(true);
+      expect(isChoosable(stored(ruledOut.upc)), ruledOut.brand!).toBe(false);
+      expect(repickLine(line, { kind: "choose", upc: ruledOut.upc }, context), ruledOut.brand!).toMatchObject({
+        selectedUpc: ruledOut.upc,
+        chosenBy: "swap",
+      });
     }
   });
 

@@ -196,13 +196,23 @@ export class Api {
     return this.send("POST", "/api/todos/reorder", { orderedIds });
   }
 
-  /** A recipe with these ingredients (none by default) and no steps. */
-  createRecipe(name: string, ingredients: string[] = []): Promise<{ id: string; name: string }> {
+  /**
+   * A recipe with these ingredients (none by default) and no steps. Each is
+   * one, unless it comes with its own amount ("2 lb").
+   */
+  createRecipe(
+    name: string,
+    ingredients: Array<string | { name: string; quantity: string }> = [],
+  ): Promise<{ id: string; name: string }> {
     return this.send("POST", "/api/recipes", {
       name,
       servings: 2,
       instructions: [],
-      ingredients: ingredients.map((ingredient) => ({ name: ingredient, quantity: "1", storeQuantity: "1" })),
+      ingredients: ingredients.map((ingredient) =>
+        typeof ingredient === "string"
+          ? { name: ingredient, quantity: "1", storeQuantity: "1" }
+          : { name: ingredient.name, quantity: ingredient.quantity, storeQuantity: ingredient.quantity },
+      ),
     });
   }
 
@@ -234,6 +244,15 @@ export class Api {
       requestId: crypto.randomUUID(),
       entries: [{ name, upc, ...product }],
     });
+  }
+
+  /** A thumbs up or down on a product (Phase 7 T3), as Purchase history's thumbs send it. */
+  rateProduct(
+    itemKey: string,
+    product: { upc: string; brand: string | null; description: string },
+    rating: "up" | "down",
+  ): Promise<unknown> {
+    return this.send("PATCH", "/api/items", { itemKey, productRating: { ...product, rating } });
   }
 
   /** Replaces the profile's product rules, e.g. `[{ productTypeKey: "produce", preferTags: ["organic"] }]`. */
@@ -317,7 +336,9 @@ export function tabKey(page: Page, { shift = false } = {}): string {
  */
 export async function tabTo(page: Page, target: Locator, { shift = false } = {}): Promise<void> {
   const key = tabKey(page, { shift });
-  for (let presses = 0; presses < 80; presses++) {
+  // A guard against a target Tab can't reach. A seeded member's generated Groceries list is about 20 cards of 4 stops
+  // each, below the header's buttons (Build Kroger cart among them since Phase 7 T6).
+  for (let presses = 0; presses < 120; presses++) {
     if (await target.evaluate((element) => element === document.activeElement)) {
       return;
     }

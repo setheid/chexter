@@ -17,6 +17,9 @@
   --accent-focus: #2563eb;
   --danger: #c62434;
   --offline: #e2e9f3;
+  /* The Kroger cart's green check, on its tint (Phase 7 T6). */
+  --success: #1e7b3c;
+  --success-tint: #e7f5ec;
   color: var(--ink);
   font-family: "DM Sans", sans-serif;
   background: var(--page);

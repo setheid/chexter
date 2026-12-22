@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type Ref } from "react";
 import {
   AlarmIcon,
   CartCheckIcon,
+  CartLarge2Icon,
   FlagIcon,
   ForkKnifeIcon,
   LetterOpenedIcon,
@@ -25,6 +26,7 @@ const VIEW_ICONS: Array<[Exclude<View, "bucket">, typeof FlagIcon]> = [
   ["priorities", FlagIcon],
   ["due-date", AlarmIcon],
   ["meal-planning", ForkKnifeIcon],
+  ["cart", CartLarge2Icon],
   ["purchases", CartCheckIcon],
   ["preferences", TuningIcon],
   ["invites", LetterOpenedIcon],
@@ -42,6 +44,8 @@ type SidebarProps = {
   onLogout: () => Promise<void>;
   userName: string;
   isAdmin: boolean;
+  /** The Kroger cart's nav item shows while Kroger is on for the user (Phase 7 T6). */
+  krogerCart?: boolean;
   /** The narrow layout's drawer is open (useNavMenu). Its Close button takes focus when it opens. */
   isMenuOpen: boolean;
   /** The drawer's Close button, shown while it's open. */
@@ -59,6 +63,7 @@ export function Sidebar({
   onLogout,
   userName,
   isAdmin,
+  krogerCart = false,
   isMenuOpen,
   onCloseMenu,
 }: SidebarProps) {
@@ -141,7 +146,9 @@ export function Sidebar({
       </div>
 
       <nav className="view-nav" aria-label="Views">
-        {VIEW_ICONS.filter(([nextView]) => nextView !== "invites" || isAdmin).map(([nextView, ViewIcon]) => (
+        {VIEW_ICONS.filter(
+          ([nextView]) => (nextView !== "invites" || isAdmin) && (nextView !== "cart" || krogerCart),
+        ).map(([nextView, ViewIcon]) => (
           <button
             key={nextView}
             type="button"

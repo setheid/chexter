@@ -22,7 +22,7 @@ import {
   type LinePick,
   type PickContext,
 } from "@todo-app/shared/cart-picking";
-import type { CartFailure, CartLine } from "@todo-app/shared/cart-runs";
+import type { CartFailure, CartLine, CartSkipReason } from "@todo-app/shared/cart-runs";
 import { matchProductToItem, searchTermFor, toDealProduct, type DealProduct } from "@todo-app/shared/deals";
 import type { ItemSetting, ProductRating } from "@todo-app/shared/item-settings";
 import type { KrogerProduct } from "@todo-app/shared/kroger";
@@ -312,7 +312,7 @@ export function carryOver(line: CartLine, previous: CartLine, context: PickConte
   }
   if (!samePurchase) return next;
   if (previous.skipReason !== null) {
-    next = repickLine(next, { kind: "skip", reason: previous.skipReason as "haveIt" | "elsewhere" }, context);
+    next = repickLine(next, { kind: "skip", reason: previous.skipReason as CartSkipReason }, context);
   }
   if (previous.reviewed && !next.reviewed && sameProduct && next.reviewReason === previous.reviewReason) {
     next = { ...next, reviewed: true };

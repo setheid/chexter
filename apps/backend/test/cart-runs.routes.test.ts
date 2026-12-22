@@ -1364,6 +1364,54 @@ describe("review actions", () => {
     expect(chosen.json<{ line: CartLine }>().line).toMatchObject({ selectedUpc: unmet.upc, chosenBy: "swap" });
   });
 
+  it("lets the user pick a product they turned down, this time, through a rebuild, until a thumbs down on it", async () => {
+    const run = await milkRun();
+    const eggs = lineFor(run, "Eggs");
+    const rated = await patchLine(alice, run, eggs, { rate: { upc: ORGANIC_EGGS.upc, rating: "down" } });
+    expect(rated.json<{ line: CartLine }>().line.selectedUpc).toBe(KROGER_EGGS.upc);
+    const picked = await patchLine(alice, run, eggs, { choose: { upc: ORGANIC_EGGS.upc } });
+    expect(picked.statusCode, picked.body).toBe(200);
+    expect(picked.json<{ line: CartLine }>().line).toMatchObject({
+      selectedUpc: ORGANIC_EGGS.upc,
+      chosenBy: "swap",
+      reviewed: true,
+    });
+    // Picked this time: the rating stays, so no build picks it on its own.
+    const setting = await itemSettingsCollection().findOne({ userId: alice.userId, itemKey: "egg" });
+    expect(setting?.products).toEqual([expect.objectContaining({ upc: ORGANIC_EGGS.upc, status: "rejected" })]);
+
+    const rebuilt = await build(alice);
+    expect(rebuilt.id).toBe(run.id);
+    expect(lineFor(rebuilt, "Eggs")).toMatchObject({ selectedUpc: ORGANIC_EGGS.upc, chosenBy: "swap" });
+    const down = await patchLine(alice, rebuilt, lineFor(rebuilt, "Eggs"), {
+      rate: { upc: ORGANIC_EGGS.upc, rating: "down" },
+    });
+    expect(down.json<{ line: CartLine }>().line).toMatchObject({ selectedUpc: KROGER_EGGS.upc, chosenBy: "default" });
+  });
+
+  it("lets the user pick a product their preferences avoid, this time", async () => {
+    await addTask(alice, "Milk", { amount: { numeric: 1, unit: "gal" } });
+    const first = lineFor(await build(alice), "Milk");
+    const other = first.candidates.find(
+      (candidate) => candidate.upc !== first.selectedUpc && candidate.brand !== null,
+    )!;
+    await setRules(alice, [rule("milk", { avoidBrands: [other.brand!] })]);
+    const run = await build(alice);
+    const milk = lineFor(run, "Milk");
+    expect(milk.candidates.find((candidate) => candidate.upc === other.upc)).toMatchObject({ avoided: true });
+    const picked = await patchLine(alice, run, milk, { choose: { upc: other.upc } });
+    expect(picked.statusCode, picked.body).toBe(200);
+    expect(picked.json<{ line: CartLine }>().line).toMatchObject({ selectedUpc: other.upc, chosenBy: "swap" });
+  });
+
+  it("skips with no reason given, and a rebuild keeps the skip", async () => {
+    const run = await milkRun();
+    const skipped = await patchLine(alice, run, lineFor(run, "Milk"), { skip: "noReason" });
+    expect(skipped.json<{ line: CartLine }>().line).toMatchObject({ status: "skipped", skipReason: "noReason" });
+    const rebuilt = await build(alice);
+    expect(lineFor(rebuilt, "Milk")).toMatchObject({ status: "skipped", skipReason: "noReason" });
+  });
+
   it("buys an item elsewhere: saves its store and skips the line, and refuses Kroger", async () => {
     const run = await milkRun();
     const butter = lineFor(run, "Butter");

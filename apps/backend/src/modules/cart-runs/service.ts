@@ -37,13 +37,7 @@ import { ObjectId } from "mongodb";
 
 import { ITEM_KEY_MAX_LENGTH } from "@todo-app/shared/item-settings";
 import { mondayOf, type Day } from "@todo-app/shared";
-import {
-  estimatedTotal,
-  findCandidate,
-  isChoosable,
-  repickLine,
-  type PickContext,
-} from "@todo-app/shared/cart-picking";
+import { estimatedTotal, findCandidate, isSendable, repickLine, type PickContext } from "@todo-app/shared/cart-picking";
 import {
   cartLabel,
   CART_UNAVAILABLE_REASONS,
@@ -361,14 +355,17 @@ function keptLinesBuild(run: Pick<CartRunDocument, "linesBuiltWith">): Partial<C
   return run.linesBuiltWith ? builtWith(run.linesBuiltWith) : {};
 }
 
-/** Why the user can't choose a candidate, in the screen's words. */
-function cannotChoose(candidate: Pick<CartCandidate, "unavailableReason" | "approval" | "avoided">): string {
+/**
+ * Why the user can't choose a candidate, in the screen's words: it can't be
+ * sent. One the user turned down or a rule avoids can be chosen, for this
+ * cart only (Pick this time, T6).
+ */
+function cannotChoose(candidate: Pick<CartCandidate, "unavailableReason">): string {
   const reason = candidate.unavailableReason;
-  if (reason !== null && (CART_UNAVAILABLE_REASONS as readonly string[]).includes(reason) && reason !== "ruleUnmet") {
+  if (reason !== null && (CART_UNAVAILABLE_REASONS as readonly string[]).includes(reason)) {
     return `That product can't be added: ${cartLabel("unavailable", reason).toLowerCase()}.`;
   }
-  if (candidate.approval === "rejected") return "You turned that product down. Rate it up to choose it.";
-  return "Your preferences avoid that product.";
+  return "That product can't be added.";
 }
 
 /** A line action worked out on the line, or why it's refused. Buy elsewhere and a rating have written their setting. */
@@ -376,10 +373,10 @@ function applyAction(line: CartLine, action: CartLineAction, context: PickContex
   if ("choose" in action) {
     const candidate = findCandidate(line, action.choose.upc);
     if (!candidate) return { status: 400, message: NOT_A_CANDIDATE_MESSAGE };
-    if (!isChoosable(candidate)) return { status: 400, message: cannotChoose(candidate) };
+    if (!isSendable(candidate)) return { status: 400, message: cannotChoose(candidate) };
     const next = repickLine(line, { kind: "choose", upc: candidate.upc }, context);
-    // A rating or rule newer than the stored candidate refuses it.
-    if (next === line) return { status: 400, message: "Your ratings or preferences rule that product out now." };
+    // Unchanged only when the choice can't be sent after all.
+    if (next === line) return { status: 400, message: cannotChoose(candidate) };
     return next;
   }
   if ("keepUsual" in action) return repickLine(line, { kind: "keepUsual" }, context);
@@ -394,7 +391,9 @@ function applyAction(line: CartLine, action: CartLineAction, context: PickContex
     if (line.selectedUpc === null) return { status: 400, message: NOTHING_TO_CONFIRM_MESSAGE };
     return repickLine(line, { kind: "confirm" }, context);
   }
-  return repickLine(line, { kind: "refresh" }, context);
+  // A rating, already saved: the line worked out with the new ratings, and a thumbs down on the user's own choice
+  // takes it back.
+  return repickLine(line, { kind: "rate", upc: action.rate.upc, rating: action.rate.rating }, context);
 }
 
 /** What a line action logs: its kind only. */
