@@ -9,8 +9,10 @@ import { useId, useState } from "react";
 import { CheckCircleIcon } from "@solar-icons/react/bold/check-circle";
 import { DislikeIcon } from "@solar-icons/react/linear/dislike";
 import { LikeIcon } from "@solar-icons/react/linear/like";
-import { findCandidate, reviewGroup, selectedCandidate } from "@todo-app/shared/cart-picking";
+import { asksUsualBrand, findCandidate, reviewGroup, selectedCandidate } from "@todo-app/shared/cart-picking";
 import { CART_PACKAGE_COUNT_MAX, cartLabel, type CartLine } from "@todo-app/shared/cart-runs";
+import { searchTermFor } from "@todo-app/shared/deals";
+import { KROGER_TERM_MAX_LENGTH } from "@todo-app/shared/kroger";
 
 import { plural } from "../lib/cartFormat";
 import { formatMoney } from "../lib/dealFormat";
@@ -211,7 +213,7 @@ export function LineAsks({ line, canWrite, handlers, progress }: AsksProps) {
     );
   }
 
-  if (line.pick === "confirmBrand" && !line.reviewed && product) {
+  if (asksUsualBrand(line) && product) {
     const name = product.description;
     asks.push(
       <div key="brand" className="cart-ask">
@@ -240,6 +242,15 @@ export function LineAsks({ line, canWrite, handlers, progress }: AsksProps) {
 }
 
 /**
+ * What Search again searches for a line Kroger didn't answer: the item's own
+ * term, exactly as a build asks for it. The server takes any other words
+ * (the title's plural, say) as the user's own, and then picks nothing unapproved.
+ */
+function ownTerm(line: CartLine): string {
+  return searchTermFor(line.itemKey) ?? line.title.toLowerCase().slice(0, KROGER_TERM_MAX_LENGTH);
+}
+
+/**
  * Search Kroger, in the user's own words; for a line Kroger didn't answer,
  * the item's own term to try again. While the search is out the button reads
  * Searching… and ignores presses (aria-disabled, so focus stays on it).
@@ -260,7 +271,7 @@ function LineSearch({
     () =>
       (progress && "term" in progress ? progress.term : null) ??
       line.searchTerm ??
-      (line.reviewReason === "notSearched" ? line.title.toLowerCase() : ""),
+      (line.reviewReason === "notSearched" ? ownTerm(line) : ""),
   );
   const [tooShort, setTooShort] = useState(false);
   const searching = progress?.phase === "searching";
@@ -294,7 +305,7 @@ function LineSearch({
           className="cart-search-input"
           value={term}
           placeholder="Search Kroger"
-          maxLength={127}
+          maxLength={KROGER_TERM_MAX_LENGTH}
           readOnly={searching}
           aria-describedby={status ? `${id}-status` : undefined}
           aria-invalid={tooShort || undefined}

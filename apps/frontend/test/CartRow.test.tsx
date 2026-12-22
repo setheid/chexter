@@ -130,6 +130,17 @@ describe("CartRow", () => {
     expect(on.onSearch).toHaveBeenCalledWith(salmonLine, "salmon fillet");
   });
 
+  it("searches again with the item's own term, not the title's plural, which the server takes as the user's words", () => {
+    const thighs = { ...salmonLine, title: "Chicken thighs", itemKey: "chicken thigh" };
+    const { row } = renderRow(thighs);
+    expect(within(row).getByRole("textbox")).toHaveValue("chicken thigh");
+  });
+
+  it("keeps a title with no term of its own to what a search takes", () => {
+    const { row } = renderRow({ ...salmonLine, title: "a".repeat(200), itemKey: "a".repeat(200) });
+    expect(within(row).getByRole("textbox")).toHaveValue("a".repeat(127));
+  });
+
   it("asks for 3 letters before searching", async () => {
     const { row, user, on } = renderRow({ ...salmonLine, reviewReason: "noMatch" });
     await user.type(within(row).getByRole("textbox"), "ab");
@@ -157,6 +168,19 @@ describe("CartRow", () => {
     const { row } = renderRow(milkLine, { progress: { phase: "leaving", text: null } });
     expect(row).toHaveClass("leaving");
     expect(row).toHaveAttribute("inert");
+  });
+
+  it("a line that stops folding away gets its own height back", () => {
+    const on = handlers();
+    const rowWith = (progress?: LineProgress) => (
+      <ul>
+        <CartRow line={milkLine} canWrite handlers={on} storeOf={() => null} progress={progress} />
+      </ul>
+    );
+    const { rerender } = render(rowWith({ phase: "leaving", text: null }));
+    expect(screen.getByRole("listitem").style.height).toBe("0px");
+    rerender(rowWith());
+    expect(screen.getByRole("listitem").style.height).toBe("");
   });
 
   it("a cheaper option: Keep usual or Switch this time", async () => {
@@ -189,6 +213,13 @@ describe("CartRow", () => {
     expect(row).toHaveTextContent("Is this your usual Meadowbrook?");
     await user.click(within(row).getByRole("button", { name: "Yes, pick Meadowbrook Salted Butter for my cart" }));
     expect(on.onRate).toHaveBeenCalledWith(brand, BUTTER.upc, "up");
+  });
+
+  it("doesn't ask whether a product the user swapped to is their usual", () => {
+    const swapped = { ...butterLine, reviewReason: "largeSurplus", pick: "confirmBrand", chosenBy: "swap" };
+    const { row } = renderRow(swapped);
+    expect(within(row).getByRole("button", { name: "Looks right: Butter" })).toBeInTheDocument();
+    expect(row).not.toHaveTextContent("Is this your usual");
   });
 
   it("a skipped line says why, or nothing for a plain Skip, with Add back", async () => {

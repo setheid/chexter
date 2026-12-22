@@ -545,7 +545,8 @@ them.
   user chose stays chosen while it's a candidate. *Built: `repickLine(line, change, context)`, since a rating moves the
   pick, and every line action is a `change`; see [findings](#from-the-cart-picking-work-t1-2026-12-17).*
 - `reviewGroup(line)` (*built: a line with no product, or a `byWeight` reason, stays `needsReview` once confirmed; an
-  offer or `confirmBrand` is a `question` only until the line is reviewed; see [findings](#from-the-cart-picking-work-t1-2026-12-17)*):
+  offer or `confirmBrand` is a `question` only until the line is reviewed; see [findings](#from-the-cart-picking-work-t1-2026-12-17);
+  and since T6, `confirmBrand` only while the default stands, see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22)*):
   - `needsReview` (a reason not yet confirmed);
   - `question` (an offer, a product to rate, or `confirmBrand`);
   - `ready`;
@@ -973,7 +974,8 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
 
      (*Built: only while the task names the same item, and a count only while the need is the same; a carried count
      isn't a review. A skip and `reviewed` carry over only to the same purchase (occurrence key), not to a new
-     week's list on the same task. See [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
+     week's list on the same task. See [findings](#from-the-cart-runs-work-t4-2026-12-18). Since T6, a chosen product
+     the user has turned down since choosing it isn't carried over; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22).*)
   7. **Save** when the document's `buildId` is still this build's (a newer build wins). Set `status:
      "needsApproval"`, the lines, `builtAt`, `pricesAsOf` (the run's `oldestReadAt`) (*built: or an approved lookup's
      read time, if older; see [findings](#from-the-cart-runs-work-t4-2026-12-18)*), `sourceHash`, `expiresAt`, and `failure: null`. A failure depends on what the
@@ -991,7 +993,8 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
     default, and `swap` otherwise. A product that misses only the rule's required tags (`ruleUnmet`) may be chosen
     (the spec's "chosen by hand"). One with no price, out of stock, or with no pickup is refused: the cart is pickup
     only.
-  - `keepUsual`: back to the default.
+  - `keepUsual`: back to the default. (*Built: on a line that still needs a look, the offer goes too, so it isn't asked
+    again; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22).*)
   - `skip: "haveIt"` and `unskip`. (*Built: unskipping a line bought elsewhere puts back the store its item had before;
     see [findings](#from-the-cart-runs-work-t4-2026-12-18).*)
   - **The actions that write an item setting** (`buyElsewhere` and `rate`) first read the run and refuse, as the
@@ -1246,6 +1249,10 @@ send. All are on the run, except the time.
 > refused them); a search shows its progress, and a line that leaves its group folds away, held first with a green
 > check after a search, a Swap choice or the stepper; the tag notes don't say the rule requires them; the Shopping List
 > tab's button shows once the Groceries list has something to buy; and the entry's JS budget went up by 1 kB.
+> From the code review: the total is worked out from the lines on screen, not taken from each answer; a line with a
+> request out takes only the stepper's presses, and a dialog says so and stays open; a rebuild drops a product turned
+> down since it was chosen; and focus goes to the page title when Build, Rebuild, Try again or Discard takes its button
+> away.
 
 > **Start with the `ui-feature` skill:** a clickable prototype in `prototype/` with mock data typed from T1's
 > contract. It covers the whole flow, including T7's states (connect, sending, success, stopped, the send dialogs), so
@@ -1298,7 +1305,8 @@ send. All are on the run, except the time.
 - **Focus and announcements:**
   - An action that moves a line to another group keeps focus at the same place in the list, as `BucketBoard` does.
     (*Built: the line folds away where it is, and focus moves on as the fold starts; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22).*)
-  - Each action is announced with the new total ("Skipped milk. Estimated total $54.20.").
+  - Each action is announced with the new total ("Skipped milk. Estimated total $54.20."). (*Built: the total of the
+    lines on screen, worked out with `estimatedTotal`, not the answer's; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22).*)
   - Dialogs return focus to the button that opened them. (*Built: or on to the next line, when the dialog's action
     folded the opener's line away; see [findings](#from-the-build-and-review-screens-work-t6-2026-12-22).*)
 - **Discard cart** deletes the open run, after a confirmation.
@@ -2188,7 +2196,7 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   - **Every move folds away:** any action that takes a line out of its group folds it where it is (450 ms, inert),
     then it joins its group; focus moves to the next line as the fold starts, and reduced motion moves it at once. A
     Swap choice and the stepper on a line that needs a look hold the line first with the green check, as a search
-    does; each stepper press restarts the 3 s.
+    does; each stepper press restarts the 3 s, and the line never folds while a request is out for it.
   - **Thumbs** are Solar's Like and Dislike (Linear), with the words beside them; the check is Solar's bold
     check-circle in a new `--success` (#1e7b3c) on `--success-tint` (#e7f5ec), in `styles.css`'s `:root` and the
     contrast test.
@@ -2201,7 +2209,37 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
       `repickLine` keeps the user's choice while it can be sent, even rejected or avoided, until the user changes it:
       keep usual, another choice, or a thumbs down on it (a rating is now a `rate` change, not a `refresh`, so it
       knows which product). A rule that starts avoiding the user's choice no longer drops it. A rebuild of the open
-      run carries the choice over. T4 refuses only a product that can't be sent ("That product can't be added: …").
+      run carries the choice over, unless the product was turned down after it was chosen (see the code review's
+      changes below). T4 refuses only a product that can't be sent ("That product can't be added: …").
+  - **From the code review** (2026-12-22):
+    - **A rebuild drops a choice turned down since.** A thumbs down in Purchase history, or on another line for the
+      item, takes the choice back at the next rebuild, as one on the line itself does at once: `carryOver` compares the
+      new candidate's rating with the previous line's. One already turned down when it was picked (Pick this time)
+      stays. A count or a skip on the line between the thumbs down and the rebuild refreshes the stored rating, and
+      then the choice stays too, with its "You turned this down" note.
+    - **Keep usual answers the offer on a line that still needs a look:** `offer` becomes null, since `reviewed` stays
+      false until the reason is confirmed. It isn't asked again while the line keeps that product; a search or a
+      rebuild works it out anew.
+    - **"Is this your usual …?" is only about the default** (`asksUsualBrand`, used by `reviewGroup` and the screen):
+      `pick` says how the default was picked, so a product swapped to isn't asked about.
+    - **Search again searches `searchTermFor(itemKey)`**, not the title: the server takes any other words, the title's
+      plural included, as the user's own, and then picks nothing unapproved.
+    - **The estimated total is worked out from the lines on screen** (`estimatedTotal`), not taken from an action's
+      answer: answers for two lines can land in either order. The API still sends its own.
+    - **A line action's answer that drops a `GET` still out asks for the run again:** the `GET` was for more than that
+      line (a reconnect, another line's 404 or 409).
+    - **One request at a time per line.** A stepper press made meanwhile is sent after it, or dropped when the answer
+      changed the product or skipped the line. Any other press is ignored; Swap and Buy elsewhere say "This item is
+      still being updated. Try again in a moment." and stay open.
+    - **Item stores are reloaded after a 404 or 409 too**, on Buy elsewhere and on Add back: the server saves the store
+      before it writes the line.
+    - **Building on open** keeps "Include items you buy elsewhere" from any unsent run (`needsApproval`, `building` or
+      `failed`), waits for a first answer that failed, and is dropped when the user leaves the view first. With Meal
+      planning's week field empty, a build is for this week.
+    - **Focus never drops to the page.** When Build, Rebuild, Try again or Discard takes its button away, focus goes to
+      the page title; when an answered question goes and its line stays, to the line's next question, or its Change. A
+      held line that folds after it was scrolled off screen moves focus without scrolling the page.
+    - **`toErrorMessage` gives the fallback for a `ZodError`**, everywhere: its message is JSON.
   - **The Shopping List tab's button** shows once the Groceries list has something left to buy, which is always so
     after Generate: no record says which week a list was generated for.
   - **A press opens the view, which builds** once the current run is known, with Meal planning's week and the open
@@ -2214,22 +2252,24 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     know whether a store is chosen; Preferences reloads them when the store changes.
   - **The contrast test** reads `KrogerCart.css`, tests `--success` on its tint and on white, and exempts
     `.cart-row.leaving`'s fade: the row is inert and on its way off the screen, like a disabled control.
-- **Bundle:** the entry's JS went from 128.57 kB to 129.65 kB: the nav item and its icon, the Groceries button, the
+- **Bundle:** the entry's JS went from 128.57 kB to 129.68 kB: the nav item and its icon, the Groceries button, the
   view's loader, the store field, and Solar's icon base, which the cart's icons now share, split into a chunk of its
   own (0.73 kB) that the first load fetches. **The JS budget went from 129 kB to 130 kB** (`check-bundle-size.mts`):
-  none of it can be lazy, since it's how the cart is reached. That leaves 0.35 kB for T7's entry changes. The entry's
-  CSS went from 7.01 kB to 7.03 kB (the two tokens). The cart chunk is 13.92 kB of JS and 2.41 kB of CSS, gzipped;
+  none of it can be lazy, since it's how the cart is reached. That leaves 0.32 kB for T7's entry changes. The entry's
+  CSS went from 7.01 kB to 7.03 kB (the two tokens). The cart chunk is 14.64 kB of JS and 2.42 kB of CSS, gzipped;
   Preferences went from 9.22 kB to 7.79 kB and Meal planning from 16.11 kB to 15.23 kB, as the code they share with
   the cart moved into shared chunks.
 - **Tests:** `useCartRun.test.tsx` (opening, polling, newest wins, offline, line answers, discard),
   `CartRow.test.tsx` (each line variant, the stepper's bounds, search states, the check and the fold, offline),
   `KrogerCartView.test.tsx` (the groups, a fold with focus and the total announced, a plain skip, a search held then
   folded, a search still flagged, nothing matched, the stepper's presses in order, Buy elsewhere, Swap's order,
-  notices, a failed build, building on open), and the Build buttons in `BucketBoard`, `ShoppingListPanel`, `Sidebar`
+  notices, a failed build, building on open, and each of the code review's cases), `App.krogerCart.test.tsx` (a Build
+  left behind doesn't build later), `errors.test.ts`, and the Build buttons in `BucketBoard`, `ShoppingListPanel`, `Sidebar`
   and `offlineControls`; `e2e/kroger-cart.spec.ts`, the keyboard flow in `e2e/a11y/flows.spec.ts`, and eleven cart
   states in `e2e/a11y/views.spec.ts` (nothing to review, building, every group with the list changed, searching,
   nothing matched, Swap, Buy elsewhere with an error, a product tried and not rated, prices old, a failed rebuild,
-  failed). Shared and backend tests cover `noReason` and Pick this time.
+  failed). The keyboard flow ends with Discard and Build, for where a browser leaves focus. Shared and backend tests
+  cover `noReason`, Pick this time, the answered offer and the choice turned down since.
 - **For later tasks:**
   - **T7:**
     - Send goes where "Sending to Kroger comes next." is, in `CartSummary`. Below 1400px the approved design puts Send
@@ -2238,7 +2278,7 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     - The sent screens, the two send dialogs and Preferences' Kroger account section are in the approved prototype
       (its states `sending`, `success`, `stopped-*`, `send-confirm`, `send-again`, `account-*`); the placeholder for
       a sent run in `EmptyRun` goes.
-    - `useCartRun` already polls while `sending`. The entry has 0.35 kB left.
+    - `useCartRun` already polls while `sending`. The entry has 0.32 kB left.
   - **T8:** the README's Testing, End-to-end tests and Accessibility scan sections: T6's unit tests, spec, keyboard
     flow and scan states (listed above), and `components/KrogerCart.css` among the stylesheets the contrast check
     reads.

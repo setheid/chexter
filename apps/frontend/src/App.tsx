@@ -84,7 +84,8 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   // cleared now: the confirmation stays open, saying so, until it's done.
   const [clearingBucket, setClearingBucket] = useState<Bucket | null>(null);
   const [clearRunning, setClearRunning] = useState<Bucket | null>(null);
-  // Build Kroger cart was pressed: the cart view builds when it opens (its chunk has the cart's API).
+  // Build Kroger cart was pressed: the cart view builds when it opens (its chunk has the cart's API). Leaving the view
+  // before it has taken the build drops it, so opening the cart later only shows it.
   const [cartBuildPending, setCartBuildPending] = useState(false);
   // What the clear says waits until its confirmation has closed, where it can be read.
   const reportAfterClear = useHeldReports(clearingBucket !== null);
@@ -248,6 +249,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   // page takes it to its title (useFocusOnChange, on the same key).
   function handleViewChange(nextView: View) {
     closeNav(pageKey(nextView, selectedBucketId) === currentPageKey);
+    if (nextView !== "cart") setCartBuildPending(false);
     setView(nextView);
   }
 
@@ -267,6 +269,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   function handleSelectBucket(bucket: Bucket) {
     closeNav(pageKey("bucket", bucket.id) === currentPageKey);
     setSelectedBucketId(bucket.id);
+    setCartBuildPending(false);
     setView("bucket");
   }
 

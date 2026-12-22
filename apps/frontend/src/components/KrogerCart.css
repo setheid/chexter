@@ -605,6 +605,12 @@
   overflow-y: auto;
 }
 
+/* Over the list, which scrolls under it. */
+.swap-refused {
+  flex: none;
+  margin: 0 0 10px;
+}
+
 .swap-option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

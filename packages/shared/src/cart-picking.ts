@@ -832,7 +832,10 @@ function sameSize(a: CartCandidate | undefined, b: CartCandidate | undefined): b
  *   (`largeSurplus` and the like) isn't reviewed until the user confirms it,
  *   unless the line already had that product and had been reviewed.
  * - The offer is a question about the default: once the user's own choice
- *   stands, the line has none.
+ *   stands, the line has none. `keepUsual` on a line that still needs a look
+ *   answers it too: the line isn't reviewed, so the offer goes, and isn't
+ *   asked again while the line keeps that product (a search or a rebuild
+ *   works it out anew).
  * - `notSearched` stays until a search: no other change brings candidates.
  */
 export function repickLine(line: CartLine, change: LineChange, context: PickContext): CartLine {
@@ -930,7 +933,14 @@ export function repickLine(line: CartLine, change: LineChange, context: PickCont
   next.status = next.skipReason !== null ? "skipped" : reviewReason === null ? "matched" : "needsReview";
   next.surplusNote = fit === null ? null : describeSurplus(context.need, fit);
   next.pick = choice.pick;
-  next.offer = userChoice === undefined ? choice.offer : null;
+  const offerAnswered =
+    change.kind === "keepUsual"
+      ? !next.reviewed
+      : change.kind !== "search" &&
+        line.chosenBy === "default" &&
+        line.offer === null &&
+        selectedUpc === line.selectedUpc;
+  next.offer = userChoice === undefined && !offerAnswered ? choice.offer : null;
   next.rate = choice.rate;
   next.candidates = orderCandidates(
     options,
@@ -958,6 +968,16 @@ export const UNSENDABLE_REVIEW_REASONS: readonly CartReviewReason[] = ["byWeight
 const isUnsendable = (reason: string | null) => reason !== null && UNSENDABLE_REVIEW_REASONS.some((r) => r === reason);
 
 /**
+ * Whether a line asks if its product is the user's usual brand: the picker
+ * chose it for its brand (`confirmBrand`), and the user hasn't answered.
+ * `pick` is how the default was picked, so a product the user chose instead
+ * isn't asked about.
+ */
+export function asksUsualBrand(line: Pick<CartLine, "pick" | "chosenBy" | "reviewed">): boolean {
+  return line.pick === "confirmBrand" && line.chosenBy === "default" && !line.reviewed;
+}
+
+/**
  * Where review lists a line:
  * - `done`: its task is no longer active;
  * - `skipped`;
@@ -970,7 +990,7 @@ const isUnsendable = (reason: string | null) => reason !== null && UNSENDABLE_RE
 export function reviewGroup(
   line: Pick<
     CartLine,
-    "taskActive" | "status" | "reviewReason" | "reviewed" | "selectedUpc" | "rate" | "offer" | "pick"
+    "taskActive" | "status" | "reviewReason" | "reviewed" | "selectedUpc" | "rate" | "offer" | "pick" | "chosenBy"
   >,
 ): ReviewGroup {
   if (!line.taskActive) return "done";
@@ -982,7 +1002,7 @@ export function reviewGroup(
     return "needsReview";
   }
   if (line.rate !== null) return "question";
-  if (!line.reviewed && (line.offer !== null || line.pick === "confirmBrand")) return "question";
+  if ((!line.reviewed && line.offer !== null) || asksUsualBrand(line)) return "question";
   return "ready";
 }
 

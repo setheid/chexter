@@ -283,17 +283,22 @@ function sameNeed(a: CartLine["need"], b: CartLine["need"]): boolean {
  * A rebuilt line with the user's choices on the run's previous line for the
  * same task and item (`sameLineItem`): a product they chose (a swap, the
  * offer, a search result) while it's still a candidate, with how they chose
- * it; a count they set, while the product and the need are the same; and,
- * only while the line is still for the same purchase (`samePurchase`: the
- * same occurrence key), a skip and their review, when the reason and the
- * product are the same. Generating a new week's list rewrites the same task
- * with a new occurrence key: last week's "have it" isn't this week's, and
- * nobody has looked at this week's line yet.
+ * it, unless they've turned it down since (in Purchase history, or on another
+ * line for the item); a count they set, while the product and the need are
+ * the same; and, only while the line is still for the same purchase
+ * (`samePurchase`: the same occurrence key), a skip and their review, when
+ * the reason and the product are the same. Generating a new week's list
+ * rewrites the same task with a new occurrence key: last week's "have it"
+ * isn't this week's, and nobody has looked at this week's line yet.
  */
 export function carryOver(line: CartLine, previous: CartLine, context: PickContext, samePurchase: boolean): CartLine {
   let next = line;
   const chosen = previous.chosenBy !== null && previous.chosenBy !== "default" ? previous.selectedUpc : null;
-  if (chosen !== null && findCandidate(next, chosen)) {
+  const candidate = chosen === null ? undefined : findCandidate(next, chosen);
+  // One already turned down when they chose it (Pick this time) stays: the previous line's candidate says so.
+  const turnedDownSince =
+    chosen !== null && candidate?.approval === "rejected" && findCandidate(previous, chosen)?.approval !== "rejected";
+  if (chosen !== null && candidate && !turnedDownSince) {
     const taken = repickLine(next, { kind: "choose", upc: chosen }, context);
     if (taken !== next) {
       next =

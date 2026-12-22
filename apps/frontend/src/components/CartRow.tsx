@@ -64,13 +64,17 @@ export function CartRow({ line, canWrite, handlers, storeOf, readOnly = false, c
     if (countReason) setOpen(true);
   }
 
-  // Fold from the row's own height to nothing: a height transition can't start from auto.
+  // Fold from the row's own height to nothing: a height transition can't start from auto. A row that stays after all
+  // gets its own height back.
   useLayoutEffect(() => {
     const row = rowRef.current;
     if (!leaving || !row) return;
     row.style.height = `${row.offsetHeight}px`;
     void row.offsetHeight;
     row.style.height = "0px";
+    return () => {
+      row.style.height = "";
+    };
   }, [leaving]);
 
   const skipped = group === "skipped" ? skipText(line, storeOf) : null;

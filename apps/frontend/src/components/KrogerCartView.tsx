@@ -13,11 +13,16 @@
  *   where it is (`fold`), then it joins its new group, and focus moves on to
  *   the next line as the fold starts (as BucketBoard keeps it in place).
  *   A search, a Swap choice or the stepper on a line that needs a look first
- *   holds the line where it is with a green check (`land`), then folds it.
+ *   holds the line where it is with a green check (`settle`), then folds it.
+ * - One request is out per line at a time. A press on the stepper meanwhile
+ *   waits for it; any other is ignored, and a dialog says so and stays open.
+ * - Focus never drops to the page when an answer takes its control away
+ *   (`keepFocus`).
  * - Each action is announced with the new total.
  */
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
+import { daySchema } from "@todo-app/shared";
 import { reviewGroup, selectedCandidate, type ReviewGroup } from "@todo-app/shared/cart-picking";
 import {
   cartLabel,
@@ -30,6 +35,7 @@ import { useAnnouncer } from "../hooks/useAnnouncer";
 import { useCartRun } from "../hooks/useCartRun";
 import { useCanWrite } from "../hooks/useConnectivity";
 import { countsOf, GROUP_HINTS, GROUP_LABELS, groupLines, plural } from "../lib/cartFormat";
+import { startOfWeekIso } from "../lib/date";
 import { formatMoney } from "../lib/dealFormat";
 import { BuildingRun, CartNotices, CartSummary, EmptyRun, FailedRun } from "./CartFrame";
 import { ElsewhereDialog, SwapDialog } from "./CartDialogs";
@@ -43,7 +49,7 @@ import "./KrogerCart.css";
 export const CART_FOUND_MS = 3000;
 
 type Props = {
-  /** The week a build is for: Meal planning's. */
+  /** The week a build is for: Meal planning's. Its date field can be empty; then a build is for this week. */
   weekOf: string;
   /** Build Kroger cart opened the view: build once the current run is known. */
   buildOnOpen: boolean;
@@ -53,7 +59,7 @@ type Props = {
   storeOf: (itemKey: string) => string | null;
   /** The stores the user buys at, as Buy elsewhere's suggestions. */
   stores: string[];
-  /** Buy elsewhere, or Add back on a line bought elsewhere, changed an item's store. */
+  /** Buy elsewhere, or Add back on a line bought elsewhere, changed an item's store, or may have. */
   onItemStoresChanged: () => void;
   onError: (message: string | null) => void;
   onOpenPreferences: () => void;
@@ -64,6 +70,13 @@ type Props = {
 type Held = { group: ReviewGroup; frozen?: CartLine };
 type DialogState = { kind: "swap" | "elsewhere"; lineId: string } | { kind: "discard" };
 type LineAnswerOk = CartLineResponse & { runId: string };
+/** How a line action ended: applied; or not, and why (`runChanged`: see `LineAnswer`). */
+type Outcome = { ok: true } | { ok: false; message: string; runChanged: boolean };
+
+/** What a dialog says when its line's last request is still out. */
+const BUSY_MESSAGE = "This item is still being updated. Try again in a moment.";
+/** The statuses of a run no send has started, which the review shows. */
+const UNSENT_STATUSES = ["needsApproval", "building", "failed"];
 
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 const lineSelector = (lineId: string) => `[data-line-id="${CSS.escape(lineId)}"]`;
@@ -76,6 +89,17 @@ function focusSmoothly(element: HTMLElement) {
     element.scrollIntoView?.({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
   }
 }
+
+/** Whether any of an element is on screen. */
+function onScreen(element: HTMLElement): boolean {
+  const box = element.getBoundingClientRect();
+  return box.bottom > 0 && box.top < window.innerHeight;
+}
+
+/** A line's next question's first answer, else its first control. */
+const firstControl = (row: HTMLElement) =>
+  row.querySelector<HTMLElement>(".cart-asks button:not([disabled])") ??
+  row.querySelector<HTMLElement>("button:not([disabled]), input:not([disabled])");
 
 const forget =
   <T,>(lineId: string) =>
@@ -146,6 +170,8 @@ export default function KrogerCartView({
   const foldFocus = useRef(new Map<string, HTMLElement>());
   // A control to focus after the next render.
   const focusNext = useRef<string | null>(null);
+  // The focused control an answer may take away, and where focus goes if it does (`keepFocus`).
+  const keptFocus = useRef<{ control: Element; to: () => HTMLElement | null } | null>(null);
   // Lines with a request out, which ignore other presses; and the count each stepper is heading for.
   const busy = useRef(new Set<string>());
   const countTargets = useRef(new Map<string, number>());
@@ -163,6 +189,21 @@ export default function KrogerCartView({
     if (!element) return;
     focusSmoothly(element);
     if (element instanceof HTMLInputElement) element.select();
+  });
+
+  useLayoutEffect(() => {
+    const kept = keptFocus.current;
+    if (!kept) return;
+    const active = document.activeElement;
+    if (kept.control.isConnected) {
+      // Still there: watched until the user moves on from it.
+      if (active !== kept.control) keptFocus.current = null;
+      return;
+    }
+    keptFocus.current = null;
+    if (active && active !== document.body) return;
+    const next = kept.to();
+    if (next) focusSmoothly(next);
   });
 
   // A build that finished replaces the lines, so nothing shown about the old ones carries on. Reset while rendering,
@@ -213,6 +254,16 @@ export default function KrogerCartView({
     lineTimers.current.delete(lineId);
   }
 
+  /**
+   * Before an answer or a build that may take away the control with focus
+   * (an answered question, a Rebuild button): if it does, focus goes to `to`
+   * rather than to the page, a dead end for Tab in WebKit.
+   */
+  function keepFocus(to: () => HTMLElement | null) {
+    const control = document.activeElement;
+    keptFocus.current = control && control !== document.body ? { control, to } : null;
+  }
+
   const lineOf = (lineId: string) => latest.current.lines.find((line) => line.id === lineId);
 
   /**
@@ -226,12 +277,9 @@ export default function KrogerCartView({
       (row) => row.dataset.lineId === lineId || !row.classList.contains("leaving"),
     );
     const at = rows.findIndex((row) => row.dataset.lineId === lineId);
-    const first = (row: HTMLElement) =>
-      row.querySelector<HTMLElement>(".cart-asks button:not([disabled])") ??
-      row.querySelector<HTMLElement>("button:not([disabled]), input:not([disabled])");
     const order = at < 0 ? [] : [...rows.slice(at + 1), ...rows.slice(0, at).reverse()];
     for (const row of order) {
-      const control = first(row);
+      const control = firstControl(row);
       if (control) return control;
     }
     return pageTitle();
@@ -242,14 +290,19 @@ export default function KrogerCartView({
    * new group. Focus on it moves to the next line as the fold starts; a
    * dialog that made the change returns focus there (Dialog's `returnFocus`).
    * Call it before the answer is applied, while the list is as it was.
+   * `timed`: the end of a held line's wait, not a press. If the user has
+   * scrolled the line away by then, focus moves but the page stays put.
    */
-  function fold(lineId: string, group: ReviewGroup, frozen: CartLine, text: string | null) {
+  function fold(lineId: string, group: ReviewGroup, frozen: CartLine, text: string | null, timed = false) {
     const row = document.querySelector<HTMLElement>(lineSelector(lineId));
     const next = controlAfter(lineId);
     if (next) {
       foldFocus.current.set(lineId, next);
       const active = document.activeElement;
-      if (!active || active === document.body || row?.contains(active)) focusSmoothly(next);
+      if (!active || active === document.body || row?.contains(active)) {
+        if (timed && row && !onScreen(row)) next.focus({ preventScroll: true });
+        else focusSmoothly(next);
+      }
     }
     const release = () => {
       foldFocus.current.delete(lineId);
@@ -266,13 +319,24 @@ export default function KrogerCartView({
     schedule(lineId, CART_ROW_LEAVE_MS, release);
   }
 
-  /** A held line's wait is over: it folds away with its check, then joins its group. */
+  /**
+   * A held line's wait is over: it folds away with its check, then joins its
+   * group. Not while a request is out for it (a press just before the end):
+   * the answer says what's next, and starts the wait again if it's to stay.
+   */
   function leave(lineId: string) {
+    if (busy.current.has(lineId)) return;
     const shown = latest.current.held[lineId];
     const line = lineOf(lineId);
     if (!shown || !line) return;
     const now = latest.current.progress[lineId];
-    fold(lineId, shown.group, line, now?.phase === "found" ? now.text : null);
+    fold(lineId, shown.group, line, now?.phase === "found" ? now.text : null, true);
+  }
+
+  /** After a refusal: a held line whose wait ended while the request was out waits again. */
+  function resumeWait(lineId: string) {
+    if (latest.current.progress[lineId]?.phase !== "found" || lineTimers.current.has(lineId)) return;
+    schedule(lineId, CART_FOUND_MS, () => leave(lineId));
   }
 
   /**
@@ -281,10 +345,13 @@ export default function KrogerCartView({
    * stepper) holds a line leaving Needs a look or Quick questions with a
    * green check first, focus on its Change unless the user is still on the
    * stepper; a search's product that still needs a look stays with the check
-   * above its new reason.
+   * above its new reason. When the answer takes away the control that had
+   * focus and the line stays, focus goes to its next question, or its Change.
    */
-  function settle(before: CartLine, answer: LineAnswerOk, words: string, landing?: { prefix: string; focus: boolean }) {
-    const lineId = before.id;
+  function settle(asked: CartLine, answer: LineAnswerOk, words: string, landing?: { prefix: string; focus: boolean }) {
+    const lineId = asked.id;
+    // As it shows now: another answer, or a GET, may have landed since the press.
+    const before = lineOf(lineId) ?? asked;
     const after = answer.line;
     const shown = latest.current.held[lineId];
     const from = shown?.group ?? reviewGroup(before);
@@ -293,7 +360,15 @@ export default function KrogerCartView({
     const product = selectedCandidate(after)?.description ?? after.title;
     const leavesForCart =
       from !== to && (from === "needsReview" || from === "question") && (to === "ready" || to === "question");
-    if (landing && leavesForCart) {
+    if (document.querySelector(at)?.contains(document.activeElement)) {
+      keepFocus(() => {
+        const row = document.querySelector<HTMLElement>(at);
+        return (row && firstControl(row)) ?? pageTitle();
+      });
+    }
+    if (from !== to && latest.current.progress[lineId]?.phase === "leaving") {
+      // Already folding away: it joins its group, as this answer leaves it, when the fold ends.
+    } else if (landing && leavesForCart) {
       cancel(lineId);
       setHeld((all) => ({ ...all, [lineId]: { group: from } }));
       setProgress((all) => ({
@@ -310,12 +385,13 @@ export default function KrogerCartView({
     } else {
       if (shown) {
         cancel(lineId);
+        foldFocus.current.delete(lineId);
         setHeld(forget(lineId));
       }
       setProgress(forget(lineId));
     }
-    cart.applyLine(answer);
-    announce(`${words} Estimated total ${formatMoney(answer.estimatedTotal)}.`);
+    const total = cart.applyLine(answer);
+    announce(`${words} Estimated total ${formatMoney(total)}.`);
   }
 
   /** One action on a line: one at a time per line; an answer settles, a refusal is reported. */
@@ -324,20 +400,38 @@ export default function KrogerCartView({
     action: UpdateCartLineRequest,
     words: (after: CartLine) => string,
     landing?: { prefix: string; focus: boolean },
-  ): Promise<string | null> {
-    if (busy.current.has(line.id)) return null;
+  ): Promise<Outcome> {
+    if (busy.current.has(line.id)) return { ok: false, message: BUSY_MESSAGE, runChanged: false };
     busy.current.add(line.id);
-    const before = lineOf(line.id) ?? line;
     const answer = await cart.updateLine(line.id, action);
     busy.current.delete(line.id);
     if ("error" in answer) {
       onError(answer.error);
       announce(answer.error);
-      return answer.error;
+      resumeWait(line.id);
+      sendWaitingCount(line, line);
+      return { ok: false, message: answer.error, runChanged: answer.runChanged };
     }
     onError(null);
-    settle(before, answer, words(answer.line), landing);
-    return null;
+    settle(line, answer, words(answer.line), landing);
+    sendWaitingCount(line, answer.line);
+    return { ok: true };
+  }
+
+  /**
+   * The stepper's presses made while another request was out for the line,
+   * sent now that it's answered; or dropped, when the answer took the product
+   * they counted out of the cart (a swap, a skip).
+   */
+  function sendWaitingCount(asked: CartLine, after: CartLine) {
+    if (!countTargets.current.has(asked.id)) return;
+    const group = reviewGroup(after);
+    if (after.selectedUpc === asked.selectedUpc && group !== "skipped" && group !== "done") {
+      void sendCounts(asked.id);
+      return;
+    }
+    countTargets.current.delete(asked.id);
+    setCounts(forget(asked.id));
   }
 
   /** The stepper's presses, sent one after another; each answer restarts the green check's wait. */
@@ -357,6 +451,7 @@ export default function KrogerCartView({
         countTargets.current.delete(lineId);
         onError(answer.error);
         announce(answer.error);
+        resumeWait(lineId);
         break;
       }
       onError(null);
@@ -372,7 +467,6 @@ export default function KrogerCartView({
     const at = lineSelector(line.id);
     setProgress((all) => ({ ...all, [line.id]: { phase: "searching", term } }));
     announce(`Searching Kroger for “${term}”…`);
-    const before = lineOf(line.id) ?? line;
     const answer = await cart.searchLine(line.id, term);
     busy.current.delete(line.id);
     if ("error" in answer) {
@@ -380,6 +474,7 @@ export default function KrogerCartView({
       onError(answer.error);
       announce(answer.error);
       focusNext.current = `${at} .cart-search-input`;
+      sendWaitingCount(line, line);
       return;
     }
     onError(null);
@@ -401,8 +496,14 @@ export default function KrogerCartView({
         reviewGroup(after) === "needsReview" && after.reviewReason
           ? `Found ${product}. ${cartLabel("review", after.reviewReason)}`
           : `Found ${product}. It's in your cart.`;
-      settle(before, answer, words, { prefix: "Found it. ", focus: true });
+      settle(line, answer, words, { prefix: "Found it. ", focus: true });
     }
+    sendWaitingCount(line, after);
+  }
+
+  /** The server saves an item's store before the line, so a refusal because the run changed may still have saved it. */
+  function storesChangedBy(outcome: Outcome) {
+    if (outcome.ok || outcome.runChanged) onItemStoresChanged();
   }
 
   const handlers: LineHandlers = {
@@ -416,8 +517,8 @@ export default function KrogerCartView({
     onHaveIt: (line) => void act(line, { skip: "haveIt" }, (after) => `Skipped ${after.title}: you have it.`),
     onElsewhere: (line) => setDialog({ kind: "elsewhere", lineId: line.id }),
     onUnskip: (line) =>
-      void act(line, { unskip: true }, (after) => `Added ${after.title} back.`).then((refused) => {
-        if (!refused && line.skipReason === "elsewhere") onItemStoresChanged();
+      void act(line, { unskip: true }, (after) => `Added ${after.title} back.`).then((outcome) => {
+        if (line.skipReason === "elsewhere") storesChangedBy(outcome);
       }),
     onKeepUsual: (line) => void act(line, { keepUsual: true }, (after) => `Kept your usual ${after.title}.`),
     onTakeOffer: (line) => {
@@ -442,7 +543,10 @@ export default function KrogerCartView({
     setHeld({});
     setProgress({});
     setCounts({});
-    const refused = await cart.build(weekOf, includeOtherStores);
+    // The button pressed goes as the run changes (a notice, an empty or failed panel).
+    keepFocus(pageTitle);
+    const week = daySchema.safeParse(weekOf).success ? weekOf : startOfWeekIso();
+    const refused = await cart.build(week, includeOtherStores);
     if (refused) {
       onError(refused);
       announce(refused);
@@ -452,17 +556,20 @@ export default function KrogerCartView({
     announce(kept ? "Rebuilding your cart…" : "Building your cart…");
   }
 
-  // Opened by Build Kroger cart: build once the current run is known, keeping its "Include items you buy elsewhere".
+  // Opened by Build Kroger cart: build once the current run is known, keeping its "Include items you buy elsewhere"
+  // (whatever an unsent run's status). After a first answer that failed, that's once Try again or a reconnect has it.
   const taken = useRef(false);
   const buildOnce = useEffectEvent(() => {
-    if (!buildOnOpen || taken.current || cart.state.status === "loading") return;
+    if (!buildOnOpen || taken.current || cart.state.status !== "ready") return;
     taken.current = true;
     onBuildTaken();
-    const open = cart.state.status === "ready" ? cart.state.run : null;
-    void build(open?.status === "needsApproval" ? open.includeOtherStores : false);
+    void build(run !== null && UNSENT_STATUSES.includes(run.status) && run.includeOtherStores);
   });
   useEffect(() => buildOnce(), [buildOnOpen, cart.state.status]);
 
+  /** Closes a line's dialog, unless another has opened since. */
+  const closeDialog = (kind: "swap" | "elsewhere", lineId: string) =>
+    setDialog((shown) => (shown?.kind === kind && shown.lineId === lineId ? null : shown));
   const dialogLine = dialog && "lineId" in dialog ? (lines.find((line) => line.id === dialog.lineId) ?? null) : null;
   /** Where a dialog returns focus when its line's button is gone or folding: on from the line, else its first button. */
   function returnTo(lineId: string | undefined, label: RegExp): HTMLElement | null {
@@ -480,12 +587,19 @@ export default function KrogerCartView({
     content = (
       <section className="cart-empty">
         <p>{cart.state.message}</p>
-        <button type="button" className="ghost-button" onClick={cart.refresh}>
+        <button
+          type="button"
+          className="ghost-button"
+          onClick={() => {
+            keepFocus(pageTitle);
+            cart.refresh();
+          }}
+        >
           Try again
         </button>
       </section>
     );
-  } else if (!run || !["needsApproval", "building", "failed"].includes(run.status)) {
+  } else if (!run || !UNSENT_STATUSES.includes(run.status)) {
     content = <EmptyRun sent={run !== null} canWrite={canWrite} onBuild={() => void build(false)} />;
   } else if (run.status === "building" && run.lines.length === 0) {
     content = <BuildingRun storeName={run.store?.name ?? "your store"} />;
@@ -563,14 +677,16 @@ export default function KrogerCartView({
         returnFocus={() => returnTo(dialogLine?.id, /^(Swap|Choose|See)/)}
         onChoose={(upc) => {
           const line = dialogLine;
-          setDialog(null);
-          if (!line) return;
+          if (!line) return null;
+          if (busy.current.has(line.id)) return BUSY_MESSAGE;
+          closeDialog("swap", line.id);
           void act(
             line,
             { choose: { upc } },
             (after) => `${selectedCandidate(after)?.description ?? after.title} chosen for ${after.title}.`,
             { prefix: "", focus: true },
           );
+          return null;
         }}
       />
       <ElsewhereDialog
@@ -583,14 +699,14 @@ export default function KrogerCartView({
         onSave={async (store) => {
           const line = dialogLine;
           if (!line) return null;
-          const refused = await act(
+          const outcome = await act(
             line,
             { buyElsewhere: { store } },
             (after) => `Buying ${after.title} at ${store}. It's left out of your Kroger carts.`,
           );
-          if (refused) return refused;
-          setDialog(null);
-          onItemStoresChanged();
+          storesChangedBy(outcome);
+          if (!outcome.ok) return outcome.message;
+          closeDialog("elsewhere", line.id);
           return null;
         }}
       />
@@ -602,6 +718,8 @@ export default function KrogerCartView({
         onConfirm={() => {
           setDialog(null);
           void cart.discard().then((refused) => {
+            // The dialog gave focus back to Discard cart, which goes with the run.
+            if (!refused) keepFocus(pageTitle);
             onError(refused);
             announce(refused ?? "Cart discarded.");
           });

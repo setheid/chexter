@@ -53,8 +53,8 @@ function context(itemTypeKey: "milk" | "rice", need: Need | null): PickContext {
   };
 }
 
-/** A line built from the gallon, as a build picks it. */
-function built(pickContext: PickContext): CartLine {
+/** A line built from the gallon (or the products given), as a build picks it. */
+function built(pickContext: PickContext, products: readonly KrogerProduct[] = [GALLON]): CartLine {
   const basis: LineBasis = {
     id: "line",
     todoId: "line",
@@ -67,7 +67,13 @@ function built(pickContext: PickContext): CartLine {
   };
   return lineFromPick(
     basis,
-    pickLine({ ...pickContext, now: NOW, products: [toDealProduct(GALLON)], sameItem: () => false, timezone: null }),
+    pickLine({
+      ...pickContext,
+      now: NOW,
+      products: products.map(toDealProduct),
+      sameItem: () => false,
+      timezone: null,
+    }),
   );
 }
 
@@ -127,6 +133,52 @@ describe("carrying choices to another purchase", () => {
     expect(next).toMatchObject({ packageCount: 3, countSetByUser: true, skipReason: null, reviewed: false });
     expect(next.status).not.toBe("skipped");
     expect(carryOver(built(milk), skipped, milk, true)).toMatchObject({ skipReason: "haveIt", status: "skipped" });
+  });
+});
+
+describe("carrying a product the user chose", () => {
+  const OTHER_UPC = "0000000000202";
+  const OTHER: KrogerProduct = {
+    ...GALLON,
+    productId: OTHER_UPC,
+    upc: OTHER_UPC,
+    brand: "Example Farms",
+    description: "Example Farms 2% Reduced Fat Milk",
+  };
+  const milk = context("milk", gallons(1));
+  const turnedDown: PickContext = {
+    ...milk,
+    ratings: [
+      ...milk.ratings,
+      {
+        upc: OTHER_UPC,
+        brand: OTHER.brand,
+        description: OTHER.description,
+        status: "rejected",
+        updatedAt: "2026-12-15T00:00:00.000Z",
+      },
+    ],
+  };
+
+  it("drops a swap turned down since, back to the default", () => {
+    const swapped = repickLine(built(milk, [GALLON, OTHER]), { kind: "choose", upc: OTHER_UPC }, milk);
+    expect(swapped).toMatchObject({ selectedUpc: OTHER_UPC, chosenBy: "swap" });
+    expect(carryOver(built(milk, [GALLON, OTHER]), swapped, milk, true)).toMatchObject({
+      selectedUpc: OTHER_UPC,
+      chosenBy: "swap",
+    });
+    expect(carryOver(built(turnedDown, [GALLON, OTHER]), swapped, turnedDown, true)).toMatchObject({
+      selectedUpc: GALLON_UPC,
+      chosenBy: "default",
+    });
+  });
+
+  it("keeps one already turned down when it was picked this time", () => {
+    const picked = repickLine(built(turnedDown, [GALLON, OTHER]), { kind: "choose", upc: OTHER_UPC }, turnedDown);
+    expect(carryOver(built(turnedDown, [GALLON, OTHER]), picked, turnedDown, true)).toMatchObject({
+      selectedUpc: OTHER_UPC,
+      chosenBy: "swap",
+    });
   });
 });
 

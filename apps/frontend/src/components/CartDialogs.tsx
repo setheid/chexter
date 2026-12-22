@@ -73,7 +73,8 @@ type SwapProps = {
   storeName: string;
   canWrite: boolean;
   onClose: () => void;
-  onChoose: (upc: string) => void;
+  /** Returns null when the choice is taken (the caller closes the dialog), or why it can't be now. */
+  onChoose: (upc: string) => string | null;
   returnFocus?: () => HTMLElement | null;
 };
 
@@ -84,13 +85,6 @@ type SwapProps = {
  * can't sell for pickup, saying why, with no choice.
  */
 export function SwapDialog({ open, line, storeName, canWrite, onClose, onChoose, returnFocus }: SwapProps) {
-  const candidates = line?.candidates ?? [];
-  const ordered = [
-    ...candidates.filter(isChoosable),
-    ...candidates.filter((candidate) => !isChoosable(candidate) && isSendable(candidate)),
-    ...candidates.filter((candidate) => !isSendable(candidate)),
-  ];
-  const firstChoice = ordered.find((candidate) => isChoosable(candidate) && candidate.upc !== line?.selectedUpc);
   return (
     <Dialog
       open={open}
@@ -102,9 +96,32 @@ export function SwapDialog({ open, line, storeName, canWrite, onClose, onChoose,
       title={line ? (line.selectedUpc ? `Swap ${line.title}` : `Choose ${line.title}`) : ""}
       description={line ? [needOf(line), storeName].filter(Boolean).join(" · ") : null}
     >
+      {line ? <SwapList line={line} canWrite={canWrite} onChoose={onChoose} /> : null}
+    </Dialog>
+  );
+}
+
+/** The products, and why a choice wasn't taken: mounted with the open dialog, so the next opening starts clean. */
+function SwapList({ line, canWrite, onChoose }: Pick<SwapProps, "canWrite" | "onChoose"> & { line: CartLine }) {
+  const [refused, setRefused] = useState<string | null>(null);
+  const { candidates } = line;
+  const ordered = [
+    ...candidates.filter(isChoosable),
+    ...candidates.filter((candidate) => !isChoosable(candidate) && isSendable(candidate)),
+    ...candidates.filter((candidate) => !isSendable(candidate)),
+  ];
+  const firstChoice = ordered.find((candidate) => isChoosable(candidate) && candidate.upc !== line.selectedUpc);
+  const choose = (upc: string) => setRefused(onChoose(upc));
+  return (
+    <>
+      {refused ? (
+        <p className="form-error swap-refused" role="alert">
+          {refused}
+        </p>
+      ) : null}
       <ul className="swap-list">
         {ordered.map((candidate) => {
-          const chosen = candidate.upc === line?.selectedUpc;
+          const chosen = candidate.upc === line.selectedUpc;
           const reason = whyNot(candidate);
           const named = `${candidate.description}${candidate.size ? `, ${candidate.size}` : ""}`;
           return (
@@ -134,7 +151,7 @@ export function SwapDialog({ open, line, storeName, canWrite, onClose, onChoose,
                         className="ghost-button pref-small-button"
                         disabled={!canWrite}
                         aria-label={`Pick this time: ${named}`}
-                        onClick={() => onChoose(candidate.upc)}
+                        onClick={() => choose(candidate.upc)}
                       >
                         Pick this time
                       </button>
@@ -147,7 +164,7 @@ export function SwapDialog({ open, line, storeName, canWrite, onClose, onChoose,
                     disabled={!canWrite}
                     data-autofocus={candidate === firstChoice ? true : undefined}
                     aria-label={`Choose ${named}`}
-                    onClick={() => onChoose(candidate.upc)}
+                    onClick={() => choose(candidate.upc)}
                   >
                     Choose
                   </button>
@@ -158,7 +175,7 @@ export function SwapDialog({ open, line, storeName, canWrite, onClose, onChoose,
         })}
       </ul>
       <p className="swap-source">Prices come from Kroger for your store. Digital coupons aren&apos;t included.</p>
-    </Dialog>
+    </>
   );
 }
 
@@ -176,17 +193,6 @@ type ElsewhereProps = {
 
 /** Buy elsewhere: the store, with the user's stores as suggestions. Saved, the line is skipped and the item keeps the store. */
 export function ElsewhereDialog({ open, line, stores, canWrite, onClose, onSave, returnFocus }: ElsewhereProps) {
-  const id = useId();
-  const [store, setStore] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  // Opened for another line: a fresh field. Reset while rendering (the dialog stays mounted, as Dialog asks).
-  const [shownFor, setShownFor] = useState(line?.id ?? null);
-  if (line && line.id !== shownFor) {
-    setShownFor(line.id);
-    setStore("");
-    setError(null);
-  }
   return (
     <Dialog
       open={open}
@@ -196,58 +202,80 @@ export function ElsewhereDialog({ open, line, stores, canWrite, onClose, onSave,
       title={line ? `Buy ${line.title} elsewhere` : ""}
       description="Your Kroger carts leave it out, and your Groceries list shows where you buy it."
     >
-      <form
-        className="cart-form"
-        noValidate
-        aria-busy={saving || undefined}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const name = store.trim();
-          if (saving) return;
-          if (!name) {
-            setError("Name the store");
-            return;
-          }
-          // Any of Kroger's names, as the server refuses them: that's not elsewhere.
-          if (isKroger(name)) {
-            setError("Name a store other than Kroger");
-            return;
-          }
-          setSaving(true);
-          void onSave(name).then((refused) => {
-            setSaving(false);
-            setError(refused);
-          });
-        }}
-      >
-        <FormField
-          id={`${id}-store`}
-          label="Store"
-          value={store}
-          list={`${id}-stores`}
-          autoComplete="off"
-          maxLength={60}
-          error={error}
-          data-autofocus
-          onChange={(event) => {
-            setStore(event.target.value);
-            setError(null);
-          }}
-        />
-        <datalist id={`${id}-stores`}>
-          {stores.map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
-        <div className="composer-actions">
-          <button type="button" className="ghost-button" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="primary-button" disabled={!canWrite} aria-disabled={saving || undefined}>
-            {saving ? "Saving…" : "Buy elsewhere"}
-          </button>
-        </div>
-      </form>
+      {line ? (
+        <ElsewhereForm key={line.id} stores={stores} canWrite={canWrite} onClose={onClose} onSave={onSave} />
+      ) : null}
     </Dialog>
+  );
+}
+
+/**
+ * The form, mounted with the open dialog and keyed by its line: a save still
+ * out when the dialog closed can't disable another line's form, or put its
+ * error there.
+ */
+function ElsewhereForm({
+  stores,
+  canWrite,
+  onClose,
+  onSave,
+}: Pick<ElsewhereProps, "stores" | "canWrite" | "onClose" | "onSave">) {
+  const id = useId();
+  const [store, setStore] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  return (
+    <form
+      className="cart-form"
+      noValidate
+      aria-busy={saving || undefined}
+      onSubmit={(event) => {
+        event.preventDefault();
+        const name = store.trim();
+        if (saving) return;
+        if (!name) {
+          setError("Name the store");
+          return;
+        }
+        // Any of Kroger's names, as the server refuses them: that's not elsewhere.
+        if (isKroger(name)) {
+          setError("Name a store other than Kroger");
+          return;
+        }
+        setSaving(true);
+        void onSave(name).then((refused) => {
+          setSaving(false);
+          setError(refused);
+        });
+      }}
+    >
+      <FormField
+        id={`${id}-store`}
+        label="Store"
+        value={store}
+        list={`${id}-stores`}
+        autoComplete="off"
+        maxLength={60}
+        error={error}
+        data-autofocus
+        onChange={(event) => {
+          setStore(event.target.value);
+          setError(null);
+        }}
+      />
+      <datalist id={`${id}-stores`}>
+        {stores.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      <div className="composer-actions">
+        <button type="button" className="ghost-button" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="submit" className="primary-button" disabled={!canWrite} aria-disabled={saving || undefined}>
+          {saving ? "Saving…" : "Buy elsewhere"}
+        </button>
+      </div>
+    </form>
   );
 }

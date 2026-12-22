@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CART_POLL_INTERVAL_MS, useCartRun } from "../src/hooks/useCartRun";
 import { ApiError, OfflineError } from "../src/lib/api";
 import * as cartRunsApi from "../src/lib/cartRunsApi";
-import { butterLine, reviewRun, run } from "./fixtures/cartRuns";
+import { butterLine, milkLine, reviewRun, run } from "./fixtures/cartRuns";
 import { goOffline, goOnline } from "./offline";
 
 vi.mock("../src/lib/cartRunsApi", () => ({
@@ -137,10 +137,65 @@ describe("useCartRun", () => {
     // Not applied until the caller says so.
     expect(result.current.state).toEqual({ status: "ready", run: ready });
 
-    act(() => result.current.applyLine(answer as Exclude<typeof answer, { error: string } | undefined>));
+    act(() => {
+      result.current.applyLine(answer as Exclude<typeof answer, { error: string } | undefined>);
+    });
     expect(result.current.state).toMatchObject({ status: "ready", run: { estimatedTotal: 10.76 } });
     const shown = result.current.state.status === "ready" ? result.current.state.run : null;
     expect(shown?.lines.find((each) => each.id === "butter")).toEqual(confirmed);
+  });
+
+  it("totals the lines shown, whichever order two lines' answers land in", async () => {
+    api.getCurrentCartRun.mockResolvedValueOnce(ready);
+    const { result } = renderHook(() => useCartRun());
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    // The server skipped the milk, then the spaghetti; the spaghetti's answer lands first.
+    const spaghetti = ready.lines.find((each) => each.id === "spaghetti")!;
+    const totals: number[] = [];
+    act(() => {
+      totals.push(
+        result.current.applyLine({
+          line: { ...spaghetti, status: "skipped", skipReason: "noReason" },
+          estimatedTotal: 0,
+          runId: ready.id,
+        }),
+        result.current.applyLine({
+          line: { ...milkLine, status: "skipped", skipReason: "noReason" },
+          estimatedTotal: 2.98,
+          runId: ready.id,
+        }),
+      );
+    });
+    expect(totals).toEqual([3.49, 0]);
+    expect(result.current.state).toMatchObject({ status: "ready", run: { estimatedTotal: 0 } });
+  });
+
+  it("asks again after a line answer drops a GET still out: it was for more than that line", async () => {
+    api.getCurrentCartRun.mockResolvedValueOnce(ready);
+    const { result } = renderHook(() => useCartRun());
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+
+    // Back online, the reload is still out when a line's answer lands.
+    const slow = deferred<ReturnType<typeof run> | null>();
+    const confirmed = { ...butterLine, reviewed: true };
+    const fresh = reviewRun({ stale: true, lines: [confirmed, milkLine] });
+    api.getCurrentCartRun.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(fresh);
+    act(() => {
+      goOffline();
+      goOnline();
+    });
+    expect(api.getCurrentCartRun).toHaveBeenCalledTimes(2);
+    act(() => {
+      result.current.applyLine({ line: confirmed, estimatedTotal: 10.76, runId: ready.id });
+    });
+    expect(api.getCurrentCartRun).toHaveBeenCalledTimes(3);
+    await waitFor(() => expect(result.current.state).toEqual({ status: "ready", run: fresh }));
+
+    // With none out, an answer asks for nothing.
+    act(() => {
+      result.current.applyLine({ line: confirmed, estimatedTotal: 10.76, runId: ready.id });
+    });
+    expect(api.getCurrentCartRun).toHaveBeenCalledTimes(3);
   });
 
   it("asks again after a refusal that may mean the run changed, and returns its message", async () => {
@@ -153,7 +208,7 @@ describe("useCartRun", () => {
     await act(async () => {
       answer = await result.current.updateLine("butter", { confirm: true });
     });
-    expect(answer).toEqual({ error: "Your cart is being rebuilt. Try again in a moment." });
+    expect(answer).toEqual({ error: "Your cart is being rebuilt. Try again in a moment.", runChanged: true });
     await waitFor(() => expect(result.current.state).toEqual({ status: "ready", run: building }));
   });
 

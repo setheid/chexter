@@ -374,4 +374,20 @@ test("review a Kroger cart with the keyboard only", async ({ freshMember: { page
     await page.keyboard.press(tabKey(page));
     expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
   });
+
+  const title = page.getByRole("heading", { level: 2, name: "Kroger cart" });
+
+  await test.step("discard the cart: its button goes with it, and focus goes to the page title", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Discard cart" }));
+    const dialog = page.getByRole("dialog", { name: "Discard this cart?" });
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Discard cart" }));
+    await expect(page.getByText("Nothing to review. Build a cart from your Groceries list.")).toBeVisible();
+    await expect(title).toBeFocused();
+  });
+
+  await test.step("build again from the empty cart: focus goes to the page title", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Build Kroger cart" }));
+    await expectReview(page);
+    await expect(title).toBeFocused();
+  });
 });

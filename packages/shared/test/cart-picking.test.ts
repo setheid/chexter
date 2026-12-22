@@ -1128,6 +1128,26 @@ describe("repickLine", () => {
     expect(repickLine(confirmed, { kind: "keepUsual" }, noAmount).reviewed).toBe(true);
   });
 
+  it("answers the offer with keep usual on a line that still needs a look, and doesn't ask it again", () => {
+    const { usual, offer, other, context } = setUp();
+    const noAmount = { ...context, need: null };
+    const line = lineFromPick({ ...basis, need: null, needText: null }, pickLine(noAmount));
+    expect(line.offer?.upc).toBe(offer.upc);
+    const kept = repickLine(line, { kind: "keepUsual" }, noAmount);
+    expect(kept).toMatchObject({ selectedUpc: usual.upc, reviewReason: "noAmount", reviewed: false, offer: null });
+    // Skipped and added back, or another product rated: still answered.
+    const skipped = repickLine(kept, { kind: "skip", reason: "haveIt" }, noAmount);
+    expect(repickLine(skipped, { kind: "unskip" }, noAmount).offer).toBeNull();
+    const rejecting = { ...noAmount, ratings: [...noAmount.ratings, rated(other, "rejected")] };
+    expect(repickLine(kept, { kind: "rate", upc: other.upc, rating: "down" }, rejecting).offer).toBeNull();
+    // A new default is a new question.
+    const approving = { ...noAmount, ratings: [rated(usual, "rejected"), rated(other, "approved")] };
+    expect(repickLine(kept, { kind: "rate", upc: usual.upc, rating: "down" }, approving)).toMatchObject({
+      selectedUpc: other.upc,
+      offer: { upc: offer.upc },
+    });
+  });
+
   it("takes a search's candidates, picks none the user hasn't approved, and a choice from them is by search", () => {
     const { line, context } = setUp();
     const oat = product({
@@ -1259,6 +1279,8 @@ describe("reviewGroup, wouldSend and estimatedTotal", () => {
     expect(reviewGroup(line({ offer: { upc: "0000000000002", savingPerLine: 1 } }))).toBe("question");
     expect(reviewGroup(line({ pick: "confirmBrand" }))).toBe("question");
     expect(reviewGroup(line({ pick: "confirmBrand", reviewed: true }))).toBe("ready");
+    // The pick is the default's: nothing to ask about a product the user chose instead.
+    expect(reviewGroup(line({ pick: "confirmBrand", chosenBy: "swap" }))).toBe("ready");
     expect(reviewGroup(line({ rate: { upc: "0000000000003", brand: null, description: null }, reviewed: true }))).toBe(
       "question",
     );

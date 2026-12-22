@@ -11,16 +11,22 @@
  *   the last one fetched while the page is open, and the reconnect asks again.
  * - Only the newest `GET` applies: each takes a number, and an answer to an
  *   older one is dropped. A build's or a line action's answer is newer than
- *   any `GET` in flight, so those are dropped too.
+ *   any `GET` in flight, so those are dropped too; after a line action's, the
+ *   run is asked for again, since the `GET` was for more than that line (a
+ *   reconnect, a refusal that may mean the run changed).
  * - `build` (re)builds; `discard` deletes the run. `updateLine` and
  *   `searchLine` resolve to the server's answer, which the caller puts in
  *   place with `applyLine` in the same render as its own state about the line
  *   (where it shows while it folds away), so the line never jumps groups for
- *   a frame. A refusal that may mean the run changed (a rebuild started, the
- *   run was deleted) asks again, and comes back as its message.
+ *   a frame. The run's total is worked out from the lines shown, not taken
+ *   from the answer: two lines' answers can land in the other order, and each
+ *   total is only as of its own write. A refusal that may mean the run changed
+ *   (a rebuild started, the run was deleted) asks again, and comes back as its
+ *   message, with `runChanged`.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { estimatedTotal } from "@todo-app/shared/cart-picking";
 import type { CartLineResponse, CartRun, UpdateCartLineRequest } from "@todo-app/shared/cart-runs";
 
 import { ApiError } from "../lib/api";
@@ -49,8 +55,12 @@ export type CartRunState =
   /** `run` is null when there's none to show. */
   | { status: "ready"; run: CartRun | null };
 
-/** A line action's answer: the line as it now is and the run's estimated total, for the run it was asked of. */
-export type LineAnswer = (CartLineResponse & { runId: string }) | { error: string };
+/**
+ * A line action's answer: the line as it now is, for the run it was asked of;
+ * or why it failed. `runChanged`: the run may have changed underneath (a 404
+ * or 409), and an item setting the action saves first may still be saved.
+ */
+export type LineAnswer = (CartLineResponse & { runId: string }) | { error: string; runChanged: boolean };
 
 export type CartRunHook = {
   state: CartRunState;
@@ -60,8 +70,8 @@ export type CartRunHook = {
   updateLine: (lineId: string, action: UpdateCartLineRequest) => Promise<LineAnswer>;
   /** A search from review: resolves to the line with its new candidates, or to why it failed. */
   searchLine: (lineId: string, term: string) => Promise<LineAnswer>;
-  /** Puts a line answer in place, if its run is still the one shown. */
-  applyLine: (answer: CartLineResponse & { runId: string }) => void;
+  /** Puts a line answer in place, if its run is still the one shown. Returns the run's estimated total with it. */
+  applyLine: (answer: CartLineResponse & { runId: string }) => number;
   /** Deletes the run shown. Resolves to null once deleted, or to why not. */
   discard: () => Promise<string | null>;
   /** Asks again, after a failed first answer. */
@@ -74,53 +84,62 @@ const runMayHaveChanged = (error: unknown) =>
 
 export function useCartRun(): CartRunHook {
   const [state, setState] = useState<CartRunState>({ status: "loading" });
-  // The run shown, for the actions, which run after a render has committed it.
+  // The newest state, for the actions: two answers can land before a render commits the first.
   const stateRef = useRef(state);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
+  const show = useCallback((next: CartRunState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
   const sequence = useRef(0);
   const active = useRef(false);
   const inFlight = useRef<AbortController | null>(null);
   const pollTimer = useRef<number | undefined>(undefined);
 
-  /** Drops every GET in flight: an answer about to apply is newer. */
-  const supersede = useCallback(() => {
+  /** Drops the GET in flight, if there is one (then true): an answer about to apply is newer. */
+  const supersede = useCallback((): boolean => {
+    const asking = inFlight.current !== null;
     sequence.current += 1;
     inFlight.current?.abort();
     inFlight.current = null;
+    return asking;
   }, []);
 
   // `runId` null asks for the current run; otherwise that run (a poll).
-  const load = useCallback((runId: string | null = null) => {
-    window.clearTimeout(pollTimer.current);
-    if (!active.current) return;
-    inFlight.current?.abort();
-    const controller = new AbortController();
-    inFlight.current = controller;
-    const thisRequest = ++sequence.current;
-    const asked = runId === null ? getCurrentCartRun(controller.signal) : getCartRun(runId, controller.signal);
-    asked.then(
-      (run) => {
-        if (sequence.current !== thisRequest) return;
-        setState({ status: "ready", run });
-      },
-      (error: unknown) => {
-        if (sequence.current !== thisRequest) return;
-        // The run polled is gone (discarded elsewhere): there's none to show.
-        if (runId !== null && error instanceof ApiError && error.status === 404) {
-          setState({ status: "ready", run: null });
-          return;
-        }
-        // A failed poll keeps what's showing, and the next poll asks again.
-        setState((current) =>
-          current.status === "ready"
-            ? { ...current }
-            : { status: "error", message: toErrorMessage(error, "Your Kroger cart couldn't load") },
-        );
-      },
-    );
-  }, []);
+  const load = useCallback(
+    (runId: string | null = null) => {
+      window.clearTimeout(pollTimer.current);
+      if (!active.current) return;
+      inFlight.current?.abort();
+      const controller = new AbortController();
+      inFlight.current = controller;
+      const thisRequest = ++sequence.current;
+      const asked = runId === null ? getCurrentCartRun(controller.signal) : getCartRun(runId, controller.signal);
+      asked.then(
+        (run) => {
+          if (sequence.current !== thisRequest) return;
+          inFlight.current = null;
+          show({ status: "ready", run });
+        },
+        (error: unknown) => {
+          if (sequence.current !== thisRequest) return;
+          inFlight.current = null;
+          // The run polled is gone (discarded elsewhere): there's none to show.
+          if (runId !== null && error instanceof ApiError && error.status === 404) {
+            show({ status: "ready", run: null });
+            return;
+          }
+          // A failed poll keeps what's showing, and the next poll asks again.
+          const current = stateRef.current;
+          show(
+            current.status === "ready"
+              ? { ...current }
+              : { status: "error", message: toErrorMessage(error, "Your Kroger cart couldn't load") },
+          );
+        },
+      );
+    },
+    [show],
+  );
 
   // Poll while the run shown is being built or sent.
   const run = state.status === "ready" ? state.run : null;
@@ -155,38 +174,41 @@ export function useCartRun(): CartRunHook {
         const started = await buildCartRun(weekOf, includeOtherStores);
         if (!active.current) return null;
         supersede();
-        setState({ status: "ready", run: started });
+        show({ status: "ready", run: started });
         return null;
       } catch (error) {
         if (active.current && runMayHaveChanged(error)) load();
         return toErrorMessage(error, "Your Kroger cart couldn't be built");
       }
     },
-    [load, supersede],
+    [load, show, supersede],
   );
 
   const applyLine = useCallback(
-    (answer: CartLineResponse & { runId: string }) => {
-      supersede();
-      setState((current) => {
-        if (current.status !== "ready" || current.run?.id !== answer.runId) return current;
-        const lines = current.run.lines.map((line) => (line.id === answer.line.id ? answer.line : line));
-        return { status: "ready", run: { ...current.run, lines, estimatedTotal: answer.estimatedTotal } };
-      });
+    (answer: CartLineResponse & { runId: string }): number => {
+      const shown = stateRef.current;
+      if (shown.status !== "ready" || shown.run?.id !== answer.runId) return answer.estimatedTotal;
+      const asking = supersede();
+      const lines = shown.run.lines.map((line) => (line.id === answer.line.id ? answer.line : line));
+      const total = estimatedTotal(lines);
+      show({ status: "ready", run: { ...shown.run, lines, estimatedTotal: total } });
+      if (asking) load();
+      return total;
     },
-    [supersede],
+    [load, show, supersede],
   );
 
   const lineCall = useCallback(
     async (call: (runId: string) => Promise<CartLineResponse>, fallback: string): Promise<LineAnswer> => {
       const shown = stateRef.current;
       const runId = shown.status === "ready" ? shown.run?.id : undefined;
-      if (runId === undefined) return { error: "This cart is gone. Build a new one." };
+      if (runId === undefined) return { error: "This cart is gone. Build a new one.", runChanged: true };
       try {
         return { ...(await call(runId)), runId };
       } catch (error) {
-        if (active.current && runMayHaveChanged(error)) load();
-        return { error: toErrorMessage(error, fallback) };
+        const runChanged = runMayHaveChanged(error);
+        if (active.current && runChanged) load();
+        return { error: toErrorMessage(error, fallback), runChanged };
       }
     },
     [load],
@@ -212,14 +234,14 @@ export function useCartRun(): CartRunHook {
       await discardCartRun(runId);
       if (active.current) {
         supersede();
-        setState({ status: "ready", run: null });
+        show({ status: "ready", run: null });
       }
       return null;
     } catch (error) {
       if (active.current && runMayHaveChanged(error)) load();
       return toErrorMessage(error, "This cart couldn't be discarded");
     }
-  }, [load, supersede]);
+  }, [load, show, supersede]);
 
   const refresh = useCallback(() => load(), [load]);
 
