@@ -7,7 +7,7 @@ import { expect, openMenu, test } from "./fixtures";
  * The Kroger cart's build and review (Phase 7 T6) on the fake adapter
  * (KROGER_MODE=fake, e2e/env.ts; see cart.ts for the week planned): its list
  * generated, built into a cart from the Shopping List tab, and reviewed.
- * Nothing is sent: Send is T7's.
+ * Sending it is kroger-send.spec.ts.
  */
 
 async function openMealPlanning(page: Page): Promise<void> {
@@ -34,7 +34,7 @@ test("a planned week is built into a Kroger cart and reviewed: offer, rating, sw
     await expectReview(page);
     await expect(page.getByRole("heading", { level: 3, name: STORE })).toBeVisible();
     await expect(page.getByText("Kroger's total may differ. Digital coupons aren't included.")).toBeVisible();
-    await expect(page.getByText("Sending to Kroger comes next.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Connect Kroger to send" })).toBeVisible();
   });
 
   await test.step("the review shows the groups", async () => {

@@ -87,6 +87,7 @@ function WithChoice({
     <PreferencesView
       onError={onError}
       krogerEnabled={enabled}
+      krogerCartEnabled={false}
       llmEnabled={false}
       krogerOptOut={optOut}
       onKrogerOptOutChange={async (next) => {
@@ -442,6 +443,7 @@ describe("turning Kroger off", () => {
         <PreferencesView
           onError={vi.fn()}
           krogerEnabled
+          krogerCartEnabled={false}
           llmEnabled={false}
           krogerOptOut={null}
           onKrogerOptOutChange={vi.fn()}

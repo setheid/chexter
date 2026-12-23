@@ -10,6 +10,8 @@ type DialogProps = {
   eyebrow?: ReactNode;
   /** A line under the title, read as the dialog's description. */
   description?: ReactNode;
+  /** The id of the children's own text that describes the dialog, when it's more than a line under the title. */
+  describedBy?: string;
   /** Maximum width in CSS pixels. Defaults to 720. */
   width?: number;
   /**
@@ -61,6 +63,7 @@ export function Dialog({
   title,
   eyebrow,
   description,
+  describedBy,
   width,
   returnFocus,
   pinned,
@@ -151,7 +154,7 @@ export function Dialog({
       ref={dialogRef}
       className={pinned ? "dialog card dialog-pinned" : "dialog card"}
       aria-labelledby={titleId}
-      aria-describedby={description ? descriptionId : undefined}
+      aria-describedby={description ? descriptionId : describedBy}
       style={width ? ({ "--dialog-width": `${width}px` } as CSSProperties) : undefined}
       // Esc fires `cancel`. Stop the browser from closing the dialog and ask
       // the parent instead, so `open` stays the one source of truth.

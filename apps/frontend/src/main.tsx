@@ -7,6 +7,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { listenForInstallPrompt } from "./lib/installPrompt";
 import { takeInviteTokenFromLocation } from "./lib/inviteToken";
+import { takeKrogerReturnFromLocation } from "./lib/krogerReturn";
 import { registerServiceWorker } from "./lib/serviceWorker";
 // Self-hosted, so the page loads nothing from another origin (the CSP allows
 // only 'self'). Every subset (Latin, Latin Extended, and Vietnamese for
@@ -22,6 +23,7 @@ import "./styles.css";
 
 // Before the first render: see takeInviteTokenFromLocation.
 const inviteToken = takeInviteTokenFromLocation();
+const krogerReturn = takeKrogerReturnFromLocation();
 
 // Production builds only: see serviceWorker.ts.
 registerServiceWorker();
@@ -32,6 +34,6 @@ listenForInstallPrompt();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App inviteToken={inviteToken} />
+    <App inviteToken={inviteToken} krogerReturn={krogerReturn} />
   </React.StrictMode>,
 );

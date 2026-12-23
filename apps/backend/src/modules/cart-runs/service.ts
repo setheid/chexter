@@ -455,9 +455,10 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
   /**
    * A `sending` run whose sender is gone, repaired from what it saved: its
    * `pending` lines (a call was out) become `unknown`, its `queued` ones (no
-   * call yet) go back to not sent, and it `sendStopped` as `interrupted`. It
-   * keeps its `sendStartedAt` and its lines' `queuedAt`, so its `unknown`
-   * lines still count for `sentBefore`, and it never settles, so it expires
+   * call yet) go back to not sent, and it `sendStopped` as `interrupted`, its
+   * total the added lines', as a send that settles leaves it. It keeps its
+   * `sendStartedAt` and its lines' `queuedAt`, so its `unknown` lines still
+   * count for `sentBefore`, and it never settles, so it expires
    * CART_RUN_KEEP_DAYS after the send started. Written only over the version
    * read and the heartbeat read, so a beat or a save landing meanwhile wins.
    * Stuck, unless `force`: its own sender failed and saves nothing more, so
@@ -494,6 +495,7 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
           lines,
           status: "sendStopped",
           failure: "interrupted",
+          estimatedTotal: totalOf(lines, (line) => line.sendResult === "added"),
           updatedAt: nextVersion(run, at),
           expiresAt: addDays(startedAt, CART_RUN_KEEP_DAYS),
         },

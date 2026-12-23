@@ -10,6 +10,7 @@ import {
   BUTTER,
   SALMON,
   butterLine,
+  addedSpaghetti,
   cand,
   garlicLine,
   line,
@@ -263,5 +264,45 @@ describe("CartRow", () => {
     }
     await user.click(within(row).getByRole("button", { name: "Close Butter" }));
     expect(within(row).getByRole("button", { name: "Change Butter" })).toBeEnabled();
+  });
+
+  it("a sent line shows its result where the count was, and the count beside the price, done or not", () => {
+    render(
+      <ul>
+        <CartRow
+          line={{ ...addedSpaghetti, taskActive: false }}
+          canWrite={false}
+          handlers={handlers()}
+          storeOf={() => null}
+          readOnly
+          result="added"
+        />
+      </ul>,
+    );
+    const row = screen.getByRole("listitem");
+    expect(within(row).getByText("Added")).toBeInTheDocument();
+    expect(within(row).getByText("Golden Field · 16 oz · $1.49 · 2 packages")).toBeInTheDocument();
+    expect(within(row).getByText("$2.98")).toBeInTheDocument();
+    expect(within(row).queryByText("Done")).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("a sent line's weight shows beside the price, unless it only repeats the size", () => {
+    const salmon = (packageCount: number) => (
+      <ul>
+        <CartRow
+          line={{ ...addedSpaghetti, selected: SALMON, selectedUpc: SALMON.upc, packageCount }}
+          canWrite={false}
+          handlers={handlers()}
+          storeOf={() => null}
+          readOnly
+          result="added"
+        />
+      </ul>
+    );
+    const { rerender } = render(salmon(1));
+    expect(screen.getByText("Harbor Catch · 1 lb · $8.99/lb")).toBeInTheDocument();
+    rerender(salmon(3));
+    expect(screen.getByText("Harbor Catch · 1 lb · $8.99/lb · 3 lb")).toBeInTheDocument();
   });
 });

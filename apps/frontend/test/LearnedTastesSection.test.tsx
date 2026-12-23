@@ -57,6 +57,7 @@ async function renderView({ llmEnabled = true, learned = LEARNED } = {}) {
       <PreferencesView
         onError={onError}
         krogerEnabled={false}
+        krogerCartEnabled={false}
         llmEnabled={llmEnabled}
         krogerOptOut={null}
         onKrogerOptOutChange={vi.fn()}
@@ -259,6 +260,7 @@ describe("Meal ideas in Preferences", () => {
         <PreferencesView
           onError={vi.fn()}
           krogerEnabled={false}
+          krogerCartEnabled={false}
           llmEnabled
           krogerOptOut={null}
           onKrogerOptOutChange={vi.fn()}

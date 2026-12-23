@@ -31,6 +31,8 @@ vi.mock("../src/lib/cartRunsApi", () => ({
   updateCartLine: vi.fn(),
   searchCartLine: vi.fn(),
   discardCartRun: vi.fn(),
+  sendCartRun: vi.fn(),
+  markCartRunDone: vi.fn(),
 }));
 
 const mocked = vi.mocked(api);

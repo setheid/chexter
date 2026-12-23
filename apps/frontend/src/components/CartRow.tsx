@@ -4,14 +4,16 @@
  * never truncated), the count and the line's cost, with the prices lined
  * up. What it asks shows under it; Change opens the stepper and the line's
  * actions. A line that just got its product or count says so with a green
- * check, and a line leaving its group folds away (`progress`).
+ * check, and a line leaving its group folds away (`progress`). A sent line
+ * (`result`, T7) shows what became of it where the count was, and the count
+ * beside the price.
  */
 import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { reviewGroup, selectedCandidate } from "@todo-app/shared/cart-picking";
-import type { CartLine } from "@todo-app/shared/cart-runs";
+import type { CartCandidate, CartLine } from "@todo-app/shared/cart-runs";
 
-import { bylineOf, lineCost, needOf, notesFor, priceText, skipText } from "../lib/cartFormat";
+import { bylineOf, lineCost, needOf, notesFor, plural, priceText, sendResultText, skipText } from "../lib/cartFormat";
 import { formatMoney, formatSaleEnd } from "../lib/dealFormat";
 import {
   FoundMark,
@@ -28,6 +30,13 @@ const COUNT_REASONS = ["noAmount", "largeSurplus", "capped", "ambiguousUnits"];
 /** How long a row takes to fold away; KrogerCart.css's transition matches. */
 export const CART_ROW_LEAVE_MS = 450;
 
+/** A sent line's count, beside its price: "2 packages", "3 lb"; nothing for one package, or a weight that is its size. */
+function countText({ byWeight, size }: CartCandidate, packages: number): string | null {
+  const weight = `${packages} lb`;
+  if (byWeight) return weight === size ? null : weight;
+  return packages > 1 ? plural(packages, "package") : null;
+}
+
 type Props = {
   line: CartLine;
   canWrite: boolean;
@@ -38,9 +47,11 @@ type Props = {
   /** The count the stepper shows: a press's own, until the server's answer catches up. */
   count?: number;
   progress?: LineProgress;
+  /** A sent run's line: its send result, null for not sent. Its product shows even once its task is done. */
+  result?: string | null;
 };
 
-export function CartRow({ line, canWrite, handlers, storeOf, readOnly = false, count, progress }: Props) {
+export function CartRow({ line, canWrite, handlers, storeOf, readOnly = false, count, progress, result }: Props) {
   const id = useId();
   const rowRef = useRef<HTMLLIElement>(null);
   const group = reviewGroup(line);
@@ -49,7 +60,8 @@ export function CartRow({ line, canWrite, handlers, storeOf, readOnly = false, c
   const cost = lineCost(product, packages);
   const need = needOf(line);
   const writable = canWrite && !readOnly;
-  const quiet = group === "skipped" || group === "done";
+  const sent = result !== undefined;
+  const quiet = !sent && (group === "skipped" || group === "done");
   const notes = notesFor(line, product);
   const foundText = progress?.phase === "found" || progress?.phase === "leaving" ? progress.text : null;
   const leaving = progress?.phase === "leaving";
@@ -86,7 +98,7 @@ export function CartRow({ line, canWrite, handlers, storeOf, readOnly = false, c
       <div className="cart-row-main">
         <div className="cart-row-item">
           <h4 className="cart-row-title">{line.title}</h4>
-          {group === "done" ? (
+          {quiet && group === "done" ? (
             <span className="cart-row-need">Done</span>
           ) : skipped ? (
             <span className="cart-row-need">{skipped}</span>
@@ -101,7 +113,9 @@ export function CartRow({ line, canWrite, handlers, storeOf, readOnly = false, c
                 <>
                   <p className="cart-row-description">{product.description}</p>
                   <p className="cart-row-byline">
-                    {[bylineOf(product), priceText(product)].filter(Boolean).join(" · ")}
+                    {[bylineOf(product), priceText(product), sent ? countText(product, packages) : null]
+                      .filter(Boolean)
+                      .join(" · ")}
                     {product.promoEndsDay ? ` · Sale ends ${formatSaleEnd(product.promoEndsDay)}` : ""}
                   </p>
                   {notes.length > 0 ? <p className="cart-row-notes">{notes.join(" · ")}</p> : null}
@@ -111,27 +125,37 @@ export function CartRow({ line, canWrite, handlers, storeOf, readOnly = false, c
               )}
             </div>
             <div className="cart-row-count">
-              {product ? (product.byWeight ? `${packages} lb` : `${packages}×`) : null}
+              {sent ? (
+                <span className={`cart-result ${result ?? "none"}`}>{sendResultText(result)}</span>
+              ) : product ? (
+                product.byWeight ? (
+                  `${packages} lb`
+                ) : (
+                  `${packages}×`
+                )
+              ) : null}
             </div>
             <div className="cart-row-cost">{cost !== null ? formatMoney(cost) : null}</div>
           </>
         )}
-        <div className="cart-row-toggle-cell">
-          {readOnly ? null : quiet ? (
-            <LineActions line={line} canWrite={writable} handlers={handlers} className="cart-row-inline-actions" />
-          ) : (
-            <button
-              type="button"
-              className="ghost-button pref-small-button cart-row-toggle"
-              aria-expanded={open}
-              aria-controls={`${id}-more`}
-              aria-label={`${open ? "Close" : "Change"} ${line.title}`}
-              onClick={() => setOpen((was) => !was)}
-            >
-              {open ? "Close" : "Change"}
-            </button>
-          )}
-        </div>
+        {sent ? null : (
+          <div className="cart-row-toggle-cell">
+            {readOnly ? null : quiet ? (
+              <LineActions line={line} canWrite={writable} handlers={handlers} className="cart-row-inline-actions" />
+            ) : (
+              <button
+                type="button"
+                className="ghost-button pref-small-button cart-row-toggle"
+                aria-expanded={open}
+                aria-controls={`${id}-more`}
+                aria-label={`${open ? "Close" : "Change"} ${line.title}`}
+                onClick={() => setOpen((was) => !was)}
+              >
+                {open ? "Close" : "Change"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
       {foundText ? (
         <div className="cart-asks">

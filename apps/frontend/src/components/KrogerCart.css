@@ -1,14 +1,15 @@
 /*
- * The Kroger cart view (Phase 7 T6), loaded with its chunk. Colors are the
+ * The Kroger cart view (Phase 7 T6 and T7), loaded with its chunk. Colors are the
  * tokens in styles.css's :root (the contrast check tests each pair); ink at
  * low alpha and the accent at 18% are the app's own tints.
  */
 
 /*
- * The side summary sticks while the lines scroll. `.app-shell`'s
+ * The side summary and Send's bar stick while the lines scroll. `.app-shell`'s
  * `overflow: hidden` would make the shell its scroll container, which never
  * scrolls, so nothing would stick: `clip` clips the same without being one.
- * Safari 15.5 lacks `clip`, and there the summary scrolls with the page.
+ * Safari 15.5 lacks `clip`, and there the summary scrolls with the page, and
+ * the bar sits at its end.
  */
 .app-shell:has(.cart-board) {
   overflow: clip;
@@ -106,11 +107,6 @@
   color: var(--muted);
 }
 
-.cart-send-note {
-  font-size: 0.84rem;
-  font-weight: 700;
-}
-
 .cart-summary-tools {
   display: flex;
   flex-wrap: wrap;
@@ -127,6 +123,81 @@
   gap: 10px;
   font-size: 0.86rem;
   font-weight: 700;
+}
+
+/* Send: in the side summary, or in a bar at the foot of the screen (KrogerCartView renders one of them) */
+.cart-footer {
+  display: grid;
+  gap: 6px;
+}
+
+.cart-footer p {
+  margin: 0;
+}
+
+.cart-footer.bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 4px -24px 0;
+  padding: 12px 24px calc(12px + var(--safe-bottom));
+  background: #fff;
+  border-top: 2.5px solid var(--line);
+}
+
+/* Tabbing to a control under the bar scrolls it clear. The bar's height, with its safe area, is CartFrame's to say. */
+html:has(.cart-footer.bar) {
+  scroll-padding-bottom: calc(var(--send-bar, 110px) + 8px);
+}
+
+.cart-footer-total strong {
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cart-footer-send {
+  display: grid;
+  gap: 6px;
+}
+
+.cart-footer.bar .cart-footer-send {
+  justify-items: end;
+}
+
+.cart-footer-note {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.cart-footer.bar .cart-send-problem {
+  grid-column: 1 / -1;
+}
+
+/* Nothing to send, or a press on its way: aria-disabled, so focus stays, and muted with no opacity. */
+.cart-send-button[aria-disabled="true"],
+.cart-sent .primary-button[aria-disabled="true"],
+.cart-sent .ghost-button[aria-disabled="true"] {
+  background: var(--cream);
+  color: var(--muted);
+  border-color: var(--muted);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.send-points {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.send-points p {
+  margin: 0;
+  line-height: 1.45;
 }
 
 /* Notices */
@@ -534,6 +605,112 @@
   font-size: 0.78rem;
 }
 
+/* After a send */
+.cart-sent-head {
+  padding: 18px 20px;
+  background: #fff;
+  border: 2.5px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 3px 3px 0 var(--line);
+}
+
+.cart-sent-head p {
+  margin: 4px 0 0;
+}
+
+.cart-sent-head.sendStopped {
+  border-left: 8px solid var(--danger);
+}
+
+.cart-sent-title {
+  margin: 0 0 4px;
+  font-family: "Bricolage Grotesque", sans-serif;
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+
+.cart-sent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.cart-sent-actions .ghost-button {
+  margin-top: 0;
+}
+
+.cart-sent .cart-send-problem .form-error {
+  margin-top: 12px;
+}
+
+/* A link that looks like the buttons beside it. */
+.cart-link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+}
+
+.cart-sent-actions .cart-marked {
+  margin: 0;
+  font-weight: 800;
+}
+
+.cart-progress {
+  height: 12px;
+  margin-top: 12px;
+  overflow: hidden;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+}
+
+.cart-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+/* What became of a sent line, in the count's place */
+.cart-result {
+  font-size: 0.76rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.cart-result.added::before {
+  content: "✓ ";
+}
+
+.cart-result.rejected {
+  color: var(--danger);
+}
+
+.cart-result.unknown {
+  padding: 1px 6px;
+  border: 1.5px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 194, 61, 0.18);
+}
+
+.cart-result.none,
+.cart-result.queued {
+  color: var(--muted);
+}
+
+/* No Change button beside a sent line, and a result is wider than a count. */
+.cart-sent .cart-row-main {
+  grid-template-columns: minmax(120px, 0.7fr) minmax(0, 2fr) 92px 76px;
+  grid-template-areas: "item product count cost";
+}
+
+.cart-sent-next {
+  display: flex;
+}
+
 /* Empty, building, failed */
 .cart-empty {
   display: grid;
@@ -732,9 +909,13 @@
   .cart-skeleton-bar {
     animation: none;
   }
+
+  .cart-progress span {
+    transition: none;
+  }
 }
 
-/* Below a 1400px window the lines need the width: the summary goes on top. */
+/* Below a 1400px window the lines need the width: the summary goes on top, and Send to the bar (SEND_BAR_QUERY). */
 @media (max-width: 1399px) {
   .cart-split {
     grid-template-columns: minmax(0, 1fr);
@@ -747,7 +928,33 @@
   }
 }
 
+/* The update and Make it repeat bars are pinned to the foot of the screen here (styles.css): Send's gives way. */
+@media (max-width: 1100px) {
+  .content-shell:has(> .update-banner) .cart-footer.bar,
+  .content-shell:has(> .repeat-suggestion) .cart-footer.bar {
+    position: static;
+  }
+}
+
 @media (max-width: 720px) {
+  .cart-footer.bar {
+    grid-template-columns: minmax(0, 1fr);
+    margin-inline: -14px;
+    padding-inline: 14px;
+  }
+
+  .cart-footer.bar .cart-footer-send {
+    justify-items: stretch;
+  }
+
+  .cart-sent .cart-row-main {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "item cost"
+      "product product"
+      "count count";
+  }
+
   .cart-row-main {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:

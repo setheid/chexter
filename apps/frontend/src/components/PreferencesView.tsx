@@ -1,7 +1,7 @@
 /**
  * The Preferences screen (Phase 4 T8): shopping defaults and product rules,
  * stored on the profile (T5), and, when the server has Kroger on, the Kroger
- * store (Phase 5 T5), and, when the model is on, Meal ideas: what Chexter
+ * store (Phase 5 T5) and account (Phase 7 T7), and, when the model is on, Meal ideas: what Chexter
  * has learned (Phase 6 T9). A lazy chunk: App loads it with React.lazy, so
  * the profile's schemas, the product types and describeRule load with it.
  * Offline it shows the profile the worker cached, with every control off.
@@ -29,6 +29,7 @@ import { onReconnect } from "../lib/connectivity";
 import { toErrorMessage } from "../lib/errors";
 import { getProfile, updateProfile } from "../lib/profileApi";
 import { FormField } from "./FormField";
+import { KrogerAccountSection } from "./KrogerAccountSection";
 import { KrogerStoreSection } from "./KrogerStoreSection";
 import { LearnedTastesSection } from "./LearnedTastesSection";
 import { RuleDialog, withRule } from "./RuleDialog";
@@ -151,6 +152,8 @@ type Props = {
   onError: ErrorReporter;
   /** The session's `features.kroger`: shows the store section. */
   krogerEnabled: boolean;
+  /** The session's `features.krogerCart`: shows the Kroger account section, while Kroger is on for the user. */
+  krogerCartEnabled: boolean;
   /** The session's `features.llm`: shows Meal ideas (what Chexter has learned). */
   llmEnabled: boolean;
   /**
@@ -173,6 +176,7 @@ type Props = {
 export default function PreferencesView({
   onError,
   krogerEnabled,
+  krogerCartEnabled,
   llmEnabled,
   krogerOptOut,
   onKrogerOptOutChange,
@@ -265,6 +269,7 @@ export default function PreferencesView({
   }
 
   const rules = profile.productTypeRules;
+  const optOut = krogerOptOut ?? profile.krogerOptOut;
 
   function openRule(ruleKey: string | null) {
     const id = lastOpening + 1;
@@ -291,7 +296,7 @@ export default function PreferencesView({
       <KrogerStoreSection
         enabled={krogerEnabled}
         locationId={profile.krogerLocationId}
-        optOut={krogerOptOut ?? profile.krogerOptOut}
+        optOut={optOut}
         onOptOutChange={onKrogerOptOutChange}
         onChange={(krogerLocationId) => {
           // Saved by the store routes, not PATCH: kept in step here for the next save to build on.
@@ -302,6 +307,7 @@ export default function PreferencesView({
         }}
         onError={onError}
       />
+      <KrogerAccountSection enabled={krogerEnabled && krogerCartEnabled && !optOut} onError={onError} />
       <ShoppingDefaults profile={profile} onSave={save} />
 
       <section className="card pref-section" aria-labelledby="pref-rules-heading">

@@ -8,13 +8,14 @@ import {
   expect,
   offerRepeatOnComplete,
   openMenu,
+  openPreferences,
   RECEIPT_IMAGES,
   SEEDED_INGREDIENT,
   SEEDED_RECIPE,
   tapOrClick,
   test,
 } from "../fixtures";
-import { cartRow, expectReview, generateCartWeek, planCartWeek } from "../cart";
+import { cartRow, expectReview, generateCartWeek, planCartWeek, signInToKroger } from "../cart";
 import { pretendIosSafari } from "../pwa/install";
 import { expectControlled, openWithUpdateWaiting } from "../pwa/update";
 import { expectNoA11yViolations, expectTargetSizes } from "./scan";
@@ -1049,5 +1050,161 @@ test.describe(() => {
     await expect(page.getByRole("heading", { level: 3, name: "Your cart couldn't be built" })).toBeVisible();
     await checkState(page, "Kroger cart: failed");
     await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("member: the Kroger account, and sending the cart, in each state", async ({ freshMember: { page, api } }) => {
+    const openCart = async () => {
+      await openMenu(page);
+      await page.getByRole("button", { name: "Kroger cart" }).click();
+      await expect(page.getByRole("heading", { level: 2, name: "Kroger cart" })).toBeVisible();
+    };
+    const leave = async () => {
+      await openMenu(page);
+      await page.getByRole("button", { name: "Priorities" }).click();
+    };
+    /** From now on, the connection is asked about and answers `status`, whatever the account's is. */
+    const answerConnection = (status: string, linkedAt: string | null) =>
+      page.route("**/api/kroger/connection", (route) => route.fulfill({ json: { status, linkedAt } }));
+
+    await planCartWeek(api);
+    await generateCartWeek(api);
+    const groceries = (await api.listBuckets()).find((bucket) => bucket.name === "Groceries")!;
+    // Nothing in the fake catalog matches it, so it stays behind when the cart is sent.
+    await api.createTodo({ title: "Paper towels", bucketId: groceries.id });
+    await page.goto("/");
+
+    await test.step("Preferences: Kroger account", async () => {
+      const account = page.getByRole("region", { name: "Kroger account" });
+      await openPreferences(page);
+      await expect(account.getByText("Not connected")).toBeVisible();
+      await checkState(page, "Kroger account: not connected");
+      await signInToKroger(page, account.getByRole("button", { name: "Connect Kroger" }), "Allow");
+      await expect(account.getByText(/Connected on/)).toBeVisible();
+      await checkState(page, "Kroger account: connected");
+      await account.getByRole("button", { name: "Disconnect" }).click();
+      await expect(page.getByRole("dialog", { name: "Disconnect Kroger?" })).toBeVisible();
+      await checkState(page, "Kroger account: disconnect");
+      await page.keyboard.press("Escape");
+      await leave();
+
+      await answerConnection("needsRelink", new Date().toISOString());
+      await openPreferences(page);
+      await expect(account.getByText("Kroger needs you to sign in again")).toBeVisible();
+      await checkState(page, "Kroger account: sign in again");
+      await page.unrouteAll({ behavior: "wait" });
+      await leave();
+    });
+
+    await test.step("review: Send, by the account's state", async () => {
+      await openCart();
+      await page.getByRole("button", { name: "Build Kroger cart" }).click();
+      await expectReview(page);
+      await leave();
+      await answerConnection("none", null);
+      await openCart();
+      await expect(page.getByRole("button", { name: "Connect Kroger to send" })).toBeVisible();
+      await checkState(page, "Kroger cart: connect to send");
+      await page.unrouteAll({ behavior: "wait" });
+      await leave();
+    });
+
+    const send = page.getByRole("button", { name: /^Send to Kroger cart/ });
+    const confirm = page.getByRole("dialog", { name: /^Send \d+ items? to your Kroger cart\?$/ });
+
+    await test.step("review: a send that couldn't start, and the dialog before one", async () => {
+      await page.route("**/api/cart-runs/current", async (route) => {
+        const answer = (await (await route.fetch()).json()) as { run: Record<string, unknown> };
+        const sentBefore = { count: 2, lastSentAt: new Date().toISOString() };
+        await route.fulfill({ json: { run: { ...answer.run, sentBefore } } });
+      });
+      await openCart();
+      await send.click();
+      await expect(confirm).toContainText("1 item needs a look and won't be sent.");
+      await expect(confirm).toContainText("You sent some of these on");
+      await checkState(page, "Kroger cart: before sending");
+
+      await page.route("**/api/cart-runs/*/send", (route) =>
+        route.fulfill({ status: 503, json: { message: "Chexter is restarting. Try again in a moment." } }),
+      );
+      await confirm.getByRole("button", { name: /^Send \d/ }).click();
+      await expect(page.getByText("Chexter is restarting. Try again in a moment.")).toBeVisible();
+      await checkState(page, "Kroger cart: a send that couldn't start");
+      // The problem makes the bar taller: what's tabbed to still scrolls clear of all of it.
+      const { bar, clear } = await page.evaluate(() => ({
+        bar: document.querySelector<HTMLElement>(".cart-footer.bar")!.offsetHeight,
+        clear: parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom),
+      }));
+      expect(clear).toBeGreaterThan(bar);
+      await page.unrouteAll({ behavior: "wait" });
+    });
+
+    await test.step("sending, then success and Mark these done", async () => {
+      // The polls are held, so the run stays as the send's answer left it.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route(/\/api\/cart-runs\/[0-9a-f]{24}$/, async (route) => {
+        await held;
+        await route.continue();
+      });
+      try {
+        await send.click();
+        await confirm.getByRole("button", { name: /^Send \d/ }).click();
+        await expect(page.getByRole("heading", { level: 3, name: "Adding to your Kroger cart…" })).toBeVisible();
+        await checkState(page, "Kroger cart: sending");
+      } finally {
+        release();
+        await page.unrouteAll({ behavior: "wait" });
+      }
+      await expect(page.getByRole("heading", { level: 3, name: /^Added \d+ items to your/ })).toBeVisible({
+        timeout: 30_000,
+      });
+      await checkState(page, "Kroger cart: sent");
+      await leave();
+    });
+
+    type Line = Record<string, unknown> & { title: string; sendResult: string | null };
+    /** Shows the sent cart again as a stopped one, its lines' results rewritten by title. */
+    const showStopped = async (failure: string, results: Record<string, string | null>) => {
+      await page.route("**/api/cart-runs/current", async (route) => {
+        const { run } = (await (await route.fetch()).json()) as { run: { lines: Line[] } };
+        const lines = run.lines.map((line) =>
+          line.title in results ? { ...line, sendResult: results[line.title] } : line,
+        );
+        await route.fulfill({ json: { run: { ...run, status: "sendStopped", failure, lines } } });
+      });
+      await openCart();
+    };
+
+    await test.step("stopped, for each reason", async () => {
+      await showStopped("uncertain", { Milk: "unknown", Butter: "unknown", Spaghetti: null });
+      await expect(page.getByRole("heading", { level: 3, name: "Kroger didn't confirm these 2 items" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Send the rest (1)" })).toBeVisible();
+      await checkState(page, "Kroger cart: stopped, items not confirmed");
+      await page.getByRole("button", { name: "Send these again" }).click();
+      await expect(page.getByRole("dialog", { name: "Send these 2 items again?" })).toBeVisible();
+      await checkState(page, "Kroger cart: before sending again");
+      await page.keyboard.press("Escape");
+      await page.unrouteAll({ behavior: "wait" });
+      await leave();
+
+      await showStopped("rateLimited", { Butter: null, Milk: "rejected" });
+      await expect(page.getByRole("heading", { level: 3, name: "Kroger is busy. Send the rest later." })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 3, name: /^Kroger didn't accept/ })).toBeVisible();
+      await checkState(page, "Kroger cart: stopped, Kroger busy");
+      await page.unrouteAll({ behavior: "wait" });
+      await leave();
+
+      await answerConnection("needsRelink", new Date().toISOString());
+      await showStopped("needsRelink", { Butter: null });
+      await expect(page.getByRole("button", { name: "Reconnect Kroger" })).toBeVisible();
+      await checkState(page, "Kroger cart: stopped, sign in again");
+      await page.unrouteAll({ behavior: "wait" });
+      await leave();
+    });
+
+    await openCart();
+    await page.getByRole("button", { name: "Mark these done" }).click();
+    await expect(page.getByText(/^✓ Marked \d+ items done/)).toBeVisible();
+    await checkState(page, "Kroger cart: sent, marked done");
   });
 });

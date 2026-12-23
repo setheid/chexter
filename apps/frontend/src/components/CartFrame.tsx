@@ -1,9 +1,10 @@
 /**
- * The Kroger cart review's frame (Phase 7 T6): the summary (store, prices,
- * total, counts), the notices over the lines, and the run's other states
- * (nothing to review, building, failed, sent).
+ * The Kroger cart review's frame (Phase 7 T6 and T7): the summary (store,
+ * prices, total, counts), Send, the notices over the lines, and the run's
+ * other states (nothing to review, building, failed). A sent run is
+ * CartSent's.
  */
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { cartLabel, type CartRun } from "@todo-app/shared/cart-runs";
 
@@ -14,14 +15,16 @@ type SummaryProps = {
   run: CartRun;
   counts: CartCounts;
   canWrite: boolean;
-  /** A rebuild is running: the switch and Discard wait. */
+  /** A rebuild is running, or a send is starting: the switch and Discard wait. */
   busy: boolean;
   onToggleInclude: (include: boolean) => void;
   onDiscard: () => void;
+  /** Send, when it sits here rather than in the bar at the foot (CartFooter). */
+  children?: ReactNode;
 };
 
 /** The summary: in a sticky column beside the lines on a wide screen, above them on a narrow one (KrogerCart.css). */
-export function CartSummary({ run, counts, canWrite, busy, onToggleInclude, onDiscard }: SummaryProps) {
+export function CartSummary({ run, counts, canWrite, busy, onToggleInclude, onDiscard, children }: SummaryProps) {
   return (
     <section className="cart-summary" aria-labelledby="cart-store">
       <div>
@@ -37,8 +40,7 @@ export function CartSummary({ run, counts, canWrite, busy, onToggleInclude, onDi
         <p className="cart-total">{formatMoney(run.estimatedTotal)}</p>
         <p className="cart-caveat">{CART_CAVEAT}</p>
       </div>
-      {/* T7 puts Send here. */}
-      <p className="cart-send-note">Sending to Kroger comes next.</p>
+      {children}
       <div className="cart-summary-tools">
         <label className="cart-include">
           <input
@@ -60,6 +62,115 @@ export function CartSummary({ run, counts, canWrite, busy, onToggleInclude, onDi
         </button>
       </div>
     </section>
+  );
+}
+
+/**
+ * What sending takes now, by the user's Kroger account: `send`, or first
+ * `connect` or `reconnect`; `loading` until that's known; `off` while the
+ * server has no cart sign-in (`features.krogerCart`).
+ */
+export type SendStep = "off" | "loading" | "connect" | "reconnect" | "send";
+
+type FooterProps = {
+  counts: CartCounts;
+  total: number;
+  step: SendStep;
+  canWrite: boolean;
+  /** The cart is rebuilding: Send waits. */
+  busy: boolean;
+  /** What the button says while its press is out ("Connecting…"), when it ignores another. */
+  working: string | null;
+  /** Why the last press didn't send. */
+  problem: string | null;
+  onPress: () => void;
+  /** `inline` in the side summary; `bar`, stuck to the foot of the screen with the total, where the window is narrower. */
+  placement: "inline" | "bar";
+};
+
+/**
+ * The bar's ref: tells the page how tall it is now (`--send-bar`), so a
+ * control tabbed to scrolls clear of it (KrogerCart.css). A note or a problem
+ * makes it taller.
+ */
+function trackBarHeight(bar: HTMLDivElement | null) {
+  if (!bar || typeof ResizeObserver === "undefined") return undefined;
+  const page = document.documentElement.style;
+  const observer = new ResizeObserver(() => page.setProperty("--send-bar", `${bar.offsetHeight}px`));
+  observer.observe(bar);
+  return () => {
+    observer.disconnect();
+    page.removeProperty("--send-bar");
+  };
+}
+
+/**
+ * Send, or what it takes first. One button whose words and press change with
+ * the account, so focus stays on it. With nothing to send, or while it waits,
+ * it's aria-disabled and says why.
+ */
+export function CartFooter({ counts, total, step, canWrite, busy, working, problem, onPress, placement }: FooterProps) {
+  const id = useId();
+  const items = plural(counts.toSend, "item");
+  const connects = step === "connect" || step === "reconnect";
+  const none = !connects && counts.toSend === 0;
+  const off = none || step === "loading" || (busy && !connects) || working !== null;
+  const note = none
+    ? "Nothing is ready to send yet."
+    : step === "connect"
+      ? "You sign in to Kroger once. Chexter can't check out."
+      : null;
+  const label =
+    working ??
+    (step === "connect"
+      ? "Connect Kroger to send"
+      : step === "reconnect"
+        ? "Reconnect Kroger"
+        : `Send to Kroger cart (${items})`);
+  if (step === "off") {
+    return <p className="cart-footer-note">Sending to your Kroger cart isn&apos;t set up yet.</p>;
+  }
+  return (
+    <div ref={placement === "bar" ? trackBarHeight : undefined} className={`cart-footer ${placement}`}>
+      {placement === "bar" ? (
+        <p className="cart-footer-total">
+          <strong>{formatMoney(total)}</strong> <span className="muted">estimated · {items}</span>
+        </p>
+      ) : null}
+      <div className="cart-footer-send">
+        <button
+          type="button"
+          className="primary-button cart-send-button"
+          disabled={!canWrite}
+          aria-disabled={off || undefined}
+          aria-describedby={note ? `${id}-note` : undefined}
+          onClick={() => {
+            if (!off) onPress();
+          }}
+        >
+          {label}
+        </button>
+        {note ? (
+          <p id={`${id}-note`} className="cart-footer-note">
+            {note}
+          </p>
+        ) : null}
+      </div>
+      <SendProblem text={problem} />
+    </div>
+  );
+}
+
+/**
+ * Why a send, a connect or Mark these done didn't work, beside its button:
+ * the app's error banner is at the top of the page, which a long cart scrolls
+ * away. The region is always there, so its text is read as it goes in.
+ */
+export function SendProblem({ text }: { text: string | null }) {
+  return (
+    <div role="alert" className="cart-send-problem">
+      {text ? <p className="form-error">{text}</p> : null}
+    </div>
   );
 }
 
@@ -127,15 +238,11 @@ export function CartNotices({ run, rebuilding, canWrite, onRebuild }: NoticesPro
   );
 }
 
-/** No run, or a sent one: what to do next. */
-export function EmptyRun({ sent, canWrite, onBuild }: { sent: boolean; canWrite: boolean; onBuild: () => void }) {
+/** No run: what to do next. */
+export function EmptyRun({ canWrite, onBuild }: { canWrite: boolean; onBuild: () => void }) {
   return (
     <section className="cart-empty">
-      <p>
-        {sent
-          ? "Your last cart was sent to Kroger. Build a new one from your Groceries list."
-          : "Nothing to review. Build a cart from your Groceries list."}
-      </p>
+      <p>Nothing to review. Build a cart from your Groceries list.</p>
       <button type="button" className="primary-button" disabled={!canWrite} onClick={onBuild}>
         Build Kroger cart
       </button>

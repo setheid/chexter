@@ -1,10 +1,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CART_POLL_INTERVAL_MS, useCartRun } from "../src/hooks/useCartRun";
+import { CART_POLL_INTERVAL_MS, MARK_DONE_LOST_MESSAGE, SEND_LOST_MESSAGE, useCartRun } from "../src/hooks/useCartRun";
 import { ApiError, OfflineError } from "../src/lib/api";
 import * as cartRunsApi from "../src/lib/cartRunsApi";
-import { butterLine, milkLine, reviewRun, run } from "./fixtures/cartRuns";
+import { addedMilk, butterLine, milkLine, reviewRun, run, sentRun, unconfirmedCrackers } from "./fixtures/cartRuns";
 import { goOffline, goOnline } from "./offline";
 
 vi.mock("../src/lib/cartRunsApi", () => ({
@@ -14,6 +14,8 @@ vi.mock("../src/lib/cartRunsApi", () => ({
   updateCartLine: vi.fn(),
   searchCartLine: vi.fn(),
   discardCartRun: vi.fn(),
+  sendCartRun: vi.fn(),
+  markCartRunDone: vi.fn(),
 }));
 const api = vi.mocked(cartRunsApi);
 
@@ -38,6 +40,124 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   goOnline();
+});
+
+/** The hook, showing `shown`. */
+async function showing(shown: ReturnType<typeof run>) {
+  api.getCurrentCartRun.mockResolvedValueOnce(shown);
+  const rendered = renderHook(() => useCartRun());
+  await waitFor(() => expect(rendered.result.current.state).toEqual({ status: "ready", run: shown }));
+  return rendered.result;
+}
+
+const requestIdOf = (call: number) => api.sendCartRun.mock.calls[call][1].requestId;
+
+describe("useCartRun: sending", () => {
+  it("sends, naming nothing, then polls until it settles", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const result = await showing(ready);
+    const sending = sentRun({ status: "sending" });
+    api.sendCartRun.mockResolvedValue(sending);
+    api.getCartRun.mockResolvedValue(sentRun());
+
+    await act(async () => expect(await result.current.send({})).toBeNull());
+    expect(api.sendCartRun).toHaveBeenCalledExactlyOnceWith(ready.id, {
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
+    });
+    expect(result.current.state).toEqual({ status: "ready", run: sending });
+    await act(() => vi.advanceTimersByTimeAsync(CART_POLL_INTERVAL_MS));
+    expect(result.current.state).toMatchObject({ run: { status: "sentToCart" } });
+  });
+
+  it("retries a send whose answer never came with the same request id", async () => {
+    const result = await showing(ready);
+    api.sendCartRun.mockRejectedValue(new OfflineError(undefined, { cause: new TypeError("Failed to fetch") }));
+    // Asking what became of it fails too.
+    api.getCurrentCartRun.mockRejectedValue(new OfflineError());
+
+    await act(async () =>
+      expect(await result.current.send({})).toEqual({ message: SEND_LOST_MESSAGE, code: null, count: null }),
+    );
+    await act(async () => void (await result.current.send({})));
+    expect(requestIdOf(1)).toBe(requestIdOf(0));
+  });
+
+  it("starts a send of its own once the run has been heard about, or for other lines", async () => {
+    const stopped = sentRun({ status: "sendStopped", lines: [addedMilk, unconfirmedCrackers] });
+    const result = await showing(stopped);
+    api.sendCartRun.mockRejectedValue(new ApiError(502, "Request failed with status 502"));
+    api.getCurrentCartRun.mockRejectedValueOnce(new OfflineError());
+    await act(async () => void (await result.current.send({ lineIds: ["crackers"], again: true })));
+
+    // The same press on the same run, but for the rest: another send.
+    api.getCurrentCartRun.mockResolvedValue({ ...stopped });
+    await act(async () => void (await result.current.send({})));
+    expect(requestIdOf(1)).not.toBe(requestIdOf(0));
+
+    // Heard about since: the same press again is a new one too.
+    await act(async () => void (await result.current.send({})));
+    expect(requestIdOf(2)).not.toBe(requestIdOf(1));
+  });
+
+  it("says what a refusal takes, and asks for the run again", async () => {
+    const result = await showing(ready);
+    const body = { message: "3 of these items were sent lately.", code: "sentBefore", count: 3 };
+    api.sendCartRun.mockRejectedValue(new ApiError(409, body.message, body));
+    api.getCurrentCartRun.mockResolvedValue(ready);
+    await act(async () => expect(await result.current.send({})).toEqual(body));
+    expect(api.getCurrentCartRun).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the run as it is when the server is restarting, or has had too many presses", async () => {
+    const result = await showing(ready);
+    for (const status of [503, 429]) {
+      api.sendCartRun.mockRejectedValueOnce(new ApiError(status, "Try again in a moment.", null));
+      await act(async () =>
+        expect(await result.current.send({})).toEqual({ message: "Try again in a moment.", code: null, count: null }),
+      );
+    }
+    expect(api.getCurrentCartRun).toHaveBeenCalledOnce();
+  });
+
+  it("marks the added items done, and asks for the run, whose lines are done now", async () => {
+    const result = await showing(sentRun());
+    const done = sentRun({ lines: [{ ...addedMilk, taskActive: false }] });
+    api.markCartRunDone.mockResolvedValue(2);
+    api.getCartRun.mockResolvedValue(done);
+    await act(async () => expect(await result.current.markDone()).toEqual({ completed: 2 }));
+    expect(api.markCartRunDone).toHaveBeenCalledWith(done.id, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+    await waitFor(() => expect(result.current.state).toEqual({ status: "ready", run: done }));
+
+    api.markCartRunDone.mockRejectedValue(new ApiError(409, "This cart is still being sent to Kroger."));
+    api.getCurrentCartRun.mockResolvedValue(done);
+    await act(async () =>
+      expect(await result.current.markDone()).toEqual({
+        error: "This cart is still being sent to Kroger.",
+        mayBeDone: false,
+      }),
+    );
+  });
+
+  it.each([
+    ["the answer never came", new OfflineError(undefined, { cause: new TypeError("Failed to fetch") })],
+    ["the server failed partway", new ApiError(500, "Something went wrong")],
+  ])("doesn't know what Mark these done did when %s, and asks for the run", async (_why, error) => {
+    const result = await showing(sentRun());
+    const done = sentRun({ lines: [{ ...addedMilk, taskActive: false }] });
+    api.markCartRunDone.mockRejectedValue(error);
+    api.getCartRun.mockResolvedValue(done);
+    await act(async () =>
+      expect(await result.current.markDone()).toEqual({ error: MARK_DONE_LOST_MESSAGE, mayBeDone: true }),
+    );
+    await waitFor(() => expect(result.current.state).toEqual({ status: "ready", run: done }));
+  });
+
+  it("knows Mark these done did nothing when it was refused offline, before it was sent", async () => {
+    const result = await showing(sentRun());
+    api.markCartRunDone.mockRejectedValue(new OfflineError());
+    await act(async () => expect(await result.current.markDone()).toMatchObject({ mayBeDone: false }));
+    expect(api.getCartRun).not.toHaveBeenCalled();
+  });
 });
 
 describe("useCartRun", () => {

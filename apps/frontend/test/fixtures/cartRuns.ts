@@ -1,5 +1,5 @@
 /**
- * Kroger cart runs for the cart's tests (Phase 7 T6), typed from the
+ * Kroger cart runs for the cart's tests (Phase 7 T6 and T7), typed from the
  * contract. Every product, price and store is invented.
  */
 import type { CartCandidate, CartLine, CartRun } from "@todo-app/shared/cart-runs";
@@ -200,6 +200,41 @@ export function reviewRun(overrides: Partial<CartRun> = {}): CartRun {
   return run({
     lines: [butterLine, salmonLine, spaghettiLine, milkLine, garlicLine, yogurtLine],
     estimatedTotal: 6.47,
+    ...overrides,
+  });
+}
+
+/** A line as the server sends it once a send has started: its product in `selected`, and no candidates. */
+export function sentLine(overrides: Partial<CartLine> & { id: string; title: string }): CartLine {
+  const selected =
+    overrides.selected === undefined ? cand({ description: `Example ${overrides.title}` }) : overrides.selected;
+  return line({ selected, selectedUpc: selected?.upc ?? null, candidates: [], ...overrides });
+}
+
+export const addedMilk = sentLine({ id: "milk", title: "Milk", selected: MILK, sendResult: "added" });
+export const addedSpaghetti = sentLine({
+  id: "spaghetti",
+  title: "Spaghetti",
+  selected: SPAGHETTI,
+  packageCount: 2,
+  sendResult: "added",
+});
+export const unconfirmedCrackers = sentLine({ id: "crackers", title: "Crackers", sendResult: "unknown" });
+export const refusedSoda = sentLine({
+  id: "soda",
+  title: "Soda",
+  sendResult: "rejected",
+  rejectCode: "CART-9999",
+});
+export const unsentButter = sentLine({ id: "butter", title: "Butter", selected: BUTTER });
+
+/** A run a send has settled: everything added, unless said otherwise. */
+export function sentRun(overrides: Partial<CartRun> = {}): CartRun {
+  return run({
+    status: "sentToCart",
+    lines: [addedMilk, addedSpaghetti],
+    estimatedTotal: 6.47,
+    sentAt: "2026-12-21T21:00:00.000Z",
     ...overrides,
   });
 }

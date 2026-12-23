@@ -1,5 +1,5 @@
 /**
- * The cart runs routes (Phase 7 T4's, shown by T6). Only the Kroger cart
+ * The cart runs routes (Phase 7 T4's and T5's, shown by T6 and T7). Only the Kroger cart
  * chunk imports this module, so the cart's contract loads with that screen.
  *
  * Every reply is `no-store`: Kroger's products and prices stay out of the
@@ -11,10 +11,14 @@ import {
   cartLineResponseSchema,
   cartRunResponseSchema,
   currentCartRunResponseSchema,
+  markCartRunDoneRequestSchema,
+  markCartRunDoneResponseSchema,
   searchCartLineRequestSchema,
+  sendCartRunRequestSchema,
   updateCartLineRequestSchema,
   type CartLineResponse,
   type CartRun,
+  type SendCartRunRequest,
   type UpdateCartLineRequest,
 } from "@todo-app/shared/cart-runs";
 
@@ -66,4 +70,28 @@ export async function searchCartLine(runId: string, lineId: string, term: string
 /** Deletes a run no send has started. */
 export async function discardCartRun(runId: string): Promise<void> {
   await request(runPath(runId), { method: "DELETE" }, { parse: () => undefined });
+}
+
+/**
+ * Starts sending the run to the user's Kroger cart: answers 202 with the run
+ * `sending`, or, to a retry with the same `requestId`, the run as it stands.
+ * A 409 the screen acts on carries a `code` (`cartSendRefusalSchema`).
+ */
+export async function sendCartRun(runId: string, input: SendCartRunRequest): Promise<CartRun> {
+  const body = sendCartRunRequestSchema.parse(input);
+  return (
+    await request(`${runPath(runId)}/send`, { method: "POST", body: JSON.stringify(body) }, cartRunResponseSchema)
+  ).run;
+}
+
+/** Mark these done: completes the tasks of the lines Kroger added. Answers how many it completed. */
+export async function markCartRunDone(runId: string, today: string): Promise<number> {
+  const body = markCartRunDoneRequestSchema.parse({ today });
+  return (
+    await request(
+      `${runPath(runId)}/mark-done`,
+      { method: "POST", body: JSON.stringify(body) },
+      markCartRunDoneResponseSchema,
+    )
+  ).completed;
 }

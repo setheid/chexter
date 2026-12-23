@@ -28,6 +28,8 @@ vi.mock("../src/lib/cartRunsApi", () => ({
   updateCartLine: vi.fn(),
   searchCartLine: vi.fn(),
   discardCartRun: vi.fn(),
+  sendCartRun: vi.fn(),
+  markCartRunDone: vi.fn(),
 }));
 const api = vi.mocked(cartRunsApi);
 
@@ -41,6 +43,8 @@ function renderView(overrides: Partial<ViewProps> = {}) {
     storeOf: () => null,
     stores: ["Kroger", "Costco"],
     onItemStoresChanged: vi.fn(),
+    sendEnabled: false,
+    onTasksCompleted: vi.fn(),
     onError: vi.fn(),
     onOpenPreferences: vi.fn(),
     pageTitle: () => document.getElementById("title"),
@@ -118,7 +122,7 @@ describe("KrogerCartView", () => {
     ]);
     expect(screen.getByText("These aren't sent until you look at them.")).toBeInTheDocument();
     expect(screen.getByText("Kroger's total may differ. Digital coupons aren't included.")).toBeInTheDocument();
-    expect(screen.getByText("Sending to Kroger comes next.")).toBeInTheDocument();
+    expect(screen.getByText("Sending to your Kroger cart isn't set up yet.")).toBeInTheDocument();
     expect(screen.getByText("$6.47")).toBeInTheDocument();
   });
 

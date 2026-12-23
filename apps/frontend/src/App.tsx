@@ -19,6 +19,7 @@ import { SignupPage } from "./components/SignupPage";
 import { TodoComposer } from "./components/TodoComposer";
 import { RepeatSuggestionBar } from "./components/RepeatSuggestionBar";
 import { UpdateBanner, useAnnounceUpdate } from "./components/UpdateBanner";
+import { useAnnouncer } from "./hooks/useAnnouncer";
 import { useAuth } from "./hooks/useAuth";
 import { useCanWrite } from "./hooks/useConnectivity";
 import { useFocusOnChange } from "./hooks/useFocusOnChange";
@@ -31,11 +32,14 @@ import { useTodos } from "./hooks/useTodos";
 import { isOfflineMessage } from "./lib/api";
 import { onReconnect } from "./lib/connectivity";
 import { isSignupPath, locationHasInvite, takeInviteTokenFromLocation } from "./lib/inviteToken";
+import type { KrogerReturn } from "./lib/krogerReturn";
 import { VIEW_LABELS, type CartEntry, type View } from "./lib/views";
 
 type AppProps = {
   /** Captured from the URL fragment before the first render (see main.tsx). */
   inviteToken?: string | null;
+  /** The Kroger sign-in this page load came back from, taken from the address the same way. */
+  krogerReturn?: KrogerReturn | null;
 };
 
 // Screens that load their code when first opened (see LazyScreen). If the
@@ -67,10 +71,12 @@ function pageKey(view: View, bucketId: string | null): string {
 }
 
 // No router: the only path besides "/" is the invite signup page.
-function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
+function AppContent({ inviteToken: initialInviteToken = null, krogerReturn = null }: AppProps) {
   const [pathname, setPathname] = useState(() => window.location.pathname);
   const [inviteToken, setInviteToken] = useState(initialInviteToken);
-  const [view, setView] = useState<View>("priorities");
+  const [view, setView] = useState<View>(krogerReturn?.view ?? "priorities");
+  // Until the user goes to another view.
+  const [openedByReturn, setOpenedByReturn] = useState(krogerReturn !== null);
   const [selectedBucketId, setSelectedBucketId] = useState<string | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   // The task the edit dialog was opened on; null when it's closed. The
@@ -186,6 +192,17 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     setCartBuildPending(false);
   }
 
+  // Back from Kroger's sign-in: say how it went, once, when the shell first shows (after the session check, which
+  // clears the banner). The view it was started from is showing already, and mustn't say it's loading over that.
+  const { announce } = useAnnouncer();
+  const cameBack = useRef(krogerReturn);
+  useEffect(() => {
+    const outcome = cameBack.current;
+    if (!showsShell || !outcome) return;
+    cameBack.current = null;
+    (outcome.failed ? reportError : announce)(outcome.message);
+  }, [showsShell, announce, reportError]);
+
   // Before useFocusOnChange: closing the drawer can put focus on the Menu
   // button, and a page change then moves it on to the new title.
   const { isOpen: isNavOpen, open: openNav, close: closeNav, menuButtonRef, drawerRef } = useNavMenu(showsShell);
@@ -250,6 +267,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
   function handleViewChange(nextView: View) {
     closeNav(pageKey(nextView, selectedBucketId) === currentPageKey);
     if (nextView !== "cart") setCartBuildPending(false);
+    setOpenedByReturn(false);
     setView(nextView);
   }
 
@@ -270,6 +288,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
     closeNav(pageKey("bucket", bucket.id) === currentPageKey);
     setSelectedBucketId(bucket.id);
     setCartBuildPending(false);
+    setOpenedByReturn(false);
     setView("bucket");
   }
 
@@ -597,10 +616,13 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
               <KrogerCartView
                 weekOf={mealPlanning.weekOf}
                 buildOnOpen={cartBuildPending}
+                quietOpen={openedByReturn}
                 onBuildTaken={() => setCartBuildPending(false)}
                 storeOf={todoStore.itemStores.storeOfKey}
                 stores={todoStore.itemStores.stores}
                 onItemStoresChanged={() => void todoStore.reloadItemSettings()}
+                sendEnabled={session.features.krogerCart}
+                onTasksCompleted={() => void todoStore.refresh()}
                 onError={reportError}
                 onOpenPreferences={() => handleViewChange("preferences")}
                 pageTitle={() => pageTitleRef.current}
@@ -643,6 +665,7 @@ function AppContent({ inviteToken: initialInviteToken = null }: AppProps) {
               <PreferencesView
                 onError={reportError}
                 krogerEnabled={session.features.kroger}
+                krogerCartEnabled={session.features.krogerCart}
                 llmEnabled={session.features.llm}
                 krogerOptOut={krogerChoice.optOut}
                 onKrogerOptOutChange={krogerChoice.setOptOut}

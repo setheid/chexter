@@ -1,5 +1,5 @@
 /**
- * The user's Kroger cart run (Phase 7 T6), from `/api/cart-runs`. Used only
+ * The user's Kroger cart run (Phase 7 T6 and T7), from `/api/cart-runs`. Used only
  * by KrogerCartView, so it loads with the Kroger cart chunk.
  *
  * - It asks for the current run when the view opens (each visit mounts it
@@ -23,19 +23,30 @@
  *   total is only as of its own write. A refusal that may mean the run changed
  *   (a rebuild started, the run was deleted) asks again, and comes back as its
  *   message, with `runChanged`.
+ * - `send` starts a send, or a follow-up. Its request id is kept until the
+ *   run is next heard about, so pressing Send again after an answer that
+ *   never came retries the same send rather than starting another.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { localDay } from "@todo-app/shared";
 import { estimatedTotal } from "@todo-app/shared/cart-picking";
-import type { CartLineResponse, CartRun, UpdateCartLineRequest } from "@todo-app/shared/cart-runs";
+import {
+  cartSendRefusalSchema,
+  type CartLineResponse,
+  type CartRun,
+  type UpdateCartLineRequest,
+} from "@todo-app/shared/cart-runs";
 
-import { ApiError } from "../lib/api";
+import { ApiError, OfflineError } from "../lib/api";
 import {
   buildCartRun,
   discardCartRun,
   getCartRun,
   getCurrentCartRun,
+  markCartRunDone,
   searchCartLine,
+  sendCartRun,
   updateCartLine,
 } from "../lib/cartRunsApi";
 import { isOffline, onReconnect } from "../lib/connectivity";
@@ -62,6 +73,29 @@ export type CartRunState =
  */
 export type LineAnswer = (CartLineResponse & { runId: string }) | { error: string; runChanged: boolean };
 
+/**
+ * What a send names (`sendCartRunRequestSchema`): nothing for a first send
+ * and Send the rest; the unconfirmed lines, with `again`, for Send these
+ * again. `again` and `sentBefore` are what the user has confirmed.
+ */
+export type SendChoices = { lineIds?: string[]; again?: true; sentBefore?: true };
+
+/** Why a send didn't start. `code` (`CART_SEND_REFUSAL_CODES`) says what the screen can offer; null is only the message. */
+export type SendRefusal = { message: string; code: string | null; count: number | null };
+
+/** A send whose answer never came: it may have started, so it isn't "changes can't be saved". */
+export const SEND_LOST_MESSAGE =
+  "The connection dropped while sending. If your cart was sent, the Kroger cart screen shows it once you're back online.";
+
+/** Mark these done whose answer never came, or a server error partway: some or all may be done. */
+export const MARK_DONE_LOST_MESSAGE = "Couldn't tell whether these were marked done. Check your Groceries list.";
+
+/** A request that reached the network, but whose answer didn't come back: what it asked for may have happened. */
+const answerLost = (error: unknown) => error instanceof OfflineError && error.cause !== undefined;
+
+/** `mayBeDone`: the answer was lost, or the server failed partway, so some of the tasks may be completed all the same. */
+export type MarkDoneAnswer = { completed: number } | { error: string; mayBeDone: boolean };
+
 export type CartRunHook = {
   state: CartRunState;
   /** Builds the Groceries list into a cart, or rebuilds the open one. Resolves to null once building, or to why not. */
@@ -74,6 +108,10 @@ export type CartRunHook = {
   applyLine: (answer: CartLineResponse & { runId: string }) => number;
   /** Deletes the run shown. Resolves to null once deleted, or to why not. */
   discard: () => Promise<string | null>;
+  /** Sends the run shown to the user's Kroger cart, or follows up a stopped send. Resolves to null once sending, or to why not. */
+  send: (choices: SendChoices) => Promise<SendRefusal | null>;
+  /** Mark these done: resolves to how many tasks it completed, or to why it failed. */
+  markDone: () => Promise<MarkDoneAnswer>;
   /** Asks again, after a failed first answer. */
   refresh: () => void;
 };
@@ -243,7 +281,64 @@ export function useCartRun(): CartRunHook {
     }
   }, [load, show, supersede]);
 
+  // The last send's request id, with the run it was pressed on, exactly as it was shown, and the lines it named. Once
+  // the run is heard about again, that object is gone, and the next press is a send of its own.
+  const lastSend = useRef<{ run: CartRun; lines: string; requestId: string } | null>(null);
+
+  const send = useCallback(
+    async (choices: SendChoices): Promise<SendRefusal | null> => {
+      const shown = stateRef.current;
+      const sentFrom = shown.status === "ready" ? shown.run : null;
+      if (sentFrom === null) return { message: "This cart is gone. Build a new one.", code: null, count: null };
+      const named = (choices.lineIds ?? []).join();
+      const last = lastSend.current;
+      const requestId = last?.run === sentFrom && last.lines === named ? last.requestId : crypto.randomUUID();
+      lastSend.current = { run: sentFrom, lines: named, requestId };
+      try {
+        const started = await sendCartRun(sentFrom.id, { requestId, ...choices });
+        lastSend.current = null;
+        if (active.current) {
+          supersede();
+          show({ status: "ready", run: started });
+        }
+        return null;
+      } catch (error) {
+        // Too many presses, or the server restarting: nothing changed, and nothing started. Any other failure may
+        // mean the run isn't as shown, a lost answer above all.
+        const unchanged = error instanceof ApiError && (error.status === 429 || error.status === 503);
+        if (active.current && !unchanged) load();
+        const refusal = error instanceof ApiError ? cartSendRefusalSchema.safeParse(error.body) : null;
+        return {
+          message: answerLost(error) ? SEND_LOST_MESSAGE : toErrorMessage(error, "Your cart couldn't be sent"),
+          code: refusal?.data?.code ?? null,
+          count: refusal?.data?.count ?? null,
+        };
+      }
+    },
+    [load, show, supersede],
+  );
+
+  const markDone = useCallback(async (): Promise<MarkDoneAnswer> => {
+    const shown = stateRef.current;
+    const runId = shown.status === "ready" ? shown.run?.id : undefined;
+    if (runId === undefined) return { error: "This cart is gone. Build a new one.", mayBeDone: false };
+    try {
+      const completed = await markCartRunDone(runId, localDay());
+      // The lines' tasks are done now, which only the run says.
+      if (active.current) load(runId);
+      return { completed };
+    } catch (error) {
+      const mayBeDone = answerLost(error) || (error instanceof ApiError && error.status >= 500);
+      if (active.current && mayBeDone) load(runId);
+      else if (active.current && runMayHaveChanged(error)) load();
+      return {
+        error: mayBeDone ? MARK_DONE_LOST_MESSAGE : toErrorMessage(error, "These couldn't be marked done"),
+        mayBeDone,
+      };
+    }
+  }, [load]);
+
   const refresh = useCallback(() => load(), [load]);
 
-  return { state, build, updateLine, searchLine, applyLine, discard, refresh };
+  return { state, build, updateLine, searchLine, applyLine, discard, send, markDone, refresh };
 }
