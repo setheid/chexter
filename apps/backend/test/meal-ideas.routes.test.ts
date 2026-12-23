@@ -71,7 +71,13 @@ beforeAll(async () => {
   llm = new FakeLlmClient();
   kroger = new FakeKrogerClient();
   // A generous time limit for the sale checks, so a slow machine still finds every sale the fake has.
-  app = await startTestServer({ llm, kroger, mealIdeas: { now: () => clock }, recipeDeals: { timeLimitMs: 30_000 } });
+  // The same clock for both: recipe-deals marks a batch's ideas only until it expires.
+  app = await startTestServer({
+    llm,
+    kroger,
+    mealIdeas: { now: () => clock },
+    recipeDeals: { timeLimitMs: 30_000, now: () => clock },
+  });
 });
 
 afterAll(async () => {
