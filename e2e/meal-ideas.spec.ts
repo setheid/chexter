@@ -75,6 +75,8 @@ test("Meal ideas: suggest, pass on one for good, refresh, and save one into the 
 
   await test.step("a third batch leaves New ideas aria-disabled until the week turns", async () => {
     await row.getByRole("button", { name: "New ideas" }).click();
+    // Until this shows, the cards are still the last batch's.
+    await expect(row).toContainText("Writing ideas… this can take up to a minute.");
     await expect(cards(row)).toHaveCount(3);
     const newIdeas = row.getByRole("button", { name: "New ideas" });
     await expect(newIdeas).toHaveAttribute("aria-disabled", "true");

@@ -2390,7 +2390,12 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   - **Running e2e on a Mac:** while the display is asleep, Playwright's WebKit gets no mouse events, and every
     `mobile-webkit` click times out. `caffeinate -d -u -t 1800 pnpm e2e` keeps it awake (the whole suite took 17
     minutes). Awake, two specs still fail there on this machine, at the same lines on `main`: `meal-ideas.spec.ts:65`
-    and `recipe-deals.spec.ts:128`, each focus after a dialog opened with a click. **Not a task:** CI passes them.
+    and `recipe-deals.spec.ts:128`, each focus after a dialog opened with a click. **Not a task:** both steps pass in
+    CI.
+- **Found, not T7's, fixed here:** `meal-ideas.spec.ts` failed in CI on PR 47, at its third batch: 2 ideas, not 3. The
+  fake model had eight cuisines for a week's nine ideas, so the ninth was always dropped as the same dish as the first.
+  The spec passed whenever it counted the second batch's cards before they cleared. The fake has a ninth cuisine, the
+  spec waits for "Writing ideas…" before it counts, and a test in `meal-ideas.routes.test.ts` fills all three batches.
 - **Found, not T7's:** Preferences' **Turn Kroger off** shows as an unstyled browser button until Meal planning has been
   opened: the part of `.text-link` that resets a button is in `MealPlanning.css`, which Preferences doesn't load.
 - **Metrics** (for Phase 8): none new.
