@@ -922,7 +922,9 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
     `failed`, or its `sendStartedAt` is in the last 7 days (for the sending, failed, success and stopped screens);
     else `{ run: null }`. A first send unsets `open` when it starts and sets `sentAt` only when it settles. A send a
     restart interrupted never gets a `sentAt`, and a failed build has neither. So "newest run" and `sendStartedAt`
-    are what find them, not `open` or `sentAt`.
+    are what find them, not `open` or `sentAt`. (*T7: a recent send comes before a `failed` build, which would
+    otherwise hide a cart with items left to check, send or mark done; see
+    [T7's findings](#from-the-connect-and-send-screens-work-t7-2026-12-23).*)
   - `GET /:id`: what the screen polls while a run is `building` or `sending`, with the id from the 202.
   - `PATCH /:id/lines/:lineId` → `{ line, estimatedTotal }`. A run that isn't `needsApproval` is a 409. Rate-limited
     only by the API-wide limit.
@@ -1051,7 +1053,8 @@ Module `apps/backend/src/modules/cart-runs/`: `routes.ts`, `service.ts`, `builde
     `failed`;
   - a list of only `noMatch` lines saves a `needsApproval` run without calling Kroger;
   - `GET /current` returning a failed first build, a run `sending`, and a send a restart left `sendStopped`
-    (`interrupted`, no `sentAt`), each ahead of an older sent run;
+    (`interrupted`, no `sentAt`), each ahead of an older sent run (*T7: but a failed build after a recent one; see
+    [T7's findings](#from-the-connect-and-send-screens-work-t7-2026-12-23)*);
   - `expiresAt` set by a build, a send and a failed first build;
   - approved lookups finding a product rated under a receipt's PLU or check-digit form (the fake catalog's 13-digit
     UPCs);
@@ -1337,13 +1340,15 @@ works by keyboard, and nothing is sent.
 
 > **Built differently in places:** see [T7's findings](#from-the-connect-and-send-screens-work-t7-2026-12-23), which
 > win where they and this section disagree. Chiefly: `main.tsx`, not `App.tsx`, reads the return from Kroger, and a
-> failed sign-in shows in the error banner; the send dialog says "some of these" when only the server knows how many
-> were sent before, and with nothing else to ask, the server's refusal opens it; confirming it sends
-> `sentBefore: true`, not `again`; a sent cart offers **Build a new cart**; a stopped run with nothing left to
+> failed sign-in shows in the error banner; the send dialog says how many were sent before only when every line is
+> going, and otherwise the server's refusal asks that, in a second dialog if items need a look too; confirming it
+> sends `sentBefore: true`, not `again`; a sent cart offers **Build a new cart**; a stopped run with nothing left to
 > confirm or send reads as finished; and what went wrong with a send is said beside its button. From the code review:
 > two changes to T5's server code (a follow-up that gets through drops `needsRelink`, and a repaired send's total is
-> its added lines'); nothing else changes the cart while a send starts; and Connect can be pressed again if the page
-> never leaves.
+> its added lines') and one to T4's (`GET /current` prefers a recent send to a failed build); nothing else changes the
+> cart while a send starts, and no send or second build starts while one is on its way; a sent cart stays sent when a
+> task is reopened; a failed build and a discard lead back to the sent cart; and Connect can be pressed again if the
+> page never leaves.
 
 Build what T6's approved prototype shows for these states.
 - **Preferences, Kroger account** (`KrogerAccountSection.tsx`, beside the store section):
@@ -1363,7 +1368,8 @@ Build what T6's approved prototype shows for these states.
 - **Send** (the review's footer):
   - **Send to Kroger cart (17 items)**. Not connected, it reads **Connect Kroger to send** and connects with
     `returnTo: "cart"`. With `needsRelink`, it reads **Reconnect Kroger**.
-  - **Before sending,** one dialog when either applies:
+  - **Before sending,** one dialog when either applies (*T7: one for each, so two when both do; see
+    [T7's findings](#from-the-connect-and-send-screens-work-t7-2026-12-23)*):
     - `needsReview` lines not looked at: "3 items need a look and won't be sent. Send the other 17?";
     - `sentBefore`: "You sent 12 of these on Sunday. Your Kroger cart doesn't sync with Chexter, so sending adds them
       again." The send then carries `again: true`. (*T5 gave this its own confirmation, `sentBefore: true`, and T7
@@ -2308,17 +2314,19 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   (`CartDialogs.tsx`); and sending, sent and stopped (`CartSent.tsx`). `hooks/useKrogerConnection.ts` and
   `lib/krogerConnectionApi.ts` serve both screens, `useCartRun` gains `send` and `markDone`, `lib/cartFormat.ts` sorts
   a sent run's lines (`sentLines`), and `lib/krogerReturn.ts` reads the way back. No contract change; the
-  code review changed the server's sender in two places (below).
+  code reviews changed the server's sender in two places and `GET /current` (below).
 - **Where it differs from this doc or the prototype, or adds to them:**
   - **The return from Kroger is read in `main.tsx`**, before the first render, and passed to `App`, as an invite's token
     is: read while rendering, StrictMode's second run would find it gone. A **failed** sign-in shows in the error
     banner, not only to screen readers, since nothing else on the screen would say so. Signed out meanwhile, it's said
     after signing in.
   - **The outcome isn't talked over:** the cart view, opened that way, doesn't announce that it's loading.
-  - **How many were sent before:** `run.sentBefore` counts over all the run's lines, so its count is right only when
-    every line is going. Otherwise the dialog says "You sent some of these on …". With nothing else to ask (some lines
-    skipped, none needing a look), Send just sends: the server refuses with the exact count if there are any, and the
-    dialog opens with it. A follow-up's dialog has no date, so it says "in the last two weeks".
+  - **How many were sent before:** `run.sentBefore` counts over all the run's lines, so it speaks for the items being
+    sent only when every line is going. Otherwise the dialog asks only about the lines that need a look, or there's
+    none, and Send sends without `sentBefore: true`: the server refuses with the exact count if there are any, and a
+    dialog opens with it. Its date is the run's when the two counts match, which makes them the same lines; else, and
+    for a follow-up, it says "in the last two weeks". (*Until the second code review it said "You sent some of these
+    on …", which could be said of a skipped line alone.*)
   - **Each confirmation is its own** (T5): the dialog's sends `sentBefore: true`, Send these again's `again: true`, and
     one that meets the other keeps the first.
   - **What a sent run says comes from its lines first, then its status.** Unconfirmed lines show whatever stopped it;
@@ -2367,9 +2375,26 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   - **The bar's own height sets `scroll-padding-bottom`** (`--send-bar`, from a `ResizeObserver` in `CartFrame.tsx`): a
     note or a problem makes it taller than any fixed number. `focusSmoothly` scrolls to a control below the window
     even when the bar is further down.
+- **From the second code review** (2026-12-24):
+  - **Server: `GET /current` prefers a recent send to a failed first build.** The failed build is the newest run, so it
+    hid a stopped cart on every visit, with its unconfirmed items, **Send the rest** and **Mark these done**. A failed
+    build still shows as it fails, and on the next visit when there's no send in the last 7 days.
+  - **A failed build offers Back to your last cart** when it took a sent cart's place.
+  - **Discard cart opens on the current run** (`reopen` in `useCartRun.ts`), which may be a cart sent before it, not on
+    "Nothing to review". How that send went isn't announced again: the view announces changes to the run it was
+    already showing.
+  - **A sent cart stays sent.** On a `sentToCart` run, an unconfirmed or unsent line whose task is reopened shows under
+    **Still on your Groceries list**, with nothing that sends: the server refuses any other send of that run.
+  - **No send while a build is on its way:** from a press on Rebuild, the "Include items you buy elsewhere" switch or
+    Build a new cart until its answer, Send and the follow-ups wait, and another build press is ignored (`building` in
+    `useCartRun.ts`). The run on screen doesn't read `building` until then, so Send could start as the build made a
+    second cart of the same items.
+  - **Build Kroger cart while a cart is being sent** shows the send, and says a new one can be built once it's done.
+  - **Connect leaves the app only from the screen that asked:** the address can come after the user has gone to another
+    screen, and may be typing there.
 - **Bundle:** the entry's JS went from 128.40 kB to 128.75 kB of its 130 kB budget (reading the return, its message,
   and the props passed on), and its CSS stayed at 7.04 kB. The budget is unchanged. The cart chunk went from 14.55 kB
-  to 19.14 kB of JS and from 2.42 kB to 2.97 kB of CSS, gzipped; Preferences from 7.72 kB to 8.39 kB of JS and from
+  to 19.43 kB of JS and from 2.42 kB to 2.97 kB of CSS, gzipped; Preferences from 7.72 kB to 8.39 kB of JS and from
   0.70 kB to 0.83 kB of CSS.
 - **Tests:** `krogerReturn.test.ts` (each outcome and place, an unknown one, the rest of the address kept),
   `App.krogerReturn.test.tsx` (connected, declined, failed, signed out meanwhile, any other load),
@@ -2379,11 +2404,12 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   `cartFormat.test.ts` (how a sent run's lines sort), and sending in `useCartRun.test.tsx` and `CartRow.test.tsx`;
   `e2e/kroger-send.spec.ts` (Deny, Allow and Disconnect from Preferences; connect from the cart, send, build again with
   the warning and the tried product's question, Mark these done; the unconfirmed item, sent again), a second
-  keyboard-only flow in `e2e/a11y/flows.spec.ts` (connect, send, recover, mark done), and fourteen states in
+  keyboard-only flow in `e2e/a11y/flows.spec.ts` (connect, send, recover, mark done), and fifteen states in
   `e2e/a11y/views.spec.ts` (the account's three and its dialog; connect to send, both send dialogs, a send that
   couldn't start, sending, sent, sent and marked done, and stopped three ways). Focus after a dialog is checked from
   the keyboard: Safari doesn't focus a clicked button. The code review's changes each have a test that fails without
-  them, the server's two in `cart-runs.send.test.ts`; the bar's height is checked in `views.spec.ts`.
+  them, the server's in `cart-runs.send.test.ts` and `cart-runs.routes.test.ts`; the bar's height is checked in
+  `views.spec.ts`.
 - **For later tasks:**
   - **T8:** the README's Testing, End-to-end tests and Accessibility scan sections: T7's unit tests, spec, keyboard
     flow and scan states (listed above). `CART_SITE_URL` is in `CartSent.tsx`, for C2's answer.

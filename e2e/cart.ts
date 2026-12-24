@@ -93,15 +93,22 @@ export async function signInToKroger(page: Page, connect: Locator, answer: "Allo
   await expect(page).toHaveURL("/");
 }
 
-/** Presses Send, and confirms the dialog if there's anything to ask. Returns what the dialog said, or null. */
+/**
+ * Presses Send, and confirms each question there is: items that need a look, then ones the server says were sent
+ * before. Returns what they said, or null with nothing asked.
+ */
 export async function sendCart(page: Page): Promise<string | null> {
   const dialog = page.getByRole("dialog", { name: /^Send \d+ items? to your Kroger cart\?$/ });
   await page.getByRole("button", { name: /^Send to Kroger cart/ }).click();
   const started = page.getByRole("heading", { level: 3, name: /Kroger cart…$|to your Kroger cart$|didn't confirm/ });
-  await expect(dialog.or(started).first()).toBeVisible();
-  if (!(await dialog.isVisible())) return null;
-  const said = await dialog.locator(".send-points").innerText();
-  await dialog.getByRole("button", { name: /^Send \d+ items?$/ }).click();
-  await expect(dialog).toBeHidden();
-  return said;
+  const said: string[] = [];
+  for (;;) {
+    await expect(dialog.or(started).first()).toBeVisible();
+    if (!(await dialog.isVisible())) return said.length > 0 ? said.join("\n") : null;
+    const points = await dialog.locator(".send-points").innerText();
+    said.push(points);
+    await dialog.getByRole("button", { name: /^Send \d+ items?$/ }).click();
+    // It goes, or the next question takes its place.
+    await expect(dialog.filter({ hasText: points })).toBeHidden();
+  }
 }

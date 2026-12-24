@@ -32,7 +32,8 @@ vi.mock("../src/lib/api", async (importOriginal) => {
 vi.mock("../src/lib/profileApi", () => ({ getProfile: vi.fn(), updateProfile: vi.fn() }));
 vi.mock("../src/lib/krogerConnectionApi", () => ({
   getKrogerConnection: vi.fn(),
-  openKrogerSignIn: vi.fn(),
+  getKrogerSignIn: vi.fn(),
+  leaveForKroger: vi.fn(),
   disconnectKroger: vi.fn(),
 }));
 vi.mock("../src/lib/cartRunsApi", () => ({

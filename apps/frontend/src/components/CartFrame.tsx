@@ -77,7 +77,7 @@ type FooterProps = {
   total: number;
   step: SendStep;
   canWrite: boolean;
-  /** The cart is rebuilding: Send waits. */
+  /** The cart is rebuilding, or a build is starting: Send waits. */
   busy: boolean;
   /** What the button says while its press is out ("Connecting…"), when it ignores another. */
   working: string | null;
@@ -273,10 +273,21 @@ export function BuildingRun({ storeName }: { storeName: string }) {
   );
 }
 
-type FailedProps = { failure: string; canWrite: boolean; onRetry: () => void; onPreferences: () => void };
+type FailedProps = {
+  failure: string;
+  canWrite: boolean;
+  onRetry: () => void;
+  onPreferences: () => void;
+  /** To the sent cart this build took the place of; null when there was none. */
+  onBack: (() => void) | null;
+};
 
-/** A first build that failed: why, and Try again (or Preferences, when the store is gone). */
-export function FailedRun({ failure, canWrite, onRetry, onPreferences }: FailedProps) {
+/**
+ * A first build that failed: why, and Try again (or Preferences, when the
+ * store is gone), and the way back to a sent cart, which may still have items
+ * to check, send or mark done.
+ */
+export function FailedRun({ failure, canWrite, onRetry, onPreferences, onBack }: FailedProps) {
   return (
     <section className="cart-empty" aria-labelledby="cart-failed">
       <h3 id="cart-failed">Your cart couldn&apos;t be built</h3>
@@ -290,6 +301,11 @@ export function FailedRun({ failure, canWrite, onRetry, onPreferences }: FailedP
           Try again
         </button>
       )}
+      {onBack ? (
+        <button type="button" className="ghost-button" onClick={onBack}>
+          Back to your last cart
+        </button>
+      ) : null}
     </section>
   );
 }

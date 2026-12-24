@@ -283,9 +283,9 @@ function ElsewhereForm({
 
 /** Items another cart sent lately, which this send would add again. */
 export type SentBefore = {
-  /** How many of the items being sent; null when only the server can tell, since some of this cart's are left out. */
+  /** How many of the items being sent; null when the server's refusal didn't say. */
   count: number | null;
-  /** When they were last sent; null when it isn't known. */
+  /** When they were last sent; null when it isn't known of these items. */
   lastSentAt: string | null;
 };
 

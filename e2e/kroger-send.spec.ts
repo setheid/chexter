@@ -104,7 +104,7 @@ test("connect from the cart, send it, build again with a warning, then mark the 
 
   await test.step("send again: the dialog says they were sent before", async () => {
     const said = await sendCart(page);
-    expect(said).toMatch(/^You sent (\d+|some) of these on \w+, \w+ \d+\./m);
+    expect(said).toMatch(/^You sent \d+ of these (on \w+, \w+ \d+|in the last two weeks)\./m);
     expect(said).toContain("Your Kroger cart doesn't sync with Chexter, so sending adds them again.");
     await expect(added).toBeVisible({ timeout: 30_000 });
   });

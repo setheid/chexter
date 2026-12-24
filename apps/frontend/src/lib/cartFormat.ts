@@ -10,7 +10,7 @@ import {
   wouldSend,
   type ReviewGroup,
 } from "@todo-app/shared/cart-picking";
-import { cartLabel, type CartCandidate, type CartLine } from "@todo-app/shared/cart-runs";
+import { cartLabel, type CartCandidate, type CartLine, type CartRun } from "@todo-app/shared/cart-runs";
 import { KROGER_STOCK_LEVELS } from "@todo-app/shared/kroger-vocabulary";
 import { PRODUCT_TAGS } from "@todo-app/shared/profile";
 
@@ -120,6 +120,8 @@ export type SentLines = {
   rest: CartLine[];
   /** Not in the Kroger cart by this run, and their tasks are done. */
   done: CartLine[];
+  /** On a cart that's sent, so nothing more of it can be: unconfirmed or not sent, their tasks active again. */
+  reopened: CartLine[];
   /** Skipped, or still needing a look. */
   leftOut: CartLine[];
 };
@@ -128,17 +130,31 @@ export type SentLines = {
  * Sorts a sent run's lines as the server counts them (`sendSummary`): what
  * Kroger answered stands whatever became of the task since (Mark these done
  * completes the added ones), while an unconfirmed line, or one not sent,
- * whose task is done has nothing left to confirm or send.
+ * whose task is done has nothing left to confirm or send. A run settles as
+ * `sentToCart` once none is left, and the server takes no send of it after
+ * that: one whose task is reopened later is the next cart's.
  */
-export function sentLines(lines: readonly CartLine[], sending: boolean): SentLines {
-  const sorted: SentLines = { added: [], rejected: [], unknown: [], adding: [], rest: [], done: [], leftOut: [] };
+export function sentLines({ lines, status }: Pick<CartRun, "lines" | "status">): SentLines {
+  const sorted: SentLines = {
+    added: [],
+    rejected: [],
+    unknown: [],
+    adding: [],
+    rest: [],
+    done: [],
+    reopened: [],
+    leftOut: [],
+  };
+  const sending = status === "sending";
+  const sent = status === "sentToCart";
   const groupOf = (line: CartLine): keyof SentLines => {
     const { sendResult } = line;
     if (sendResult === "added" || sendResult === "rejected") return sendResult;
     if (!line.taskActive) return "done";
     if (sending && (sendResult === "pending" || sendResult === "queued")) return "adding";
-    if (sendResult === "unknown" || sendResult === "pending") return "unknown";
-    return wouldSend({ ...line, sendResult: null }) && selectedCandidate(line) !== null ? "rest" : "leftOut";
+    if (sendResult === "unknown" || sendResult === "pending") return sent ? "reopened" : "unknown";
+    if (!wouldSend({ ...line, sendResult: null }) || selectedCandidate(line) === null) return "leftOut";
+    return sent ? "reopened" : "rest";
   };
   for (const line of lines) sorted[groupOf(line)].push(line);
   return sorted;

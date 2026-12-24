@@ -8,7 +8,8 @@
  * - lines not sent: why, and **Send the rest**;
  * - neither, even on a run that stopped (the user checked the rest off on the
  *   Groceries list): how many were added, **Open Kroger** and **Mark these
- *   done**.
+ *   done**. A `sentToCart` run stays so, whatever is reopened on the list
+ *   since: the server takes no other send of it.
  * While the Kroger account needs signing in, that button takes the place of
  * the ones that send; with the cart sign-in off on the server, nothing does.
  */
@@ -30,7 +31,7 @@ export const CART_SITE_URL = "https://www.kroger.com/cart";
 const NO_HANDLERS = {} as LineHandlers;
 
 /** What these buttons' presses are waiting on, if anything: all of them ignore another press meanwhile. */
-export type SentWork = "sending" | "connecting" | "marking" | null;
+export type SentWork = "sending" | "connecting" | "marking" | "building" | null;
 
 type Props = {
   run: CartRun;
@@ -57,7 +58,7 @@ const STOPPED_TITLES: Record<string, string> = {
 export function CartSent(props: Props) {
   const { run, canWrite, work, onBuild, storeOf } = props;
   const sending = run.status === "sending";
-  const lines = sentLines(run.lines, sending);
+  const lines = sentLines(run);
   const one = lines.unknown.length === 1;
   const groups: { title: string; lines: CartLine[]; hint?: string }[] = [
     {
@@ -77,6 +78,11 @@ export function CartSent(props: Props) {
     },
     { title: "Adding", lines: lines.adding },
     { title: "Not sent yet", lines: lines.rest },
+    {
+      title: "Still on your Groceries list",
+      lines: lines.reopened,
+      hint: `This cart is already sent. Build a new one to send ${lines.reopened.length === 1 ? "this" : "these"}.`,
+    },
     { title: "Added", lines: lines.added },
     { title: "Done on your list", lines: lines.done },
     { title: "Left out", lines: lines.leftOut },
@@ -131,7 +137,7 @@ function Sending({ lines }: { lines: SentLines }) {
 
 /** The title of a settled run, and what's announced as it settles. */
 export function settledTitle(run: Pick<CartRun, "status" | "failure" | "lines">, step: SendStep): string {
-  const { added, rejected, unknown, rest } = sentLines(run.lines, false);
+  const { added, rejected, unknown, rest } = sentLines(run);
   if (unknown.length > 0) {
     return `Kroger didn't confirm ${unknown.length === 1 ? "this item" : `these ${unknown.length} items`}`;
   }

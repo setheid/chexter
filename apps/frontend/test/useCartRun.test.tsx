@@ -332,15 +332,37 @@ describe("useCartRun", () => {
     await waitFor(() => expect(result.current.state).toEqual({ status: "ready", run: building }));
   });
 
-  it("discards the run shown", async () => {
-    api.getCurrentCartRun.mockResolvedValueOnce(ready);
-    api.discardCartRun.mockResolvedValueOnce(undefined);
+  it("says a build is on its way until it's answered, refused or not", async () => {
+    const result = await showing(ready);
+    const answer = deferred<ReturnType<typeof run>>();
+    api.buildCartRun.mockReturnValueOnce(answer.promise);
+    expect(result.current.building).toBe(false);
+    act(() => void result.current.build("2026-12-21", false));
+    expect(result.current.building).toBe(true);
+    await act(async () => {
+      answer.resolve(building);
+      await answer.promise;
+    });
+    expect(result.current.building).toBe(false);
+    expect(result.current.state).toEqual({ status: "ready", run: building });
+
+    api.buildCartRun.mockRejectedValueOnce(new ApiError(429, "Try again in 12 minutes."));
+    await act(async () => expect(await result.current.build("2026-12-21", false)).toBe("Try again in 12 minutes."));
+    expect(result.current.building).toBe(false);
+  });
+
+  it("discards the run shown, then opens on the current one: a cart sent before it, or none", async () => {
+    const sentBefore = sentRun({ id: "507f1f77bcf86cd799439022" });
+    api.getCurrentCartRun.mockResolvedValueOnce(ready).mockResolvedValueOnce(sentBefore).mockResolvedValueOnce(null);
+    api.discardCartRun.mockResolvedValue(undefined);
     const { result } = renderHook(() => useCartRun());
     await waitFor(() => expect(result.current.state.status).toBe("ready"));
     await act(async () => {
       expect(await result.current.discard()).toBeNull();
     });
     expect(api.discardCartRun).toHaveBeenCalledWith(ready.id);
-    expect(result.current.state).toEqual({ status: "ready", run: null });
+    await waitFor(() => expect(result.current.state).toEqual({ status: "ready", run: sentBefore }));
+    await act(async () => void (await result.current.discard()));
+    await waitFor(() => expect(result.current.state).toEqual({ status: "ready", run: null }));
   });
 });

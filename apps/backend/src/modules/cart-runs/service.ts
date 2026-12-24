@@ -47,6 +47,7 @@ import {
   type CartLineAction,
   type CartLineResponse,
   type CartRun,
+  type CartRunStatus,
   type SendCartRunRequest,
 } from "@todo-app/shared/cart-runs";
 import { searchTermFor } from "@todo-app/shared/deals";
@@ -185,8 +186,10 @@ export type CartRuns = {
   start(userId: ObjectId, build: StartBuild, log: FastifyBaseLogger): Promise<{ run: CartRun } | "nothing">;
   get(userId: ObjectId, runId: ObjectId, log: FastifyBaseLogger): Promise<CartRun | null>;
   /**
-   * The run the cart view opens on: the open one; else the newest, when it's
-   * `failed` or a send started it in the last RECENT_SEND_DAYS; else null.
+   * The run the cart view opens on: the open one; else the newest sent one,
+   * when its send started in the last RECENT_SEND_DAYS; else a failed first
+   * build; else null. A failed build comes after the sent cart, which may
+   * still have items to check, send or mark done.
    */
   current(userId: ObjectId, log: FastifyBaseLogger): Promise<CartRun | null>;
   updateLine(
@@ -812,15 +815,25 @@ export function createCartRuns(options: CartRunsOptions): CartRuns {
   }
 
   async function current(userId: ObjectId, log: FastifyBaseLogger) {
-    const open = await cartRunsCollection().findOne({ userId, open: true });
-    if (open) return present(await repaired(open, log), log);
-    const found = await cartRunsCollection().find({ userId }).sort({ createdAt: -1 }).limit(1).next();
-    if (!found) return null;
-    const newest = await repaired(found, log);
-    const recentSend =
-      newest.sendStartedAt instanceof Date &&
-      now().getTime() - newest.sendStartedAt.getTime() <= RECENT_SEND_DAYS * DAY_MS;
-    return newest.status === "failed" || recentSend ? present(newest, log) : null;
+    const found = await cartRunsCollection().findOne({ userId, open: true });
+    // A stuck first build is repaired to `failed`, which isn't open.
+    const open = found && (await repaired(found, log));
+    if (open?.open === true) return present(open, log);
+    const newest = (statuses: readonly CartRunStatus[]) =>
+      cartRunsCollection()
+        .find({ userId, status: { $in: statuses } })
+        .sort({ createdAt: -1 })
+        .limit(1)
+        .next();
+    const sent = await newest(SENT_STATUSES);
+    if (
+      sent?.sendStartedAt instanceof Date &&
+      now().getTime() - sent.sendStartedAt.getTime() <= RECENT_SEND_DAYS * DAY_MS
+    ) {
+      return present(await repaired(sent, log), log);
+    }
+    const failed = await newest(["failed"]);
+    return failed ? present(failed, log) : null;
   }
 
   /**

@@ -6,7 +6,9 @@
  * - The newest answer wins: each request takes a number, and Disconnect's
  *   answer, or a send refused because Kroger isn't connected (`noteRefused`),
  *   is newer than any `GET` still out.
- * - `connect` leaves the app, so `connecting` stays true until the page goes.
+ * - `connect` leaves the app once it has Kroger's address, unless the user
+ *   has gone to another screen meanwhile: they may be typing there.
+ * - `connecting` stays true until the page goes.
  *   It may not go, or may come back: Back from Kroger's page, as the browser
  *   kept this one; the sign-in closed over an installed app; a slow page
  *   stopped. Once this page is seen again, or after `CONNECT_WAIT_MS`, it
@@ -18,7 +20,7 @@ import type { KrogerConnectionStatus, KrogerReturnTo } from "@todo-app/shared/kr
 
 import { onReconnect } from "../lib/connectivity";
 import { toErrorMessage } from "../lib/errors";
-import { disconnectKroger, getKrogerConnection, openKrogerSignIn } from "../lib/krogerConnectionApi";
+import { disconnectKroger, getKrogerConnection, getKrogerSignIn, leaveForKroger } from "../lib/krogerConnectionApi";
 
 /** How long the page is waited for, once on its way to Kroger's sign-in, before Connect can be pressed again. */
 export const CONNECT_WAIT_MS = 10_000;
@@ -32,7 +34,10 @@ export type KrogerConnectionHook = {
   connection: KrogerConnectionState;
   /** The page is on its way to Kroger's sign-in. */
   connecting: boolean;
-  /** Goes to Kroger's sign-in, to come back to `returnTo`. Resolves to why it couldn't, or null as the page leaves. */
+  /**
+   * Goes to Kroger's sign-in, to come back to `returnTo`. Resolves to why it couldn't; or null, as the page leaves or
+   * once this screen has gone.
+   */
   connect: (returnTo: KrogerReturnTo) => Promise<string | null>;
   /** Resolves to null once disconnected, or to why not. */
   disconnect: () => Promise<string | null>;
@@ -110,9 +115,15 @@ export function useKrogerConnection(enabled: boolean): KrogerConnectionHook {
       leaving.current = "asking";
       setConnecting(true);
       try {
-        await openKrogerSignIn(returnTo);
+        const authorizeUrl = await getKrogerSignIn(returnTo);
+        if (!active.current) {
+          leaving.current = null;
+          setConnecting(false);
+          return null;
+        }
+        leaveForKroger(authorizeUrl);
         leaving.current = "gone";
-        if (active.current) waiting.current = window.setTimeout(stay, CONNECT_WAIT_MS);
+        waiting.current = window.setTimeout(stay, CONNECT_WAIT_MS);
         return null;
       } catch (error) {
         leaving.current = null;

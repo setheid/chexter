@@ -14,7 +14,8 @@
  *   any `GET` in flight, so those are dropped too; after a line action's, the
  *   run is asked for again, since the `GET` was for more than that line (a
  *   reconnect, a refusal that may mean the run changed).
- * - `build` (re)builds; `discard` deletes the run. `updateLine` and
+ * - `build` (re)builds; `discard` deletes the run, and opens on whichever is
+ *   current then, as the view does: a cart sent before it may be. `updateLine` and
  *   `searchLine` resolve to the server's answer, which the caller puts in
  *   place with `applyLine` in the same render as its own state about the line
  *   (where it shows while it folds away), so the line never jumps groups for
@@ -59,8 +60,8 @@ export const CART_POLL_INTERVAL_MS = 1500;
 const WORKING = ["building", "sending"];
 
 export type CartRunState =
-  /** The first answer hasn't come. */
-  | { status: "loading" }
+  /** The first answer hasn't come; `again`, the first since the view let go of a run (`reopen`). */
+  | { status: "loading"; again?: true }
   /** The first answer failed: offline, or the server didn't answer. */
   | { status: "error"; message: string }
   /** `run` is null when there's none to show. */
@@ -98,6 +99,8 @@ export type MarkDoneAnswer = { completed: number } | { error: string; mayBeDone:
 
 export type CartRunHook = {
   state: CartRunState;
+  /** A build has been asked for, and its answer hasn't come: until then the run shown doesn't say so. */
+  building: boolean;
   /** Builds the Groceries list into a cart, or rebuilds the open one. Resolves to null once building, or to why not. */
   build: (weekOf: string, includeOtherStores: boolean) => Promise<string | null>;
   /** One review action: resolves to the server's answer, or to why it failed. */
@@ -106,7 +109,7 @@ export type CartRunHook = {
   searchLine: (lineId: string, term: string) => Promise<LineAnswer>;
   /** Puts a line answer in place, if its run is still the one shown. Returns the run's estimated total with it. */
   applyLine: (answer: CartLineResponse & { runId: string }) => number;
-  /** Deletes the run shown. Resolves to null once deleted, or to why not. */
+  /** Deletes the run shown, then loads the current one. Resolves to null once deleted, or to why not. */
   discard: () => Promise<string | null>;
   /** Sends the run shown to the user's Kroger cart, or follows up a stopped send. Resolves to null once sending, or to why not. */
   send: (choices: SendChoices) => Promise<SendRefusal | null>;
@@ -114,6 +117,8 @@ export type CartRunHook = {
   markDone: () => Promise<MarkDoneAnswer>;
   /** Asks again, after a failed first answer. */
   refresh: () => void;
+  /** Lets go of the run shown and loads the current one, as when the view opens. */
+  reopen: () => void;
 };
 
 /** Refusals whose message may mean the run changed underneath: worth asking for it again. */
@@ -122,6 +127,7 @@ const runMayHaveChanged = (error: unknown) =>
 
 export function useCartRun(): CartRunHook {
   const [state, setState] = useState<CartRunState>({ status: "loading" });
+  const [building, setBuilding] = useState(false);
   // The newest state, for the actions: two answers can land before a render commits the first.
   const stateRef = useRef(state);
   const show = useCallback((next: CartRunState) => {
@@ -208,6 +214,7 @@ export function useCartRun(): CartRunHook {
 
   const build = useCallback(
     async (weekOf: string, includeOtherStores: boolean): Promise<string | null> => {
+      setBuilding(true);
       try {
         const started = await buildCartRun(weekOf, includeOtherStores);
         if (!active.current) return null;
@@ -217,6 +224,8 @@ export function useCartRun(): CartRunHook {
       } catch (error) {
         if (active.current && runMayHaveChanged(error)) load();
         return toErrorMessage(error, "Your Kroger cart couldn't be built");
+      } finally {
+        setBuilding(false);
       }
     },
     [load, show, supersede],
@@ -264,22 +273,24 @@ export function useCartRun(): CartRunHook {
     [lineCall],
   );
 
+  const reopen = useCallback(() => {
+    show({ status: "loading", again: true });
+    load();
+  }, [load, show]);
+
   const discard = useCallback(async (): Promise<string | null> => {
     const shown = stateRef.current;
     const runId = shown.status === "ready" ? shown.run?.id : undefined;
     if (runId === undefined) return null;
     try {
       await discardCartRun(runId);
-      if (active.current) {
-        supersede();
-        show({ status: "ready", run: null });
-      }
+      if (active.current) reopen();
       return null;
     } catch (error) {
       if (active.current && runMayHaveChanged(error)) load();
       return toErrorMessage(error, "This cart couldn't be discarded");
     }
-  }, [load, show, supersede]);
+  }, [load, reopen]);
 
   // The last send's request id, with the run it was pressed on, exactly as it was shown, and the lines it named. Once
   // the run is heard about again, that object is gone, and the next press is a send of its own.
@@ -340,5 +351,17 @@ export function useCartRun(): CartRunHook {
 
   const refresh = useCallback(() => load(), [load]);
 
-  return { state, build, updateLine, searchLine, applyLine, discard, send, markDone, refresh };
+  return {
+    state,
+    building,
+    build,
+    updateLine,
+    searchLine,
+    applyLine,
+    discard,
+    send,
+    markDone,
+    refresh,
+    reopen,
+  };
 }

@@ -11,7 +11,8 @@ import { goOffline, goOnline } from "./offline";
 
 vi.mock("../src/lib/krogerConnectionApi", () => ({
   getKrogerConnection: vi.fn(),
-  openKrogerSignIn: vi.fn(),
+  getKrogerSignIn: vi.fn(),
+  leaveForKroger: vi.fn(),
   disconnectKroger: vi.fn(),
 }));
 const api = vi.mocked(connectionApi);
@@ -19,6 +20,7 @@ const api = vi.mocked(connectionApi);
 const LINKED_AT = `${new Date().getFullYear()}-06-16T12:00:00.000Z`;
 const linked = { status: "linked", linkedAt: LINKED_AT };
 const none = { status: "none", linkedAt: null };
+const SIGN_IN = "https://kroger.example.com/authorize?state=fake";
 
 function renderSection(enabled = true) {
   const onError = vi.fn();
@@ -27,8 +29,8 @@ function renderSection(enabled = true) {
       <KrogerAccountSection enabled={on} onError={onError} />
     </LiveAnnouncer>
   );
-  const { rerender } = render(view(enabled));
-  return { onError, user: userEvent.setup(), setEnabled: (on: boolean) => rerender(view(on)) };
+  const { rerender, unmount } = render(view(enabled));
+  return { onError, user: userEvent.setup(), setEnabled: (on: boolean) => rerender(view(on)), leave: unmount };
 }
 
 async function expectAnnounced(text: string) {
@@ -46,7 +48,7 @@ afterEach(() => {
 describe("KrogerAccountSection", () => {
   it("not connected: Connect goes to Kroger's sign-in, to come back here", async () => {
     api.getKrogerConnection.mockResolvedValue(none);
-    api.openKrogerSignIn.mockResolvedValue();
+    api.getKrogerSignIn.mockResolvedValue(SIGN_IN);
     const { user } = renderSection();
     expect(await screen.findByText("Not connected")).toBeInTheDocument();
     expect(
@@ -54,18 +56,33 @@ describe("KrogerAccountSection", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Connect Kroger" }));
-    expect(api.openKrogerSignIn).toHaveBeenCalledExactlyOnceWith("preferences");
+    expect(api.getKrogerSignIn).toHaveBeenCalledExactlyOnceWith("preferences");
+    expect(api.leaveForKroger).toHaveBeenCalledExactlyOnceWith(SIGN_IN);
     // The page is leaving: the button keeps focus, and another press starts nothing.
     const leaving = screen.getByRole("button", { name: "Connecting…" });
     expect(leaving).toHaveFocus();
     expect(leaving).toHaveAttribute("aria-disabled", "true");
     await user.click(leaving);
-    expect(api.openKrogerSignIn).toHaveBeenCalledOnce();
+    expect(api.getKrogerSignIn).toHaveBeenCalledOnce();
+  });
+
+  it("stays in the app when the user has gone to another screen before Kroger's address comes", async () => {
+    api.getKrogerConnection.mockResolvedValue(none);
+    let answer!: (authorizeUrl: string) => void;
+    api.getKrogerSignIn.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { user, leave } = renderSection();
+    await user.click(await screen.findByRole("button", { name: "Connect Kroger" }));
+    leave();
+    await act(async () => {
+      answer(SIGN_IN);
+      await Promise.resolve();
+    });
+    expect(api.leaveForKroger).not.toHaveBeenCalled();
   });
 
   it("Back from Kroger's page, as the browser kept this one, can connect again", async () => {
     api.getKrogerConnection.mockResolvedValue(none);
-    api.openKrogerSignIn.mockResolvedValue();
+    api.getKrogerSignIn.mockResolvedValue(SIGN_IN);
     const { user } = renderSection();
     await user.click(await screen.findByRole("button", { name: "Connect Kroger" }));
     act(() => {
@@ -79,7 +96,7 @@ describe("KrogerAccountSection", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       api.getKrogerConnection.mockResolvedValue(none);
-      api.openKrogerSignIn.mockResolvedValue();
+      api.getKrogerSignIn.mockResolvedValue(SIGN_IN);
       renderSection();
       const button = await screen.findByRole("button", { name: "Connect Kroger" });
       const pressed = async () => {
@@ -102,7 +119,7 @@ describe("KrogerAccountSection", () => {
       await act(() => vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS));
       expect(button).toHaveTextContent("Connect Kroger");
       expect(button).not.toHaveAttribute("aria-disabled");
-      expect(api.openKrogerSignIn).toHaveBeenCalledTimes(2);
+      expect(api.getKrogerSignIn).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
@@ -110,7 +127,7 @@ describe("KrogerAccountSection", () => {
 
   it("keeps waiting while it's still asking for Kroger's address", async () => {
     api.getKrogerConnection.mockResolvedValue(none);
-    api.openKrogerSignIn.mockReturnValue(new Promise(() => undefined));
+    api.getKrogerSignIn.mockReturnValue(new Promise(() => undefined));
     const { user } = renderSection();
     await user.click(await screen.findByRole("button", { name: "Connect Kroger" }));
     act(() => void window.dispatchEvent(new Event("focus")));
@@ -119,7 +136,7 @@ describe("KrogerAccountSection", () => {
 
   it("says why the sign-in couldn't open", async () => {
     api.getKrogerConnection.mockResolvedValue(none);
-    api.openKrogerSignIn.mockRejectedValue(new ApiError(429, "Connecting Kroger can be tried 10 times an hour."));
+    api.getKrogerSignIn.mockRejectedValue(new ApiError(429, "Connecting Kroger can be tried 10 times an hour."));
     const { user, onError } = renderSection();
     await user.click(await screen.findByRole("button", { name: "Connect Kroger" }));
     await waitFor(() => expect(onError).toHaveBeenCalledWith("Connecting Kroger can be tried 10 times an hour."));
@@ -160,11 +177,11 @@ describe("KrogerAccountSection", () => {
 
   it("needs signing in again: Reconnect", async () => {
     api.getKrogerConnection.mockResolvedValue({ status: "needsRelink", linkedAt: LINKED_AT });
-    api.openKrogerSignIn.mockResolvedValue();
+    api.getKrogerSignIn.mockResolvedValue(SIGN_IN);
     const { user } = renderSection();
     expect(await screen.findByText("Kroger needs you to sign in again")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Reconnect Kroger" }));
-    expect(api.openKrogerSignIn).toHaveBeenCalledWith("preferences");
+    expect(api.getKrogerSignIn).toHaveBeenCalledWith("preferences");
   });
 
   it("a status a newer server added reads as not connected", async () => {

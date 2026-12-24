@@ -1111,7 +1111,7 @@ test.describe(() => {
     const send = page.getByRole("button", { name: /^Send to Kroger cart/ });
     const confirm = page.getByRole("dialog", { name: /^Send \d+ items? to your Kroger cart\?$/ });
 
-    await test.step("review: a send that couldn't start, and the dialog before one", async () => {
+    await test.step("review: a send that couldn't start, and the dialogs before one", async () => {
       await page.route("**/api/cart-runs/current", async (route) => {
         const answer = (await (await route.fetch()).json()) as { run: Record<string, unknown> };
         const sentBefore = { count: 2, lastSentAt: new Date().toISOString() };
@@ -1120,8 +1120,15 @@ test.describe(() => {
       await openCart();
       await send.click();
       await expect(confirm).toContainText("1 item needs a look and won't be sent.");
-      await expect(confirm).toContainText("You sent some of these on");
       await checkState(page, "Kroger cart: before sending");
+
+      // Whether the items going were sent before is the server's to say.
+      await page.route("**/api/cart-runs/*/send", (route) =>
+        route.fulfill({ status: 409, json: { message: "2 were sent.", code: "sentBefore", count: 2 } }),
+      );
+      await confirm.getByRole("button", { name: /^Send \d/ }).click();
+      await expect(confirm).toContainText("You sent 2 of these on");
+      await checkState(page, "Kroger cart: before sending items sent before");
 
       await page.route("**/api/cart-runs/*/send", (route) =>
         route.fulfill({ status: 503, json: { message: "Chexter is restarting. Try again in a moment." } }),

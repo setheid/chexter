@@ -39,12 +39,14 @@ vi.mock("../src/lib/cartRunsApi", () => ({
 }));
 vi.mock("../src/lib/krogerConnectionApi", () => ({
   getKrogerConnection: vi.fn(),
-  openKrogerSignIn: vi.fn(),
+  getKrogerSignIn: vi.fn(),
+  leaveForKroger: vi.fn(),
   disconnectKroger: vi.fn(),
 }));
 const api = vi.mocked(cartRunsApi);
 const kroger = vi.mocked(connectionApi);
 
+const SIGN_IN = "https://kroger.example.com/authorize?state=fake";
 const LINKED = { status: "linked", linkedAt: "2026-12-16T12:00:00.000Z" };
 /** Two lines, both ready. */
 const readyRun = (overrides: Partial<CartRun> = {}) =>
@@ -148,28 +150,36 @@ describe("KrogerCartView: Send", () => {
     expect(title()).toHaveFocus();
   });
 
-  it("asks once about items that need a look and items sent before, and sends with what was confirmed", async () => {
-    // The milk is all that's sent, so how many of it were sent before is the server's to say.
+  it("asks about items that need a look, and about ones sent before only once the server says these were", async () => {
+    // Both were sent before, or only the butter that stays behind: the run can't say which.
     api.getCurrentCartRun.mockResolvedValue(
-      run({ lines: [milkLine, butterLine], sentBefore: { count: 1, lastSentAt: "2026-12-20T17:00:00.000Z" } }),
+      run({ lines: [milkLine, butterLine], sentBefore: { count: 2, lastSentAt: "2026-12-20T17:00:00.000Z" } }),
     );
-    api.sendCartRun.mockResolvedValue(sentRun({ status: "sending" }));
     const { user } = renderView();
     const send = await sendButton("Send to Kroger cart (1 item)");
     await user.click(send);
     const dialog = screen.getByRole("dialog", { name: "Send 1 item to your Kroger cart?" });
     // Its description, so a screen reader reads it as the dialog opens on Cancel.
     expect(dialog).toHaveAccessibleDescription(
-      "1 item needs a look and won't be sent. To send it too, go back and look at it first. " +
-        "You sent some of these on Sunday, Dec 20. Your Kroger cart doesn't sync with Chexter, so sending adds them again.",
+      "1 item needs a look and won't be sent. To send it too, go back and look at it first.",
     );
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(api.sendCartRun).not.toHaveBeenCalled();
 
+    const refusal = { message: "1 of these was sent lately.", code: "sentBefore", count: 1 };
+    api.sendCartRun.mockRejectedValueOnce(new ApiError(409, refusal.message, refusal));
     await user.click(send);
     await user.click(screen.getByRole("button", { name: "Send 1 item" }));
-    expect(sentWith(0)).toEqual({ sentBefore: true });
+    // Not confirmed, so the server still checks.
+    expect(sentWith(0)).toEqual({});
+    // The run's date may be the butter's, so it isn't given as the milk's.
+    const before = await screen.findByText("You sent 1 of these in the last two weeks.");
+    expect(before.closest("dialog")).not.toHaveTextContent("a look");
+
+    api.sendCartRun.mockResolvedValue(sentRun({ status: "sending" }));
+    await user.click(screen.getByRole("button", { name: "Send 1 item" }));
+    expect(sentWith(1)).toEqual({ sentBefore: true });
   });
 
   it("says how many were sent before when every line is going", async () => {
@@ -207,6 +217,29 @@ describe("KrogerCartView: Send", () => {
     await user.click(send);
     expect(api.sendCartRun).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Rebuild", () => screen.getByRole("button", { name: "Rebuild" })],
+    ["the include switch", () => screen.getByRole("checkbox", { name: "Include items you buy elsewhere" })],
+  ])("waits while a build that %s asked for is starting, which takes no second press", async (_what, control) => {
+    api.getCurrentCartRun.mockResolvedValue(readyRun({ stale: true }));
+    const answer = deferred<CartRun>();
+    api.buildCartRun.mockReturnValue(answer.promise);
+    const { user } = renderView();
+    const send = await sendButton();
+    await user.click(control());
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    await user.click(send);
+    await user.click(screen.getByRole("button", { name: "Rebuild" }));
+    expect(api.sendCartRun).not.toHaveBeenCalled();
+    expect(api.buildCartRun).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      answer.reject(new ApiError(429, "Try again in 12 minutes."));
+      await Promise.resolve();
+    });
+    expect(send).not.toHaveAttribute("aria-disabled");
   });
 
   it("waits for a line that's still being updated", async () => {
@@ -330,19 +363,19 @@ describe("KrogerCartView: Send", () => {
 describe("KrogerCartView: the Kroger account", () => {
   it("not connected: connects, to come back to the cart", async () => {
     kroger.getKrogerConnection.mockResolvedValue({ status: "none", linkedAt: null });
-    kroger.openKrogerSignIn.mockResolvedValue();
+    kroger.getKrogerSignIn.mockResolvedValue(SIGN_IN);
     api.getCurrentCartRun.mockResolvedValue(reviewRun());
     const { user } = renderView();
     const connect = await sendButton("Connect Kroger to send");
     expect(connect).toHaveAccessibleDescription("You sign in to Kroger once. Chexter can't check out.");
     await user.click(connect);
-    expect(kroger.openKrogerSignIn).toHaveBeenCalledExactlyOnceWith("cart");
+    expect(kroger.getKrogerSignIn).toHaveBeenCalledExactlyOnceWith("cart");
     expect(screen.getByRole("button", { name: "Connecting…" })).toHaveFocus();
   });
 
   it("a refused connect says why beside the button", async () => {
     kroger.getKrogerConnection.mockResolvedValue({ status: "needsRelink", linkedAt: LINKED.linkedAt });
-    kroger.openKrogerSignIn.mockRejectedValue(new ApiError(429, "Try again in 5 minutes."));
+    kroger.getKrogerSignIn.mockRejectedValue(new ApiError(429, "Try again in 5 minutes."));
     api.getCurrentCartRun.mockResolvedValue(readyRun());
     const { user } = renderView();
     await user.click(await sendButton("Reconnect Kroger"));
@@ -400,6 +433,68 @@ describe("KrogerCartView: a sent run", () => {
     await user.click(await screen.findByRole("button", { name: "Build a new cart" }));
     expect(api.buildCartRun).toHaveBeenCalledWith("2026-12-21", false);
     await expectAnnounced("Building your cart…");
+  });
+
+  it("while a new cart is starting to build, a stopped one can't be sent", async () => {
+    api.getCurrentCartRun.mockResolvedValue(
+      sentRun({ status: "sendStopped", failure: "uncertain", lines: [addedMilk, unconfirmedCrackers, unsentButter] }),
+    );
+    api.buildCartRun.mockReturnValue(new Promise(() => undefined));
+    const { user } = renderView();
+    const others = [await sendButton("Send the rest (1)"), await sendButton("Send it again")];
+    await user.click(screen.getByRole("button", { name: "Build a new cart" }));
+    for (const button of others) {
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      await user.click(button);
+    }
+    expect(api.sendCartRun).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("opened by Build Kroger cart while a cart is being sent, shows the send and builds nothing", async () => {
+    api.getCurrentCartRun.mockResolvedValue(sentRun({ status: "sending", lines: [addedMilk, unsentButter] }));
+    const { onBuildTaken } = renderView({ buildOnOpen: true });
+    expect(await screen.findByRole("heading", { name: "Adding to your Kroger cart…" })).toBeInTheDocument();
+    await expectAnnounced("Your last cart is still being sent to Kroger. You can build a new one once it's done.");
+    // Taken, so it doesn't build once the send is done, or on the next visit.
+    expect(onBuildTaken).toHaveBeenCalledOnce();
+    api.getCartRun.mockResolvedValue(sentRun());
+    await vi.advanceTimersByTimeAsync(CART_POLL_INTERVAL_MS);
+    await screen.findByRole("heading", { name: "Added 2 items to your Kroger cart" });
+    expect(api.buildCartRun).not.toHaveBeenCalled();
+  });
+
+  it("a new cart that couldn't be built leads back to the sent one", async () => {
+    const stopped = sentRun({ status: "sendStopped", failure: "unavailable", lines: [addedMilk, unsentButter] });
+    api.getCurrentCartRun.mockResolvedValue(stopped);
+    const next = { id: "507f1f77bcf86cd799439033", lines: [] };
+    api.buildCartRun.mockResolvedValue(run({ ...next, status: "building" }));
+    api.getCartRun.mockResolvedValue(run({ ...next, status: "failed", failure: "unavailable" }));
+    const { user } = renderView();
+    await user.click(await screen.findByRole("button", { name: "Build a new cart" }));
+    await vi.advanceTimersByTimeAsync(CART_POLL_INTERVAL_MS);
+    await screen.findByRole("heading", { name: "Your cart couldn't be built" });
+    await user.click(screen.getByRole("button", { name: "Back to your last cart" }));
+    expect(await sendButton("Send the rest (1)")).toBeInTheDocument();
+    expect(title()).toHaveFocus();
+  });
+
+  it("discarding a new cart goes back to the sent one, with focus on the title", async () => {
+    const lines = [addedMilk, unconfirmedCrackers];
+    const stopped = sentRun({ id: "507f1f77bcf86cd799439044", status: "sendStopped", failure: "uncertain", lines });
+    api.getCurrentCartRun.mockResolvedValueOnce(readyRun()).mockResolvedValue(stopped);
+    const discarded = deferred<void>();
+    api.discardCartRun.mockReturnValue(discarded.promise);
+    const { user } = renderView();
+    await user.click(await screen.findByRole("button", { name: "Discard cart" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard cart" }));
+    // jsdom's dialog doesn't give focus back to the button that opened it, as a browser does.
+    screen.getByRole("button", { name: "Discard cart" }).focus();
+    discarded.resolve();
+    expect(await screen.findByRole("heading", { name: "Kroger didn't confirm this item" })).toBeInTheDocument();
+    // Not that it's loading, nor how a send of days ago went.
+    await expectAnnounced("Cart discarded.");
+    expect(title()).toHaveFocus();
   });
 
   it("unconfirmed items: Send these again asks first, then asks about items sent before too, keeping the first answer", async () => {
@@ -517,9 +612,9 @@ describe("KrogerCartView: a sent run", () => {
     await screen.findByRole("heading", { name: "Kroger needs you to sign in again" });
     expect(screen.getByText("Added 1 of 2. Reconnect Kroger, then send the rest.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Send the rest/ })).not.toBeInTheDocument();
-    kroger.openKrogerSignIn.mockResolvedValue();
+    kroger.getKrogerSignIn.mockResolvedValue(SIGN_IN);
     await user.click(screen.getByRole("button", { name: "Reconnect Kroger" }));
-    expect(kroger.openKrogerSignIn).toHaveBeenCalledWith("cart");
+    expect(kroger.getKrogerSignIn).toHaveBeenCalledWith("cart");
   });
 
   it("…reconnected since: Send the rest", async () => {
@@ -545,6 +640,18 @@ describe("KrogerCartView: a sent run", () => {
     expect(screen.getByRole("button", { name: "Mark these done" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Done on your list 1" })).toHaveTextContent("Crackers");
     expect(screen.getByRole("region", { name: "Left out 1" })).toHaveTextContent("You have it");
+  });
+
+  it("a sent cart stays sent when a task done at the time is reopened: nothing more of it can be sent", async () => {
+    api.getCurrentCartRun.mockResolvedValue(sentRun({ lines: [addedMilk, unconfirmedCrackers, unsentButter] }));
+    renderView();
+    await screen.findByRole("heading", { name: "Added 1 item to your Kroger cart" });
+    expect(screen.getByRole("button", { name: "Mark these done" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Send/ })).not.toBeInTheDocument();
+    const reopened = screen.getByRole("region", { name: "Still on your Groceries list 2" });
+    expect(reopened).toHaveTextContent("This cart is already sent. Build a new one to send these.");
+    expect(reopened).toHaveTextContent("Check cart");
+    expect(reopened).toHaveTextContent("Not sent");
   });
 
   it("Kroger took nothing: says so, with nothing to mark done", async () => {

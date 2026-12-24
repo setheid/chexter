@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import type { CartLine } from "@todo-app/shared/cart-runs";
+
 import { sendResultText, sentLines } from "../src/lib/cartFormat";
 import { addedMilk, refusedSoda, sentLine, unconfirmedCrackers, unsentButter } from "./fixtures/cartRuns";
 
 /** The groups with a line in them, and which. */
-function groupsOf(lines: Parameters<typeof sentLines>[0], sending = false) {
+function groupsOf(lines: CartLine[], status = "sendStopped") {
   return Object.fromEntries(
-    Object.entries(sentLines(lines, sending))
+    Object.entries(sentLines({ lines, status }))
       .filter(([, grouped]) => grouped.length > 0)
       .map(([group, grouped]) => [group, grouped.map((line) => line.id)]),
   );
@@ -34,11 +36,21 @@ describe("sentLines", () => {
   });
 
   it("while sending, lines on their way are being added; settled, a call never answered is unconfirmed", () => {
-    expect(groupsOf([pending, queued, unsentButter], true)).toEqual({
+    expect(groupsOf([pending, queued, unsentButter], "sending")).toEqual({
       adding: ["pending", "queued"],
       rest: ["butter"],
     });
-    expect(groupsOf([pending, queued], false)).toEqual({ unknown: ["pending"], rest: ["queued"] });
+    expect(groupsOf([pending, queued])).toEqual({ unknown: ["pending"], rest: ["queued"] });
+  });
+
+  it("on a sent cart, an unconfirmed or unsent line whose task is reopened leaves nothing to confirm or send", () => {
+    const skipped = sentLine({ id: "skipped", title: "Garlic", status: "skipped", skipReason: "haveIt" });
+    expect(groupsOf([addedMilk, refusedSoda, unconfirmedCrackers, unsentButter, skipped], "sentToCart")).toEqual({
+      added: ["milk"],
+      rejected: ["soda"],
+      reopened: ["crackers", "butter"],
+      leftOut: ["skipped"],
+    });
   });
 
   it("leaves out what Send the rest wouldn't send: skipped, still needing a look, or with no product", () => {

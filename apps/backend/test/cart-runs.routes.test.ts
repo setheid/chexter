@@ -1122,17 +1122,10 @@ function sentLine(occurrenceKey: string, sendResult: string | null, queuedAt: Da
 }
 
 describe("reading a run", () => {
-  it("opens the cart view on the open run, else a failed first build or a recent send, newest first", async () => {
+  it("opens the cart view on the open run, else a recent send, else a failed first build", async () => {
     expect((await as(alice).get(`${URL}/current`)).json()).toEqual({ run: null });
 
     const days = (n: number) => new Date(clock.getTime() - n * DAY_MS);
-    await insertRun(alice, {
-      open: false,
-      status: "sentToCart",
-      createdAt: days(5),
-      sendStartedAt: days(5),
-      sentAt: days(5),
-    });
     const failed = await insertRun(alice, {
       open: false,
       status: "failed",
@@ -1140,6 +1133,16 @@ describe("reading a run", () => {
       createdAt: days(1),
     });
     expect((await as(alice).get(`${URL}/current`)).json<{ run: CartRun }>().run.id).toBe(failed._id.toHexString());
+
+    // Sent before the build that failed, and it may still have items to check, send or mark done.
+    const sent = await insertRun(alice, {
+      open: false,
+      status: "sentToCart",
+      createdAt: days(5),
+      sendStartedAt: days(5),
+      sentAt: days(5),
+    });
+    expect((await as(alice).get(`${URL}/current`)).json<{ run: CartRun }>().run.id).toBe(sent._id.toHexString());
 
     await cartRunsCollection().deleteOne({ _id: failed._id });
     const sending = await insertRun(alice, {
@@ -1167,10 +1170,26 @@ describe("reading a run", () => {
     expect((await as(bob).get(`${URL}/current`)).json()).toEqual({ run: null });
   });
 
-  it("doesn't open on a send older than 7 days", async () => {
+  it("doesn't open on a send older than 7 days, or let it hide a build that failed since", async () => {
     const old = new Date(clock.getTime() - 8 * DAY_MS);
     await insertRun(alice, { open: false, status: "sentToCart", createdAt: old, sendStartedAt: old, sentAt: old });
     expect((await as(alice).get(`${URL}/current`)).json()).toEqual({ run: null });
+    const failed = await insertRun(alice, { open: false, status: "failed", failure: "unavailable" });
+    expect((await as(alice).get(`${URL}/current`)).json<{ run: CartRun }>().run.id).toBe(failed._id.toHexString());
+  });
+
+  it("opens on the recent send when the open build was left stuck, and is repaired to failed", async () => {
+    const sentAt = new Date(clock.getTime() - DAY_MS);
+    const sent = await insertRun(alice, {
+      open: false,
+      status: "sentToCart",
+      createdAt: sentAt,
+      sendStartedAt: sentAt,
+      sentAt,
+    });
+    const stuck = await insertRun(alice, { status: "building", heartbeatAt: new Date(clock.getTime() - DAY_MS) });
+    expect((await as(alice).get(`${URL}/current`)).json<{ run: CartRun }>().run.id).toBe(sent._id.toHexString());
+    expect(await read(alice, stuck._id.toHexString())).toMatchObject({ status: "failed", failure: "interrupted" });
   });
 
   it("is a 404 for a run that isn't the user's, or doesn't exist", async () => {

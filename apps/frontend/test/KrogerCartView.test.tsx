@@ -514,6 +514,7 @@ describe("KrogerCartView", () => {
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard cart" }));
     // jsdom's dialog doesn't give focus back to the button that opened it, as a browser does.
     screen.getByRole("button", { name: "Discard cart" }).focus();
+    api.getCurrentCartRun.mockResolvedValue(null);
     discarded();
     const again = await screen.findByRole("button", { name: "Build Kroger cart" });
     expect(title).toHaveFocus();

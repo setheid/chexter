@@ -6,7 +6,7 @@
  *
  * - Opened by **Build Kroger cart** (`buildOnOpen`), it builds once the
  *   current run is known, keeping that run's "Include items you buy
- *   elsewhere".
+ *   elsewhere". Not while a cart is being sent, which it shows instead.
  * - The review: notices, then the lines in `REVIEW_GROUPS` order, one row of
  *   a receipt each (CartRow); the summary sits in a sticky column beside
  *   them from 1400px, above them below that.
@@ -22,9 +22,10 @@
  * - Each action is announced with the new total.
  * - Send sits in the summary's column, or in a bar at the foot of the screen
  *   where the summary is on top. Not connected, it connects first. It asks
- *   once when items stay behind or were sent before, and again only when the
+ *   first when items stay behind or were sent before, and again only when the
  *   server's refusal says there's more to confirm, keeping what was already
  *   confirmed. From then on the run is CartSent's.
+ * - A send and a build never start together: each would take the same items.
  */
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
@@ -99,6 +100,8 @@ const BUSY_MESSAGE = "This item is still being updated. Try again in a moment.";
 const SEND_BUSY_MESSAGE = "An item is still being updated. Try again in a moment.";
 /** Announced as a send starts. */
 const SENDING_MESSAGE = "Adding to your Kroger cart…";
+/** Announced when Build Kroger cart opens the view on a cart that's being sent. */
+const STILL_SENDING_MESSAGE = "Your last cart is still being sent to Kroger. You can build a new one once it's done.";
 /** Where the summary goes on top (KrogerCart.css), and Send to a bar at the foot of the screen. */
 const SEND_BAR_QUERY = "(max-width: 1399px)";
 /** The statuses of a run no send has started, which the review shows. */
@@ -193,6 +196,8 @@ export default function KrogerCartView({
   // The request a send button, or Mark these done, is waiting on, and why the last one failed (said beside it).
   const [work, setWork] = useState<SentWork>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // A build has taken a sent cart's place, so if it fails there's one to go back to.
+  const [sentBehind, setSentBehind] = useState(false);
   // How many tasks Mark these done completed, for the run it was pressed on.
   const [marked, setMarked] = useState<{ runId: string; completed: number } | null>(null);
 
@@ -263,6 +268,7 @@ export default function KrogerCartView({
     // Whatever a send button, or Mark these done, last said was about the run as it was.
     setProblem(null);
     setMarked(null);
+    if (last.status !== null && !UNSENT_STATUSES.includes(last.status) && status === "building") setSentBehind(true);
     if (last.status === "building") {
       setHeld({});
       setProgress({});
@@ -287,7 +293,7 @@ export default function KrogerCartView({
     const relink = run.failure === "needsRelink";
     // The sender found the sign-in no longer good.
     if (relink) kroger.noteRefused("needsRelink");
-    const { added, rejected, unknown, rest } = sentLines(run.lines, false);
+    const { added, rejected, unknown, rest } = sentLines(run);
     const title = settledTitle(run, relink ? "reconnect" : "send");
     const others = [
       unknown.length + rest.length > 0 && added.length > 0 ? `Added ${plural(added.length, "item")}.` : null,
@@ -296,16 +302,17 @@ export default function KrogerCartView({
     announce([title.endsWith(".") ? title : `${title}.`, ...others].filter(Boolean).join(" "));
   });
   const announceSending = useEffectEvent(() => announce(SENDING_MESSAGE));
-  const before = useRef({ status, sentAt });
+  const runId = run?.id ?? null;
+  const before = useRef({ runId, status });
   useEffect(() => {
-    const was = before.current.status;
-    before.current = { status, sentAt };
-    // The run the view opens on is only shown.
-    if (was === null) return;
+    const { runId: shownId, status: was } = before.current;
+    before.current = { runId, status };
+    // The run the view opens on is only shown, as is one it goes back to: how that went was said at the time.
+    if (runId !== shownId) return;
     if (was === "building" && status !== "building") announceBuilt();
     if (was !== "sending" && status === "sending") announceSending();
     if (status === "sentToCart" || status === "sendStopped") announceSettled();
-  }, [status, sentAt]);
+  }, [runId, status, sentAt]);
 
   function schedule(lineId: string, ms: number, step: () => void) {
     cancel(lineId);
@@ -607,8 +614,15 @@ export default function KrogerCartView({
   };
 
   async function build(includeOtherStores: boolean) {
-    const kept =
-      run !== null && run.lines.length > 0 && run.status !== "failed" && UNSENT_STATUSES.includes(run.status);
+    // The one on its way answers this press too. A Rebuild after the switch would undo it.
+    if (cart.building) return;
+    // The cart being sent has these items: a build now would start another with them, and hide how the send goes.
+    if (run?.status === "sending") {
+      announce(STILL_SENDING_MESSAGE);
+      return;
+    }
+    const unsent = run !== null && UNSENT_STATUSES.includes(run.status);
+    const kept = unsent && run.lines.length > 0 && run.status !== "failed";
     lineTimers.current.forEach((timer) => window.clearTimeout(timer));
     lineTimers.current.clear();
     setHeld({});
@@ -668,7 +682,7 @@ export default function KrogerCartView({
    * `toSend`: how many items this sends, for the question.
    */
   async function send(choices: SendChoices, toSend: number) {
-    const lastSentAt = run?.sentBefore?.lastSentAt ?? null;
+    const known = run?.sentBefore ?? null;
     setDialog(null);
     setProblem(null);
     setWork("sending");
@@ -685,7 +699,10 @@ export default function KrogerCartView({
     if (refusal === null) {
       onError(null);
     } else if (refusal.code === "sentBefore") {
-      const question = { toSend, needsReview: 0, sentBefore: { count: refusal.count, lastSentAt } };
+      const { count } = refusal;
+      // The run's date is the newest over all its lines: these items' only when they're all of those sent before.
+      const lastSentAt = known !== null && known.count === count ? known.lastSentAt : null;
+      const question = { toSend, needsReview: 0, sentBefore: { count, lastSentAt } };
       setDialog({ kind: "send", question, choices });
     } else if (refusal.code === "sendAgain") {
       setDialog({ kind: "sendAgain", count: refusal.count ?? toSend, choices });
@@ -699,8 +716,8 @@ export default function KrogerCartView({
   /**
    * Send, from the review. It asks first when items need a look, or were sent
    * before. The run counts those sent before over all its lines, so with some
-   * left out only the server knows how many of the ones sent they are: with
-   * nothing else to ask, it's asked by sending, which it refuses if there are any.
+   * left out only the server knows whether any going now are among them: that's
+   * asked by sending, which it refuses if there are.
    */
   function pressSend() {
     if (!run) return;
@@ -709,16 +726,12 @@ export default function KrogerCartView({
       return;
     }
     const { toSend, needsReview } = countsOf(run.lines);
-    const all = toSend === run.lines.length;
-    if (needsReview === 0 && (run.sentBefore === null || !all)) {
+    const sentBefore = toSend === run.lines.length ? run.sentBefore : null;
+    if (needsReview === 0 && sentBefore === null) {
       void send({}, toSend);
       return;
     }
-    const before = run.sentBefore && {
-      count: all ? run.sentBefore.count : null,
-      lastSentAt: run.sentBefore.lastSentAt,
-    };
-    setDialog({ kind: "send", question: { toSend, needsReview, sentBefore: before }, choices: {} });
+    setDialog({ kind: "send", question: { toSend, needsReview, sentBefore }, choices: {} });
   }
 
   async function markDone() {
@@ -772,7 +785,8 @@ export default function KrogerCartView({
   let content: React.ReactNode;
   if (cart.state.status === "loading") {
     const loading = "Loading your Kroger cart…";
-    content = quietOpen ? <p className="empty-note">{loading}</p> : <LoadingNote text={loading} />;
+    // Loaded again, what led to it has been announced.
+    content = quietOpen || cart.state.again ? <p className="empty-note">{loading}</p> : <LoadingNote text={loading} />;
   } else if (cart.state.status === "error") {
     content = (
       <section className="cart-empty">
@@ -797,11 +811,11 @@ export default function KrogerCartView({
         run={run}
         step={sendStep()}
         canWrite={canWrite}
-        work={kroger.connecting ? "connecting" : work}
+        work={kroger.connecting ? "connecting" : cart.building ? "building" : work}
         problem={problem}
         markedDone={marked?.runId === run.id ? marked.completed : null}
         onMarkDone={() => void markDone()}
-        onSendRest={() => void send({}, sentLines(run.lines, false).rest.length)}
+        onSendRest={() => void send({}, sentLines(run).rest.length)}
         onSendAgain={(lineIds) =>
           setDialog({ kind: "sendAgain", count: lineIds.length, choices: { lineIds, again: true } })
         }
@@ -819,6 +833,15 @@ export default function KrogerCartView({
         canWrite={canWrite}
         onRetry={() => void build(run.includeOtherStores)}
         onPreferences={onOpenPreferences}
+        onBack={
+          sentBehind
+            ? () => {
+                keepFocus(pageTitle);
+                announce("Loading your last cart…");
+                cart.reopen();
+              }
+            : null
+        }
       />
     );
   } else {
@@ -834,7 +857,7 @@ export default function KrogerCartView({
         total={run.estimatedTotal}
         step={step}
         canWrite={canWrite}
-        busy={rebuilding}
+        busy={rebuilding || cart.building}
         working={kroger.connecting ? "Connecting…" : work === "sending" ? "Sending…" : null}
         problem={problem}
         onPress={() => (step === "send" ? pressSend() : void connect())}
