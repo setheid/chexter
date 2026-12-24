@@ -44,6 +44,7 @@ async function renderView(profile: Profile = profileWith()) {
       <PreferencesView
         onError={onError}
         krogerEnabled={false}
+        krogerCartEnabled={false}
         llmEnabled={false}
         krogerOptOut={null}
         onKrogerOptOutChange={vi.fn()}
@@ -269,6 +270,7 @@ describe("PreferencesView", () => {
         <PreferencesView
           onError={onError}
           krogerEnabled={false}
+          krogerCartEnabled={false}
           llmEnabled={false}
           krogerOptOut={null}
           onKrogerOptOutChange={vi.fn()}
@@ -399,6 +401,7 @@ describe("PreferencesView", () => {
         <PreferencesView
           onError={onError}
           krogerEnabled={false}
+          krogerCartEnabled={false}
           llmEnabled={false}
           krogerOptOut={null}
           onKrogerOptOutChange={vi.fn()}

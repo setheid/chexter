@@ -1,6 +1,7 @@
 /**
- * The Kroger cart's dialogs (Phase 7 T6): Swap, a line's products, and Buy
- * elsewhere. Discard uses the app's ConfirmDialog.
+ * The Kroger cart's dialogs: Swap, a line's products, and Buy elsewhere
+ * (Phase 7 T6); and what's asked before a send that leaves items out or may
+ * add them twice (T7). Discard uses the app's ConfirmDialog.
  */
 import { useId, useState } from "react";
 
@@ -9,7 +10,7 @@ import { isChoosable, isSendable } from "@todo-app/shared/cart-picking";
 import { cartLabel, type CartCandidate, type CartLine } from "@todo-app/shared/cart-runs";
 import { KROGER_STOCK_LEVELS } from "@todo-app/shared/kroger-vocabulary";
 
-import { bylineOf, needOf, priceText, tagNotes } from "../lib/cartFormat";
+import { bylineOf, needOf, plural, priceText, sentDay, tagNotes } from "../lib/cartFormat";
 import { formatMoney, formatSaleEnd } from "../lib/dealFormat";
 import { Dialog } from "./Dialog";
 import { FormField } from "./FormField";
@@ -277,5 +278,110 @@ function ElsewhereForm({
         </button>
       </div>
     </form>
+  );
+}
+
+/** Items another cart sent lately, which this send would add again. */
+export type SentBefore = {
+  /** How many of the items being sent; null when the server's refusal didn't say. */
+  count: number | null;
+  /** When they were last sent; null when it isn't known of these items. */
+  lastSentAt: string | null;
+};
+
+/** What the dialog before a send says. Set as it opens, so it can't change under the user. */
+export type SendQuestion = {
+  /** How many items the send sends. */
+  toSend: number;
+  /** Lines that need a look, and stay behind. */
+  needsReview: number;
+  sentBefore: SentBefore | null;
+};
+
+type SendConfirmProps = {
+  open: boolean;
+  question: SendQuestion | null;
+  canWrite: boolean;
+  onClose: () => void;
+  onSend: () => void;
+  returnFocus?: () => HTMLElement | null;
+};
+
+/** One dialog before a send, for either reason or both: items left out until they're looked at, and items sent before. */
+export function SendConfirmDialog({ open, question, canWrite, onClose, onSend, returnFocus }: SendConfirmProps) {
+  const pointsId = useId();
+  const items = plural(question?.toSend ?? 0, "item");
+  const left = question?.needsReview ?? 0;
+  const before = question?.sentBefore ?? null;
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      returnFocus={returnFocus}
+      width={500}
+      title={`Send ${items} to your Kroger cart?`}
+      // Focus starts on Cancel, past the text, so a screen reader reads it with the title.
+      describedBy={pointsId}
+    >
+      <div id={pointsId} className="send-points">
+        {left > 0 ? (
+          <p>
+            <strong>
+              {plural(left, "item")} need{left === 1 ? "s" : ""} a look
+            </strong>{" "}
+            and won&apos;t be sent. To send {left === 1 ? "it" : "them"} too, go back and look at{" "}
+            {left === 1 ? "it" : "them"} first.
+          </p>
+        ) : null}
+        {before ? (
+          <p>
+            <strong>
+              You sent {before.count ?? "some"} of these{" "}
+              {before.lastSentAt ? `on ${sentDay(before.lastSentAt)}` : "in the last two weeks"}.
+            </strong>{" "}
+            Your Kroger cart doesn&apos;t sync with Chexter, so sending adds them again.
+          </p>
+        ) : null}
+      </div>
+      <SendButtons label={`Send ${items}`} canWrite={canWrite} onClose={onClose} onSend={onSend} />
+    </Dialog>
+  );
+}
+
+type SendAgainProps = Omit<SendConfirmProps, "question"> & { count: number };
+
+/** Before Send these again: Kroger didn't say whether it added them, so they may already be in the cart. */
+export function SendAgainDialog({ open, count, canWrite, onClose, onSend, returnFocus }: SendAgainProps) {
+  const one = count === 1;
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      returnFocus={returnFocus}
+      width={480}
+      title={`Send ${one ? "this item" : `these ${count} items`} again?`}
+      description={`Kroger may have added ${one ? "it" : "them"} already. Check your Kroger cart first: sending again adds ${one ? "it" : "them"} a second time.`}
+    >
+      <SendButtons label="Send again" canWrite={canWrite} onClose={onClose} onSend={onSend} />
+    </Dialog>
+  );
+}
+
+/** Focus starts on the way out, as ConfirmDialog's does. */
+function SendButtons({
+  label,
+  canWrite,
+  onClose,
+  onSend,
+}: Pick<SendConfirmProps, "canWrite" | "onClose" | "onSend"> & { label: string }) {
+  return (
+    <div className="composer-actions">
+      <button type="button" className="ghost-button" data-autofocus onClick={onClose}>
+        Cancel
+      </button>
+      <button type="button" className="primary-button" disabled={!canWrite} onClick={onSend}>
+        {label}
+      </button>
+    </div>
   );
 }

@@ -8,7 +8,7 @@
  */
 import { dayInZone } from "@todo-app/shared";
 import { estimatedTotal, selectedCandidate, wouldSend } from "@todo-app/shared/cart-picking";
-import { cartRunSchema, type CartLine, type CartRun } from "@todo-app/shared/cart-runs";
+import { cartRunSchema, type CartLine, type CartRun, type CartRunStatus } from "@todo-app/shared/cart-runs";
 import type { KrogerStore } from "@todo-app/shared/kroger";
 
 import type { CartRunDocument } from "../../db/collections";
@@ -18,7 +18,7 @@ import { toCartLine } from "./builder";
 export const CART_PRICES_FRESH_MS = 60 * 60 * 1000;
 
 /** Statuses of a run that a send has started. */
-export const SENT_STATUSES: readonly string[] = ["sending", "sentToCart", "sendStopped"];
+export const SENT_STATUSES: readonly CartRunStatus[] = ["sending", "sentToCart", "sendStopped"];
 
 export type RunReadContext = {
   /**

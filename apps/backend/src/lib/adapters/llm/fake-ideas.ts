@@ -26,7 +26,11 @@ import {
 } from "../../../modules/meal-ideas/prompts";
 import type { LlmRequest } from "./client";
 
-/** The cuisines the fake turns through, with the dish word its titles use. */
+/**
+ * The cuisines the fake turns through, with the dish word its titles use: at
+ * least one for each idea a week allows (three batches of three), since two
+ * dishes of one cuisine are the same dish here (each has onion).
+ */
 const FAKE_CUISINES = [
   ["american", "Skillet"],
   ["mexican", "Tacos"],
@@ -36,6 +40,7 @@ const FAKE_CUISINES = [
   ["greek", "Sheet Pan"],
   ["japanese", "Rice Bowl"],
   ["thai", "Noodles"],
+  ["french", "Stew"],
 ] as const;
 
 function requestText(request: LlmRequest<unknown>): string {

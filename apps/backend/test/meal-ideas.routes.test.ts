@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   EXPLORATION_ITEMS,
   IDEA_BATCHES_PER_WEEK,
+  IDEAS_PER_BATCH,
   type IdeaDraft,
   type MealIdea,
   type MealIdeaBatch,
@@ -71,7 +72,13 @@ beforeAll(async () => {
   llm = new FakeLlmClient();
   kroger = new FakeKrogerClient();
   // A generous time limit for the sale checks, so a slow machine still finds every sale the fake has.
-  app = await startTestServer({ llm, kroger, mealIdeas: { now: () => clock }, recipeDeals: { timeLimitMs: 30_000 } });
+  // The same clock for both: recipe-deals marks a batch's ideas only until it expires.
+  app = await startTestServer({
+    llm,
+    kroger,
+    mealIdeas: { now: () => clock },
+    recipeDeals: { timeLimitMs: 30_000, now: () => clock },
+  });
 });
 
 afterAll(async () => {
@@ -593,6 +600,14 @@ describe("the week's allowance", () => {
     const reset = await read(alice);
     expect(reset.batch).toMatchObject({ id: third.batch!.id, refreshesLeft: 3, nextAllowedAt: null });
     expect((await suggest(alice)).batch).toMatchObject({ refreshesLeft: 2 });
+  });
+
+  it("fills every batch the week allows: the fake has a cuisine for each idea", async () => {
+    // A cuisine used twice in a week makes the same dish twice (the fake's all have onion), and it's dropped.
+    for (let batch = 0; batch < IDEA_BATCHES_PER_WEEK; batch += 1) {
+      expect((await suggest(alice)).batch!.ideas).toHaveLength(IDEAS_PER_BATCH);
+    }
+    expect(ideaCalls("ideasRevision")).toHaveLength(0);
   });
 
   it("doesn't count a failed batch, or a stale one still marked writing", async () => {

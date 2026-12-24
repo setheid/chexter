@@ -678,6 +678,8 @@ describe("sending again", () => {
           sendRequestId: randomUUID(),
           sendStartedAt: startedAt,
           heartbeatAt: new Date(clock.getTime() - 3 * 60_000),
+          // Every line's, as a send starts with.
+          estimatedTotal: first.estimatedTotal,
           lines: doc.lines.map((line, at) => ({
             ...line,
             sendResult: at < 2 ? "pending" : "queued",
@@ -689,6 +691,8 @@ describe("sending again", () => {
     );
 
     const repaired = await read(alice, first.id);
+    expect(first.estimatedTotal).toBeGreaterThan(0);
+    expect(repaired.estimatedTotal).toBe(0);
     expect(repaired).toMatchObject({
       status: "sendStopped",
       failure: "interrupted",
@@ -982,6 +986,24 @@ describe("each cart call's outcome", () => {
     });
     // "Send the rest".
     expect(await send(alice, built)).toMatchObject({ status: "sentToCart", failure: null });
+  });
+
+  it("settles as interrupted, not needsRelink, once a follow-up has got through with the sign-in", async () => {
+    await fourLines(alice);
+    await connect(alice);
+    const built = await build(alice);
+    user.failNext({ call: "addToCart", as: { outcome: "unknown", cause: "timeout" } });
+    const stopped = await send(alice, built);
+    // The rest meets a 403, which only signing in again can help.
+    user.failNext({ call: "addToCart", as: refusal(403) });
+    expect(await send(alice, built)).toMatchObject({ status: "sendStopped", failure: "needsRelink" });
+
+    // Signed in again, Kroger takes the two sent again. The two left aren't waiting on a sign-in any more.
+    await connect(alice);
+    const lineIds = [lineFor(stopped, "Butter").id, lineFor(stopped, "Rice").id];
+    const again = await send(alice, built, { lineIds, again: true });
+    expect(results(again)).toEqual({ Butter: "added", Rice: "added", "Olive oil": null, Eggs: null });
+    expect(again).toMatchObject({ status: "sendStopped", failure: "interrupted" });
   });
 
   it("leaves nothing to confirm once an unknown line's task is done, so the rest settles as sent", async () => {

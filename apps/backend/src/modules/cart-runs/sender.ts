@@ -282,6 +282,13 @@ export type SendDeps = {
   expiresAt: (at: Date) => Date;
 };
 
+/**
+ * Failures that no longer hold once a later send has run to its end:
+ * `uncertain` was about lines this one has confirmed, and `needsRelink` about
+ * a sign-in Kroger has since taken.
+ */
+const SETTLED_FAILURES: readonly CartFailure[] = ["uncertain", "needsRelink"];
+
 export type SendJob = {
   /** The run as the write that started the send saved it. */
   run: CartRunDocument;
@@ -297,8 +304,8 @@ export type SendJob = {
   leftBefore: number;
   /**
    * The run's failure before this send started, kept when only an earlier
-   * send's leftovers remain, unless it was `uncertain`: that described lines
-   * no longer unknown, so the lines left settle as `interrupted`.
+   * send's leftovers remain, unless this send has put it right
+   * (`SETTLED_FAILURES`): then the lines left settle as `interrupted`.
    */
   previousFailure: CartFailure | null;
   /** An earlier send's effects were still pending when this one started: only the sweep, which writes every line's, clears them. */
@@ -518,10 +525,12 @@ export async function runSend(deps: SendDeps, job: SendJob): Promise<SendReport>
         job.standingTodoIds.has(line.todoId.toHexString()),
     );
     const left = job.leftBefore > 0 || job.sendIds.some((id) => lineOf(id).sendResult === null);
-    // Lines left with none unknown: an earlier stop's code still says why they were left, except `uncertain`, which
-    // was about lines this send has since confirmed.
+    // Lines left with none unknown: an earlier stop's code still says why they were left, unless this send, which
+    // nothing stopped, has put that right.
     const leftFailure =
-      job.previousFailure !== null && job.previousFailure !== "uncertain" ? job.previousFailure : "interrupted";
+      job.previousFailure !== null && !SETTLED_FAILURES.includes(job.previousFailure)
+        ? job.previousFailure
+        : "interrupted";
     const failure: CartFailure | null = stop ?? (unconfirmed ? "uncertain" : left ? leftFailure : null);
     const status = failure === null ? "sentToCart" : "sendStopped";
     const at = deps.now();

@@ -1,0 +1,43 @@
+/* Preferences' Kroger account (Phase 7 T7), loaded with the Preferences chunk. Uses only the app's tokens. */
+.account-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.account-row .ghost-button {
+  margin-top: 0;
+}
+
+.account-status {
+  margin: 0;
+  font-weight: 800;
+}
+
+.account-status.warn {
+  color: var(--danger);
+}
+
+.account-row .primary-button[aria-disabled="true"],
+.account-row .ghost-button[aria-disabled="true"] {
+  background: var(--cream);
+  color: var(--muted);
+  border-color: var(--muted);
+  box-shadow: none;
+  cursor: progress;
+}
+
+.account-problem {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-left: 4px solid var(--danger);
+  background: var(--paper);
+}
+
+.account-problem p {
+  margin: 0;
+}

@@ -345,7 +345,10 @@ export type CartRunResponse = z.infer<typeof cartRunResponseSchema>;
 export const cartLineResponseSchema = z.object({ line: cartLineSchema, estimatedTotal: z.number().min(0) });
 export type CartLineResponse = z.infer<typeof cartLineResponseSchema>;
 
-/** `GET /api/cart-runs/current`: the open run, else the latest sent one; null when there's none. */
+/**
+ * `GET /api/cart-runs/current`: the open run, else the latest one sent in the
+ * last week, else a failed first build; null when there's none.
+ */
 export const currentCartRunResponseSchema = z.object({ run: cartRunSchema.nullable() });
 export type CurrentCartRunResponse = z.infer<typeof currentCartRunResponseSchema>;
 

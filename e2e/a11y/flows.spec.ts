@@ -1,4 +1,12 @@
-import { cartGroupOf, cartRow, expectReview, generateCartWeek, planCartWeek } from "../cart";
+import {
+  cartGroupOf,
+  cartRow,
+  expectReview,
+  generateCartWeek,
+  planCartWeek,
+  planUnconfirmedWeek,
+  UNCONFIRMED,
+} from "../cart";
 import { expect, openMenu, pressEnterOn, SEEDED_INGREDIENT, SEEDED_RECIPE, tabKey, tabTo, test } from "../fixtures";
 
 /**
@@ -389,5 +397,90 @@ test("review a Kroger cart with the keyboard only", async ({ freshMember: { page
     await pressEnterOn(page, page.getByRole("button", { name: "Build Kroger cart" }));
     await expectReview(page);
     await expect(title).toBeFocused();
+  });
+});
+
+test("connect Kroger, send a cart, recover from items it didn't confirm, and mark them done, with the keyboard only", async ({
+  freshMember: { page, api },
+}) => {
+  await planUnconfirmedWeek(api);
+  const announcer = page.getByTestId("announcer");
+  const title = page.getByRole("heading", { level: 2, name: "Kroger cart" });
+  const openGroceries = async (shift: boolean) => {
+    const opened = await openMenu(page, { keyboard: true, shift });
+    const lists = page.getByRole("navigation", { name: "Lists", exact: true });
+    await pressEnterOn(page, lists.getByRole("button", { name: /^Groceries/ }), { shift: shift && !opened });
+    await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeFocused();
+  };
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 2, name: "Priorities" })).toBeVisible();
+
+  await test.step("build the cart, and connect from Send", async () => {
+    await openGroceries(false);
+    await pressEnterOn(page, page.getByRole("button", { name: "Build Kroger cart" }));
+    await expectReview(page);
+    await pressEnterOn(page, page.getByRole("button", { name: "Connect Kroger to send" }));
+    await expect(page.getByRole("heading", { name: "Example Kroger sign-in (fake)" })).toBeVisible();
+    await pressEnterOn(page, page.getByRole("link", { name: "Allow" }));
+    await expect(title).toBeVisible();
+    await expect(announcer).toHaveText("Kroger connected.");
+    await expectReview(page);
+  });
+
+  await test.step("send: focus goes to the title, and the stop is announced", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Send to Kroger cart (2 items)" }));
+    await expect(page.getByRole("heading", { level: 3, name: "Kroger didn't confirm these 2 items" })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(announcer).toHaveText("Kroger didn't confirm these 2 items.");
+    await expect(title).toBeFocused();
+  });
+
+  await test.step("Send these again asks first: focus starts on Cancel, and returns to the button", async () => {
+    const again = page.getByRole("button", { name: "Send these again" });
+    await pressEnterOn(page, again);
+    const dialog = page.getByRole("dialog", { name: "Send these 2 items again?" });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(again).toBeFocused();
+  });
+
+  await test.step("the crackers are in the Kroger cart: check them off on the Groceries list", async () => {
+    await openGroceries(true);
+    const crackers = page.locator("article", { hasText: UNCONFIRMED }).getByRole("checkbox");
+    await tabTo(page, crackers);
+    await page.keyboard.press("Space");
+    await expect(announcer).toContainText(UNCONFIRMED);
+    await expect
+      .poll(async () => (await api.listTodos()).find((todo) => todo.title === UNCONFIRMED)?.status)
+      .toBe("completed");
+  });
+
+  await test.step("the milk isn't: send it again, and it's added", async () => {
+    const opened = await openMenu(page, { keyboard: true, shift: true });
+    await pressEnterOn(
+      page,
+      page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Kroger cart" }),
+      { shift: !opened },
+    );
+    await expect(title).toBeFocused();
+    await pressEnterOn(page, page.getByRole("button", { name: "Send it again" }));
+    const dialog = page.getByRole("dialog", { name: "Send this item again?" });
+    await pressEnterOn(page, dialog.getByRole("button", { name: "Send again" }));
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { level: 3, name: "Added 1 item to your Kroger cart" })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(announcer).toHaveText("Added 1 item to your Kroger cart.");
+    await expect(title).toBeFocused();
+  });
+
+  await test.step("mark it done", async () => {
+    await pressEnterOn(page, page.getByRole("button", { name: "Mark these done" }));
+    await expect(announcer).toHaveText("Marked 1 item done on your Groceries list.");
+    await expect(title).toBeFocused();
+    expect((await api.listTodos()).find((todo) => todo.title === "Milk")?.status).toBe("completed");
   });
 });

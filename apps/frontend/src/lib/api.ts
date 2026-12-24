@@ -87,15 +87,18 @@ function itemPath(collection: string, id: string): string {
 /**
  * A non-2xx response. `message` is the backend's `{ message }` when it sent
  * one; `status` lets callers branch (e.g. 404 means signup is switched off,
- * 410 means the invite died while the form was open).
+ * 410 means the invite died while the form was open). `body` is the whole
+ * JSON answer, unchecked, for a refusal that says more (a cart send's `code`).
  */
 export class ApiError extends Error {
   readonly status: number;
+  readonly body: unknown;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, body: unknown = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -169,6 +172,7 @@ async function requestJson(
     throw new ApiError(
       response.status,
       error.success ? error.data.message : `Request failed with status ${response.status}`,
+      payload,
     );
   }
 

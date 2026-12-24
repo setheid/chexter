@@ -1,10 +1,16 @@
 /**
- * How the Kroger cart's words and numbers read (Phase 7 T6). Formatting only.
+ * How the Kroger cart's words and numbers read (Phase 7 T6 and T7). Formatting only.
  * Kroger's brand, description, size and prices are shown as Kroger sends
  * them; the words for a code come from `cartLabel`.
  */
-import { REVIEW_GROUPS, reviewGroup, wouldSend, type ReviewGroup } from "@todo-app/shared/cart-picking";
-import { cartLabel, type CartCandidate, type CartLine } from "@todo-app/shared/cart-runs";
+import {
+  REVIEW_GROUPS,
+  reviewGroup,
+  selectedCandidate,
+  wouldSend,
+  type ReviewGroup,
+} from "@todo-app/shared/cart-picking";
+import { cartLabel, type CartCandidate, type CartLine, type CartRun } from "@todo-app/shared/cart-runs";
 import { KROGER_STOCK_LEVELS } from "@todo-app/shared/kroger-vocabulary";
 import { PRODUCT_TAGS } from "@todo-app/shared/profile";
 
@@ -100,6 +106,76 @@ export function countsOf(lines: readonly CartLine[]): CartCounts {
     else if (group === "skipped") counts.skipped += 1;
   }
   return counts;
+}
+
+/** A sent run's lines, by what became of each. */
+export type SentLines = {
+  added: CartLine[];
+  rejected: CartLine[];
+  /** Kroger may have added these: the user checks the Kroger cart. */
+  unknown: CartLine[];
+  /** On their way, while the run is `sending`. */
+  adding: CartLine[];
+  /** Not sent, and Send the rest would send them. */
+  rest: CartLine[];
+  /** Not in the Kroger cart by this run, and their tasks are done. */
+  done: CartLine[];
+  /** On a cart that's sent, so nothing more of it can be: unconfirmed or not sent, their tasks active again. */
+  reopened: CartLine[];
+  /** Skipped, or still needing a look. */
+  leftOut: CartLine[];
+};
+
+/**
+ * Sorts a sent run's lines as the server counts them (`sendSummary`): what
+ * Kroger answered stands whatever became of the task since (Mark these done
+ * completes the added ones), while an unconfirmed line, or one not sent,
+ * whose task is done has nothing left to confirm or send. A run settles as
+ * `sentToCart` once none is left, and the server takes no send of it after
+ * that: one whose task is reopened later is the next cart's.
+ */
+export function sentLines({ lines, status }: Pick<CartRun, "lines" | "status">): SentLines {
+  const sorted: SentLines = {
+    added: [],
+    rejected: [],
+    unknown: [],
+    adding: [],
+    rest: [],
+    done: [],
+    reopened: [],
+    leftOut: [],
+  };
+  const sending = status === "sending";
+  const sent = status === "sentToCart";
+  const groupOf = (line: CartLine): keyof SentLines => {
+    const { sendResult } = line;
+    if (sendResult === "added" || sendResult === "rejected") return sendResult;
+    if (!line.taskActive) return "done";
+    if (sending && (sendResult === "pending" || sendResult === "queued")) return "adding";
+    if (sendResult === "unknown" || sendResult === "pending") return sent ? "reopened" : "unknown";
+    if (!wouldSend({ ...line, sendResult: null }) || selectedCandidate(line) === null) return "leftOut";
+    return sent ? "reopened" : "rest";
+  };
+  for (const line of lines) sorted[groupOf(line)].push(line);
+  return sorted;
+}
+
+const SEND_RESULT_WORDS: Record<string, string> = {
+  added: "Added",
+  rejected: "Not accepted",
+  unknown: "Check cart",
+  pending: "Adding…",
+  queued: "Waiting",
+};
+
+/** A sent line's result in a word or two; "Not sent" with none, or one this build doesn't know. */
+export function sendResultText(result: string | null): string {
+  return (result !== null && Object.hasOwn(SEND_RESULT_WORDS, result) && SEND_RESULT_WORDS[result]) || "Not sent";
+}
+
+/** "Sunday, Dec 13": the day a cart was sent, in the user's zone. */
+export function sentDay(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 }
 
 /** "11 to send · 5 need a look · 3 questions · 2 skipped". */
