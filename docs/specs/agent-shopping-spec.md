@@ -1,10 +1,17 @@
 # Kroger Cart Builder — Spec
 
-**Status:** scheduled as [v2-roadmap.md](v2-roadmap.md) Phase 7, and broken into tasks in [phase-7-tasks.md](phase-7-tasks.md) (planned 2026-12-16), which wins where it differs from this spec. Revised 2026-11-23 to match the roadmap, the [Kroger deep dive](kroger-api-deep-dive.md)'s live probes, and the Phase 4 plan. Where this spec and the roadmap differ, the roadmap wins. The prerequisites are built in earlier phases:
+**Status:** built 2026-12-24 as [v2-roadmap.md](v2-roadmap.md) Phase 7. [phase-7-tasks.md](phase-7-tasks.md) says what was built, and wins wherever it differs from this spec; the README's "Kroger cart" section describes how it works now. This spec is kept for the reasoning. Where the build differs most:
+- **The data model:** a run is `building`, `needsApproval`, `sending`, `sentToCart`, `sendStopped` or `failed`, never `discarded`. A user has one open run, rebuilt in place. Candidates are deleted at the first send, all but each line's chosen product, and a run goes 180 days after its last build or send. The indexes are in the roadmap's collections table. The contracts are `packages/shared/src/cart-runs.ts`.
+- **A refused call of several items** leaves them `unknown` until the live probe (C2) shows that a refusal adds nothing, since retrying could add the good ones twice.
+- **A sign-in in progress** is a `krogerSignIns` document: one per user, used once, good for 10 minutes.
+- **More review reasons:** `notSearched`, `chooseOne`, `byWeight` and `capped`. A line can also be skipped without a reason, and a product turned down or avoided can be picked for one cart.
+- **Not built:** the model reading messy amounts (item 2 of [Where an LLM helps](#where-an-llm-helps)).
+
+Revised 2026-11-23 to match the roadmap, the [Kroger deep dive](kroger-api-deep-dive.md)'s live probes, and the Phase 4 plan. Where this spec and the roadmap differ, the roadmap wins. The prerequisites are built in earlier phases:
 - Phase 4 ([phase-4-tasks.md](phase-4-tasks.md)): structured grocery lines, item keys, the store remembered per item, the purchase ledger, and the preference profile.
 - Phase 5 ([phase-5-tasks.md](phase-5-tasks.md), built 2026-12-07): store selection (`krogerLocationId` on the profile), the Kroger adapter with its in-memory cache, and the matching functions. There are no price snapshots: Kroger's Acceptable Use Policy rules them out. [What Phase 5 built for this](#what-phase-5-built-for-this-2026-12-07) says what to build on.
 
-**Acceptable use (read 2026-12-01):** this spec predates Kroger's Acceptable Use Policy, which conflicts with its purchase signal from sent carts, its stored `cartRuns`, and marking sent products tried. The roadmap's Phase 7 lists the conflicts. The owner asked Kroger about them on 2026-12-02; this spec stands as written until the reply, and those parts are revisited then. The [deep dive](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01) has the policy.
+**Acceptable use (read 2026-12-01):** this spec predates Kroger's Acceptable Use Policy, which conflicts with its purchase signal from sent carts, its stored `cartRuns`, and marking sent products tried. The roadmap's Phase 7 lists the conflicts. The owner asked Kroger about them on 2026-12-02 and decided on 2026-12-16 to assume yes, so all three are built. The task doc lists [what changes on a no](phase-7-tasks.md#decided-with-the-owner-2026-12-16). The [deep dive](kroger-api-deep-dive.md#acceptable-use-read-2026-12-01) has the policy.
 
 ## Overview
 
@@ -226,7 +233,7 @@ Each user has their own Kroger connection, keyed by `userId`. One user's tokens 
   - Existing: `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` and `KROGER_REDIRECT_URI` (see [.env.example](../../apps/backend/.env.example)).
   - From Phase 5: `KROGER_MODE` (`real` | `fake` | `off`) and the two daily budgets, `KROGER_PRODUCTS_DAILY_BUDGET` and `KROGER_LOCATIONS_DAILY_BUDGET`.
   - New (roadmap names): `TOKEN_ENC_KEY` (AES-256-GCM, a fresh IV per record).
-- **To verify before building the sender** (deep dive "Still unverified"):
+- **To verify** (deep dive "Still unverified"). *The sender was built on assumed answers, and C2 in the task doc checks them:*
   - how many items one cart call accepts;
   - what `quantity` means for items sold by weight;
   - what a duplicate send does.
@@ -313,7 +320,7 @@ products: Array<{
 }>;
 ```
 
-The PKCE verifier and OAuth `state` for a sign-in in progress are short-lived; where they're kept (a short-TTL document or a signed cookie) is decided in Phase 7.
+The PKCE verifier and OAuth `state` for a sign-in in progress are short-lived; where they're kept (a short-TTL document or a signed cookie) is decided in Phase 7. *Decided (T2): a short-lived document, `krogerSignIns`.*
 
 Differences from the first draft:
 - Every document has `userId`.

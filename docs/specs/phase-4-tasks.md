@@ -828,7 +828,8 @@ Not run yet. When it is, record the date and each line's result:
   section (Phase 6).
 - `krogerLocationId` and the Kroger `categories` fallback for product types (Phase 5).
 - The `jobs` collection with leases (Phase 5).
-- The brand-swap prefer-rule offer (Phase 7).
+- The brand-swap prefer-rule offer (Phase 7, which didn't build it: see its
+  [Deferred list](phase-7-tasks.md#deferred-or-ruled-out)).
 - Product approvals and a thumbs up or down per product on Purchase history (Phase 7; see the
   [cart-builder spec](agent-shopping-spec.md)'s "Choosing the product"). They need the UPCs that cart sends bring.
   Phase 7 adds `products` to `itemSettings`. Nothing in Phase 4 depends on them, but T9's details dialog should
@@ -1262,7 +1263,7 @@ Each task adds its own section here ("From the … work (Tn, date)"), as in Phas
 - **For Phase 7:** a cart line records `recordSignal({ source: "cartRunSent", ref: <line id>, occurrenceKey:
   groceryOccurrenceKey(weekIso, shopping.itemKey), itemKey: shopping.itemKey, rawText, upc, brand, description,
   quantity })`. It lands on the same event as the week's Groceries task. **Carried to Phase 7** (roadmap Phase 7,
-  step 5).
+  step 5). **Closed by Phase 7's T5.**
 - **For T12:** the new test files are `packages/shared/test/stores.test.ts`,
   `apps/backend/test/purchases.ledger.test.ts` and `apps/backend/test/purchases.routes.test.ts`. **Closed by T12.**
 - **Bundle:** unchanged at 125.83 kB of 127.7 kB. Nothing in the frontend imports the new modules yet.

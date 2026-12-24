@@ -378,7 +378,8 @@ One `profiles` doc per user, edited on a "Your preferences" screen:
 ```
 
 Updated by: recipe saves/cooks, meal-plan history, suggestion feedback ("more like this" / "not for me" + reason),
-brand swaps during cart review (two swaps to the same brand → offer to save it as a prefer-rule), and the ledger.
+~~brand swaps during cart review (two swaps to the same brand → offer to save it as a prefer-rule)~~ (not built: Phase 7
+rates products instead), and the ledger.
 Everything the model believes about the user is visible on the screen in plain language with remove buttons.
 
 ### 4d. Structured quantities on grocery tasks
@@ -669,7 +670,7 @@ quick model check settles those pairs.
 - **Tests:** Phase 5's relevance table gains `ambiguous` rows, each with the verdict expected from the model. They are
   the check's eval set too, and a near miss that becomes `ambiguous` must get `false`. With the fake model adapter:
   `true` counts as `close`, and a timeout, a refused budget and `LLM_MODE` off each give Phase 5's results.
-- **Phase 7** reuses the check for the cart builder's unclear matches
+- **Phase 7** reuses the check for the cart builder's unclear matches, waiting up to 30 seconds in a build
   ([agent-shopping-spec.md](agent-shopping-spec.md#where-an-llm-helps)).
 
 ### Learned weights and their screen section (moved from Phase 4, 4c)
@@ -677,7 +678,8 @@ quick model check settles those pairs.
 _Built in T9 as **Meal ideas** in Preferences. Tastes aren't stored weights: they're worked out on each read from
 planned meals, saved recipes and idea feedback, fading with a 90-day half-life, so the profile's `likes` and
 `dislikes` were removed. A taste forgotten is kept as `forgottenTastes` (its older signals ignored), and the
-never-suggest list as `neverSuggest`. The ledger feeds familiarity, not tastes. Brand swaps wait for Phase 7._
+never-suggest list as `neverSuggest`. The ledger feeds familiarity, not tastes. Brand swaps don't feed them
+either: Phase 7 ruled that out._
 
 The profile's `likes` (ingredients, cuisines, proteins) and `dislikes` exist as empty fields. This phase fills them,
 recency-decayed, from suggestion feedback (Save, More like this, Not for me with its reason) and from the history
@@ -711,29 +713,69 @@ first two parts are built and tested on the fakes; the two weeks are the owner's
 
 The [cart-builder spec](agent-shopping-spec.md) executes here, per user, triggered from meal planning.
 
-**Status:** planned 2026-12-16 ([phase-7-tasks.md](phase-7-tasks.md), 8 tasks, T1–T8, in five batches, plus the owner's
-checks C1–C3). The owner decided on 2026-12-16 to assume Kroger answers yes to every open question, the three conflicts
-below included, and to go ahead, since the app has no users beyond its invites. The task doc lists what changes if
-Kroger later says no. Where the task doc and the steps below differ, the task doc wins.
+**Status:** built 2026-12-24 ([phase-7-tasks.md](phase-7-tasks.md), 8 tasks, T1–T8, in five batches; planned
+2026-12-16). Everything is tested on the fakes; no send to a real Kroger cart through the app is recorded yet.
+Still open, and the owner's (none is recorded as done at close-out):
+- C1: the app's callback registered in Kroger's portal, and a `TOKEN_ENC_KEY` per environment. Until production has both
+  settings, a cart can be built and reviewed there but not sent.
+- C2, the live cart probe (`pnpm kroger:auth-probe -- --cart-probe --location <id>`). The sender rests on what it checks:
+  items per call, pounds for items sold by weight, and whether a refused call adds nothing.
+- C3, the production check: a real week planned, reviewed and sent, which is the done-when below.
+- Kroger's reply to the questions sent on 2026-12-02. The owner decided on 2026-12-16 to assume yes to all of them, the
+  three conflicts below included, since the app has only invited users. The task doc lists what changes on a no
+  ([Decided with the owner](phase-7-tasks.md#decided-with-the-owner-2026-12-16)).
 
-**Metrics are coming in Phase 8** ([Owner metrics](#owner-metrics-decided-2026-12-14)). So they're easy to hook up
-then, each task here keeps the outcome of what it does in its stored documents as codes and counts (a run's lines by
-how each was picked, each chunk's send result), and names in its section the events Phase 8 should count. Nothing
-about a product goes into a metric: the Acceptable Use Policy's Cart section may forbid even counts derived from cart
-items, so which cart counts are kept waits on Kroger's answer, as the three parts below do.
+What landed:
+- The cart's contracts, package math and picking as pure functions (T1): `@todo-app/shared/cart-runs`, `package-math`
+  and `cart-picking`, each with a table of cases. One key per product code, so a receipt's code and Kroger's match.
+- The Kroger sign-in (T2): OAuth with PKCE for `cart.basic:write` only, tokens sealed with AES-256-GCM, refreshes
+  serialized per user, and a feature of its own (`features.krogerCart`), so a deploy without the settings still offers
+  the build and the review.
+- Product ratings (T3): approved, tried or rejected, per item, set in Purchase history or the cart's review.
+- Cart runs (T4): one open run a user, built in the background from the Groceries list, rebuilt in place with the user's
+  choices kept, and every review action.
+- The send (T5): chunks of 25, one call at a time, each line recorded as added, rejected or unknown; the purchase,
+  the tried mark and **Mark these done** after it; and a sweep that finishes what a restart cut short.
+- The **Kroger cart** screen (T6), and connecting, sending and what follows (T7), built from a prototype the owner
+  approved.
 
-**Waiting on Kroger (Acceptable Use Policy, read 2026-12-01).** The Cart section prohibits "tracking, sharing, or
+Every new view, dialog and state passes the axe scan and has a keyboard-only spec. The smoke spec builds the week's list
+into a cart, connects the fake account, sends it, and finds the purchase counted once after its task is completed. The
+entry's JS went from 128.35 kB to 128.75 kB, and its budget from 129 kB to 130 kB (T6). The cart is a lazy chunk of its
+own.
+
+The build departs from the steps below in these places, each explained in the task doc:
+- **Every active Groceries task, not one week's.** The list holds what's left to buy, so a run takes all of it, up to 100
+  lines. The week is kept only for display and metrics.
+- **Statuses:** `building` and `failed` were added. There's no `discarded`: a run that isn't wanted is deleted.
+- **The review is a screen of its own,** with a nav item, since a run can be returned to until it's sent.
+- **A refused call of several items isn't split and retried** (step 4). Whether it added its good items isn't known until
+  C2, so its lines are `unknown`, and sent again only when the user asks, each in a call of its own. A line refused alone
+  is `rejected`, and can't be sent again from that run.
+- **"Sent before" is per purchase, not per run:** the warning covers any item another run sent in the last 14 days.
+- **A sent run doesn't keep its candidates.** They're deleted at the first send, all but the one chosen for each line,
+  sent or not. The run itself goes after 180 days.
+- **Brand swaps teach nothing.** They don't feed learned tastes (ruled out: a brand says nothing about what to cook), and
+  two swaps to one brand don't offer a prefer rule (not built). A product's rating is the brand memory instead.
+- **The model doesn't read messy amounts.** An amount code can't read asks for a count in the review.
+
+**Metrics for Phase 8** ([Owner metrics](#owner-metrics-decided-2026-12-14)): each task's outcomes are kept as codes and
+counts, on the run (its lines by how each was picked, why it needed a look and how its send went; its sends and calls by
+outcome) or in the log lines named under "Metrics" in the task doc's Findings. Nothing about a product goes into a
+metric. Which counts are kept is under Owner metrics.
+
+**The policy's conflicts (Acceptable Use Policy, read 2026-12-01).** The Cart section prohibits "tracking, sharing, or
 storing data derived from items added to a customer's cart", and allows only temporary storage, gone when the user
-closes the app, for showing what was added. Read strictly, three parts of the plan below conflict:
+closes the app, for showing what was added. Read strictly, three parts of what was built conflict:
 - step 5's `cartRunSent` purchase event carrying the sent product's UPC and brand (and the brand memory it builds);
 - `cartRuns` kept as documents after the send, with each line's product and send result;
 - marking a sent product "tried" on the item's settings.
 
 Product approvals by thumbs up are the user's own statement, not cart data, but they store Kroger UPCs. The owner asked
-Kroger about the purchase signal and approvals on 2026-12-02 (Phase 5's open question 6). **Until they reply, the plan
-below stands as written,** on the assumption that recording a user's own purchases and approvals is allowed. Revisit
-these three parts when the reply comes, and before Phase 7 starts if it hasn't. The store id comes from the profile
-(Phase 5).
+Kroger about the purchase signal and approvals on 2026-12-02 (Phase 5's open question 6). All four are built on an
+assumed yes. A no undoes each with a small, contained change, listed in the task doc.
+
+The plan as it stood before the task doc:
 
 1. **Entry:** a planned week with a generated list shows **"Build Kroger cart"** → creates a `cartRuns` doc from
    the week's Groceries tasks (structured quantities from 4d). It takes every active Groceries task whose item is
@@ -823,14 +865,24 @@ models are, so they can adjust prompts, limits and budgets. Settled with the own
   - **Models, cost and efficiency:** calls, tokens and dollars by kind and model (`llmUsage`), against the $3 and $20
     caps; cost per batch and per saved idea; cuisine tags, receipt readings, suggested combines and product checks,
     with how often each succeeded.
-  - **Kroger:** calls against the daily budgets (`krogerUsage`), sale checks by outcome, terms checked and skipped;
-    the cart builder's runs, lines and send results, as far as Kroger's answer on cart data allows (Phase 7).
+  - **Kroger:** calls against the daily budgets (`krogerUsage`), sale checks by outcome, terms checked and skipped.
+  - **Kroger cart** (Phase 7). Counts and codes only. All of these are kept, since Kroger's answers are assumed yes; a no
+    on cart data drops the two counted from items sent, the lines by send result and the tasks finished:
+    - builds by outcome and failure, how long they take, and terms not searched in time;
+    - lines by how each was picked (approved, a brand to confirm, new for you), by why it needed a look, by who chose the
+      product (the picker, a cheaper option, a swap, a search), and skipped by reason;
+    - sends, first and follow-up, by outcome and what stopped them; cart calls by outcome, and Kroger's refusal codes;
+      the time from build to send;
+    - lines by send result, and tasks finished with **Mark these done**;
+    - sign-ins by outcome, links that needed signing in again and why, and disconnects;
+    - products rated up, down and cleared, from the cart and from Purchase history.
 - **Where the numbers come from:** what's already stored where it can be (batches, `llmUsage`, `krogerUsage`,
   recipes, plans, tasks, purchases), worked out on read. Events nothing stores (a sale check's outcome, a receipt
   reading's rows, a batch's time) go into one new collection of daily counters, app-wide, with no user id: a
   `countMetric(name, by)` helper any module calls. Phase 6's tasks named theirs (each task's "Metrics" note in
-  [phase-6-tasks.md](phase-6-tasks.md)'s Findings), and Phase 7's name theirs as they're built (see the note at the top
-  of Phase 7), so this phase only has to wire them up. Counting starts when this phase ships; nothing is backfilled from logs.
+  [phase-6-tasks.md](phase-6-tasks.md)'s Findings), and so did Phase 7's
+  ([phase-7-tasks.md](phase-7-tasks.md)'s), so this phase only has to wire them up. A sent cart run is kept 180 days, longer
+  than the 12 weeks shown. Counting starts when this phase ships; nothing is backfilled from logs.
 
 ---
 
@@ -849,10 +901,10 @@ apps/backend/src/modules/
   invites/      # create/list/revoke, reserve/finalize/fence, signup reconcile
   profile/      # preference doc + product-type rules
   purchases/    # events + aggregates + derived scores
-  kroger/       # store routes, recipe deals (Phase 5); OAuth (Phase 7). The adapter is lib/adapters/kroger.
+  kroger/       # store routes, recipe deals (Phase 5); the cart sign-in and its tokens (Phase 7). The adapter is lib/adapters/kroger.
   meal-ideas/   # context, Anthropic calls, check and revise, feedback (Phase 6). The adapter is lib/adapters/llm.
   tastes/       # learned tastes, forgetting and never-suggest (Phase 6)
-  cart-runs/    # build, match, review state, send
+  cart-runs/    # build, review, send, and the send's ledger effects (Phase 7)
 apps/backend/src/jobs/   # lease-based worker loop (see Jobs)
 ```
 
@@ -866,7 +918,7 @@ apps/backend/src/jobs/   # lease-based worker loop (see Jobs)
 | PWA | `vite-plugin-pwa` (Workbox `injectManifest`; see [phase-3-tasks.md](phase-3-tasks.md)) |
 | e2e | `@playwright/test` + `@axe-core/playwright` |
 | Lint | ESLint flat config + `eslint-plugin-jsx-a11y` + Prettier |
-| Token crypto | Node `crypto` AES-256-GCM, per-record IV, key from `TOKEN_ENC_KEY` |
+| Token crypto | Built in Phase 7 (`lib/token-cipher.ts`): Node `crypto` AES-256-GCM, a fresh IV per seal, the user's id and field name as additional data, a version prefix for a later key change; key from `TOKEN_ENC_KEY` |
 
 No queue/broker, no Redis, no ORM — scale doesn't warrant them.
 
@@ -875,7 +927,9 @@ No queue/broker, no Redis, no ORM — scale doesn't warrant them.
 `KrogerClient` and `LlmClient` interfaces in `apps/backend/src/lib/adapters/`; real implementations wrap the
 HTTP APIs, fakes serve canned fixtures. Selected by env (`KROGER_MODE=real|fake|off`, `LLM_MODE=real|fake|off`). Unit
 tests hit pure functions; e2e runs fully offline on fakes; opt-in live scripts exercise the real APIs
-(`pnpm kroger:smoke`, Phase 5; `pnpm llm:smoke` and `pnpm llm:eval`, Phase 6).
+(`pnpm kroger:smoke`, Phase 5; `pnpm llm:smoke` and `pnpm llm:eval`, Phase 6; `pnpm kroger:auth-probe -- --cart-probe`,
+Phase 7). Phase 7 added `KrogerUserClient` beside `KrogerClient`, for calls made with a user's own sign-in, with a real
+and a fake of its own, chosen by the same `KROGER_MODE`.
 
 ### Jobs (no new infra)
 
@@ -888,7 +942,9 @@ _Revised 2026-12-01:_ the nightly price snapshot and the weekly suggestion run a
 Policy; see Phases 5 and 6), so nothing scheduled needs the `jobs` collection yet. It arrives when a job does.
 Phase 5 added no job and no sweep. Its searches run in the request that asks for them, and that visit's unfinished
 searches run just after its answer. `krogerUsage` rows expire through a TTL index. Phase 6 added no job either (a
-batch of meal ideas is written in the process that took its request), and one sweep, below.
+batch of meal ideas is written in the process that took its request), and one sweep, below. Phase 7 is the same: a cart
+is built and sent in the process that took the request, with a heartbeat that tells stuck work from slow work, and it
+added one sweep.
 
 Until then, the sweeps are interval loops in the server
 process, each safe to run twice on Railway's one replica. Phase 4 put the newer ones on a shared helper,
@@ -903,6 +959,8 @@ items at shutdown:
   completion.
 - **Cuisine tags** (hourly, Phase 6 T3): tags up to 50 recipes not yet tagged for their current version: saved
   before tagging existed, missed by a restart, or whose tag failed and is due again.
+- **Cart send effects** (every minute while Kroger is on, Phase 7 T5): writes the purchases and tried marks of a sent cart
+  still marked `effectsPendingSince` after a minute, after settling a send that a restart cut short.
 - **Signup reconcile** (Phase 1) keeps its own loop.
 
 ### New collections and indexes
@@ -915,14 +973,15 @@ items at shutdown:
 | `profiles` (Phase 4) | `userId` unique |
 | `purchaseEvents` (Phase 4) | `(userId, occurrenceKey)` unique; `(userId, itemKey, at)`; `(userId, signals.ref)` to find a signal's event; `(userId, baseItemKey)` for combines; `(projectedAt)` for the repair sweep; no TTL |
 | `purchaseItems` (Phase 4) | `(userId, itemKey)` unique |
-| `itemSettings` (Phase 4) | `(userId, itemKey)` unique: the user's name, product type, combine (`mergeInto`) and store for an item |
+| `itemSettings` (Phase 4) | `(userId, itemKey)` unique: the user's name, product type, combine (`mergeInto`) and store for an item, and from Phase 7 its product ratings (`products`) |
 | `taskCompletions` (Phase 4) | `(userId, todoId)` unique; `(userId, titleKey, completedAt)` for repeat suggestions; TTL 180 days on `completedAt` |
 | ~~`priceSnapshots`~~ | dropped (Acceptable Use Policy; Phase 5 searches live, cached in memory) |
-| `krogerUsage` (Phase 5) | `(day, endpoint)` unique; TTL 35 days on `createdAt` (the day's first call). Call counts per endpoint and UTC day, nothing else |
+| `krogerUsage` (Phase 5) | `(day, endpoint)` unique; TTL 35 days on `createdAt` (the day's first call). Call counts per endpoint (`cart` from Phase 7) and UTC day, nothing else |
 | ~~`itemAliases`~~ | dropped (owner decision, 2026-12-08): suggested combines on Purchase history instead (Phase 6 T7) |
 | `mealIdeaBatches` (Phase 6, in place of `suggestions`) | `(userId, createdAt)`; TTL a year on `createdAt`. The drafts, their checks, feedback and cost; sale anchors as item keys, nothing from Kroger |
-| `cartRuns` | `(userId, weekIso, status)` |
-| `krogerTokens` | `userId` unique (ciphertext fields) |
+| `cartRuns` (Phase 7) | `(userId, createdAt)`; `(userId)` unique where `open` is true: one open run a user; `(userId, sendStartedAt)` for "sent before"; `(effectsPendingSince)` where it's set, for the sweep; TTL on `expiresAt` (180 days after the last build or send, 7 for a failed first build) |
+| `krogerTokens` (Phase 7) | `userId` unique. Both tokens sealed; nothing else about the Kroger account |
+| `krogerSignIns` (Phase 7) | `userId` unique; `stateHash` unique; TTL 15 minutes on `createdAt` (the callback itself refuses one over 10). A sign-in in progress: the state's hash and the sealed verifier |
 | `llmUsage` (Phase 6) | `(month, userId)` unique (a null `userId` is the app's row); TTL 400 days on `createdAt`. Calls by kind, tokens and estimated cost |
 | `jobs` | `name` unique |
 | existing domain collections | add `(userId, …)` compound prefixes |
@@ -937,14 +996,18 @@ today).
 
 Phase 5 added `KROGER_MODE` (`real | fake | off`, default `off`; `.env.example` sets `fake`),
 `KROGER_PRODUCTS_DAILY_BUDGET` (default 8,000) and `KROGER_LOCATIONS_DAILY_BUDGET` (default 1,200). From Phase 5 the
-server reads `KROGER_CLIENT_ID` and `KROGER_CLIENT_SECRET`, required in `real` mode. `KROGER_REDIRECT_URI` is
-validated but unused until Phase 7. The README's Configuration table has each one.
+server reads `KROGER_CLIENT_ID` and `KROGER_CLIENT_SECRET`, required in `real` mode. The README's Configuration table has
+each one.
 
 Phase 6 added `LLM_MODE` (`real | fake | off`, default `off`; `.env.example` sets `fake`), `ANTHROPIC_API_KEY`
 (required in `real` mode), `LLM_MODEL_GENERATION` (`claude-sonnet-5-5`), `LLM_MODEL_EXTRACTION` (`claude-haiku-5-5`),
 `LLM_MODEL_RECEIPTS` (the extraction model when unset), `LLM_USER_MONTHLY_BUDGET_USD` (3) and
 `LLM_TOTAL_MONTHLY_BUDGET_USD` (20) in place of `LLM_MONTHLY_TOKEN_BUDGET`, and three switches: `LLM_RECEIPT_PHOTOS`
 (default `off`), `IDEAS_SALE_CONTEXT` (default `on`) and `LLM_PRODUCT_CHECK` (default `off`).
+
+Phase 7 added `TOKEN_ENC_KEY` (base64 of 32 bytes) and `KROGER_CART_DAILY_BUDGET` (default 4,000), and put
+`KROGER_REDIRECT_URI` to use as the app's own callback, `/api/kroger/callback`. In `real` mode the cart sign-in is on only
+with both the key and the callback; `fake` needs neither.
 
 ### Deployment topology
 
@@ -987,10 +1050,11 @@ Also:
   came from the proxy's IP, so the per-IP rate limits (Phase 1, T5) throttle all users together. Never use
   `trustProxy: true` or a count above the real number of proxies: clients could then forge `X-Forwarded-For` and
   get around those limits.
-- **Kroger redirect URIs.** The server's callback route will live under `/api` like every other route. Register
+- **Kroger redirect URIs.** The server's callback route is under `/api` like every other route (Phase 7 T2). Register
   the deployed app's HTTPS callback (`https://app.example.com/api/kroger/callback`) and, for development,
-  `http://localhost:3001/api/kroger/callback`. The already-registered `http://localhost:3001/kroger/callback` is
-  the one the `kroger:*` probe scripts use; keep it while they exist. Set `KROGER_REDIRECT_URI` per environment.
+  `http://localhost:3001/api/kroger/callback`, exactly as `KROGER_REDIRECT_URI` has them, set per environment. The sign-in
+  probe (`kroger:auth-probe`) listens on `KROGER_REDIRECT_URI` too, so its old `http://localhost:3001/kroger/callback` can
+  come off the registration once no local `.env` uses it.
 - **Single instance first.** One Railway replica; the lease-based jobs locking already makes more safe later. Restarts
   and deploys must be harmless: signup recovery (Phase 1) and the projection repair sweep (4b) exist for this.
 - **Backups.** Railway doesn't back up the database for you by default. Use Railway's volume backups if the plan
@@ -1038,7 +1102,9 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
    2026-12-01. It rules out a stored price database and says nothing about personal use. What it leaves unclear, plus
    the three unknowns above and the rate limits, went to Kroger's developer support on 2026-12-02. There was no reply
    by 2026-12-07, so Phase 5 was built on favorable answers (the task doc's "Assumed answers"), each a small,
-   contained change to undo. Phase 7 revisits its three conflicting parts when the reply comes, or before it starts.
+   contained change to undo. **Phase 7 was built the same way** (the owner, 2026-12-16): yes is assumed to its three
+   conflicting parts and to the unknowns, each a named constant that its live probe checks. **Still open at its close-out
+   (2026-12-24):** Kroger's reply, and that probe (C2 in [phase-7-tasks.md](phase-7-tasks.md)).
 4. **Suggestion cadence:** ~~auto-refresh when the new ad cycle starts or on-demand only?~~ On demand, since a weekly
    background run would search Kroger without the user asking (Acceptable Use Policy). ~~Still open: a monthly
    Anthropic spend cap you're comfortable with?~~ **Decided 2026-12-08:** $3 a user and $20 in all each month,
@@ -1046,7 +1112,8 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
    **Built 2026-12-16:** on demand, three batches a week (decided 2026-12-14, in place of a cooldown), each kept seven
    days. The owner's eval runs put a batch at about 2.6¢ on Sonnet 5.5, so three a week is well inside $3 a month; the
    production check records real batches' cost from `llmUsage`.
-5. **Per-user Kroger linking** (assumed): each user OAuth-links their own Kroger account and loads their own cart.
+5. **Per-user Kroger linking: built as assumed** (Phase 7, T2 and T7): each user connects their own Kroger account and
+   loads their own cart. Kroger's Identity API isn't used, so the app never knows which account it is.
 
 ## Other useful features (not scheduled)
 
