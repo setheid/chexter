@@ -927,7 +927,8 @@ recipe.
   Saying so on a card needs Phase 7's product resolution.
 - **The roadmap's four-factor ranking** (savings × likes × familiarity × novelty): with three ideas of fixed kinds,
   T6 orders the close ones by anchors and likes. Revisit if batches grow.
-- **Brand swaps feeding tastes:** Phase 7, with cart review.
+- **Brand swaps feeding tastes:** Phase 7, with cart review. *Ruled out there (2026-12-16): a brand says nothing about
+  what to cook.*
 - **Prompt caching:** one user's calls are minutes or days apart, past the cache's life. Revisit if a stable prefix
   grows past the minimum size.
 - **The Message Batches API** for the cuisine backfill (half price): a few dozen recipes aren't worth the waiting.
@@ -1707,7 +1708,7 @@ the build contradicts, so no one builds on the task's text alone.
     outliving the load, and the table's move. **Closed by T11.**
   - **C1:** a yes to the second question lets the owner turn `LLM_PRODUCT_CHECK` on; run the eval first. **Overtaken:** the eval passed 23 of 23 on 2026-12-16, and the owner turned it on without waiting for the answer.
   - **Phase 7:** the cart builder's unclear matches can reuse `createProductChecks` (or `saleChecks.dealsFor`):
-    its verdicts are already about `(productId, itemKey)`. **For Phase 7:** noted in the cart-builder spec's "Where an LLM helps" (T11).
+    its verdicts are already about `(productId, itemKey)`. **For Phase 7:** noted in the cart-builder spec's "Where an LLM helps" (T11). **Closed by Phase 7's T4,** whose builds share the same checks.
 
 ### From the close-out (T11, 2026-12-16)
 

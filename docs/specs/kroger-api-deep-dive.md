@@ -28,8 +28,9 @@ Eight endpoints total in the public API:
   client-credentials token used on the cart returns **403**.
 - **PKCE is supported** (`code_challenge`/`code_verifier`) — use it.
 - **Redirect URI** must be registered with the app; the OAuth flow fails without one even though the registration
-  form marks it optional. Localhost URIs work for development (ours is `http://localhost:3001/kroger/callback`);
-  production needs its own HTTPS URI registered once hosting is decided.
+  form marks it optional. Localhost URIs work for development. The app's callback is `/api/kroger/callback` (Phase 7):
+  `http://localhost:3001/api/kroger/callback` in development, and its own HTTPS URI in production. The runs below used
+  the probe's old one, `http://localhost:3001/kroger/callback`.
 - Refresh tokens are issued on the authorization-code flow (lifetimes unreported — see checklist).
 - Requesting a scope the app isn't registered for fails the whole sign-in with `invalid_scope` — register the
   Cart product on the app before requesting `cart.basic:write`.
@@ -182,9 +183,15 @@ lookup, cart payload) is now settled in the verified section above. What remains
 - Whether the cart call accepts a `modality` field, and what it does. The plain payload works, so the app doesn't
   need it.
 - How many items one `PUT /cart/add` accepts, and what `quantity` means for items sold by weight.
+- Whether a refused `PUT /cart/add` can still add some of its items, and what adding an item twice does.
 - Refresh-token lifetime.
 - Usage terms are now read (see [Acceptable use](#acceptable-use-read-2026-12-01) below). They don't state rate limits,
   cache lifetimes for product data, or anything about personal-use apps.
+
+Phase 7 (built 2026-12-24) assumes an answer to each cart question, as a named constant: 25 items a call, whole pounds,
+and that a refused call may have added its good items. `pnpm kroger:auth-probe -- --cart-probe --location <id>` checks them
+against a real cart (C2 in [phase-7-tasks.md](phase-7-tasks.md)). It hadn't been run at close-out. An expired refresh
+token shows the user **Reconnect Kroger**.
 
 ## Acceptable use (read 2026-12-01)
 
@@ -211,7 +218,11 @@ What it changes for the roadmap (the reading is ours, not Kroger's; see the open
   2026-12-02; until they reply, Phase 5 assumes it's allowed and saves the id on the profile.
 - **Phase 7's cart.** Read strictly, writing a `cartRunSent` purchase signal with the product's UPC and brand is
   "storing data derived from items added to a cart", and a cart run's lines must be temporary. Also asked on
-  2026-12-02; the roadmap's Phase 7 keeps its plan meanwhile and revisits it when the reply comes.
+  2026-12-02, with no reply recorded by 2026-12-24. The owner decided on 2026-12-16 to assume it's allowed, so Phase 7
+  records the purchase, keeps a sent run for 180 days, and marks a sent product tried. The run keeps each line's one
+  chosen product (code, words, size and price) and its result, for lines that weren't sent too, such as a skipped one.
+  The other products found for a line are deleted at the first send. What changes on a no is in
+  [phase-7-tasks.md](phase-7-tasks.md#decided-with-the-owner-2026-12-16).
 
 The page doesn't mention local probe recordings. They stay small, local and gitignored.
 
@@ -223,7 +234,8 @@ The page doesn't mention local probe recordings. They stay small, local and giti
 4. ~~Complete an authorization-code + PKCE flow; record token behavior.~~ **Done** (30-min access tokens, rotating
    refresh tokens). Refresh-token lifetime still unknown.
 5. ~~`PUT /cart/add` one item and confirm it appears in the Kroger app; look for a cart read endpoint.~~ **Done**
-   (item appeared; no read-back). Not yet tested: re-send duplicate behavior, items per call, weight-sold items.
+   (item appeared; no read-back). Not yet tested: re-send duplicate behavior, items per call, weight-sold items, and
+   whether a refused call adds anything. Phase 7's C2 tests all four.
 6. **Loyalty-card week (open):** for ~15 staple items, compare API promo prices (`pnpm kroger:promos`) against the
    Kroger app, signed in with the card attached, across one ad cycle (Wed–Tue). Decision output: show savings
    figures, or show prices only. It's Phase 5's C2 ([phase-5-tasks.md](phase-5-tasks.md)), not yet run as of

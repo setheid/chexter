@@ -258,8 +258,9 @@ export const cartRateSchema = z.object({
  * - `selectedUpc`: the product it sends. `offer`, `rate`, `packageCount`
  *   (`countSetByUser` when the user set it) and `surplusNote`.
  * - `searchTerm`: the user's own search, when they searched.
- * - `candidates`: empty once the run is sent; `selected` is then what was
- *   sent. `sendResult` and `rejectCode` (Kroger's code) come from the send.
+ * - `candidates`: empty once the run is sent; `selected` is then the line's
+ *   chosen product, whether or not the line was sent. `sendResult` and
+ *   `rejectCode` (Kroger's code) come from the send.
  * - `taskActive`: false once the task is completed or deleted, and the line
  *   isn't sent.
  */

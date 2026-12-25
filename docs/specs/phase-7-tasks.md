@@ -1,9 +1,11 @@
 # Phase 7 Task Breakdown — Load my Kroger cart
 
-**Status:** planned 2026-12-16. Eight tasks in five batches, one PR per task, plus three checks the owner runs by hand
-(C1–C3). The owner decided on 2026-12-16 to assume Kroger answers yes to every open question and to go ahead
-([Decided with the owner](#decided-with-the-owner-2026-12-16)). The open questions at the end each have a recommended
-answer, and none blocks work.
+**Status:** planned 2026-12-16; built 2026-12-24 (T1 and T2 2026-12-17, T3 and T4 2026-12-18, T5 2026-12-21, T6
+2026-12-22, T7 2026-12-23, T8 2026-12-24). Eight tasks in five batches, one PR per task, plus three checks the owner runs
+by hand (C1–C3). At close-out none of the three is recorded as done and no reply from Kroger is recorded, so everything
+is tested on the fakes only and the assumptions stand ([The owner's checks](#the-owners-checks)). The owner decided on
+2026-12-16 to assume Kroger answers yes to every open question and to go ahead
+([Decided with the owner](#decided-with-the-owner-2026-12-16)). The open questions at the end each say how they ended.
 Parent: [v2-roadmap.md](v2-roadmap.md) (Phase 7). Executes the [cart-builder spec](agent-shopping-spec.md), which the
 roadmap overrides where they differ, and this doc overrides both. Phases 1–6 are built (Phase 6 on 2026-12-16). Builds
 on Phase 5's Kroger adapter, store and deal math ([phase-5-tasks.md](phase-5-tasks.md)), Phase 6's product check
@@ -59,7 +61,7 @@ cart is waiting in the Kroger app. Built and tested on the fakes; C3 is the owne
   - *Tried:* stop calling `markTried` (T5). A product sent stays unrated and is offered as a cheaper option again.
   - *Approvals:* keep the thumbs on the device instead (a larger change: T3's storage and T4's reads).
 
-  Record the reply under Findings when it comes.
+  Record the reply under Findings when it comes. (*T8, 2026-12-24: none recorded yet.*)
 
 ## Decisions (made in this plan; challenge them in review, not mid-task)
 
@@ -356,6 +358,9 @@ Known overlaps:
 
 Record the date under Findings, with no values.
 
+**Record (T8, 2026-12-24):** not recorded as done. Until production has both settings, users there can build and review a
+cart but not send it. The README's Deployment section has the steps.
+
 ### C2 — Live cart probe (local, after T5; doesn't block)
 `pnpm kroger:auth-probe -- --cart-probe --location <your store's id>` (T5 adds the flags) signs in, then:
 1. adds three ordinary products in one call;
@@ -386,11 +391,19 @@ Then empty those items from the cart in Kroger's app.
     sends that chunk's lines one at a time next time. That works, but costs a send: have `refusalOf` (sender.ts) take
     the code Kroger did print as a line's.
 
+**Record (T8, 2026-12-24):** not run yet, so nothing was applied. `CART_CHUNK_SIZE` stays 25,
+`BY_WEIGHT_QUANTITY_IS_POUNDS` true, `CART_REJECT_ADDS_NOTHING` false and `CART_SITE_URL`
+`https://www.kroger.com/cart`, each still an assumption. Whoever runs C2 applies its outcome, and updates "What's assumed"
+in the README's "Kroger cart" section and the deep dive.
+
 ### C3 — Production check (after T7; the roadmap's done-when)
 With `KROGER_MODE=real` and C1 done in production: plan a real week, generate the list, build the cart, and review it,
 timing the review. Then send it and check the Kroger app. Record the date, the review's time, and the run's counts:
 lines by pick (`approved`, `confirmBrand`, `newForYou`), by review reason, skipped, and by send result. No items or
 products.
+
+**Record (T8, 2026-12-24):** not run yet, and still recommended. It needs C1 first, and C2 is best run before it: until
+then a real week's first send is also the first test of 25 items in a call.
 
 ## Batch 1 — Groundwork
 
@@ -566,7 +579,7 @@ them.
   - `status` (`matched | needsReview | skipped`), `reviewReason`, `reviewed`;
   - `skipReason` (`haveIt | elsewhere`), `pick`, `chosenBy` (`default | offer | swap | search`);
   - `selectedUpc`, `offer`, `rate`, `packageCount`, `countSetByUser`, `surplusNote`, `searchTerm`;
-  - `candidates` (empty once sent), `selected` (after the send, what was sent), `sendResult`
+  - `candidates` (empty once sent), `selected` (from the first send, the line's chosen product, sent or not), `sendResult`
     (`queued | pending | added | rejected | unknown` or null), `rejectCode`, `taskActive`.
 - `cartRunSchema`:
   - `id`, `status`, `weekIso`, `store` (as `getStore` returns it, or null), `includeOtherStores`, `leftOut`;
@@ -1411,6 +1424,11 @@ done, and recovery from an unconfirmed chunk.
 
 ### T8 — Docs, roadmap, smoke spec
 
+> **Built differently in places:** see [T8's findings](#from-the-close-out-t8-2026-12-24), which win where they and
+> this section disagree. Chiefly: nothing from C1, C2, C3 or Kroger is recorded, so no outcome was applied and the
+> assumptions are marked as such; the smoke spec also completes a sent item's task and finds one purchase; and the
+> brand-swap prefer-rule offer, which Phase 4 left to this phase, is under Deferred.
+
 - **C2's answers**, if in: record them under Findings and apply their outcome (chunk size, the by-weight rule,
   `CART_REJECT_ADDS_NOTHING`, `CART_SITE_URL`). If not, leave the assumptions marked as such.
 - **Kroger's reply**, if it has come: record it, and apply any change from
@@ -1462,6 +1480,9 @@ done, and recovery from an unconfirmed chunk.
 - **Brand swaps feeding learned tastes** (deferred from Phase 6): ruled out. Ratings are the brand memory, per item and
   product. Learned tastes are about recipes (ingredients, proteins, cuisines), and a brand says nothing about what to
   cook.
+- **The brand-swap prefer-rule offer** (left to this phase by Phase 4, and by the roadmap's 4c: two swaps to one brand
+  offer to save it as a prefer rule). This plan missed it, and nothing built it; found at close-out (T8). A thumbs up
+  already makes a product the pick, so an offer would add only the brand's other products. Later, if wanted.
 - **The model parsing messy manual amounts** ("a couple lemons, whatever's cheap"; spec, "Where an LLM helps" item 2):
   deferred. `noAmount` puts the line in review, where a count is one press.
 - **Merging two lines for one item** (a task added by hand beside a generated one): each task is its own line, as it
@@ -1475,24 +1496,28 @@ done, and recovery from an unconfirmed chunk.
 
 ## Open questions
 
-Each has a recommended answer that the plan assumes. None blocks a task.
+Each has a recommended answer that the plan assumes. None blocked a task. How each stood at close-out (T8, 2026-12-24)
+is in italics.
 
 1. **Items per cart call.** Recommended: 25 (`CART_CHUNK_SIZE`), assumed accepted. C2 checks three in one call; a
-   failure lowers it.
+   failure lowers it. *Open until C2.*
 2. **`quantity` for items sold by weight.** Recommended: whole pounds of a "1 lb" item, assumed. C2 checks it; the
-   fallback is `needsReview` (`byWeight`) and not sent.
-3. **Surplus and offer thresholds** (T1's constants). Recommended: as listed. Tune from C3's run.
+   fallback is `needsReview` (`byWeight`) and not sent. *Open until C2.*
+3. **Surplus and offer thresholds** (T1's constants). Recommended: as listed. Tune from C3's run. *Open until
+   C3.*
 4. **The review as a view or a dialog.** Recommended: a view with its own nav item, since a run can be returned to
-   until it's sent. T6's prototype settles it.
+   until it's sent. T6's prototype settles it. *Settled 2026-12-22 (T6): a view, with its own nav item.*
 5. **How long runs are kept.** Recommended: 180 days, with candidates removed at send. Phase 8's metrics read sent
-   runs' codes.
-6. **Lines a run takes.** Recommended: 100, by the Groceries list's order, with the rest counted and shown.
-7. **The "sent before" window.** Recommended: 14 days, longer than a week's plan, shorter than a month of reorders.
+   runs' codes. *Built as recommended.*
+6. **Lines a run takes.** Recommended: 100, by the Groceries list's order, with the rest counted and shown. *Built as
+   recommended.*
+7. **The "sent before" window.** Recommended: 14 days, longer than a week's plan, shorter than a month of reorders. *Built as
+   recommended.*
 8. **Kroger's answers.** Assumed yes to all, by the owner on 2026-12-16
-   ([Decided with the owner](#decided-with-the-owner-2026-12-16)).
+   ([Decided with the owner](#decided-with-the-owner-2026-12-16)). *Still assumed: no reply is recorded.*
 9. **Whether a refused cart call adds nothing.** Recommended: don't assume it (`CART_REJECT_ADDS_NOTHING` false), so
    a refused chunk of several lines is `unknown` and the user checks it. C2's step 4 settles it; true lets the sender
-   split the chunk to find its bad line.
+   split the chunk to find its bad line. *Open until C2.*
 
 ## Findings
 
@@ -1625,21 +1650,23 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     - No `ambiguous` rows were added, so the product check's eval set is unchanged and `llm:eval` wasn't run.
   - **Not fixed:** the matcher needs an item's words together, so "greek yogurt" doesn't match "Greek Nonfat Plain
     Yogurt". A rating or a purchase makes such a product relevant anyway; C3 will show whether it matters.
+    **Still open (T8):** C3 hasn't run.
 - **For later tasks:**
   - **T3:** `RatingLike` in `cart-picking.ts` is the shape picking reads. T3's `productRatingSchema` must fit it, and
     can replace it. `updatedAt` is compared as an ISO string. When T3 checks a real receipt's code form, it also
     checks whether a 12-digit code with a valid check digit can be a Kroger code missing its leading zero; if so,
-    `upcKeys` needs the code's source (as for 13 digits) rather than its old second key.
+    `upcKeys` needs the code's source (as for 13 digits) rather than its old second key. **Closed by T3.**
   - **T4:** build each line with `pickLine` and `lineFromPick`, passing the store's `timezone`. Refuse a `choose` that
     `findCandidate` doesn't find, whose candidate isn't `isChoosable`, or that `repickLine` returns as the same line
     (refused by a rating or rule newer than the stored candidate). Carrying a rebuilt line's choices over isn't here:
     T4 applies the previous line's choices to the new one with `repickLine` (`choose`, `count`, `skip`). Phase 5's
     `ingredientDeals` now compares a user's usual products through `upcKeys` too (switched in T1), so the deals screen
     and the cart agree on what's usual. A repick keeps each candidate's built price, so T4 should count a run's prices
-    stale once a candidate's `promoEndsDay` has passed, as well as after `pricesStale`'s age.
+    stale once a candidate's `promoEndsDay` has passed, as well as after `pricesStale`'s age. **Closed by T4.**
   - **T5:** `wouldSend` is "the lines Send would send"; `estimatedTotal` sums them. A send that names lines must
-    refuse a `byWeight` one too (`UNSENDABLE_REVIEW_REASONS`).
-  - **T6:** group lines with `reviewGroup` in `REVIEW_GROUPS` order, and take the words from `cartLabel`.
+    refuse a `byWeight` one too (`UNSENDABLE_REVIEW_REASONS`). **Closed by T5.**
+  - **T6:** group lines with `reviewGroup` in `REVIEW_GROUPS` order, and take the words from `cartLabel`. **Closed by
+    T6.**
 - **Metrics** (for Phase 8): none here, as planned.
 
 ### From the Kroger sign-in work (T2, 2026-12-17)
@@ -1730,7 +1757,7 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     after the user pressed Disconnect finds none and links nothing.
   - **`getConnection`** gives `linkedAt` for a `needsRelink` link too; it's null only with no link.
   - **README:** the three settings are in its Configuration table, and the adapter paragraph no longer calls
-    `KROGER_REDIRECT_URI` unused. T8 still writes the "Kroger cart" section and checks these rows.
+    `KROGER_REDIRECT_URI` unused. T8 still writes the "Kroger cart" section and checks these rows. **Closed by T8.**
   - **Tests pin** `TOKEN_ENC_KEY` and `KROGER_REDIRECT_URI` blank (`vitest.config.ts`), so a developer's `.env` can't
     hand a test its key or callback. `e2e/env.ts` sets no key, since `fake` mode ignores it.
 - **Bundle:** the entry's JS went from 128.35 kB to 128.37 kB of its 129 kB budget (`features.krogerCart` in the
@@ -1744,13 +1771,14 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     refusal can call `getConnection`, which marks a link whose tokens don't open as `needsRelink`. On the fake,
     `fake.cartOf(token)` shows what a send added, and a chunk holding `FAKE_REFUSED_UPC` adds none of its items, so
     `CART_REJECT_ADDS_NOTHING` can be tested both ways. `--cart-probe` goes on the existing `kroger:auth-probe`,
-    which already reads `KROGER_REDIRECT_URI`.
+    which already reads `KROGER_REDIRECT_URI`. **Closed by T5.**
   - **T7:** the shapes are in `@todo-app/shared/kroger-connection`. Reading `?kroger=` and `return=` happens in the
     entry chunk, and that module builds zod schemas when it loads. So the entry should take only the constants:
     move them to a module of their own, or compare against the literal strings. POST `/connect` answers 429 past 10
-    an hour and 409 with `KROGER_TURNED_OFF_MESSAGE`. The fake page's links read "Allow" and "Deny".
+    an hour and 409 with `KROGER_TURNED_OFF_MESSAGE`. The fake page's links read "Allow" and "Deny". **Closed by T7**
+    (`krogerReturn.ts`).
   - **T8:** the deep dive still names the probe's old `http://localhost:3001/kroger/callback` as "ours". It's
-    history now: the app's callback is `/api/kroger/callback` (C1).
+    history now: the app's callback is `/api/kroger/callback` (C1). **Closed by T8.**
 - **Metrics** (for Phase 8): each a log line naming its outcome, with no code, state, verifier or token:
   - "Kroger sign-in started" (`returnTo`);
   - "Kroger sign-in finished" (`outcome`: `linked`, `declined` or `failed`). Its `reason` is one of `linked`,
@@ -1854,7 +1882,7 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     - Its styles are in `components/PurchaseProducts.css`, which loads with the lazy chunk, not `styles.css`. They use
       only existing tokens.
   - **No `tried` state in the axe scan:** only a send makes one, so e2e can't reach it until T5. A component test
-    covers its text. **T6** (or T5) adds it to the scan.
+    covers its text. **T6** (or T5) adds it to the scan. **Closed by T6,** in the cart's review.
   - **e2e fixtures:** `addPurchaseOf` takes the product's `brand` and `rawText` (its description), and
     `listItemSettings` types `products`. The specs use the fake catalog's "Kroger® 2% Reduced Fat Milk"
     (0000000000052).
@@ -1866,11 +1894,12 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   - **T4:** `ratingsFor(userId, itemKeys)` takes keys already followed through merges. The `rate` action calls
     `rateProduct(userId, itemKey, { upc, brand, description, rating, from: "cart" })`. It answers the setting or
     `"limit-reached"`, follows merges itself, and applies the length rule. Pass the request's log as its fourth
-    argument, as `PATCH /api/items` does: it logs the metric itself, only for a rating it saved.
+    argument, as `PATCH /api/items` does: it logs the metric itself, only for a rating it saved. **Closed by T4.**
   - **T5:** `markTried(userId, itemKey, { upc, brand, description })`. `recordSignal` already nulls an over-long brand
-    or description.
+    or description. **Closed by T5.**
   - **T6:** the thumbs' words ("Pick … for my cart", "Don't pick … for my cart") and status lines are in
     `PurchaseProducts.tsx`; the review can reuse them. Add a `tried` product to the axe scan once a send can make one.
+    **Closed by T6.**
 - **Metrics** (for Phase 8): "Product rated", with `rating` (`up`, `down` or `cleared`) and `from` (`purchaseHistory`
   or `cart`). No product, code or item.
 
@@ -1998,12 +2027,12 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   - **T5:** `sentBefore(userId, excludeRunId, occurrenceKeys, now)`, `sentBeforeSummary` and `IN_CART_RESULTS` are in
     `staleness.ts`, with `isStuck`. Register a send in the service's `working` map and beat its heartbeat as
     `launch` does for a build, so a send isn't read as stuck. `remove` already refuses a run with a `sendStartedAt`.
-    The mapper's `SENT_STATUSES` decides when `sendSummary` and the stored `estimatedTotal` are used.
+    The mapper's `SENT_STATUSES` decides when `sendSummary` and the stored `estimatedTotal` are used. **Closed by T5.**
   - **T6:** poll `GET /api/cart-runs/:id` while `building`. Both line routes answer `{ line, estimatedTotal }`. Show
     `chooseOne` from `cartLabel`, and offer the search box on `notSearched` with the item's own term, which then picks
-    as a build does. `failure` on a `needsApproval` run is the rebuild banner.
+    as a build does. `failure` on a `needsApproval` run is the rebuild banner. **Closed by T6.**
   - **T8:** the README's "Kroger cart" section lists the routes, the rate limits (10 builds and 30 searches an hour)
-    and the time limits.
+    and the time limits. **Closed by T8.**
 - **Metrics** (for Phase 8): each a log line with counts and codes only:
   - "Cart run built": `outcome` (`needsApproval`, `failed`, `rebuildFailed`, `interrupted` or `superseded`),
     `failure`, `rebuild`, `lines`, `picks` and `reasons` (counts by code), `termsAsked`, `termsChecked`,
@@ -2152,7 +2181,7 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
       files that share one, so a fault one test queued and never used can't fail the next.
 - **For later tasks:**
   - **T6:** a `tried` product can now be made by a send, so the axe scan's `tried` state (T3's note) can come from a
-    real send on the fake, or from a seeded rating.
+    real send on the fake, or from a seeded rating. **Closed by T6.**
   - **T7:**
     - Send with `POST /api/cart-runs/:id/send` `{ requestId, lineIds?, again?, sentBefore? }` and poll `GET /:id`
       while `sending`. A 409's `code` says what to show: `notLinked` → Connect Kroger to send; `needsRelink` →
@@ -2171,8 +2200,9 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
     - A line with `taskActive: false` on a sent run is done or now belongs to a newer week's list: show it as done,
       not as left to send.
     - **Mark these done** sends `{ today: localDay() }` and gets `{ completed }`.
+    - **Closed by T7,** all of the above.
   - **T8:** the README's "Kroger cart" section: the send and mark-done routes, the send limit (10 an hour), the
-    effects sweep, `--cart-probe --location <id>`, and what each `sendResult` and failure means.
+    effects sweep, `--cart-probe --location <id>`, and what each `sendResult` and failure means. **Closed by T8.**
 - **Metrics** (for Phase 8): each a log line with counts and codes only:
   - "Cart run sent": `outcome` (`sentToCart`, `sendStopped` or `superseded`), `failure`, `followUp`, `lines`,
     `results` (this send's lines by `sendResult`), `calls` (by outcome), `rejectCodes` (Kroger's codes, by code),
@@ -2300,9 +2330,10 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
       (its states `sending`, `success`, `stopped-*`, `send-confirm`, `send-again`, `account-*`); the placeholder for
       a sent run in `EmptyRun` goes.
     - `useCartRun` already polls while `sending`. The entry has 0.32 kB left.
+    - **Closed by T7,** all of the above.
   - **T8:** the README's Testing, End-to-end tests and Accessibility scan sections: T6's unit tests, spec, keyboard
     flow and scan states (listed above), and `components/KrogerCart.css` among the stylesheets the contrast check
-    reads.
+    reads. **Closed by T8.**
 - **Metrics** (for Phase 8): none new as events. On the lines: a plain skip is `skipReason: "noReason"`, and a product
   picked this time is a user's choice (`chosenBy`) whose candidate is `rejected` or `avoided`.
 
@@ -2412,7 +2443,8 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   `views.spec.ts`.
 - **For later tasks:**
   - **T8:** the README's Testing, End-to-end tests and Accessibility scan sections: T7's unit tests, spec, keyboard
-    flow and scan states (listed above). `CART_SITE_URL` is in `CartSent.tsx`, for C2's answer.
+    flow and scan states (listed above). `CART_SITE_URL` is in `CartSent.tsx`, for C2's answer. **Closed by T8**
+    for the README; `CART_SITE_URL` waits for C2.
   - **Running e2e on a Mac:** while the display is asleep, Playwright's WebKit gets no mouse events, and every
     `mobile-webkit` click times out. `caffeinate -d -u -t 1800 pnpm e2e` keeps it awake (the whole suite took 17
     minutes). Awake, two specs still fail there on this machine, at the same lines on `main`: `meal-ideas.spec.ts:65`
@@ -2424,4 +2456,33 @@ its section here, and a mark on any bullet the build contradicts, so no one buil
   spec waits for "Writing ideas…" before it counts, and a test in `meal-ideas.routes.test.ts` fills all three batches.
 - **Found, not T7's:** Preferences' **Turn Kroger off** shows as an unstyled browser button until Meal planning has been
   opened: the part of `.text-link` that resets a button is in `MealPlanning.css`, which Preferences doesn't load.
+  **Still open (T8):** a small fix to the styles, for a PR of its own.
+- **Metrics** (for Phase 8): none new.
+
+### From the close-out (T8, 2026-12-24)
+
+- **Built as planned:** the README (a "Kroger cart" section; Configuration's three settings and the sign-in probe;
+  Purchase history's ratings and sends; Testing, End-to-end tests and Accessibility scan; Deployment; Current scope), the
+  smoke spec's cart step, the roadmap's Phase 7 (status, what landed, departures), its modules tree, Key libraries,
+  adapters, Jobs, collections table, env list, Owner metrics and open questions 3 and 5, the cart-builder spec's status,
+  the deep dive's callback, unverified list and Phase 7 bullet, and this doc's status, owner's checks, open questions and
+  Findings.
+- **Where it differs from this doc, or adds to it:**
+  - **Nothing from the owner's checks or Kroger was applied,** since nothing is recorded: no C1 date, no C2 answers, no C3
+    run, no reply. Each check has a dated record above, and the assumptions are listed as assumptions in the README, the
+    roadmap and the deep dive.
+  - **The smoke spec checks more than the success screen.** It builds from the Shopping List tab, connects the fake
+    account from the review, and sends. Then it completes the sent chicken thighs' task and finds "Bought 1×" in Purchase
+    history, so a purchase sent and then completed counts once in the whole app, not only in the backend's tests. After
+    the reload, the Kroger cart view opens on the sent cart.
+  - **The brand-swap prefer-rule offer** was left to this phase by Phase 4 and the roadmap's 4c, and this plan missed it.
+    It's under [Deferred](#deferred-or-ruled-out), and both of those now say it isn't built.
+  - **Two README rules needed an exception.** "Kroger prices and deals" said that nothing derived from searches is stored,
+    and that items bought elsewhere are never searched. An open cart stores up to 8 products a line, and **Include items
+    you buy elsewhere** searches those items. Both bullets now say so.
+  - **The metrics to keep** are listed by name in the roadmap's Owner metrics, with the two that a no from Kroger on cart
+    data would drop.
+- **Bundle:** unchanged, since no app code changed: the entry's JS is 128.75 kB of 130, its CSS 7.04 kB.
+- **Still open, with no task:** C1, C2, C3 and Kroger's reply (the owner's); **Turn Kroger off**'s missing button style in
+  Preferences (T7's findings); and the matcher's word order (T1's findings), which waits for C3.
 - **Metrics** (for Phase 8): none new.

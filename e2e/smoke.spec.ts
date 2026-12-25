@@ -1,3 +1,4 @@
+import { CART_STORE, expectReview, sendCart, signInToKroger } from "./cart";
 import {
   chooseStore,
   clickPastRateLimit,
@@ -10,9 +11,6 @@ import {
   test,
 } from "./fixtures";
 
-/** A store of the fake adapter's (e2e runs KROGER_MODE=fake), where chicken thighs are on sale. */
-const KROGER_STORE = "Example Market Exampleton";
-
 // The meal ideas' GET is polled, and between polls the service worker could answer it from its cache with an older
 // batch (still writing, or not yet saved), as meal-ideas.spec.ts notes. The reload checks below are about what the
 // server kept, too. The worker itself is covered by e2e/pwa.
@@ -24,13 +22,15 @@ test.use({ serviceWorkers: "block" });
  * added a repeating task and Purchase history. Phase 5 added a Kroger store,
  * chosen in Preferences, whose sales mark a seeded recipe in Meal planning.
  * Phase 6 added meal ideas: three from the fake model, one saved as a recipe.
+ * Phase 7 added the Kroger cart: the week's list built into one, and sent
+ * through the fake's sign-in to its cart.
  */
 test("invite, sign up, and use every feature; everything survives a reload", async ({
   adminPage,
   newContext,
   unique,
 }) => {
-  // Every feature once, meal ideas' polling and save included, is more than the default 30 seconds on a slow runner.
+  // Every feature once, meal ideas' and the cart's polling included, is more than the default 30 seconds on a slow runner.
   test.slow();
   const email = `${unique("smoke").replace(/\W+/g, "-")}@example.com`;
   const displayName = unique("Smoke");
@@ -134,7 +134,8 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
 
   await test.step("choose a Kroger store in Preferences", async () => {
     await openPreferences(page);
-    await chooseStore(page, KROGER_STORE);
+    // A store of the fake adapter's (e2e runs KROGER_MODE=fake), where chicken thighs are on sale.
+    await chooseStore(page, CART_STORE);
   });
 
   const seededRecipeCard = page.locator(".recipe-card").filter({ hasText: SEEDED_RECIPE });
@@ -194,10 +195,27 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(page.getByRole("button", { name: "Go to Groceries List" })).toBeVisible();
   });
 
+  const cartSent = page.getByRole("heading", { level: 3, name: /^Added \d+ items? to your Kroger cart$/ });
+  const sentIngredient = page
+    .getByRole("region", { name: /^Added \d+$/ })
+    .getByRole("heading", { level: 4, name: SEEDED_INGREDIENT, exact: true });
+
+  await test.step("build the list into a Kroger cart, connect Kroger, and send it", async () => {
+    await page.getByRole("button", { name: "Build Kroger cart" }).click();
+    await expectReview(page);
+    await signInToKroger(page, page.getByRole("button", { name: "Connect Kroger to send" }), "Allow");
+    await expectReview(page);
+    await sendCart(page);
+    await expect(cartSent).toBeVisible({ timeout: 30_000 });
+    await expect(sentIngredient).toBeVisible();
+  });
+
   const groceryTask = page.locator("article", { hasText: SEEDED_INGREDIENT });
 
   await test.step("mark a grocery task complete", async () => {
-    await page.getByRole("button", { name: "Go to Groceries List" }).click();
+    // The sidebar's list, whose name carries its count.
+    await openMenu(page);
+    await page.getByRole("button", { name: /^Groceries/ }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeVisible();
     // Not check(): the box is controlled and turns checked only once the server has saved it.
     await groceryTask.getByRole("checkbox").click();
@@ -205,7 +223,7 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await expect(page.getByTestId("announcer")).toHaveText(`${SEEDED_INGREDIENT} completed`);
   });
 
-  await test.step("Purchase history shows the completed grocery item", async () => {
+  await test.step("Purchase history shows the grocery item once, though it was sent and then completed", async () => {
     await openMenu(page);
     await page.getByRole("button", { name: "Purchase history" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Purchase history" })).toBeVisible();
@@ -247,5 +265,12 @@ test("invite, sign up, and use every feature; everything survives a reload", asy
     await page.locator(".sidebar-bucket-row", { hasText: "Groceries" }).click();
     await expect(page.getByRole("heading", { level: 2, name: "Groceries" })).toBeVisible();
     await expect(groceryTask.getByRole("checkbox")).toBeChecked();
+  });
+
+  await test.step("after reload: the Kroger cart opens on the one that was sent", async () => {
+    await openMenu(page);
+    await page.getByRole("button", { name: "Kroger cart", exact: true }).click();
+    await expect(cartSent).toBeVisible();
+    await expect(sentIngredient).toBeVisible();
   });
 });
