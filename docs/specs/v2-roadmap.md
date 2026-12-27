@@ -1,9 +1,10 @@
 # V2 Roadmap — Polished, Invite-Only, Kroger-Smart
 
-**Status:** proposed, revised 2026-11-10 after review. Sequences and extends the existing
-[Kroger Cart Builder spec](agent-shopping-spec.md) and [Weekly Savers plan](deals-meal-ideas-plan.md), picks up the
-deferred items from the [enhancement plan](enhancement-plan.md) (recurrence, e2e smoke), and is paired with the
-[Kroger API deep dive](kroger-api-deep-dive.md).
+**Status:** Phases 1–7 are built, with some of the owner's checks still open on 4–7. Phase 8 is next, and Phase 9 is
+proposed (both written up 2026-12-25). The plan as a whole was revised 2026-11-10 after review. Sequences and extends
+the existing [Kroger Cart Builder spec](agent-shopping-spec.md) and [Weekly Savers plan](deals-meal-ideas-plan.md),
+picks up the deferred items from the [enhancement plan](enhancement-plan.md) (recurrence, e2e smoke), and is paired with
+the [Kroger API deep dive](kroger-api-deep-dive.md).
 
 ## Goals
 
@@ -116,8 +117,8 @@ plan → shopping list → complete a task → reload). What landed: a contrast-
 titles and a skip link, one native-`<dialog>` `Dialog` for every modal, keyboard and touch reordering, labeled forms
 with described errors, and an announcer plus an alert banner for every async result. The manual audit below (axe
 DevTools, VoiceOver) was replaced by these programmatic checks; the findings log is in the task doc. Keyboard-only
-specs drive every flow, sign-in to list generation (T10, added after the close-out). Deferred: custom confirm
-dialogs, toasts and skeleton loaders (Phase 8).
+specs drive every flow, sign-in to list generation (T10, added after the close-out). Deferred to Phase 8: toasts and
+skeleton loaders. (Custom confirm dialogs, deferred too, were built 2026-12-14.)
 
 ### Accessibility work items
 
@@ -830,20 +831,120 @@ is waiting in the Kroger app.
 
 ---
 
-## Phase 8 — Hardening, polish and owner metrics
+## Phase 8 — Hardening, gaps and owner metrics
 
-- **Security:** rate limits on auth + invite endpoints; secrets and per-user OAuth tokens encrypted
-  (AES-256-GCM); CSRF review for cookie auth (the Origin check from Phase 1, T5, is the main defense; verify it covers every
-  state-changing route); dependency audit. Route all domain-data access through a per-user collection wrapper so
-  `userId` scoping is enforced in one place rather than in each query (today `test/isolation.test.ts` is the safety
-  net, and client-supplied references go through `userOwns` in `db/collections.ts`).
-- **Ops:** structured logging with request IDs, health checks (`/health` already exists; point Railway's health
-  check at it), error alerting, Mongo backups, and a documented deploy for the
-  [Railway topology](#deployment-topology).
-- **Coverage pass:** coverage reporting in CI with ratchets; the live-smoke script for real Kroger/Anthropic kept
-  opt-in and out of CI.
-- **Polish sweep:** empty states, skeleton loaders, error toasts with retry, 404/expired-invite pages, app icons,
-  reduced-motion QA.
+The last phase of the original v2 plan: make what's built safe to leave running, close the gaps earlier phases left, and
+show the owner how the app is doing. New features are Phase 9.
+
+**Status:** not planned in detail yet (no task doc). Revised 2026-12-25 after a check of Phases 1–7 against the code:
+work already done was taken out, and things that had been dropped along the way were added.
+
+**Already done, so no longer listed:** rate limits on the auth and invite routes (Phase 1) and on the whole API
+(2026-12-03); Kroger tokens sealed with AES-256-GCM (Phase 7 T2); request IDs in the logs (Fastify's own); Railway's
+health check on `/health`; the documented deploy (README, "Deployment"); app icons (Phase 3); the expired, used and
+revoked invite pages (Phase 1); a reduced-motion rule over every animation (Phase 2); the app's own confirmations
+(2026-12-14); and live scripts kept opt-in and out of CI. A 404 page isn't needed: an unknown path opens the app.
+
+### Before it starts (the owner's)
+
+These can change code or lose data, so they come before the hardening:
+1. **Backups.** Set them up and test a restore (see [Deployment topology](#deployment-topology)). The app is in use, and
+   the purchase ledger and preferences can't be recreated.
+2. **Phase 7's checks** ([task doc](phase-7-tasks.md#the-owners-checks)), in order: C1 (the callback and the key), C2 (the
+   live cart probe), C3 (a real week's cart). C2 may change how a cart is sent.
+3. **Phase 5's** ([task doc](phase-5-tasks.md#the-owners-checks)): the loyalty-card week (C2) and the production check.
+4. **Phase 6's** ([task doc](phase-6-tasks.md#the-owners-checks)): how long the API keeps inputs (C2), receipt accuracy
+   (C3), and the production check's two weeks of meal ideas. The two weeks can wait until the counters below are live,
+   so they're counted.
+5. **Phase 4's production check** ([task doc](phase-4-tasks.md#production-check-record)): a real week's list, a repeating
+   task and a product rule. It can be done alongside C3.
+
+Kroger's reply is still awaited, and blocks nothing.
+
+### Security
+
+- **Key rotation for `TOKEN_ENC_KEY`** (left to this phase by Phase 7): a previous key that still opens stored tokens while
+  new ones are sealed with the current key. Without it, changing the key signs every user out of Kroger. It takes three
+  steps, written up in the README:
+  1. Deploy with the new key for opening only. During a deploy the old instance keeps serving, and a token it can't open
+     marks the link `needsRelink`, so every instance must know the new key before anything is sealed with it.
+  2. Deploy with the new key sealing and the old one still opening. Then run a one-time pass that seals every
+     `krogerTokens` record again, each only if it hasn't changed since it was read. Tokens are otherwise sealed again only
+     when they're refreshed, so an idle user's would stay under the old key.
+  3. Remove the old key once no record needs it.
+- **CSRF review.** One hook in `app.ts` refuses any write whose `Origin` isn't the app's. Check that nothing gets around
+  it, with a test that walks every route. GETs skip the hook, and a page on a sibling subdomain can send one with the
+  user's cookie, so the test also keeps a list of every GET, marked read-only or not, and fails on one that isn't listed.
+  Not read-only today:
+  - `GET /api/kroger/callback` links an account, guarded by its `state`;
+  - `GET /api/recipe-deals` spends the Kroger budget and can call the model; `GET /api/kroger/stores` and `/store` can call
+    Kroger;
+  - `GET /api/cart-runs/current` and `/:id` repair a stuck run, and `GET /api/kroger/connection` can mark a link
+    `needsRelink`.
+
+  All but the callback should refuse a request whose `Sec-Fetch-Site` says it came from another site or subdomain.
+- **Dependency audit:** clear the open Dependabot alerts, and have CI fail on a new high or critical one.
+- **One place for `userId` scoping.** Route all domain-data access through a per-user collection wrapper rather than
+  scoping each query (today `test/isolation.test.ts` is the safety net, and client-supplied references go through
+  `userOwns` in `db/collections.ts`).
+
+### Accounts
+
+Deferred in Phase 1 and never picked up. Today the only way to change an account is the `reset-password` script.
+- **Change password** in the app: asks for the current one, signs out the user's other sessions, and is rate limited as
+  sign-in is.
+- **Delete my account:** removes the user and everything stored under their `userId`, Kroger tokens included. A test
+  fails when a new per-user collection isn't covered, and work still running (a batch of ideas, a cart send) can't write
+  anything back afterward. Invites are kept by who made them (`createdBy`), not `userId`, so an admin's unused links are
+  revoked too: no other admin can see or revoke them. The last admin can't delete their account.
+- **Remove a user** (admin): the Invites screen gains a list of the people who joined, where an admin can turn off
+  someone's access, which signs them out at once, or delete their account. Either one revokes the person's unused invite
+  links, and neither works on the last admin. The list has admin routes of its own and shows while signups are off:
+  `/api/invites` doesn't exist unless `SIGNUP_ENABLED` is true, and the screen then says only "Invites are turned off".
+- **Not included:** self-service password reset and email verification, which need an email provider. The script stays the
+  way to recover a forgotten password.
+
+### Lists
+
+- **Rename, recolor and archive a list.** Archiving was in the [PRD](prd-spec.md) (3.2), so a finished packing list isn't
+  lost. The API does all three (`PATCH /api/buckets/:id`), but no screen calls it: a list can only be deleted, with its
+  tasks. Needs an edit dialog, a place to see archived lists and bring one back, and rules for an archived list's tasks,
+  which nothing treats differently today:
+  - **They're kept.** The hourly purge deletes any completed task with a due date after 7 days, whatever list it's in, and
+    `listTodos` hides it. Both should skip archived lists, and the 7 days start again when a list comes back.
+  - **They're out of sight.** Open ones still show on Priorities and Due date (`flaggedTodos` and `dueDateSections` in
+    `useTodos.ts`), as Overdue once their day passes. They should be hidden until the list comes back.
+
+### Errors and ops
+
+- **A crash screen.** An error while drawing Priorities, a list or Due date blanks the whole page, since only the lazy
+  screens have an error boundary (`LazyScreen.tsx`). Add one around the app, with Reload. The lazy screens' own boundary
+  catches everything, so a crash in Meal planning, the Kroger cart, Purchase history, Preferences or Invites shows "This
+  screen couldn't load" and would never reach the new one. It has to tell a failed load, which keeps today's message and
+  Try again, from a crash, which shows the crash screen and is reported.
+- **Error alerting.** The owner hears about server errors, failing sweeps and browser crashes. Browser errors never reach
+  the server today, so they need a small rate-limited route of their own that carries no user data. An outside service
+  would need a change to the content security policy, and would receive the data.
+- **Uptime.** `/health` answers without checking the database, and Railway asks it only while deploying. Have it ping
+  Mongo, and point an outside monitor at it. It's outside `/api`, so no rate limit counts it: requests share one ping, and
+  its answer is kept a few seconds, so asking in a loop can't load the database.
+
+### Coverage
+
+- Coverage reported in CI, with thresholds that only go up, on `packages/shared` and the backend's services.
+
+### Polish and known bugs
+
+- **Loading and failed saves:** placeholders on the screens that still show only a line of text (Purchase history and the
+  Kroger cart have them), and a **Try again** on a failed save, which the error banner doesn't offer. A pass over the empty
+  states.
+- **Turn Kroger off** in Preferences looks like a plain browser button until Meal planning has been opened: the style it
+  needs is in `MealPlanning.css` (Phase 7 T7's findings).
+- **Adding a purchase can count it twice:** `POST /api/purchases` answers 500 when the purchase was saved but its item's
+  rebuild failed, and trying again adds another. The bulk route already handles this (Phase 4, Deferred).
+- **A monthly repeat can move to an earlier day:** one accepted from a suggestion on the 29th–31st, when the next month is
+  shorter, stays on that month's last day from then on (Feb 28, then Mar 28). The fix is an `anchor` on create (Phase 4,
+  Deferred).
 
 ### Owner metrics (decided 2026-12-14)
 
@@ -876,13 +977,95 @@ models are, so they can adjust prompts, limits and budgets. Settled with the own
     - lines by send result, and tasks finished with **Mark these done**;
     - sign-ins by outcome, links that needed signing in again and why, and disconnects;
     - products rated up, down and cleared, from the cart and from Purchase history.
-- **Where the numbers come from:** what's already stored where it can be (batches, `llmUsage`, `krogerUsage`,
-  recipes, plans, tasks, purchases), worked out on read. Events nothing stores (a sale check's outcome, a receipt
-  reading's rows, a batch's time) go into one new collection of daily counters, app-wide, with no user id: a
-  `countMetric(name, by)` helper any module calls. Phase 6's tasks named theirs (each task's "Metrics" note in
-  [phase-6-tasks.md](phase-6-tasks.md)'s Findings), and so did Phase 7's
-  ([phase-7-tasks.md](phase-7-tasks.md)'s), so this phase only has to wire them up. A sent cart run is kept 180 days, longer
-  than the 12 weeks shown. Counting starts when this phase ships; nothing is backfilled from logs.
+- **Where the numbers come from:** what's already stored where it lasts the 12 weeks (batches, sent cart runs),
+  worked out on read. Everything else (a sale check's outcome, a receipt reading's rows, a batch's time, and what's
+  listed below) goes into one new collection of daily counters, app-wide, with no user id: a `countMetric(name, by)`
+  helper any module calls. Phase 6's tasks named theirs (each task's "Metrics" note in
+  [phase-6-tasks.md](phase-6-tasks.md)'s Findings), and so did Phase 7's ([phase-7-tasks.md](phase-7-tasks.md)'s). A sent
+  cart run is kept 180 days, longer than the 12 weeks shown.
+- **The counters ship first,** as Phase 8's first task, and the screen later. Counting starts when they ship; nothing is
+  backfilled from logs.
+
+**What the stored data can't answer** (checked against the code, 2026-12-25). This corrects the sources named above:
+- **Kroger calls:** `krogerUsage` rows go after 35 days, short of 12 weeks. Keep them about 100. MongoDB refuses to
+  create an index that exists with a different TTL, and the server creates its indexes at startup, so the change needs a
+  `collMod` or the next deploy won't start.
+- **Model use by week, kind or model:** `llmUsage` is one row a user a month, with calls by kind, but tokens and dollars
+  only in all, and no model. It stays as the budget's record; the weekly split comes from counters.
+- **Tasks added and completed:** completed tasks are purged and tasks can be deleted, so both are counted as they happen.
+  So are shopping lists generated.
+- **Cart builds, meals planned, recipes saved and purchases** are counted as they happen too, or a past week would shrink.
+  A new build deletes the failed runs and rebuilds the open one in place, Discard deletes a run, and recipes, planned
+  meals and purchases can be deleted.
+- **After an account is deleted,** counters keep their totals. The figures read from batches and sent carts lose that
+  person's share, which is accepted: their data is gone.
+- **A batch's drafts dropped, its time and its model** are only in the log or not kept at all. Its cost and prompt
+  version are on the batch, with the failed checks of the ideas it kept.
+- **Active users:** a counter with no user id can't tell one person twice from two people. Keep the last active week on
+  the user, and count them once when it changes.
+- **The 3-user floor,** for the same reason, can't be worked out for each counted figure. See
+  [open question 6](#open-questions).
+
+**Done when:** a restore from backup has been tested; a user can change their password and delete their account, and an
+admin can remove one, with signups on or off; a list can be renamed, and archived and brought back with its tasks; a crash
+on any screen shows a way back and reaches the owner; and the Metrics screen shows a week's real numbers.
+
+---
+
+## Phase 9 — Reminders and recipe import
+
+Two features moved up from [Other useful features](#other-useful-features-not-scheduled). They don't depend on each other,
+so either can ship alone or be dropped.
+
+**Status:** proposed 2026-12-25, not planned in detail yet.
+
+### Due-date reminders
+
+Tasks have had due dates since the first version, but the app only shows them when it's opened.
+- **One notification a day,** at a time the user picks, when something is due or overdue. Due dates are days with no time,
+  so there's nothing to remind at a finer grain. Turned on per device, in Preferences.
+- **On an iPhone** it needs the installed app and iOS 16.4 or later. Where it can't work, Preferences says so.
+- **What it needs:**
+  - Web Push keys (new environment settings) and a collection of subscriptions, one per device;
+  - `push` and `notificationclick` in the service worker;
+  - the user's time zone, which the server doesn't know today;
+  - a sweep on `startSweep`, which skips archived lists. It claims the user's day with one conditional update before it
+    sends: during a deploy two processes sweep at once, and recording the day afterward would let both send. A crash in
+    between loses that day's reminder rather than sending two. No `jobs` collection.
+- **A subscription lasts as long as its session.** It keeps the session's id, and the sweep sends only while that session
+  is live and the user active, and deletes it otherwise. That covers every way a session ends: signing out, a changed or
+  reset password, access turned off, a deleted account, and expiry. A lost phone stops getting task names as soon as its
+  session is ended. Sessions last 14 days, and reminders stop with them. When the same user signs in again on that device,
+  the app attaches its subscription to the new session; when someone else does, it drops it.
+- **A subscription's address is the browser's word.** The server posts to the `endpoint` the browser sends, so an invented
+  one could aim it at Railway's private network. Accept only `https` addresses at the push services browsers use (Google,
+  Mozilla, Apple, Microsoft), checked when saving and again when sending, follow no redirects, and cap how many
+  subscriptions a user can keep (`lib/user-limits.ts`).
+- **Privacy:** notifications show on a lock screen, so whether they name tasks or only count them is the user's choice.
+- **Not included:** "new deals are in". It would need a search the user didn't start, which Kroger's policy rules out.
+
+### Recipe import from a link
+
+- **Paste a link, check it, save it.** The server fetches the page and fills in the recipe editor; nothing is saved until
+  the user saves. The recipe keeps its link.
+- **Structured data first.** Many recipe sites publish the recipe in a standard form (schema.org `Recipe`), which needs no
+  model. The model reads the page only when that's missing, metered in `llmUsage` and inside the monthly caps. With
+  `LLM_MODE` off, the first way still works.
+- **Ingredient lines have to be split.** The standard form gives each ingredient as one line ("2 cups diced onion"), while
+  the editor needs a name and an amount, and refuses a row without one. A parser in `packages/shared`, built on
+  `parseLeadingAmount` (`amounts.ts`), takes off the amount and its unit, with no model. A line it can't split goes in as
+  the name, marked for the user to add an amount. The amount to buy is left blank, so the recipe amount is used for both
+  until the user changes it.
+- **Fetching an address a user typed is the risk.** Only `http` and `https`, only public addresses (checked on every
+  redirect, on the address actually connected to), with size and time limits and no cookies. Imports have a per-user limit
+  of their own, from `createRateLimit` in an `onRequest` hook, as cart builds and meal ideas have: the API-wide limit
+  alone would allow 120 fetches a minute. The page's text is untrusted: the model gets no tools, and its answer is
+  checked against the schema.
+- **When a site refuses the server,** the user can paste the recipe's text instead.
+
+**Done when:** a phone gets one reminder on a day something is due, none on a day nothing is, and none after its session is
+ended; and a link from a common recipe site opens in the editor with its steps, and each ingredient's name and amount,
+filled in.
 
 ---
 
@@ -1068,7 +1251,8 @@ Also:
 ### CI pipeline (GitHub Actions)
 
 `typecheck` → `lint` → unit (backend + frontend in parallel) → build → e2e (Playwright, Mongo service container,
-fake adapters) → axe gate. Coverage uploaded with ratcheted thresholds on `packages/shared` and backend services.
+fake adapters) → axe gate. Still to come, in Phase 8: coverage with ratcheted thresholds on `packages/shared` and
+backend services.
 
 ---
 
@@ -1083,7 +1267,8 @@ fake adapters) → axe gate. Coverage uploaded with ratcheted thresholds on `pac
 | 5 | Kroger pricing foundation | M | 1, 4b (staple scores) |
 | 6 | Claude suggestions | L | 4, 5 |
 | 7 | Cart builder | L | 4d, 5 |
-| 8 | Hardening + owner metrics | M–L | all |
+| 8 | Hardening, gaps + owner metrics | L | all |
+| 9 | Reminders + recipe import (proposed) | M | 3, 6, 8 (account deletion) |
 
 Phases 2+3 and 4 parallelize after 1. The Kroger developer app is already registered and working, so approval is no
 longer a schedule risk; the loyalty-card price check is the one Kroger task that can run during Phase 1.
@@ -1091,7 +1276,9 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
 ## Open questions
 
 1. **Database hosting: decided (2026-11-16).** Railway's MongoDB service in the same project as the backend.
-   Still open: backups have to be set up and a restore tested before real data goes in (see Deployment topology).
+   Still open: backups have to be set up and a restore tested (see Deployment topology). This was meant to come before
+   real data went in; the app is in use now, so it's first on
+   [Phase 8's list](#before-it-starts-the-owners).
 2. **Loyalty-card prices:** does API `price.promo` reflect card-only deals? Asked of Kroger on 2026-12-02, with no
    reply as of 2026-12-07. Phase 5 shipped assuming it does: each deal shows the sale and regular prices, and says
    "Digital coupons aren't included." Its loyalty-card week (C2 in the task doc), not yet run, settles it. If the
@@ -1114,12 +1301,18 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
    production check records real batches' cost from `llmUsage`.
 5. **Per-user Kroger linking: built as assumed** (Phase 7, T2 and T7): each user connects their own Kroger account and
    loads their own cart. Kroger's Identity API isn't used, so the app never knows which account it is.
+6. **What the metrics floor covers** (Phase 8). As decided on 2026-12-14, a figure under about 3 users shows as "too few
+   to show". With this few users that could blank most of the screen, and the counters can't apply it figure by figure.
+   Recommended: hide a week's app-use and meal-idea-use figures when fewer than 3 people were active that week, and always
+   show costs, model quality, and Kroger's calls and errors, which describe the app rather than a person.
 
 ## Other useful features (not scheduled)
 
-- **Pantry check:** pre-cart "already have it?" sweep — the biggest waste-reducer.
-- **Recipe import from URL:** paste a link, Claude extracts structured ingredients/steps.
-- **Push notifications** (PWA): due-task reminders, "new weekly deals are in", "time to plan the week".
+_Recipe import and due-task reminders moved to Phase 9 (2026-12-25)._
+
+- **Pantry check:** pre-cart "already have it?" sweep — the biggest waste-reducer. Partly there: ingredients can be left
+  out before the list is generated, and the cart review has **Have it**.
+- **A weekly "time to plan" nudge,** on Phase 9's notifications.
 - ~~**Price history & stock-up alerts:** snapshots over time → "olive oil is at a 3-month low".~~ Ruled out: Kroger's
   Acceptable Use Policy prohibits building a database from API responses.
 - **Budget mode:** weekly target with a running total during planning and cart review.
@@ -1131,3 +1324,6 @@ longer a schedule risk; the loyalty-card price check is the one Kroger task that
 - **Offline mutation queue** beyond the Phase 3 read-only cache.
 - **Barcode scan** to log purchases into the ledger.
 - **Seasonal awareness** in suggestions (the ledger's monthly buckets already hold the signal).
+- **Left over from the phases,** each explained under its task doc's "Deferred": cost per serving and stock on idea cards,
+  and an offer to prefer a brand swapped to twice (Phase 7); ideas for meals other than dinner, and where each learned
+  taste came from (Phase 6); a dark theme (Phase 2).
