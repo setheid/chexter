@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@fontsource/bricolage-grotesque": "^5.3.2",
-    "@fontsource/dm-sans": "^5.3.1",
+    "@fontsource/dm-sans": "^6.0.0",
     "@solar-icons/react": "^2.8.0",
     "@todo-app/shared": "workspace:*",
     "react": "^19.3.1",
