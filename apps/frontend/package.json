@@ -14,7 +14,7 @@
     "logos": "node pwa/generate-logos.ts"
   },
   "dependencies": {
-    "@fontsource/bricolage-grotesque": "^5.3.2",
+    "@fontsource/bricolage-grotesque": "^6.0.0",
     "@fontsource/dm-sans": "^5.3.1",
     "@solar-icons/react": "^2.8.0",
     "@todo-app/shared": "workspace:*",
